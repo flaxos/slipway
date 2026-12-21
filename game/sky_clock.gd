@@ -1,0 +1,34 @@
+extends RefCounted
+## Every world condition is derived from the same saved career clock.
+const DAWN_HOUR := 6.6
+const DAY_SECONDS := 480.0
+const WEATHER_SECONDS := 600.0
+
+func hour_at(seconds: float) -> float:
+	return fposmod(DAWN_HOUR + seconds * 24.0 / DAY_SECONDS, 24.0)
+
+func light_at(seconds: float) -> float:
+	var h := hour_at(seconds)
+	return smoothstep(4.95, 7.6, h) * (1.0 - smoothstep(17.6, 20.0, h))
+
+func mist_at(seconds: float) -> float:
+	var step := fposmod(seconds, WEATHER_SECONDS)
+	return smoothstep(305.0, 345.0, step) * (1.0 - smoothstep(418.0, 472.0, step))
+
+func wind_at(position: Vector3, seconds: float) -> Vector3:
+	var step := fposmod(seconds, WEATHER_SECONDS)
+	var swell := smoothstep(100.0, 150.0, step) * (1.0 - smoothstep(252.0, 311.0, step))
+	var altitude := smoothstep(1.5, 28.0, position.y)
+	var gust := 0.82 + 0.18 * sin(seconds * 0.19)
+	return Vector3(-1.7, 0, 0.8) * swell * gust * altitude
+
+func report_at(seconds: float) -> String:
+	var h := hour_at(seconds)
+	var m := int(floor(h * 60.0)) % 60
+	var phase := fposmod(seconds, WEATHER_SECONDS)
+	var weather := "clear"
+	if mist_at(seconds) > 0.20:
+		weather = "sea mist"
+	elif phase >= 128 and phase <= 280:
+		weather = "ridge breeze"
+	return "%02d:%02d · %s" % [int(floor(h)), m, weather]

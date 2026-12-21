@@ -1,0 +1,459 @@
+extends "res://game/terrain/archipelago.gd"
+## The caldera is open to the west. No geometry crosses the low-water channel.
+const Region = preload("res://game/region.gd")
+const Career = preload("res://game/career.gd")
+const Kiln = preload("res://game/kiln_recovery.gd")
+const IRON := Color("#3c4b4a")
+const BRICK := Color("#a3614a")
+const SLATE := Color("#546a70")
+const LIME := Color("#c6ad86")
+const COPPER := Color("#98b09b")
+const SOOT := Color("#555453")
+
+var world
+var cradle := Node3D.new()
+var tender := Node3D.new()
+var tender_lamps := Node3D.new()
+var lit_windows := Node3D.new()
+var wheel := Node3D.new()
+var mechanic := Node3D.new()
+var exhaust: Array[Sprite3D] = []
+var vent_steam: Array[Sprite3D] = []
+var engine_eye := Node3D.new()
+var ready_sign: Label3D
+var shoulder_lenses: Array[MeshInstance3D] = []
+var shoulder_board: Label3D
+var shift_dock := Node3D.new()
+var high_beacon: MeshInstance3D
+var mast_hawsers: Node3D
+var covered_lenses := Node3D.new()
+var lashings_crew: Node3D
+var night_lights := Node3D.new()
+var boiler_audio: AudioStreamPlayer3D
+var vent_audio: AudioStreamPlayer3D
+var crane_audio: AudioStreamPlayer3D
+var crane_block: Node3D
+var crane_cable: MeshInstance3D
+var last_vent := -1
+var last_crane := -1
+
+func _ready() -> void:
+	world = get_parent()
+	for spec in [
+		[Vector3(824, -7, -391), Vector2(89, 82), 142.0, 2.9],
+		[Vector3(952, -10, -456), Vector2(123, 112), 219.0, 4.8],
+		[Vector3(1091, -13, -482), Vector2(147, 126), 278.0, 2.0],
+		[Vector3(1233, -15, -457), Vector2(154, 121), 322.0, 4.4],
+		[Vector3(1369, -12, -342), Vector2(165, 150), 341.0, 1.5],
+		[Vector3(1354, -11, -151), Vector2(164, 121), 259.0, 3.8],
+		[Vector3(1212, -13, -73), Vector2(141, 111), 203.0, 5.5],
+		[Vector3(1055, -9, -49), Vector2(137, 108), 163.0, 3.3],
+		[Vector3(889, -7, -107), Vector2(95, 85), 111.0, 1.6],
+		[Vector3(771, -3, -148), Vector2(28, 23), 52.0, 5.8],
+		[Vector3(713, -4, -382), Vector2(37, 26), 70.0, 1.1],
+		[Vector3(1226, -6, -343), Vector2(76, 38), 74.0, 5.4],
+	]:
+		landform("Kiln caldera wall", spec[0], spec[1], spec[2], spec[3], 48, 24)
+	var rock := ShaderMaterial.new()
+	rock.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+	for child in get_children():
+		if child is MeshInstance3D:
+			child.material_override = rock
+	make_quays()
+	make_guest_cradle()
+	make_load_and_launch()
+	make_pilot_lights()
+	make_approach_marks()
+	make_shift_dock()
+	make_high_mast()
+	make_lashings()
+	var hoist := Region.KILN_SLIP + Vector3(-7, 8.1, -7.4)
+	crane_block = fit_model("crane-block", hoist)
+	crane_cable = world.box(self, Vector3(0.095, 1, 0.095), hoist + Vector3.UP * 4.0, IRON)
+	fit_model("rail-cradle", Region.KILN_COVERED + Vector3(5.5, -0.52, -10))
+	for i in 6:
+		vent_steam.append(puff())
+	for i in 4:
+		exhaust.append(puff())
+	sync(Kiln.new(), 0.0)
+
+func block(at: Vector3, size: Vector3, tint: Color) -> void:
+	world.box(self, size, at, tint)
+	var shape := BoxShape3D.new()
+	shape.size = size
+	Contact.solid(self, shape, at)
+
+func make_quays() -> void:
+	var slip := Region.KILN_SLIP
+	block(slip + Vector3(22, -0.9, -41), Vector3(103, 8.0, 27), SOOT)
+	world.box(self, Vector3(103, 0.44, 28), slip + Vector3(22, 3.18, -41), LIME.darkened(0.27))
+	block(slip + Vector3(9, 0.42, -22), Vector3(33, 1.54, 12), Palette.TIMBER)
+	for x in range(-7, 25, 4):
+		world.box(self, Vector3(0.16, 0.10, 11.85), slip + Vector3(x, 1.23, -22), IRON)
+		world.barrel(self, 0.24, 0.34, 3.4, slip + Vector3(x, -0.24, -16.2), Palette.TIMBER, 8)
+	block(slip + Vector3(61, 5.1, -49), Vector3(34, 8.0, 21), SOOT)
+	var terrace := slip + Vector3(54, 8.42, -43.5)
+	for i in 9:
+		var step: Vector3 = terrace + Vector3(-i * 1.10, -i * 0.59, 1.9)
+		world.box(self, Vector3(1.22, 0.62, 3.55), step, Palette.TIMBER)
+	for i in 4:
+		var house := slip + Vector3(-25 + i * 16, 3.4, -41.0 - (i % 2) * 2)
+		building(house, Vector3(12.6, 5.2, 10.0), LIME if i % 3 != 0 else BRICK, SLATE)
+		for side in [-1, 1]:
+			world.box(self, Vector3(0.28, 1.45, 0.42), house + Vector3(side * 2.1, 2.10, 5.2), IRON)
+	for i in 2:
+		building(slip + Vector3(47 + i * 14, 9.1, -49), Vector3(12, 5.0, 9), LIME, COPPER)
+	var works := slip + Vector3(37, 3.42, -37)
+	building(works, Vector3(25, 8.8, 15.3), BRICK, SLATE)
+	world.box(self, Vector3(7.2, 6.7, 0.22), works + Vector3(0, 3.45, 7.77), IRON)
+	for i in 7:
+		world.box(self, Vector3(6.5, 0.11, 0.10), works + Vector3(0, 0.61 + i * 0.81, 7.92), COPPER.darkened(0.25))
+	# The boiler house and open service porch share Ada’s main roofline.
+	var porch := works + Vector3(0, 4.6, 9.1)
+	var awning: MeshInstance3D = world.box(self, Vector3(21.8, 0.38, 3.8), porch, SLATE)
+	awning.rotation.x = 0.14
+	for x in [-10.4, -5.6, 5.6, 10.4]:
+		world.box(self, Vector3(0.27, 4.43, 0.31), works + Vector3(x, 2.22, 10.46), IRON)
+	var stack := works + Vector3(8.1, 12.2, -4.1)
+	world.barrel(self, 1.35, 2.1, 16.5, stack, BRICK.darkened(0.32), 14)
+	world.barrel(self, 1.66, 1.66, 1.55, stack + Vector3.UP * 7.65, IRON, 14)
+	add_child(lit_windows)
+	for x in [-8.6, 0.0, 8.6]:
+		var wash := OmniLight3D.new()
+		lit_windows.add_child(wash)
+		wash.position = works + Vector3(x, 3.65, 10.2)
+		wash.light_color = Palette.LANTERN
+		wash.light_energy = 1.25
+		wash.omni_range = 10.5
+	for x in [-9.0, -6.0, 6.0, 9.0]:
+		world.box(lit_windows, Vector3(1.8, 2.0, 0.17), works + Vector3(x, 4.9, 7.74), Palette.LANTERN, true)
+	for x in [4.0, 22.0]:
+		var lantern := slip + Vector3(x, 3.25, -14)
+		world.barrel(self, 0.17, 0.28, 4.6, lantern - Vector3.UP * 0.2, IRON, 8)
+		world.box(lit_windows, Vector3(0.65, 0.73, 0.65), lantern + Vector3.UP * 2.4, Palette.LANTERN, true)
+	add_child(mechanic)
+	for x in [-0.19, 0.19]:
+		world.box(mechanic, Vector3(0.26, 0.66, 0.33), Vector3(x, 0.34, 0), IRON)
+	world.barrel(mechanic, 0.29, 0.40, 0.76, Vector3.UP * 0.95, COPPER, 9)
+	world.barrel(mechanic, 0.21, 0.24, 0.41, Vector3.UP * 1.48, LIME, 9)
+	world.barrel(mechanic, 0.22, 0.34, 0.18, Vector3.UP * 1.73, BRICK, 10)
+	add_child(wheel)
+	wheel.position = works + Vector3(12, 4.1, 8.0)
+	for i in 12:
+		var angle := TAU * i / 12.0
+		var spoke: MeshInstance3D = world.box(wheel, Vector3(0.24, 2.35, 0.30),
+			Vector3(-sin(angle), cos(angle), 0) * 1.0, IRON)
+		spoke.rotation.z = angle
+		var rim: MeshInstance3D = world.box(wheel, Vector3(1.15, 0.27, 0.46),
+			Vector3(-sin(angle), cos(angle), 0) * 2.27, COPPER)
+		rim.rotation.z = angle
+	var crane := slip + Vector3(-7, 0.95, -22)
+	for x in [-2.0, 2.0]:
+		block(crane + Vector3(x, 8.1, 0), Vector3(0.75, 16.6, 1.3), IRON)
+	world.box(self, Vector3(4.9, 0.62, 21), crane + Vector3(0, 16.2, 5), BRICK)
+	for d in [-1, 1]:
+		var brace: MeshInstance3D = world.box(self, Vector3(0.38, 5.9, 0.44), crane + Vector3(0, 11.3, 0), IRON)
+		brace.rotation.z = d * 0.66
+	world.box(self, Vector3(0.22, 7.6, 0.22), crane + Vector3(0, 12.1, 14.6), IRON)
+	world.box(self, Vector3(0.55, 0.65, 0.65), crane + Vector3(0, 8.1, 14.6), Palette.LANTERN, true)
+	var sign: Label3D = world.place_sign(slip + Vector3(13, 8.0, -18.5), "KILN BAY · ENGINE QUAY")
+	sign.pixel_size = 0.037
+	ready_sign = world.place_sign(works + Vector3(2, 11.0, 8.0), "ADA’S WORKS · STEAM & TOW")
+	ready_sign.pixel_size = 0.030
+
+func make_guest_cradle() -> void:
+	# The private fleet cradle is east of, and clear of, the public steam slip.
+	var deck := Region.KILN_GUEST_BERTH + Vector3(0, 0.05, -12.5)
+	block(deck, Vector3(24, 0.62, 3.5), Palette.TIMBER)
+	for x in range(-11, 12, 2):
+		world.box(self, Vector3(1.91, 0.08, 3.4), deck + Vector3(x, 0.33, 0), LIME.darkened(0.34))
+	for x in [-10.2, 10.2]:
+		world.barrel(self, 0.27, 0.44, 3.28, deck + Vector3(x, -0.21, 1.42), IRON, 8)
+		world.box(self, Vector3(0.54, 0.51, 0.54), deck + Vector3(x, 1.72, 1.42), Palette.LANTERN, true)
+	# A short gangway comes off the east quay without crossing the landing lane.
+	var walk := deck + Vector3(9.7, 1.38, -16.0)
+	var bridge: MeshInstance3D = world.box(self, Vector3(3.0, 0.44, 33.0), walk, Palette.TIMBER)
+	bridge.rotation.x = 0.067
+	Contact.mark_box(bridge)
+	var plate: Label3D = world.place_sign(deck + Vector3(0, 2.50, -0.4), "GUEST CRADLE")
+	plate.pixel_size = 0.024
+
+func building(at: Vector3, size: Vector3, stucco: Color, roof: Color) -> void:
+	block(at + Vector3.UP * size.y * 0.5, size, stucco)
+	for side in [-1, 1]:
+		var eave: MeshInstance3D = world.box(self, Vector3(size.x + 0.83, 0.35, size.z * 0.57),
+			at + Vector3(0, size.y + 0.65, side * size.z * 0.26), roof)
+		eave.rotation.x = side * 0.31
+	for x in [-0.31, 0.31]:
+		var window := at + Vector3(size.x * x, size.y * 0.64, size.z * 0.5 + 0.05)
+		world.box(self, Vector3(1.75, 1.73, 0.13), window, IRON)
+		world.box(self, Vector3(1.5, 1.42, 0.16), window, LIME.darkened(0.60))
+
+func make_load_and_launch() -> void:
+	var wreck := Region.KILN_WRECK + Vector3(-8, -0.22, -56)
+	var hulk := SphereMesh.new()
+	hulk.radial_segments = 20
+	hulk.rings = 10
+	var shell: MeshInstance3D = world.mesh(self, hulk, wreck, BRICK.darkened(0.3))
+	shell.scale = Vector3(13.5, 2.9, 4.9)
+	shell.rotation.z = -0.18
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(11.7, 2.0, 3.4)
+	Contact.solid(self, shape, wreck)
+	world.box(self, Vector3(17.6, 0.35, 3.3), wreck + Vector3(0, 1.37, 0), Palette.TIMBER).rotation.z = -0.18
+	add_child(cradle)
+	for z in [-1.02, 1.02]:
+		var float_mesh: MeshInstance3D = world.barrel(cradle, 0.44, 0.42, 3.7, Vector3(0, -0.13, z), COPPER, 12)
+		float_mesh.rotation.z = PI * 0.5
+	world.box(cradle, Vector3(3.55, 0.26, 2.75), Vector3.UP * 0.21, Palette.TIMBER)
+	world.box(cradle, Vector3(2.6, 1.25, 1.7), Vector3.UP * 0.93, IRON)
+	for x in [-0.78, 0.0, 0.78]:
+		world.barrel(cradle, 0.33, 0.43, 0.43, Vector3(x, 1.72, 0), BRICK, 8)
+	world.box(cradle, Vector3(0.58, 0.34, 0.38), Vector3(1.50, 1.96, 0), Palette.LANTERN, true)
+	cradle.add_child(engine_eye)
+	engine_eye.position = Vector3(1.38, 0.55, 0)
+	add_child(tender)
+	tender.add_child(tender_lamps)
+	var hull: MeshInstance3D = world.mesh(tender, hulk, Vector3.ZERO, BRICK)
+	hull.scale = Vector3(8.2, 1.7, 2.65)
+	world.box(tender, Vector3(13.5, 0.27, 3.8), Vector3.UP * 0.6, Palette.TIMBER)
+	world.box(tender, Vector3(4.2, 2.2, 3.3), Vector3(-2.4, 1.75, 0), LIME)
+	world.box(tender, Vector3(4.85, 0.23, 3.9), Vector3(-2.4, 2.94, 0), SLATE)
+	for z in [-1.68, 1.68]:
+		world.box(tender, Vector3(2.9, 0.87, 0.12), Vector3(-2.55, 2.11, z), IRON)
+		world.box(tender_lamps, Vector3(2.9, 0.87, 0.15), Vector3(-2.55, 2.11, z), Palette.LANTERN, true)
+	world.barrel(tender, 0.34, 0.47, 2.9, Vector3(0.75, 2.2, 0), IRON, 10)
+
+func make_pilot_lights() -> void:
+	for pair in [[Region.KILN_GATE, 29.0], [Region.KILN_MOUTH, 28.0], [Region.KILN_WRECK, 38.0]]:
+		for side in [-1, 1]:
+			var point: Vector3 = pair[0] + Vector3(0, 0, side * pair[1])
+			var tint := Palette.LANTERN if side < 0 else Palette.SKY
+			world.barrel(self, 0.98, 1.43, 1.45, point, IRON, 9)
+			world.barrel(self, 0.29, 0.34, 3.1, point + Vector3.UP * 2.15, tint, 8)
+			world.box(self, Vector3(0.85, 0.68, 0.85), point + Vector3.UP * 3.88, tint, true)
+
+func make_approach_marks() -> void:
+	# Suspended pilot lights mark the air corridor; the lower gate stays lit.
+	for side in [-1.0, 1.0]:
+		var marker := Region.KILN_SOUTH_SLOT + Vector3(side * 35.0, -17.0, 8.0)
+		var beacon: MeshInstance3D = world.barrel(self, 0.8, 1.35, 3.4, marker, IRON, 12)
+		beacon.rotation.z = side * 0.12
+		var lens: MeshInstance3D = world.box(self, Vector3(2.3, 1.6, 2.3), marker + Vector3.UP * 1.7, Palette.LANTERN, true)
+		shoulder_lenses.append(lens)
+		world.barrel(self, 0.48, 0.55, 6.0, marker + Vector3.DOWN * 4.5, IRON, 8)
+	shoulder_board = world.place_sign(Region.KILN_SOUTH_SLOT + Vector3(0, -13, 12), "")
+	shoulder_board.pixel_size = 0.044
+	# The rollout marks sit well south of the engine cradle's tow path.
+	for point in [Vector3(930, 0.9, -216), Vector3(1100, 0.9, -217)]:
+		world.barrel(self, 0.58, 0.94, 1.20, point, Palette.SAGE, 10)
+		world.box(self, Vector3(0.58, 0.55, 0.6), point + Vector3.UP, Palette.LANTERN, true)
+
+func fit_model(id: String, where: Vector3) -> Node3D:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file("res://game/assets/kiln-expansion/" + id + ".glb", state) != OK:
+		return null
+	var fitting := document.generate_scene(state) as Node3D
+	add_child(fitting)
+	fitting.position = where
+	for child in fitting.find_children("CloseDetail*", "MeshInstance3D", true, false):
+		child.visibility_range_end = 95.0
+		child.visibility_range_end_margin = 12.0
+	return fitting
+
+func make_lashings() -> void:
+	add_child(night_lights)
+	var previous_lip := Vector3.ZERO
+	for i in 3:
+		var at := Vector3(1022 + i * 25, 0.3, -328 - (i % 2) * 4.5)
+		var length := [21.0, 23.5, 20.0][i] as float
+		var paint: Color = [COPPER, BRICK, SLATE][i]
+		block(at, Vector3(length, 2.5, 11.0), SOOT)
+		var hull := SphereMesh.new()
+		hull.radial_segments = 16
+		hull.rings = 8
+		var end: MeshInstance3D = world.mesh(self, hull, at + Vector3(-length * 0.33, -0.25, 0), paint)
+		end.scale = Vector3(length * 0.59, 1.65, 5.3)
+		world.box(self, Vector3(length, 0.35, 11.0), at + Vector3.UP * 1.43, Palette.TIMBER)
+		if i == 0:
+			for x in [-7, -4, -1, 3]:
+				world.box(self, Vector3(2.3, 1.1, 1.8), at + Vector3(x, 2.15, 1.6), LIME.darkened(0.23))
+			world.barrel(self, 0.3, 0.48, 3.9, at + Vector3(-7.5, 3.3, -2.1), IRON, 8)
+		elif i == 1:
+			building(at + Vector3(-2, 1.65, -1.6), Vector3(11, 4.0, 6.0), LIME, paint)
+			world.barrel(self, 0.46, 0.65, 4.5, at + Vector3(-5.7, 7.4, -2.1), IRON, 12)
+			for x in [-5.4, 1.4]:
+				world.box(night_lights, Vector3(1.20, 1.42, 0.17), at + Vector3(x, 4.21, 1.46), Palette.LANTERN, true)
+		else:
+			block(at + Vector3(-1.5, 3.2, -1.7), Vector3(12.5, 3.0, 5.2), SLATE)
+			world.box(self, Vector3(15.1, 0.30, 7.4), at + Vector3(-1.5, 4.85, -0.9), COPPER)
+			for x in [-4.3, -1.6, 1.1]:
+				world.box(night_lights, Vector3(1.9, 1.14, 0.14), at + Vector3(x, 3.27, 0.98), Palette.LANTERN, true)
+		if i > 0:
+			var lip := at + Vector3(-length * 0.5 + 0.65, 1.58, 1.6)
+			var link := lip - previous_lip
+			var middle := previous_lip.lerp(lip, 0.5)
+			var angle := -atan2(link.z, link.x)
+			var deck: MeshInstance3D = world.box(self, Vector3(link.length(), 0.24, 1.5), middle, Palette.TIMBER)
+			deck.rotation.y = angle
+			Contact.mark_box(deck)
+			var rails := fit_model("barge-gangway", middle + Vector3.UP * 0.13)
+			if rails != null:
+				rails.rotation.y = angle
+				rails.scale.x = link.length() / 3.42
+		previous_lip = at + Vector3(length * 0.5 - 0.65, 1.58, 1.6)
+		var lamp := at + Vector3(7.6, 4.35, 2.9)
+		world.barrel(self, 0.18, 0.22, 3.4, lamp - Vector3.UP * 1.54, IRON, 8)
+		world.box(night_lights, Vector3(.44, .55, .43), lamp, Palette.LANTERN, true)
+		var spill := OmniLight3D.new()
+		night_lights.add_child(spill)
+		spill.position = lamp
+		spill.omni_range = 7.0
+		spill.light_color = Palette.LANTERN
+		spill.light_energy = 1.2
+	lashings_crew = world.rescue_view.person(self, COPPER)
+	var plate: Label3D = world.place_sign(Vector3(1046, 8.5, -319), "THE LASHINGS")
+	plate.pixel_size = 0.031
+
+func make_high_mast() -> void:
+	# The mast stands 56 m off the centerline, outside the carrier sweep.
+	var stem := Region.KILN_MAST + Vector3(10, 0, -56)
+	for h in [22.0, 55.0, 88.0]:
+		for side in [-1.0, 1.0]:
+			block(Vector3(stem.x + side * 4.0, h, stem.z), Vector3(1.25, 34.0, 1.25), IRON)
+		world.box(self, Vector3(10.0, 2.8, 4.0), Vector3(stem.x, h + 14.0, stem.z), COPPER)
+	world.box(self, Vector3(9.2, 2.3, 15.0), stem + Vector3(0, -2.5, 5.0), BRICK)
+	high_beacon = world.box(self, Vector3(2.6, 2.6, 2.6), stem + Vector3.UP * 0.9, Palette.LANTERN, true)
+	mast_hawsers = Node3D.new()
+	add_child(mast_hawsers)
+	for end in [Region.KILN_MAST + Vector3(16, -7, -5), Region.KILN_MAST + Vector3(-11, -7, -5)]:
+		var start := stem + Vector3(0, -2.0, 3.0)
+		var rope: MeshInstance3D = world.box(mast_hawsers, Vector3(0.19, 0.19, start.distance_to(end)), start.lerp(end, 0.5), Palette.TIMBER)
+		rope.look_at(end)
+
+func make_shift_dock() -> void:
+	add_child(shift_dock)
+	shift_dock.add_child(covered_lenses)
+	var berth := Region.KILN_COVERED
+	for x in [-10.0, 10.0]:
+		for z in [-11.0, 10.0]:
+			var upright := berth + Vector3(x, 3.8, z)
+			block(upright, Vector3(0.9, 9.2, 0.9), IRON)
+			world.box(covered_lenses, Vector3(0.54, 0.82, 0.58), upright + Vector3.UP * 0.8, Palette.LANTERN, true)
+	for side in [-1.0, 1.0]:
+		var roof: MeshInstance3D = world.box(shift_dock, Vector3(12.2, 0.46, 24), berth + Vector3(side * 5.4, 8.3, 0), SLATE)
+		roof.rotation.z = side * -0.17
+		Contact.mark_box(roof)
+	var deck: Label3D = world.place_sign(berth + Vector3(0, 9.3, 13.2), "ADA’S COVERED SLIP")
+	deck.reparent(shift_dock, true)
+	deck.pixel_size = 0.029
+	var light := OmniLight3D.new()
+	shift_dock.add_child(light)
+	light.position = berth + Vector3.UP * 6.0
+	light.light_color = Palette.LANTERN
+	light.omni_range = 17.0
+	light.light_energy = 1.3
+
+func puff() -> Sprite3D:
+	var fade := Gradient.new()
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.40), Color(1, 1, 1, 0)])
+	var texture := GradientTexture2D.new()
+	texture.width = 32
+	texture.height = 32
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	texture.gradient = fade
+	var sprite := Sprite3D.new()
+	sprite.texture = texture
+	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sprite.pixel_size = 0.3
+	sprite.modulate = Color("#dccfbc")
+	add_child(sprite)
+	return sprite
+
+func rise(clouds: Array[Sprite3D], origin: Vector3, clock: float, width: float) -> void:
+	for i in clouds.size():
+		var phase := fposmod(clock * 0.31 + i * 1.00, float(clouds.size()))
+		clouds[i].position = origin + Vector3(-phase * width * 0.45, phase * width, sin(phase) * width * 0.32)
+		clouds[i].scale = Vector3.ONE * (0.6 + width * 0.17 + 0.18 * phase)
+		clouds[i].modulate.a = (1.0 - phase / clouds.size()) * 0.75
+
+func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
+	high_beacon.visible = shift != null and shift.commissioned()
+	mast_hawsers.visible = high_beacon.visible and world.career.passage.berth == Career.Passage.KILN
+	covered_lenses.visible = high_beacon.visible
+	var hour := fposmod(6.6 + clock / 20.0, 24.0)
+	night_lights.visible = hour >= 18.2 or hour < 6.4
+	lashings_crew.position = Vector3(1047 + 5.5 * sin(clock * 0.53), 1.91, -328.4)
+	lashings_crew.rotation.y = PI / 2.0 if cos(clock * 0.53) > 0.0 else -PI / 2.0
+	for fitting in shift_dock.get_children():
+		if fitting is OmniLight3D or fitting is Label3D:
+			fitting.visible = shift != null and shift.commissioned()
+	var label := "SOUTH SHOULDER · OPEN" if Kiln.south_open(clock) else "SOUTH SHOULDER · USE WEST LIGHTS"
+	if shoulder_board.text != label:
+		shoulder_board.text = label
+		var color := Palette.LANTERN if Kiln.south_open(clock) else Palette.VERMILION
+		for lens in shoulder_lenses:
+			lens.material_override = world.mat(color, true)
+	var cargo = shift.tow if shift != null and shift.recovering() else job.tow
+	cradle.visible = cargo.custody in [Kiln.Tether.Custody.FLOATING, Kiln.Tether.Custody.TOWED]
+	cradle.position = cargo.pod + Vector3.UP * sin(clock * 3.1) * 0.11
+	var running := job.working(clock)
+	if crane_block != null:
+		var crane_working := running and (night_lights.visible or (shift != null and shift.recovering()))
+		var payout := 0.5 - 0.5 * cos(TAU * fposmod(clock + 2.0, 11.0) / 11.0) if crane_working else 0.0
+		var hoist := Region.KILN_SLIP + Vector3(-7, 8.1 - 2.1 * payout, -7.4)
+		var crane_head := Region.KILN_SLIP + Vector3(-7, 16.4, -7.4)
+		crane_block.position = hoist
+		crane_cable.position = crane_head.lerp(hoist, 0.5)
+		crane_cable.scale.y = crane_head.y - hoist.y
+	lit_windows.visible = running
+	ready_sign.visible = running
+	wheel.rotation.z = clock * 1.14 if running else 0.0
+	mechanic.position = Region.KILN_SLIP + Vector3(10 + 3.2 * sin(clock * 0.76), 1.2, -20.0)
+	mechanic.rotation.y = 1.50 if cos(clock * 0.76) > 0.0 else -1.50
+	tender_lamps.visible = running
+	var f := fposmod(maxf(clock - job.ready_at, 0.0), 46.0)
+	var leg := smoothstep(6.0, 19.0, f) * (1.0 - smoothstep(24.0, 41.0, f))
+	tender.position = Region.KILN_TENDER + Vector3(57 * leg, sin(clock * 2.9) * 0.10, 31 * leg)
+	tender.rotation.y = 0.48 if f < 23.0 or f > 43.0 else PI + 0.48
+	rise(vent_steam, Region.KILN_VENT + Vector3.UP * 14.0, clock, 13.0)
+	for steam in exhaust:
+		steam.visible = running
+	if running:
+		rise(exhaust, Region.KILN_SLIP + Vector3(45.1, 24.0, -41.1), clock, 3.7)
+	shift_audio(clock, running, shift != null and shift.commissioned())
+
+func port_sound(id: String, at: Vector3, reach: float) -> AudioStreamPlayer3D:
+	var sound := AudioStreamPlayer3D.new()
+	sound.stream = world.audio_cues.cues[id].stream
+	sound.position = at
+	sound.unit_size = 16.0
+	sound.max_distance = reach
+	add_child(sound)
+	return sound
+
+func shift_audio(clock: float, running: bool, commissioned: bool) -> void:
+	if boiler_audio == null:
+		if not world.audio_cues.cues.has("kiln_boiler"):
+			return
+		boiler_audio = port_sound("kiln_boiler", Region.KILN_SLIP + Vector3(29, 6, -22), 160.0)
+		vent_audio = port_sound("kiln_vent", Region.KILN_SLIP + Vector3(45, 23, -41), 175.0)
+		crane_audio = port_sound("kiln_crane", Region.KILN_COVERED + Vector3(7, 4, -10), 85.0)
+	var nearby: bool = world.sim.pos.distance_to(Region.KILN_SLIP) < 190.0
+	if running and nearby and not boiler_audio.playing:
+		boiler_audio.play()
+	elif (not nearby or not running) and boiler_audio.playing:
+		boiler_audio.stop()
+	var vent_cycle := floori(clock / 7.0)
+	if vent_cycle != last_vent:
+		if running and nearby:
+			vent_audio.play()
+		last_vent = vent_cycle
+	var crane_cycle := floori((clock + 2.0) / 11.0)
+	if crane_cycle != last_crane:
+		if commissioned and night_lights.visible and nearby:
+			crane_audio.play()
+		last_crane = crane_cycle
