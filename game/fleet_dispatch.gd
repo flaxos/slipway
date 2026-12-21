@@ -65,7 +65,20 @@ const ROUTES := [
 		"duration": 80.0,
 		"pay": 110,
 		"needs_kiln": true,
+		"needs_orlov": false,
 		"summary": "Caldera works supply run · 80s",
+	},
+	{
+		"id": "orlov_naphtha",
+		"key": KEY_4,
+		"name": "Port Orlov Naphtha Shuttle",
+		"dest_name": "Port Orlov",
+		"dest": Region.ORLOV_SLIP,
+		"duration": 75.0,
+		"pay": 125,
+		"needs_kiln": false,
+		"needs_orlov": true,
+		"summary": "NW Charter citadel haul · 75s",
 	},
 ]
 
@@ -141,7 +154,7 @@ func world_position(clock: float, service: Service) -> Vector3:
 	var leg_t := (p * 2.0) if p <= 0.5 else ((1.0 - p) * 2.0)
 	return origin.lerp(dest, smoothstep(0.0, 1.0, leg_t))
 
-func can_dispatch(route_id: String, service: Service, kiln_working: bool) -> Dictionary:
+func can_dispatch(route_id: String, service: Service, kiln_working: bool, orlov_visited := false) -> Dictionary:
 	var spec := route_spec(route_id)
 	if spec.is_empty():
 		return {"ok": false, "reason": "Unknown route."}
@@ -151,14 +164,16 @@ func can_dispatch(route_id: String, service: Service, kiln_working: bool) -> Dic
 		return {"ok": false, "reason": "Nell is already flying %s." % service.craft_name(craft_id)}
 	if service.transferring():
 		return {"ok": false, "reason": "Nell is currently ferrying %s between harbours." % service.craft_name(service.parked.get("id", ""))}
-	if bool(spec["needs_kiln"]) and not kiln_working:
+	if bool(spec.get("needs_kiln", false)) and not kiln_working:
 		return {"ok": false, "reason": "Restore Brindle’s engine at Kiln Bay first."}
+	if bool(spec.get("needs_orlov", false)) and not orlov_visited:
+		return {"ok": false, "reason": "Visit Port Orlov (NW rim) first to open this charter lane."}
 	if service.parked.is_empty():
 		return {"ok": false, "reason": "No second aircraft available at berth."}
 	return {"ok": true, "reason": ""}
 
-func start_dispatch(route_id: String, service: Service, clock: float, kiln_working: bool) -> Dictionary:
-	var gate := can_dispatch(route_id, service, kiln_working)
+func start_dispatch(route_id: String, service: Service, clock: float, kiln_working: bool, orlov_visited := false) -> Dictionary:
+	var gate := can_dispatch(route_id, service, kiln_working, orlov_visited)
 	if not bool(gate["ok"]):
 		return {"ok": false, "message": str(gate["reason"])}
 	var spec := route_spec(route_id)

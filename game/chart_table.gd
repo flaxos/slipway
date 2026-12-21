@@ -23,6 +23,7 @@ const PORTS := [
 	{"id": "bellwater", "name": "Bellwater Basin", "pos": Region.BELLWATER, "kind": "port", "label_off": Vector2(12, 4)},
 	{"id": "far_lantern", "name": "Far Lantern", "pos": Region.RAFT_DESK, "kind": "raft", "label_off": Vector2(-28, 22)},
 	{"id": "kiln_bay", "name": "Kiln Bay", "pos": Region.KILN_SLIP, "kind": "volcano", "label_off": Vector2(-58, 22)},
+	{"id": "port_orlov", "name": "Port Orlov", "pos": Region.ORLOV_SLIP, "kind": "citadel", "label_off": Vector2(-28, 22)},
 ]
 
 var canvas: _ChartCanvas
@@ -68,9 +69,9 @@ func _ready() -> void:
 	bg.content_margin_bottom = 14
 	add_theme_stylebox_override("panel", bg)
 
-	_btn_normal = _style(Color("#1d4244", 0.94), Color("#6a968b", 0.80), 1, 7, 10, 6)
-	_btn_hover = _style(Color("#2a5959", 0.99), Palette.LANTERN, 1, 7, 10, 6)
-	_btn_disabled = _style(Color("#153033", 0.72), Color("#3d5c57", 0.45), 1, 7, 10, 6)
+	_btn_normal = _style(Color("#1d4244", 0.94), Color("#6a968b", 0.80), 1, 7, 9, 4)
+	_btn_hover = _style(Color("#2a5959", 0.99), Palette.LANTERN, 1, 7, 9, 4)
+	_btn_disabled = _style(Color("#153033", 0.72), Color("#3d5c57", 0.45), 1, 7, 9, 4)
 
 	var root_col := VBoxContainer.new()
 	root_col.add_theme_constant_override("separation", 10)
@@ -140,17 +141,16 @@ func _ready() -> void:
 		var route: Dictionary = FleetDispatch.ROUTES[i]
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.custom_minimum_size.x = 298
-		btn.add_theme_font_size_override("font_size", 12)
+		btn.add_theme_font_size_override("font_size", 11)
 		var code: int = int(route["key"])
 		btn.pressed.connect(func() -> void: action_requested.emit(code))
 		disp_box.add_child(btn)
 		dispatch_buttons.append(btn)
 
 	var foot := _make_label(root_col, 12, Color("#95bbb0"), false)
-	foot.text = "Click any port on the chart to set a custom compass pin  ·  Press 1–3 to dispatch Nell in your parked boat  ·  M or Esc closes"
+	foot.text = "Click any port on the chart to pin a compass bearing  ·  Press 1–4 to dispatch Nell  ·  U Wingman  ·  M or Esc closes"
 	hide()
 
 func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
@@ -198,7 +198,7 @@ func _make_pill(caption: String, key_code: int) -> Button:
 	b.pressed.connect(func() -> void: action_requested.emit(key_code))
 	return b
 
-func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String, wingman_active := false, wingman_mode := "", wingman_pos := Vector3.ZERO) -> void:
+func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String, wingman_active := false, wingman_mode := "", wingman_pos := Vector3.ZERO, corsair_active := false, corsair_pos := Vector3.ZERO) -> void:
 	weather_label.text = "%s   ·   %d scrip" % [weather_report, career.balance()]
 	pin_btn.visible = not pin_id.is_empty()
 	wingman_btn.visible = career.service.staffed() and not career.fleet.active() and not career.service.transferring()
@@ -282,9 +282,10 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		var route: Dictionary = FleetDispatch.ROUTES[i]
 		var rid: String = route["id"]
 		var btn := dispatch_buttons[i]
-		var gate: Dictionary = flt.can_dispatch(rid, svc, kiln_ready)
+		var gate: Dictionary = flt.can_dispatch(rid, svc, kiln_ready, career.orlov.visited)
 		var pay: int = flt.route_payout(rid)
-		btn.text = "%d  %s  ·  +%d scrip  ·  %s" % [i + 1, str(route["name"]), pay, str(route["summary"])]
+		var lock_note := " (visit NW)" if (bool(route.get("needs_orlov", false)) and not career.orlov.visited) else ""
+		btn.text = "%d  %s · +%d · %ds%s" % [i + 1, str(route["name"]), pay, roundi(float(route["duration"])), lock_note]
 		var ok: bool = bool(gate["ok"]) and not wingman_active
 		btn.disabled = not ok
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if ok else Control.CURSOR_ARROW
@@ -333,6 +334,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"breach_warn": breach_warn,
 		"breach_pos": breach_pos,
 		"breach_name": breach_name,
+		"corsair_active": corsair_active,
+		"corsair_pos": corsair_pos,
 		"base_count": flt.owned_bases.size(),
 	})
 
@@ -413,7 +416,7 @@ class _ChartCanvas extends Control:
 		# Subtle sea lanes linking Wren's to outer regions
 		var wrens_pt := world_to_map(Career.GROTTO)
 		var lane_col := Color("#4c827b", 0.32)
-		for target_pos in [Career.HOME, Charter.HARBOR, Region.BELLWATER, Region.RAFT_DESK, Region.KILN_SLIP]:
+		for target_pos in [Career.HOME, Charter.HARBOR, Region.BELLWATER, Region.RAFT_DESK, Region.KILN_SLIP, Region.ORLOV_SLIP]:
 			draw_dashed_line(wrens_pt, world_to_map(target_pos), lane_col, 1.2, 6.0)
 
 		# Active Nell crew dispatch arc & moving boat
@@ -442,6 +445,14 @@ class _ChartCanvas extends Control:
 			var btag := ("TREMOR · " if warn else "BREACH · ") + str(state.get("breach_name", ""))
 			draw_string(font, bp + Vector2(-48, -20), btag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
 
+		# Active Red-Pennant Corsair patrol icon (only on opt-in Blockade Runs!)
+		if bool(state.get("corsair_active", false)):
+			var csp := world_to_map(state["corsair_pos"])
+			var ccol := Color("#e85d50")
+			draw_arc(csp, 10.5, 0.0, TAU, 16, Color(ccol, 0.72), 1.6)
+			draw_circle(csp, 4.5, ccol)
+			draw_string(font, csp + Vector2(10, -4), "CORSAIR · SERA", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ffb2a6"))
+
 		# Active objective dashed course line
 		var pl_pt := world_to_map(state["player_pos"])
 		var tgt_pos: Vector3 = state.get("target_pos", Vector3.ZERO)
@@ -457,18 +468,20 @@ class _ChartCanvas extends Control:
 			var is_pin := pid == pin_id
 			var is_hover := pid == _hovered_id
 			# Shallow mint shelf halo
-			draw_circle(pt, 16.0 if pid in ["wrens", "kiln_bay", "bellwater"] else 12.0, Color("#3a7c77", 0.28))
+			draw_circle(pt, 16.0 if pid in ["wrens", "kiln_bay", "bellwater", "port_orlov"] else 12.0, Color("#3a7c77", 0.28))
 			if pid == "kettle" and bool(state.get("kettle_open", false)):
 				draw_arc(pt, 15.0, 0.0, TAU, 20, PaletteRef.LANTERN, 2.0)
 			if pid == "kiln_bay" and bool(state.get("ferry_home", false)):
 				draw_arc(pt, 18.0, 0.0, TAU, 24, Color("#f2b563", 0.85), 2.0)
-			var dot_col := PaletteRef.LANTERN if pid in ["wrens", "kiln_bay"] else Color("#b7d9ce")
+			if pid == "port_orlov":
+				draw_arc(pt, 14.0, 0.0, TAU, 8, Color("#d49e46", 0.85), 1.8)
+			var dot_col := PaletteRef.LANTERN if pid in ["wrens", "kiln_bay", "port_orlov"] else Color("#b7d9ce")
 			if is_pin:
 				dot_col = Color("#8ee6bc")
 				draw_arc(pt, 12.0, 0.0, TAU, 20, dot_col, 2.2)
 			elif is_hover:
 				draw_arc(pt, 11.0, 0.0, TAU, 18, PaletteRef.LANTERN, 1.6)
-			draw_circle(pt, 5.2 if pid in ["wrens", "kiln_bay"] else 4.0, dot_col)
+			draw_circle(pt, 5.2 if pid in ["wrens", "kiln_bay", "port_orlov"] else 4.0, dot_col)
 			# Base upgrade stars around Wren's Grotto
 			if pid == "wrens":
 				var bcount: int = int(state.get("base_count", 0))
@@ -476,7 +489,7 @@ class _ChartCanvas extends Control:
 					draw_circle(pt + Vector2(-7.0 + float(bi) * 7.0, -11.0), 2.3, PaletteRef.LANTERN)
 			var off: Vector2 = spec["label_off"]
 			draw_string(font, pt + off, str(spec["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
-				Color("#d9f7e6") if is_pin else (PaletteRef.LANTERN if pid in ["wrens", "kiln_bay"] else PaletteRef.SAIL))
+				Color("#d9f7e6") if is_pin else (PaletteRef.LANTERN if pid in ["wrens", "kiln_bay", "port_orlov"] else PaletteRef.SAIL))
 
 		# Parked second boat marker
 		var pk_pos: Vector3 = state.get("parked_pos", Vector3.ZERO)

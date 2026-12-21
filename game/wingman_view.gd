@@ -5,7 +5,7 @@ extends Node3D
 const Palette = preload("res://game/palette.gd")
 const Service = preload("res://game/grotto_service.gd")
 
-enum Mode { INACTIVE, ECHELON, COVER, RTB }
+enum Mode { INACTIVE, ECHELON, COVER, INTERCEPT, RTB }
 
 var world
 var mode: int = Mode.INACTIVE
@@ -84,6 +84,7 @@ func mode_label() -> String:
 	match mode:
 		Mode.ECHELON: return "Echelon"
 		Mode.COVER: return "Cover"
+		Mode.INTERCEPT: return "Intercept"
 		Mode.RTB: return "RTB"
 	return "Idle"
 
@@ -106,12 +107,18 @@ func launch(parked_id: String, berth: String, player_pos: Vector3, player_yaw: f
 	show()
 	wing_sign.show()
 
-func cycle_mode() -> int:
+func cycle_mode(corsair_active := false) -> int:
 	match mode:
 		Mode.ECHELON:
-			mode = Mode.COVER
+			mode = Mode.INTERCEPT if corsair_active else Mode.COVER
 			flare_timer = 0.4
 		Mode.COVER:
+			mode = Mode.INTERCEPT if corsair_active else Mode.RTB
+			if mode == Mode.RTB:
+				rtb_timer = 5.5
+			else:
+				flare_timer = 0.35
+		Mode.INTERCEPT:
 			mode = Mode.RTB
 			rtb_timer = 5.5
 		Mode.RTB:
@@ -127,7 +134,7 @@ func dock_immediately() -> void:
 	flare_node.hide()
 	wing_sign.hide()
 
-func tick_wingman(dt: float, player_pos: Vector3, player_yaw: float, player_speed: float, player_wet: bool, cover_center: Vector3, home_pos: Vector3) -> bool:
+func tick_wingman(dt: float, player_pos: Vector3, player_yaw: float, player_speed: float, player_wet: bool, cover_center: Vector3, home_pos: Vector3, corsair_pos := Vector3.ZERO) -> bool:
 	# Returns true on the tick RTB finishes docking back at home berth.
 	if not active():
 		visible = false
@@ -137,6 +144,8 @@ func tick_wingman(dt: float, player_pos: Vector3, player_yaw: float, player_spee
 	wing_sign.visible = not world.postcard
 	for id in models:
 		models[id].visible = (id == craft_id)
+	if mode == Mode.INTERCEPT and corsair_pos == Vector3.ZERO:
+		mode = Mode.ECHELON
 
 	var goal := pos
 	var cruise := maxf(30.0, player_speed + 4.0)
@@ -162,6 +171,17 @@ func tick_wingman(dt: float, player_pos: Vector3, player_yaw: float, player_spee
 			flare_node.position = pos - Vector3.UP * 1.5
 			flare_node.show()
 			world.audio_cues.sound("flare_pop")
+	elif mode == Mode.INTERCEPT:
+		orbit_ang_or_chase(dt, corsair_pos)
+		goal = corsair_pos + Vector3(cos(orbit_angle) * 26.0, 5.5, sin(orbit_angle) * 26.0)
+		cruise = 46.0
+		flare_timer -= dt
+		if flare_timer <= 0.0:
+			flare_timer = 2.4
+			flare_age = 0.0
+			flare_node.position = pos - Vector3.UP * 1.2
+			flare_node.show()
+			world.audio_cues.sound("flare_pop", 1.12)
 	elif mode == Mode.RTB:
 		goal = home_pos + Vector3.UP * 36.0
 		cruise = 42.0
@@ -204,3 +224,6 @@ func tick_wingman(dt: float, player_pos: Vector3, player_yaw: float, player_spee
 	wing_sign.position = pos + Vector3.UP * 5.2
 	wing_sign.text = "NELL · %s" % mode_label().to_upper()
 	return false
+
+func orbit_ang_or_chase(dt: float, _target: Vector3) -> void:
+	orbit_angle = wrapf(orbit_angle + dt * 1.35, -PI, PI)

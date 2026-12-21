@@ -4,6 +4,7 @@ extends RefCounted
 const ID := "cormorant"
 const Region = preload("res://game/region.gd")
 const KILN := "kiln_high_mast"
+const ORLOV := "orlov_high_mast"
 const CROWN := "crown_high_mast"
 const WREN := "wrens_mooring_mast"
 const CROWN_POS := Vector3(15, 86, -651)
@@ -48,18 +49,26 @@ func hook_position() -> Vector3:
 	return pos - heading() * HOOK_AFT - Vector3.UP * HOOK_DROP
 
 func port_position(id: String) -> Vector3:
+	if id == ORLOV:
+		return Region.ORLOV_MAST
 	return Region.KILN_MAST if id == KILN else (WREN_POS if id == WREN else CROWN_POS)
 
 func port_heading(id: String) -> float:
+	if id == ORLOV:
+		return PI * 0.75
 	return PI / 2.0 if id == KILN else (WREN_YAW if id == WREN else CROWN_YAW)
 
 func port_name(id: String) -> String:
+	if id == ORLOV:
+		return "Orlov Crown mast"
 	return "Kiln high mast" if id == KILN else ("Wren’s mast" if id == WREN else "Crown high mast")
 
-func nearest_port(kiln_open := false) -> String:
+func nearest_port(kiln_open := false, orlov_open := true) -> String:
 	var nearest := WREN if pos.distance_squared_to(WREN_POS) < pos.distance_squared_to(CROWN_POS) else CROWN
 	if kiln_open and pos.distance_squared_to(Region.KILN_MAST) < pos.distance_squared_to(port_position(nearest)):
-		return KILN
+		nearest = KILN
+	if orlov_open and pos.distance_squared_to(Region.ORLOV_MAST) < pos.distance_squared_to(port_position(nearest)):
+		nearest = ORLOV
 	return nearest
 
 func clearance_floor(where: Vector3, kettle: Vector3) -> float:
@@ -116,7 +125,7 @@ func release(now: float) -> void:
 	rig_ready_at = now + 0.90
 
 func mooring_status(id: String) -> String:
-	if id not in [CROWN, WREN, KILN]:
+	if id not in [CROWN, WREN, KILN, ORLOV]:
 		return "That berth does not take the Cormorant."
 	if moored():
 		return "Already made fast."
@@ -208,7 +217,7 @@ func restore(data: Dictionary, service, clock: float) -> bool:
 			return false
 	var target: Variant = data.get("berth")
 	var pilot_boat: Variant = data.get("boat")
-	if target not in ["", CROWN, WREN, KILN] or pilot_boat not in ["", service.active]:
+	if target not in ["", CROWN, WREN, KILN, ORLOV] or pilot_boat not in ["", service.active]:
 		return false
 	if data["owned"] and not service.staffed():
 		return false

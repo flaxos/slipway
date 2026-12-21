@@ -74,6 +74,26 @@ const CAST := {
 		"skin": Color("#dfb18e"),
 		"prop": "souwester",
 	},
+	"vance": {
+		"name": "Factor Vance",
+		"role": "Harbourmaster · Port Orlov",
+		"accent": Color("#e6b355"),
+		"coat": Color("#b8843b"),
+		"hat": Color("#38474c"),
+		"hair": Color("#4a3d33"),
+		"skin": Color("#e3ba98"),
+		"prop": "monocle",
+	},
+	"sera": {
+		"name": "Captain Sera",
+		"role": "Red-Pennant Ace · Corsair",
+		"accent": Color("#e86452"),
+		"coat": Color("#b53d3d"),
+		"hat": Color("#542b29"),
+		"hair": Color("#2b1e1c"),
+		"skin": Color("#e6bc9c"),
+		"prop": "corsair",
+	},
 }
 
 var portrait: _PortraitBadge
@@ -272,6 +292,11 @@ class _PortraitBadge extends Control:
 		# Scarf / collar detail
 		if prop == "captain" or prop == "aviator":
 			draw_rect(Rect2(cx - 10, h * 0.68, 20, 7), Color("#f0e1c0"), true)
+		elif prop == "corsair":
+			draw_rect(Rect2(cx - 12, h * 0.66, 24, 8), Color("#d6423a"), true)
+			draw_rect(Rect2(cx + 5, h * 0.72, 8, 12), Color("#b5302a"), true)
+		elif prop == "monocle":
+			draw_rect(Rect2(cx - 10, h * 0.68, 20, 7), Color("#f5e3be"), true)
 		elif prop == "hood":
 			draw_circle(Vector2(cx, h * 0.48), 16.5, coat.darkened(0.18))
 		# Neck + face
@@ -313,5 +338,16 @@ class _PortraitBadge extends Control:
 					Vector2(cx - 16, h * 0.34), Vector2(cx - 10, h * 0.21),
 					Vector2(cx + 10, h * 0.21), Vector2(cx + 16, h * 0.34),
 				]), hat)
+			"monocle":
+				draw_rect(Rect2(cx - 12, h * 0.23, 24, 6), hat, true)
+				draw_rect(Rect2(cx - 14, h * 0.29, 28, 3.0), accent, true)
+				draw_arc(Vector2(cx + 4.2, h * 0.44), 3.6, 0.0, TAU, 14, accent, 1.4)
+				draw_line(Vector2(cx + 7.8, h * 0.45), Vector2(cx + 8.5, h * 0.64), accent, 1.0)
+			"corsair":
+				draw_arc(Vector2(cx, h * 0.41), 12.6, PI, TAU, 16, hat, 5.2)
+				draw_circle(Vector2(cx - 4.5, h * 0.29), 3.3, Color("#e8c87a"))
+				draw_circle(Vector2(cx + 4.5, h * 0.29), 3.3, Color("#e8c87a"))
+				draw_circle(Vector2(cx - 4.5, h * 0.29), 1.8, Color("#9ad5d2"))
+				draw_circle(Vector2(cx + 4.5, h * 0.29), 1.8, Color("#9ad5d2"))
 		# Brass frame border
 		draw_rect(Rect2(0.5, 0.5, w - 1.0, h - 1.0), accent, false, 2.0)
