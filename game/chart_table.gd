@@ -33,6 +33,7 @@ var fleet_label: Label
 var base_label: Label
 var dispatch_status: Label
 var dispatch_buttons: Array[Button] = []
+var wingman_btn: Button
 var pin_btn: Button
 
 var _btn_normal: StyleBoxFlat
@@ -76,21 +77,25 @@ func _ready() -> void:
 	add_child(root_col)
 
 	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
+	header.add_theme_constant_override("separation", 8)
 	root_col.add_child(header)
 
-	title_label = _make_label(header, 18, Palette.LANTERN, false)
-	title_label.text = "ARCHIPELAGO CHART TABLE"
+	title_label = _make_label(header, 17, Palette.LANTERN, false)
+	title_label.text = "ARCHIPELAGO CHART"
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	weather_label = _make_label(header, 13, Color("#b9d8cb"), false)
+	weather_label = _make_label(header, 12, Color("#b9d8cb"), false)
 	weather_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 	pin_btn = _make_pill("0 · Clear Pin", KEY_0)
 	pin_btn.visible = false
 	header.add_child(pin_btn)
 
-	var close_btn := _make_pill("M / Esc · Close", KEY_ESCAPE)
+	wingman_btn = _make_pill("U · Wingman", KEY_U)
+	wingman_btn.visible = false
+	header.add_child(wingman_btn)
+
+	var close_btn := _make_pill("M / Esc", KEY_ESCAPE)
 	header.add_child(close_btn)
 
 	var body := HBoxContainer.new()
@@ -193,23 +198,37 @@ func _make_pill(caption: String, key_code: int) -> Button:
 	b.pressed.connect(func() -> void: action_requested.emit(key_code))
 	return b
 
-func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String) -> void:
+func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String, wingman_active := false, wingman_mode := "", wingman_pos := Vector3.ZERO) -> void:
 	weather_label.text = "%s   ·   %d scrip" % [weather_report, career.balance()]
 	pin_btn.visible = not pin_id.is_empty()
+	wingman_btn.visible = career.service.staffed() and not career.fleet.active() and not career.service.transferring()
+	if wingman_btn.visible:
+		wingman_btn.text = ("U · Wingman: " + wingman_mode) if wingman_active else "U · Launch Wingman"
 
 	var has_seismic: bool = career.fleet.has_base(FleetDispatch.SEISMIC)
-	var tide_txt := "EXPOSED (%ds left)" % ceili(career.window_seconds()) if career.window_open() else "Submerged (opens in %ds)" % ceili(career.window_seconds())
-	var shoulder_txt := "OPEN (Moth ridge ready)" if Kiln.south_open(career.clock) else "CLOSED (use west lights)"
-	var ferry_txt := "Cold slip"
-	if career.kiln.working(career.clock):
-		if career.night_shift.ferry_home(career.clock):
-			ferry_txt = "Cinder Bell home at walkway"
-		elif career.night_shift.ferry_called():
-			ferry_txt = "Cinder Bell steaming in"
-		else:
-			ferry_txt = "Cinder Bell holding outside"
-	var seis_tag := "  [SEISMIC ARRAY]" if has_seismic else ""
-	intel_label.text = "Kettle Tide%s: %s\nSouth Shoulder: %s\nKiln Bay: %s" % [seis_tag, tide_txt, shoulder_txt, ferry_txt]
+	var breach_unlocked: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
+	var tide_txt := "EXPOSED (%ds)" % ceili(career.window_seconds()) if career.window_open() else "Opens in %ds" % ceili(career.window_seconds())
+	var shoulder_txt := "OPEN" if Kiln.south_open(career.clock) else "CLOSED"
+	var breach_txt := "Quiet"
+	var breach_visible := false
+	var breach_warn := false
+	var breach_pos := Vector3.ZERO
+	var breach_name := ""
+	if breach_unlocked:
+		var site: Dictionary = career.breach.current_site(career.clock)
+		if career.breach.is_active(career.clock):
+			breach_visible = true
+			breach_pos = site["pos"]
+			breach_name = str(site["name"])
+			breach_txt = "BREACH %s (%ds)" % [breach_name, ceili(career.breach.active_remaining(career.clock))]
+		elif has_seismic and career.breach.is_warning(career.clock):
+			breach_visible = true
+			breach_warn = true
+			breach_pos = site["pos"]
+			breach_name = str(site["name"])
+			breach_txt = "TREMOR %s (%ds)" % [breach_name, ceili(career.breach.warn_remaining(career.clock))]
+	var seis_tag := " [SEISMIC]" if has_seismic else ""
+	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s" % [seis_tag, tide_txt, shoulder_txt, breach_txt]
 
 	# Single-location fleet ledger
 	var svc = career.service
@@ -222,6 +241,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		if flt.active():
 			var rspec := FleetDispatch.route_spec(flt.active_route)
 			loc = "Nell · %s (%ds)" % [str(rspec.get("dest_name", "")), ceili(flt.remaining(career.clock))]
+		elif wingman_active:
+			loc = "Nell · 3D Wingman (%s)" % wingman_mode
 		if parked_id == Service.ALBATROSS:
 			alb_loc = loc
 		elif parked_id == Service.MOTH:
@@ -251,6 +272,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		dispatch_status.text = "Bring Iona home (Night Watch at Wren’s) to unlock Nell’s autonomous fleet dispatches."
 	elif svc.transferring():
 		dispatch_status.text = "Nell is ferrying %s between harbours (%ds)." % [svc.craft_name(str(svc.parked.get("id", ""))), ceili(svc.transfer_remaining(career.clock))]
+	elif wingman_active:
+		dispatch_status.text = "Nell is flying wingman (%s) in %s. Press U to cycle or RTB." % [wingman_mode, svc.craft_name(str(svc.parked.get("id", "")))]
 	else:
 		var bonus_note := " (+25% Seismic bonus!)" if has_seismic else ""
 		dispatch_status.text = "Ready: Assign Nell in %s (%s)%s" % [svc.craft_name(str(svc.parked.get("id", ""))), svc.berth_name(str(svc.parked.get("berth", ""))), bonus_note]
@@ -262,7 +285,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		var gate: Dictionary = flt.can_dispatch(rid, svc, kiln_ready)
 		var pay: int = flt.route_payout(rid)
 		btn.text = "%d  %s  ·  +%d scrip  ·  %s" % [i + 1, str(route["name"]), pay, str(route["summary"])]
-		var ok: bool = bool(gate["ok"])
+		var ok: bool = bool(gate["ok"]) and not wingman_active
 		btn.disabled = not ok
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if ok else Control.CURSOR_ARROW
 		btn.add_theme_stylebox_override("normal", _btn_normal if ok else _btn_disabled)
@@ -285,7 +308,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		dispatch_pos = flt.world_position(career.clock, svc)
 	var parked_pos := Vector3.ZERO
 	var parked_name := ""
-	if svc.staffed() and not flt.active() and not svc.transferring():
+	if svc.staffed() and not flt.active() and not svc.transferring() and not wingman_active:
 		parked_pos = svc.berth_position(str(svc.parked.get("berth", "")))
 		parked_name = svc.craft_name(str(svc.parked.get("id", "")))
 	canvas.set_state({
@@ -304,6 +327,12 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"dispatch_origin": dispatch_origin,
 		"dispatch_dest": dispatch_dest,
 		"dispatch_pos": dispatch_pos,
+		"wingman_active": wingman_active,
+		"wingman_pos": wingman_pos,
+		"breach_visible": breach_visible,
+		"breach_warn": breach_warn,
+		"breach_pos": breach_pos,
+		"breach_name": breach_name,
 		"base_count": flt.owned_bases.size(),
 	})
 
@@ -332,6 +361,10 @@ class _ChartCanvas extends Control:
 		return Vector2(clampf(sx, 26.0, w - 26.0), clampf(sy, 24.0, h - 24.0))
 
 	func port_at_point(pt: Vector2) -> String:
+		if bool(state.get("breach_visible", false)):
+			var bp := world_to_map(state["breach_pos"])
+			if bp.distance_to(pt) < 26.0:
+				return "blink_breach"
 		var best := ""
 		var best_d := 26.0
 		for spec in ChartRef.PORTS:
@@ -392,6 +425,22 @@ class _ChartCanvas extends Control:
 			draw_circle(cur, 5.5, Color("#8ee6bc"))
 			draw_arc(cur, 9.0, 0.0, TAU, 16, Color("#8ee6bc", 0.55), 1.4)
 			draw_string(font, cur + Vector2(9, -6), "NELL", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#b9f5d7"))
+		elif bool(state.get("wingman_active", false)):
+			var wp := world_to_map(state["wingman_pos"]) + Vector2(12, 8)
+			draw_circle(wp, 4.8, Color("#8ee6bc"))
+			draw_arc(wp, 8.5, 0.0, TAU, 16, Color("#8ee6bc", 0.65), 1.5)
+			draw_string(font, wp + Vector2(8, 3), "NELL (WING)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#b9f5d7"))
+
+		# Active or incoming Blink-Island seismic breach marker (clickable!)
+		if bool(state.get("breach_visible", false)):
+			var bp := world_to_map(state["breach_pos"])
+			var warn := bool(state.get("breach_warn", false))
+			var col := Color("#ff8f5c") if warn else Color("#ffd278")
+			draw_arc(bp, 17.0, 0.0, TAU, 24, Color(col, 0.55), 1.6)
+			draw_arc(bp, 11.0, 0.0, TAU, 20, col, 2.2)
+			draw_circle(bp, 5.0, col)
+			var btag := ("TREMOR · " if warn else "BREACH · ") + str(state.get("breach_name", ""))
+			draw_string(font, bp + Vector2(-48, -20), btag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
 
 		# Active objective dashed course line
 		var pl_pt := world_to_map(state["player_pos"])

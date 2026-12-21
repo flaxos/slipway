@@ -162,7 +162,8 @@ func sync(career) -> void:
 		hangar_body.collision_layer = Shore.LAYER if harbour.visible else 0
 	crew.position = Vector3(4.9 + sin(career.clock * 0.56) * 3.1, 0.35, -5.9)
 	crew.rotation.y = -0.55 if cos(career.clock * 0.56) > 0 else 0.55
-	sync_fleet(service, career.clock, career.fleet.active())
+	var wingman_out: bool = lagoon.wingman_view != null and lagoon.wingman_view.active()
+	sync_fleet(service, career.clock, career.fleet.active() or wingman_out)
 
 func make_mooring_lines() -> void:
 	add_child(mooring_lines)

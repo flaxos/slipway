@@ -15,6 +15,19 @@ func mist_at(seconds: float) -> float:
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(305.0, 345.0, step) * (1.0 - smoothstep(418.0, 472.0, step))
 
+func squall_at(seconds: float) -> float:
+	# Passing open-sea squall cell inside the 490..585s band (distinct from breeze & mist).
+	var step := fposmod(seconds, WEATHER_SECONDS)
+	return smoothstep(490.0, 514.0, step) * (1.0 - smoothstep(558.0, 586.0, step))
+
+func squall_wind_at(position: Vector3, seconds: float) -> Vector3:
+	var sq := squall_at(seconds)
+	if sq <= 0.01:
+		return Vector3.ZERO
+	var altitude := smoothstep(3.0, 26.0, position.y)
+	var gust := 0.78 + 0.22 * sin(seconds * 0.41)
+	return Vector3(3.4, 0.0, 1.9) * sq * gust * altitude
+
 func wind_at(position: Vector3, seconds: float) -> Vector3:
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	var swell := smoothstep(100.0, 150.0, step) * (1.0 - smoothstep(252.0, 311.0, step))
@@ -27,7 +40,9 @@ func report_at(seconds: float) -> String:
 	var m := int(floor(h * 60.0)) % 60
 	var phase := fposmod(seconds, WEATHER_SECONDS)
 	var weather := "clear"
-	if mist_at(seconds) > 0.20:
+	if squall_at(seconds) > 0.25:
+		weather = "passing squall"
+	elif mist_at(seconds) > 0.20:
 		weather = "sea mist"
 	elif phase >= 128 and phase <= 280:
 		weather = "ridge breeze"
