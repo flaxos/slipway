@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://game/terrain/archipelago.gd" id="1"]
+
+[node name="VerdigrisCoast" type="Node3D"]
+script = ExtResource("1")

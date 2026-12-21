@@ -1,0 +1,15 @@
+# Slipway & Spire: Adventure roadmap
+
+**Pillar:** a warm place to come home to, a sky worth taking risks in. Ship something other than freight early. Barnacle Jack's and Wren's Grotto are neutral safe harbours; opt into risky work with a clear briefing. Rescue, salvage, escort and aerial action all use the same flight, weather and save state.
+
+The original design briefs specify flyable vehicle classes including airships, mooring masts, a trapeze hook, wing/dual salvage winches, salvage cover, Charter dirigible patrols and Corsair rivals. Treat them as commitments in the plan, not as shipped features. The changing day and weather are now explicit milestones.
+
+| Build order | What the player does | What proves it |
+| --- | --- | --- |
+| 1. A changing sky (first implementation) | Fly a familiar route in dawn, dark or a sea mist. Read the time and breeze, recognise amber port lights, and choose a return leg. | Same career clock drives tide, weather, lighting and saves. Check day/night transition; fog and breeze alter visibility and drift. Storm fronts, rain, waves and richer forecasts are subsequent work. |
+| 2. Put weight on the cable | Fly to the Blink-Island, splash down, grapple the vault pod, reel it clear of the surf and tow it back. A follow-up rescues a drifting crew. | Readable reach and line state, float and load effects, clear release and recoverable break/missed tide; one salvage item across pickup, drop and reload. |
+| 3. Let the player work from an airship | First rendezvous with the moored airship at the Crown. Moor/undock or catch a plane on its trapeze. Then pilot a slow airship that can deploy a flying boat and carry recovered cargo. | One repeatable rigging pass, clear relative motion and shared custody. Reload safely both attached and detached. An airship stays above unsafe sea steam while the plane works below. |
+| 4. Escort under pressure | Accept a bespoke rescue or salvage escort. A Charter patrol or Corsair challenges the run; break contact, protect the courier, or win a short stylised aerial encounter. Come back to the lanterns for debrief and repairs. | Clearly telegraphed fictional game combat, difficulty/accessibility assists, choices other than fighting, readable threat boundaries and no attacks inside neutral ports. Test retreat, escort survival and recovery. |
+| 5. A bigger reason to fly | Earn a second aircraft, build the Crown mast, dispatch a mixed crew, and take jobs whose time of day, weather or allegiance changes the route. | One repeatable loop each for cargo, wreck salvage, airship handling and escort with the same manifest, clock and save rules. Build more geography once those feel distinct. |
+
+**Signature mission to aim at:** *Lanterns in the Kettle*. The tide exposes a vault just before dusk. A moored airship holds above the steam; you drop to the lagoon in the Albatross, hook the pod, and climb against the evening wind. A Corsair makes a pass outside the truce buoys. Bring the pod back whether you outfly them, have an escort cover you, or take the long route. Jack's lights are visible as you come in. This is the connection between the systems, not the very next sprint.

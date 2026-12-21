@@ -1,0 +1,12 @@
+Godot Engine v4.4.1.stable.official.49a5bc7b6 - https://godotengine.org
+OpenGL API 3.3.0 NVIDIA 595.112.07 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 3060
+
+Far Lantern run 1: median 1.09 ms, p95 1.63 ms, 262 calls, 19674 primitives
+Far Lantern run 2: median 1.05 ms, p95 1.56 ms, 262 calls, 19674 primitives
+Far Lantern run 3: median 1.04 ms, p95 1.55 ms, 262 calls, 19674 primitives
+Kiln Bay run 1: median 1.11 ms, p95 1.77 ms, 474 calls, 76498 primitives
+Kiln Bay run 2: median 1.22 ms, p95 1.99 ms, 474 calls, 76498 primitives
+Kiln Bay run 3: median 1.22 ms, p95 1.71 ms, 474 calls, 76498 primitives
+Kiln chase camera sweep run 1: median 1.36 ms, p95 2.22 ms, 467 calls, 79154 primitives
+Kiln chase camera sweep run 2: median 1.30 ms, p95 2.06 ms, 467 calls, 79154 primitives
+Kiln chase camera sweep run 3: median 1.35 ms, p95 2.14 ms, 467 calls, 79154 primitives
