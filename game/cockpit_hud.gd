@@ -335,7 +335,7 @@ func _build_controls_footer() -> void:
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
 	controls_panel.offset_left = 20
-	controls_panel.offset_right = 830
+	controls_panel.offset_right = 900
 	controls_panel.offset_top = -42
 	controls_panel.offset_bottom = -16
 	controls_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE

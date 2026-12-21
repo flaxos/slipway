@@ -4,6 +4,7 @@ extends RefCounted
 const PIEZO := "piezo_core"
 const FOILS := "step_foils"
 const BLOWER := "harmonic_blower"
+const GYRO := "gyro_sphere"
 
 const LIVERY_DEFAULT := "vermilion"
 const LIVERY_COBALT := "cobalt"
@@ -36,6 +37,15 @@ const RELICS := [
 		"summary": "+16% radial thrust for heavy freight climbs",
 	},
 ]
+
+const ADVANCED_RELIC := {
+	"id": GYRO,
+	"key": KEY_4,
+	"name": "Optical Horizon Gyro-Sphere",
+	"short": "GYRO",
+	"cost": 145,
+	"summary": "Dampens 65% of crosswind & volcanic thermal drift (adds golden cockpit gyro dome)",
+}
 
 const LIVERIES := [
 	{
@@ -102,6 +112,8 @@ static func relic_spec(id: String) -> Dictionary:
 	for r in RELICS:
 		if r["id"] == id:
 			return r
+	if id == GYRO:
+		return ADVANCED_RELIC
 	return {}
 
 static func livery_spec(id: String) -> Dictionary:
@@ -122,15 +134,18 @@ func equipped_tags() -> String:
 	for r in RELICS:
 		if is_equipped(r["id"]):
 			tags.append(r["short"])
+	if is_equipped(GYRO):
+		tags.append(ADVANCED_RELIC["short"])
 	return " · ".join(tags)
 
 func needs_repair() -> bool:
 	return hull < 0.995
 
-func repair_cost() -> int:
+func repair_cost(discount := false) -> int:
 	if not needs_repair():
 		return 0
-	return maxi(10, ceili((1.0 - hull) * 50.0))
+	var base := maxi(10, ceili((1.0 - hull) * 50.0))
+	return maxi(5, ceili(float(base) * 0.5)) if discount else base
 
 func buy_or_toggle_relic(id: String, available_scrip: int) -> Dictionary:
 	var spec := relic_spec(id)
@@ -167,10 +182,10 @@ func buy_or_apply_livery(id: String, available_scrip: int) -> Dictionary:
 	spent += cost
 	return {"ok": true, "cost": cost, "changed": true, "bought": true, "message": "Painted %s (-%d scrip)." % [spec["name"], cost]}
 
-func repair(available_scrip: int) -> Dictionary:
+func repair(available_scrip: int, discount := false) -> Dictionary:
 	if not needs_repair():
 		return {"ok": false, "cost": 0, "message": "Hull is already sound at 100%."}
-	var cost := repair_cost()
+	var cost := repair_cost(discount)
 	if available_scrip >= cost:
 		hull = 1.0
 		spent += cost
@@ -179,6 +194,12 @@ func repair(available_scrip: int) -> Dictionary:
 		hull = 0.85
 		return {"ok": true, "cost": 0, "changed": true, "message": "Emergency harbour patch applied to 85% (on the Guild tab)."}
 	return {"ok": false, "cost": 0, "message": "Full overhaul needs %d scrip (%d available)." % [cost, available_scrip]}
+
+func free_touch_up(amount := 0.15) -> bool:
+	if not needs_repair():
+		return false
+	hull = minf(1.0, hull + amount)
+	return true
 
 func claim_care_bonus() -> Dictionary:
 	if care_pot <= 0:
@@ -233,6 +254,7 @@ func flight_tuning() -> Dictionary:
 		"max_speed": max_spd,
 		"smooth_vs_limit": 4.6 if is_equipped(FOILS) else 3.8,
 		"outfit_mass_kg": 110.0 if is_equipped(PIEZO) else 0.0,
+		"wind_damp_scale": 0.35 if is_equipped(GYRO) else 1.0,
 	}
 
 func record() -> Dictionary:
@@ -258,7 +280,7 @@ func restore(data: Dictionary) -> bool:
 		var v: Variant = data.get(field, 0)
 		if not (typeof(v) in [TYPE_INT, TYPE_FLOAT]) or not is_finite(float(v)) or int(v) != float(v) or int(v) < 0:
 			return false
-	var valid_relic_ids := [PIEZO, FOILS, BLOWER]
+	var valid_relic_ids := [PIEZO, FOILS, BLOWER, GYRO]
 	var valid_livery_ids := [LIVERY_DEFAULT, LIVERY_COBALT, LIVERY_OCHRE, LIVERY_CRIMSON]
 	var o_relics: Array[String] = []
 	var raw_or: Variant = data.get("owned_relics", [])
