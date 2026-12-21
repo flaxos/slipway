@@ -1,0 +1,457 @@
+extends PanelContainer
+## Interactive Archipelago Chart Table: live map, click-to-pin waypoints,
+## weather/tide forecasts, single-location fleet ledger, and Nell crew dispatch.
+
+signal action_requested(key_code: int)
+signal pin_requested(port_id: String)
+
+const Palette = preload("res://game/palette.gd")
+const Career = preload("res://game/career.gd")
+const Charter = preload("res://game/charter.gd")
+const Region = preload("res://game/region.gd")
+const Service = preload("res://game/grotto_service.gd")
+const Kiln = preload("res://game/kiln_recovery.gd")
+const FleetDispatch = preload("res://game/fleet_dispatch.gd")
+
+const PORTS := [
+	{"id": "jacks", "name": "Barnacle Jack’s", "pos": Career.HOME, "kind": "home", "label_off": Vector2(10, 6)},
+	{"id": "wrens", "name": "Wren’s Grotto", "pos": Career.GROTTO, "kind": "hub", "label_off": Vector2(12, 4)},
+	{"id": "crown", "name": "Crown Relay", "pos": Career.CROWN, "kind": "spire", "label_off": Vector2(10, 2)},
+	{"id": "kettle", "name": "Boiling Kettle", "pos": Career.BLINK, "kind": "salvage", "label_off": Vector2(-94, 14)},
+	{"id": "needlehaven", "name": "Needlehaven", "pos": Region.NEEDLEHAVEN, "kind": "slip", "label_off": Vector2(-88, -8)},
+	{"id": "lampwick", "name": "Lampwick Inlet", "pos": Charter.HARBOR, "kind": "port", "label_off": Vector2(-100, -6)},
+	{"id": "bellwater", "name": "Bellwater Basin", "pos": Region.BELLWATER, "kind": "port", "label_off": Vector2(12, 4)},
+	{"id": "far_lantern", "name": "Far Lantern", "pos": Region.RAFT_DESK, "kind": "raft", "label_off": Vector2(-28, 22)},
+	{"id": "kiln_bay", "name": "Kiln Bay", "pos": Region.KILN_SLIP, "kind": "volcano", "label_off": Vector2(-58, 22)},
+]
+
+var canvas: _ChartCanvas
+var title_label: Label
+var weather_label: Label
+var intel_label: Label
+var fleet_label: Label
+var base_label: Label
+var dispatch_status: Label
+var dispatch_buttons: Array[Button] = []
+var pin_btn: Button
+
+var _btn_normal: StyleBoxFlat
+var _btn_hover: StyleBoxFlat
+var _btn_disabled: StyleBoxFlat
+
+static func port_spec(id: String) -> Dictionary:
+	for p in PORTS:
+		if p["id"] == id:
+			return p
+	return {}
+
+func _ready() -> void:
+	anchor_left = 0.5
+	anchor_right = 0.5
+	anchor_top = 0.5
+	anchor_bottom = 0.5
+	offset_left = -480
+	offset_right = 480
+	offset_top = -224
+	offset_bottom = 266
+
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color("#122a2d", 0.96)
+	bg.border_color = Palette.LANTERN.lerp(Color("#6b978c"), 0.30)
+	bg.set_border_width_all(2)
+	bg.border_width_top = 3
+	bg.set_corner_radius_all(12)
+	bg.content_margin_left = 18
+	bg.content_margin_right = 18
+	bg.content_margin_top = 14
+	bg.content_margin_bottom = 14
+	add_theme_stylebox_override("panel", bg)
+
+	_btn_normal = _style(Color("#1d4244", 0.94), Color("#6a968b", 0.80), 1, 7, 10, 6)
+	_btn_hover = _style(Color("#2a5959", 0.99), Palette.LANTERN, 1, 7, 10, 6)
+	_btn_disabled = _style(Color("#153033", 0.72), Color("#3d5c57", 0.45), 1, 7, 10, 6)
+
+	var root_col := VBoxContainer.new()
+	root_col.add_theme_constant_override("separation", 10)
+	add_child(root_col)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	root_col.add_child(header)
+
+	title_label = _make_label(header, 18, Palette.LANTERN, false)
+	title_label.text = "ARCHIPELAGO CHART TABLE"
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	weather_label = _make_label(header, 13, Color("#b9d8cb"), false)
+	weather_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+	pin_btn = _make_pill("0 · Clear Pin", KEY_0)
+	pin_btn.visible = false
+	header.add_child(pin_btn)
+
+	var close_btn := _make_pill("M / Esc · Close", KEY_ESCAPE)
+	header.add_child(close_btn)
+
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_col.add_child(body)
+
+	# Left: interactive nautical chart canvas
+	var map_frame := PanelContainer.new()
+	map_frame.custom_minimum_size = Vector2(582, 384)
+	map_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_frame.add_theme_stylebox_override("panel", _style(Color("#0f2528", 1.0), Color("#4e7870", 0.75), 1, 9, 4, 4))
+	body.add_child(map_frame)
+
+	canvas = _ChartCanvas.new()
+	canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	canvas.port_clicked.connect(func(pid: String) -> void: pin_requested.emit(pid))
+	map_frame.add_child(canvas)
+
+	# Right: live intel, fleet ledger & Nell crew dispatch
+	var side := VBoxContainer.new()
+	side.custom_minimum_size = Vector2(324, 0)
+	side.add_theme_constant_override("separation", 6)
+	body.add_child(side)
+
+	var intel_box := _section_box(side, "FORECASTS & WINDOWS")
+	intel_label = _make_label(intel_box, 12, Color("#cfe3d9"))
+	intel_label.custom_minimum_size.x = 298
+
+	var fleet_box := _section_box(side, "FLEET LEDGER · ONE BERTH EACH")
+	fleet_label = _make_label(fleet_box, 12, Color("#cfe3d9"))
+	fleet_label.custom_minimum_size.x = 298
+	base_label = _make_label(fleet_box, 11, Palette.LANTERN)
+	base_label.custom_minimum_size.x = 298
+
+	var disp_box := _section_box(side, "NELL’S CREW DISPATCH")
+	dispatch_status = _make_label(disp_box, 12, Color("#b8d7ca"))
+	dispatch_status.custom_minimum_size.x = 298
+	for i in FleetDispatch.ROUTES.size():
+		var route: Dictionary = FleetDispatch.ROUTES[i]
+		var btn := Button.new()
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.custom_minimum_size.x = 298
+		btn.add_theme_font_size_override("font_size", 12)
+		var code: int = int(route["key"])
+		btn.pressed.connect(func() -> void: action_requested.emit(code))
+		disp_box.add_child(btn)
+		dispatch_buttons.append(btn)
+
+	var foot := _make_label(root_col, 12, Color("#95bbb0"), false)
+	foot.text = "Click any port on the chart to set a custom compass pin  ·  Press 1–3 to dispatch Nell in your parked boat  ·  M or Esc closes"
+	hide()
+
+func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(width)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = pad_x
+	s.content_margin_right = pad_x
+	s.content_margin_top = pad_y
+	s.content_margin_bottom = pad_y
+	return s
+
+func _section_box(parent: Control, heading_text: String) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _style(Color("#17363a", 0.90), Color("#4f7870", 0.60), 1, 8, 9, 6))
+	parent.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 3)
+	panel.add_child(col)
+	var lbl := _make_label(col, 11, Palette.LANTERN)
+	lbl.text = heading_text
+	return col
+
+func _make_label(parent: Control, sz: int, col: Color, wrap := true) -> Label:
+	var l := Label.new()
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+	l.add_theme_font_size_override("font_size", sz)
+	l.add_theme_color_override("font_color", col)
+	parent.add_child(l)
+	return l
+
+func _make_pill(caption: String, key_code: int) -> Button:
+	var b := Button.new()
+	b.text = caption
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_size_override("font_size", 12)
+	b.add_theme_color_override("font_color", Palette.SAIL)
+	b.add_theme_color_override("font_hover_color", Palette.LANTERN)
+	b.add_theme_stylebox_override("normal", _btn_normal)
+	b.add_theme_stylebox_override("hover", _btn_hover)
+	b.add_theme_stylebox_override("pressed", _btn_hover)
+	b.pressed.connect(func() -> void: action_requested.emit(key_code))
+	return b
+
+func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String) -> void:
+	weather_label.text = "%s   ·   %d scrip" % [weather_report, career.balance()]
+	pin_btn.visible = not pin_id.is_empty()
+
+	var has_seismic: bool = career.fleet.has_base(FleetDispatch.SEISMIC)
+	var tide_txt := "EXPOSED (%ds left)" % ceili(career.window_seconds()) if career.window_open() else "Submerged (opens in %ds)" % ceili(career.window_seconds())
+	var shoulder_txt := "OPEN (Moth ridge ready)" if Kiln.south_open(career.clock) else "CLOSED (use west lights)"
+	var ferry_txt := "Cold slip"
+	if career.kiln.working(career.clock):
+		if career.night_shift.ferry_home(career.clock):
+			ferry_txt = "Cinder Bell home at walkway"
+		elif career.night_shift.ferry_called():
+			ferry_txt = "Cinder Bell steaming in"
+		else:
+			ferry_txt = "Cinder Bell holding outside"
+	var seis_tag := "  [SEISMIC ARRAY]" if has_seismic else ""
+	intel_label.text = "Kettle Tide%s: %s\nSouth Shoulder: %s\nKiln Bay: %s" % [seis_tag, tide_txt, shoulder_txt, ferry_txt]
+
+	# Single-location fleet ledger
+	var svc = career.service
+	var flt = career.fleet
+	var alb_loc := "Piloted by you" if svc.active == Service.ALBATROSS else "Not yet acquired"
+	var moth_loc := "Piloted by you" if svc.active == Service.MOTH else "Locked (Night Watch)"
+	if svc.staffed():
+		var parked_id: String = str(svc.parked.get("id", ""))
+		var loc := svc.berth_name(str(svc.parked.get("berth", "")))
+		if flt.active():
+			var rspec := FleetDispatch.route_spec(flt.active_route)
+			loc = "Nell · %s (%ds)" % [str(rspec.get("dest_name", "")), ceili(flt.remaining(career.clock))]
+		if parked_id == Service.ALBATROSS:
+			alb_loc = loc
+		elif parked_id == Service.MOTH:
+			moth_loc = loc
+	var corm_loc := "Moored at Crown Relay"
+	if career.passage.owned:
+		corm_loc = "Underway" if not career.passage.moored() else ("Moored at " + career.passage.port_name(career.passage.berth))
+	fleet_label.text = "Albatross: %s\nMoth: %s\nCormorant: %s" % [alb_loc, moth_loc, corm_loc]
+
+	var btags: Array[String] = []
+	if flt.has_base(FleetDispatch.GEOTHERMAL):
+		btags.append("Geothermal")
+	if flt.has_base(FleetDispatch.RAILWAY):
+		btags.append("Railway")
+	if has_seismic:
+		btags.append("Seismic")
+	base_label.text = "Wren’s Base: " + (" · ".join(btags) if not btags.is_empty() else "Stock (upgrade via Tab)")
+
+	# Nell Crew Dispatch panel
+	var kiln_ready: bool = career.kiln.working(career.clock)
+	if flt.active():
+		var rspec := FleetDispatch.route_spec(flt.active_route)
+		var pct := roundi(flt.progress(career.clock) * 100.0)
+		dispatch_status.text = "Underway: Nell in %s → %s (%d%% · %ds left · +%d scrip)" % [
+			svc.craft_name(flt.craft_id), str(rspec.get("dest_name", "")), pct, ceili(flt.remaining(career.clock)), flt.pending_pay]
+	elif not svc.staffed():
+		dispatch_status.text = "Bring Iona home (Night Watch at Wren’s) to unlock Nell’s autonomous fleet dispatches."
+	elif svc.transferring():
+		dispatch_status.text = "Nell is ferrying %s between harbours (%ds)." % [svc.craft_name(str(svc.parked.get("id", ""))), ceili(svc.transfer_remaining(career.clock))]
+	else:
+		var bonus_note := " (+25% Seismic bonus!)" if has_seismic else ""
+		dispatch_status.text = "Ready: Assign Nell in %s (%s)%s" % [svc.craft_name(str(svc.parked.get("id", ""))), svc.berth_name(str(svc.parked.get("berth", ""))), bonus_note]
+
+	for i in FleetDispatch.ROUTES.size():
+		var route: Dictionary = FleetDispatch.ROUTES[i]
+		var rid: String = route["id"]
+		var btn := dispatch_buttons[i]
+		var gate: Dictionary = flt.can_dispatch(rid, svc, kiln_ready)
+		var pay: int = flt.route_payout(rid)
+		btn.text = "%d  %s  ·  +%d scrip  ·  %s" % [i + 1, str(route["name"]), pay, str(route["summary"])]
+		var ok: bool = bool(gate["ok"])
+		btn.disabled = not ok
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if ok else Control.CURSOR_ARROW
+		btn.add_theme_stylebox_override("normal", _btn_normal if ok else _btn_disabled)
+		btn.add_theme_stylebox_override("hover", _btn_hover if ok else _btn_disabled)
+		btn.add_theme_stylebox_override("pressed", _btn_hover if ok else _btn_disabled)
+		btn.add_theme_stylebox_override("disabled", _btn_disabled)
+		btn.add_theme_color_override("font_color", Palette.SAIL)
+		btn.add_theme_color_override("font_hover_color", Palette.LANTERN)
+		btn.add_theme_color_override("font_disabled_color", Color("#7d9c94"))
+
+	# Feed live positions to the vector map canvas
+	var dispatch_origin := Vector3.ZERO
+	var dispatch_dest := Vector3.ZERO
+	var dispatch_pos := Vector3.ZERO
+	if flt.active():
+		dispatch_origin = svc.berth_position(flt.origin_berth)
+		if dispatch_origin == Vector3.ZERO:
+			dispatch_origin = Service.STAFF_SLIP
+		dispatch_dest = FleetDispatch.route_spec(flt.active_route).get("dest", Service.STAFF_SLIP)
+		dispatch_pos = flt.world_position(career.clock, svc)
+	var parked_pos := Vector3.ZERO
+	var parked_name := ""
+	if svc.staffed() and not flt.active() and not svc.transferring():
+		parked_pos = svc.berth_position(str(svc.parked.get("berth", "")))
+		parked_name = svc.craft_name(str(svc.parked.get("id", "")))
+	canvas.set_state({
+		"player_pos": sim_pos,
+		"player_yaw": sim_yaw,
+		"target_pos": active_target,
+		"pin_id": pin_id,
+		"kettle_open": career.window_open(),
+		"shoulder_open": Kiln.south_open(career.clock),
+		"ferry_home": career.kiln.working(career.clock) and career.night_shift.ferry_home(career.clock),
+		"ferry_holding": career.kiln.working(career.clock) and not career.night_shift.ferry_called(),
+		"cormorant_pos": career.passage.pos if career.passage.owned else Vector3.ZERO,
+		"parked_pos": parked_pos,
+		"parked_name": parked_name,
+		"dispatch_active": flt.active(),
+		"dispatch_origin": dispatch_origin,
+		"dispatch_dest": dispatch_dest,
+		"dispatch_pos": dispatch_pos,
+		"base_count": flt.owned_bases.size(),
+	})
+
+class _ChartCanvas extends Control:
+	signal port_clicked(port_id: String)
+
+	const PaletteRef = preload("res://game/palette.gd")
+	const ChartRef = preload("res://game/chart_table.gd")
+
+	var state: Dictionary = {}
+	var _hovered_id := ""
+
+	func set_state(next_state: Dictionary) -> void:
+		state = next_state
+		queue_redraw()
+
+	func world_to_map(pos: Vector3) -> Vector2:
+		var w := size.x
+		var h := size.y
+		var cx := w * 0.50
+		var cy := h * 0.50
+		var dx := pos.x
+		var dz := pos.z - (-420.0)
+		var sx := cx + signf(dx) * pow(clampf(absf(dx) / 1320.0, 0.0, 1.15), 0.72) * (w * 0.41)
+		var sy := cy + signf(dz) * pow(clampf(absf(dz) / 1980.0, 0.0, 1.10), 0.62) * (h * 0.41)
+		return Vector2(clampf(sx, 26.0, w - 26.0), clampf(sy, 24.0, h - 24.0))
+
+	func port_at_point(pt: Vector2) -> String:
+		var best := ""
+		var best_d := 26.0
+		for spec in ChartRef.PORTS:
+			var p := world_to_map(spec["pos"])
+			var d := p.distance_to(pt)
+			if d < best_d:
+				best_d = d
+				best = str(spec["id"])
+		return best
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseMotion:
+			var hit := port_at_point(event.position)
+			if hit != _hovered_id:
+				_hovered_id = hit
+				mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if not hit.is_empty() else Control.CURSOR_ARROW
+				queue_redraw()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var hit := port_at_point(event.position)
+			if not hit.is_empty():
+				port_clicked.emit(hit)
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var font := ThemeDB.fallback_font
+		# Deep sea-chart graticule
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#10292c"), true)
+		var grid_col := Color("#2b5656", 0.35)
+		for gx in range(1, 6):
+			var x := w * float(gx) / 6.0
+			draw_line(Vector2(x, 0), Vector2(x, h), grid_col, 1.0)
+		for gy in range(1, 5):
+			var y := h * float(gy) / 5.0
+			draw_line(Vector2(0, y), Vector2(w, y), grid_col, 1.0)
+		# Decorative nautical compass rose in lower-left corner
+		var rose := Vector2(48.0, h - 46.0)
+		draw_arc(rose, 22.0, 0.0, TAU, 28, Color("#5d8b81", 0.50), 1.2)
+		draw_line(rose + Vector2(0, -26), rose + Vector2(0, 26), Color("#7aa89c", 0.55), 1.2)
+		draw_line(rose + Vector2(-24, 0), rose + Vector2(24, 0), Color("#7aa89c", 0.45), 1.0)
+		draw_string(font, rose + Vector2(-4, -29), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PaletteRef.LANTERN)
+
+		if state.is_empty():
+			return
+
+		# Subtle sea lanes linking Wren's to outer regions
+		var wrens_pt := world_to_map(Career.GROTTO)
+		var lane_col := Color("#4c827b", 0.32)
+		for target_pos in [Career.HOME, Charter.HARBOR, Region.BELLWATER, Region.RAFT_DESK, Region.KILN_SLIP]:
+			draw_dashed_line(wrens_pt, world_to_map(target_pos), lane_col, 1.2, 6.0)
+
+		# Active Nell crew dispatch arc & moving boat
+		if bool(state.get("dispatch_active", false)):
+			var p0 := world_to_map(state["dispatch_origin"])
+			var p1 := world_to_map(state["dispatch_dest"])
+			var cur := world_to_map(state["dispatch_pos"])
+			draw_dashed_line(p0, p1, Color("#8ee6bc", 0.78), 2.0, 5.0)
+			draw_circle(cur, 5.5, Color("#8ee6bc"))
+			draw_arc(cur, 9.0, 0.0, TAU, 16, Color("#8ee6bc", 0.55), 1.4)
+			draw_string(font, cur + Vector2(9, -6), "NELL", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#b9f5d7"))
+
+		# Active objective dashed course line
+		var pl_pt := world_to_map(state["player_pos"])
+		var tgt_pos: Vector3 = state.get("target_pos", Vector3.ZERO)
+		if tgt_pos != Vector3.ZERO:
+			var tgt_pt := world_to_map(tgt_pos)
+			draw_dashed_line(pl_pt, tgt_pt, Color(PaletteRef.LANTERN, 0.65), 1.6, 7.0)
+
+		# Plot all 9 archipelago ports
+		var pin_id: String = str(state.get("pin_id", ""))
+		for spec in ChartRef.PORTS:
+			var pid: String = spec["id"]
+			var pt := world_to_map(spec["pos"])
+			var is_pin := pid == pin_id
+			var is_hover := pid == _hovered_id
+			# Shallow mint shelf halo
+			draw_circle(pt, 16.0 if pid in ["wrens", "kiln_bay", "bellwater"] else 12.0, Color("#3a7c77", 0.28))
+			if pid == "kettle" and bool(state.get("kettle_open", false)):
+				draw_arc(pt, 15.0, 0.0, TAU, 20, PaletteRef.LANTERN, 2.0)
+			if pid == "kiln_bay" and bool(state.get("ferry_home", false)):
+				draw_arc(pt, 18.0, 0.0, TAU, 24, Color("#f2b563", 0.85), 2.0)
+			var dot_col := PaletteRef.LANTERN if pid in ["wrens", "kiln_bay"] else Color("#b7d9ce")
+			if is_pin:
+				dot_col = Color("#8ee6bc")
+				draw_arc(pt, 12.0, 0.0, TAU, 20, dot_col, 2.2)
+			elif is_hover:
+				draw_arc(pt, 11.0, 0.0, TAU, 18, PaletteRef.LANTERN, 1.6)
+			draw_circle(pt, 5.2 if pid in ["wrens", "kiln_bay"] else 4.0, dot_col)
+			# Base upgrade stars around Wren's Grotto
+			if pid == "wrens":
+				var bcount: int = int(state.get("base_count", 0))
+				for bi in bcount:
+					draw_circle(pt + Vector2(-7.0 + float(bi) * 7.0, -11.0), 2.3, PaletteRef.LANTERN)
+			var off: Vector2 = spec["label_off"]
+			draw_string(font, pt + off, str(spec["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
+				Color("#d9f7e6") if is_pin else (PaletteRef.LANTERN if pid in ["wrens", "kiln_bay"] else PaletteRef.SAIL))
+
+		# Parked second boat marker
+		var pk_pos: Vector3 = state.get("parked_pos", Vector3.ZERO)
+		if pk_pos != Vector3.ZERO:
+			var pk_pt := world_to_map(pk_pos) + Vector2(-8, 12)
+			draw_rect(Rect2(pk_pt - Vector2(3.5, 3.5), Vector2(7, 7)), Color("#9ad9c8"), true)
+			draw_string(font, pk_pt + Vector2(6, 4), str(state.get("parked_name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#9ad9c8"))
+
+		# Cormorant dirigible marker
+		var corm_pos: Vector3 = state.get("cormorant_pos", Vector3.ZERO)
+		if corm_pos != Vector3.ZERO:
+			var cp := world_to_map(corm_pos) + Vector2(10, -12)
+			draw_rect(Rect2(cp - Vector2(6, 3), Vector2(12, 6)), PaletteRef.SAIL, true)
+			draw_string(font, cp + Vector2(8, 3), "CORMORANT", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#cfe2d7"))
+
+		# Player aircraft oriented chevron
+		var yaw: float = float(state.get("player_yaw", 0.0))
+		var fwd := Vector2(sin(yaw), -cos(yaw))
+		var right := Vector2(cos(yaw), sin(yaw))
+		var poly := PackedVector2Array([
+			pl_pt + fwd * 9.5,
+			pl_pt - fwd * 6.0 + right * 6.5,
+			pl_pt - fwd * 2.5,
+			pl_pt - fwd * 6.0 - right * 6.5,
+		])
+		draw_arc(pl_pt, 13.0, 0.0, TAU, 20, Color(PaletteRef.VERMILION, 0.55), 1.4)
+		draw_colored_polygon(poly, PaletteRef.VERMILION.lightened(0.18))

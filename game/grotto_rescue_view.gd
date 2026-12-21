@@ -162,7 +162,7 @@ func sync(career) -> void:
 		hangar_body.collision_layer = Shore.LAYER if harbour.visible else 0
 	crew.position = Vector3(4.9 + sin(career.clock * 0.56) * 3.1, 0.35, -5.9)
 	crew.rotation.y = -0.55 if cos(career.clock * 0.56) > 0 else 0.55
-	sync_fleet(service, career.clock)
+	sync_fleet(service, career.clock, career.fleet.active())
 
 func make_mooring_lines() -> void:
 	add_child(mooring_lines)
@@ -204,30 +204,30 @@ func make_ferry_track(origin: String) -> Curve3D:
 			track.add_point(points[i], -tangent * reach, tangent * reach)
 	return track
 
-func sync_fleet(service: Service, clock: float) -> void:
+func sync_fleet(service: Service, clock: float, dispatched := false) -> void:
 	var park_id: String = service.parked.get("id", "")
 	var berth: String = service.parked.get("berth", "")
 	var moving := service.transferring()
 	var at_kiln := service.parked_at_kiln()
-	var token := park_id + ":" + berth
+	var token := park_id + ":" + berth + ":" + ("out" if dispatched else "in")
 	if token != parked_key:
 		parked_key = token
 		for id in stored_boats:
 			var model: Node3D = stored_boats[id]
 			var hull: StaticBody3D = stored_hulls[id]
-			model.visible = id == park_id
+			model.visible = (id == park_id) and not dispatched
 			pilots[id].visible = model.visible and moving
 			if model.visible and not moving:
 				model.position = service.berth_position(berth)
 				model.rotation = Vector3(0, -PI / 2.0 if at_kiln else PI / 2.0 + 0.24, 0)
 			hull.collision_layer = Shore.LAYER if model.visible and not moving else 0
-		parked_sign.visible = not park_id.is_empty()
-		ferry_hand.visible = at_kiln
-		mooring_lines.visible = at_kiln
-		if not park_id.is_empty():
+		parked_sign.visible = not park_id.is_empty() and not dispatched
+		ferry_hand.visible = at_kiln and not dispatched
+		mooring_lines.visible = at_kiln and not dispatched
+		if not park_id.is_empty() and not dispatched:
 			var name_upper := service.craft_name(park_id).to_upper()
 			parked_sign.text = (name_upper + " · NELL’S FERRY") if moving else (name_upper + " · MADE FAST" if at_kiln else name_upper)
-	if park_id.is_empty():
+	if park_id.is_empty() or dispatched:
 		return
 	var boat: Node3D = stored_boats[park_id]
 	if moving:

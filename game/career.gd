@@ -2,6 +2,8 @@ extends RefCounted
 ## Shared local cargo ledger, survey clock and pilot progression.
 const Workshop = preload("res://game/workshop.gd")
 var workshop := Workshop.new()
+const FleetDispatch = preload("res://game/fleet_dispatch.gd")
+var fleet := FleetDispatch.new()
 const Escort = preload("res://game/kettle_escort.gd")
 var escort = Escort.new()
 const Survey = preload("res://game/outer_survey.gd")
@@ -51,7 +53,10 @@ var recovery_mooring := ""
 const VISITOR_TRAVEL := 26.0
 
 func balance() -> int:
-	return scrip + charter.total_paid + workshop.bonus_claimed - workshop.spent
+	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned - workshop.spent - fleet.spent_base
+
+func advance_dispatch() -> Dictionary:
+	return fleet.advance(clock)
 
 func cargo_mass() -> float:
 	if leg == Leg.COMPLETE:
@@ -425,7 +430,7 @@ func escort_debrief() -> String:
 
 func record() -> Dictionary:
 	return {
-		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "leg": leg, "clock": clock, "scrip": scrip,
+		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "leg": leg, "clock": clock, "scrip": scrip,
 		"lift": lift_working, "missed": missed_windows, "last_missed": last_missed,
 		"routes_flown": routes_flown, "dispatch_remaining": dispatch_remaining,
 		"dispatch_sent": dispatch_sent, "dispatch_paid": dispatch_paid, "charter": charter.record(), Lanterns.ID: lanterns.record(),
@@ -548,9 +553,17 @@ func restore(data: Dictionary) -> bool:
 	var workshop_data: Variant = data.get("workshop", {}) if version == 2 else {}
 	if not workshop_data is Dictionary or not next_workshop.restore(workshop_data):
 		return false
-	if next_workshop.spent > int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed:
+	var next_fleet := FleetDispatch.new()
+	var fleet_data: Variant = data.get("fleet_dispatch", {}) if version == 2 else {}
+	if not fleet_data is Dictionary or not next_fleet.restore(fleet_data, other_service.staffed(), float(data["clock"])):
+		return false
+	if next_fleet.active() and (other_service.transferring() or next_fleet.craft_id != other_service.parked.get("id", "")):
+		return false
+	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned
+	if next_workshop.spent + next_fleet.spent_base > gross_income:
 		return false
 	workshop = next_workshop
+	fleet = next_fleet
 	night_shift = next_shift
 	kiln = next_kiln
 	survey = next_survey
