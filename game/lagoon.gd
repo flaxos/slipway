@@ -41,6 +41,7 @@ const Salvage = preload("res://game/lanterns.gd")
 const LagoonAudio = preload("res://game/lagoon_audio.gd")
 const Career = preload("res://game/career.gd")
 const Charter = preload("res://game/charter.gd")
+const Workshop = preload("res://game/workshop.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
 const RED := Palette.VERMILION
@@ -67,13 +68,40 @@ const VISITOR_BERTH := Career.GROTTO + Vector3(-40, 0, -2)
 var visitor: Node3D
 var audio_cues := LagoonAudio.new()
 var winch_timer := 0.0
+const OceanSwell = preload("res://game/ocean_swell.gd")
+const CockpitHud = preload("res://game/cockpit_hud.gd")
+const RadioCard = preload("res://game/radio_card.gd")
+var cockpit_hud := CockpitHud.new()
+var _opening_greeted := false
+var _kiln_ferry_announced := false
+var _kiln_visit_zone := false
+var _kiln_cold_hailed := false
+var pending_ui_keys: Array[int] = []
+var handoff_cooldown := 0.0
+var cam_shake := 0.0
+var landing_badge_time := 0.0
+var landing_badge_text := ""
+var landing_badge_heavy := false
+var cloud_mat: ShaderMaterial
+var step_spray_left: CPUParticles3D
+var step_spray_right: CPUParticles3D
+var wing_vapor_left: CPUParticles3D
+var wing_vapor_right: CPUParticles3D
+var target_ring: Node3D
+var target_ring_outer: MeshInstance3D
+var target_ring_inner: MeshInstance3D
+var target_ring_mat: StandardMaterial3D
+var target_ring_inner_mat: StandardMaterial3D
+var world_signs: Array[Dictionary] = []
 var guide: Label3D
 var plane: Node3D
 var propellers: Array[Node3D] = []
 var cam: Camera3D
 var hud: Label
 var control_hint: Label
-const PLANE_KEYS := "W/S  Throttle    ↑/↓  Pitch    A/D  Turn    Space  Steam    R  Tow assist    C  Postcard"
+var _visual_outfit_token := ""
+const PLANE_KEYS := "W/S Throttle   ↑/↓ Pitch   A/D Turn   Space Steam   F Interact   J Board   Tab Workshop   R Tow   C Postcard"
+const AIRSHIP_KEYS := "W/S Ahead/Astern   ↑/↓ Ballast   A/D Rudder   U Moor/Cast off   L Launch   M Mast   C Postcard"
 var cue: Label
 var marker: Node3D
 var wake: Node3D
@@ -111,7 +139,8 @@ func _ready() -> void:
 	var preview_kiln := "--kiln-preview" in OS.get_cmdline_user_args()
 	var preview_survey := "--survey-preview" in OS.get_cmdline_user_args()
 	var preview_return := "--return-ferry-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return
+	var preview_evening := "--kiln-evening-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -140,9 +169,11 @@ func _ready() -> void:
 				career.clock = 199.0
 				sim.yaw = 1.02
 				if preview_fleet:
-					career.clock = 165.0
+					career.clock = 216.0 if preview_evening else 165.0
 					career.kiln.start()
 					career.kiln.deliver(career.clock - Kiln.REBUILD_SECONDS - 1.0)
+					if preview_evening:
+						career.scrip = 340
 					if preview_return:
 						career.service.send_to_kiln(career.clock - Service.TRANSFER_SECONDS)
 						career.service.advance_transfer(career.clock)
@@ -205,6 +236,10 @@ func _ready() -> void:
 		career.clock = 300.0 if "--night-preview" in OS.get_cmdline_user_args() else 247.0
 	elif not no_save:
 		load_career()
+	sim.apply_tuning(career.workshop.flight_tuning())
+	sync_workshop_visuals()
+	_kiln_ferry_announced = career.night_shift.ferry_home(career.clock)
+	_kiln_visit_zone = career.horizontal_distance(sim.pos, Region.KILN_SLIP) < 320.0
 	cam = Camera3D.new()
 	cam.fov = 59
 	cam.far = 6400.0
@@ -298,14 +333,9 @@ func make_world() -> void:
 	box(self, Vector3(0.07, 1.02, 1.7), Vector3(-14.13, 3.11, 12), GOLD, true)
 	box(self, Vector3(1.5, 1, 0.08), Vector3(-17, 3.1, 8.42), GOLD, true)
 	dress_dock()
-	var signpost := Label3D.new()
-	signpost.text = "BARNACLE JACK’S"
-	signpost.font_size = 60
+	var signpost := place_sign(Vector3(-16.8, 6.12, 12), "BARNACLE JACK’S")
+	signpost.font_size = 54
 	signpost.pixel_size = 0.016
-	signpost.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	signpost.position = Vector3(-16.8, 6.12, 12)
-	signpost.modulate = CREAM
-	add_child(signpost)
 	marker = Node3D.new()
 	marker.position = Vector3(0, 0, -185)
 	add_child(marker)
@@ -314,17 +344,50 @@ func make_world() -> void:
 	box(marker, Vector3(0.9, 0.75, 0.9), Vector3.UP * 9.6, GOLD, true)
 
 func make_clouds() -> void:
-	# Broad, soft-edged-looking banks made from overlapping muted silhouettes.
+	# Billowing painterly cumulonimbus banks ringing the outer archipelago sky.
+	cloud_mat = ShaderMaterial.new()
+	cloud_mat.shader = preload("res://game/cloud_bank.gdshader")
 	var shape := SphereMesh.new()
-	shape.radius = 1
-	shape.height = 2
-	shape.radial_segments = 14
-	shape.rings = 5
-	for bank in [Vector3(-209, 102, -470), Vector3(27, 142, -500), Vector3(239, 119, -580)]:
-		for i in 5:
-			var puff := mesh(self, shape, bank + Vector3(i * 26, sin(float(i) * 1.5) * 5, 0), Color("#d8c8b1").lerp(Color("#f3dfc0"), float(i) / 5.0))
-			puff.scale = Vector3(30 + (i % 3) * 6, 5.5 + (i % 2) * 3, 11)
+	shape.radius = 1.0
+	shape.height = 2.0
+	shape.radial_segments = 16
+	shape.rings = 8
+	var banks := [
+		[Vector3(-360, 148, -680), 1.15],
+		[Vector3(45, 182, -790), 1.35],
+		[Vector3(420, 155, -720), 1.20],
+		[Vector3(-840, 195, -560), 1.45],
+		[Vector3(960, 210, -540), 1.40],
+		[Vector3(-420, 225, -1820), 1.65],
+		[Vector3(310, 190, -1620), 1.50],
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	for spec in banks:
+		var origin: Vector3 = spec[0]
+		var s: float = spec[1]
+		var group := Node3D.new()
+		group.position = origin
+		add_child(group)
+		# Flat base shelf + rising rounded cumulus domes
+		for i in 7:
+			var t := (float(i) - 3.0) / 3.0
+			var puff := MeshInstance3D.new()
+			puff.mesh = shape
+			puff.material_override = cloud_mat
 			puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var dome := 1.0 - t * t * 0.65
+			puff.position = Vector3(t * 98.0 * s, dome * 18.0 * s + rng.randf_range(-4.0, 5.0), rng.randf_range(-16.0, 16.0) * s)
+			puff.scale = Vector3((28.0 + dome * 24.0) * s, (10.0 + dome * 19.0) * s, (22.0 + dome * 14.0) * s)
+			group.add_child(puff)
+		for i in 3:
+			var turret := MeshInstance3D.new()
+			turret.mesh = shape
+			turret.material_override = cloud_mat
+			turret.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			turret.position = Vector3((float(i) - 1.0) * 34.0 * s, (28.0 + (1.0 - absf(float(i) - 1.0)) * 12.0) * s, rng.randf_range(-8.0, 8.0))
+			turret.scale = Vector3((20.0 + (1 - abs(i - 1)) * 8.0) * s, (16.0 + (1 - abs(i - 1)) * 9.0) * s, 18.0 * s)
+			group.add_child(turret)
 
 func make_pine(where: Vector3, height: float) -> void:
 	barrel(self, height * 0.045, height * 0.07, height * 0.54, where + Vector3.UP * height * 0.24, Palette.TIMBER)
@@ -353,21 +416,68 @@ func dress_dock() -> void:
 		var banner := box(self, Vector3(0.45, 0.29, 0.035), Vector3(-15.1 + float(i) * 0.64, 3.74 - sin(float(i) * 0.63) * 0.36, 8.21), [RED, CREAM, Palette.SAGE][i % 3])
 		banner.rotation.z = 0.08 * sin(float(i))
 
+var _puff_tex: GradientTexture2D
+
+func _get_puff_texture() -> GradientTexture2D:
+	if _puff_tex != null:
+		return _puff_tex
+	var grad := Gradient.new()
+	grad.set_offset(0, 0.0)
+	grad.set_color(0, Color(1, 1, 1, 0.92))
+	grad.set_offset(1, 1.0)
+	grad.set_color(1, Color(1, 1, 1, 0.0))
+	grad.add_point(0.45, Color(1, 1, 1, 0.55))
+	_puff_tex = GradientTexture2D.new()
+	_puff_tex.width = 32
+	_puff_tex.height = 32
+	_puff_tex.fill = GradientTexture2D.FILL_RADIAL
+	_puff_tex.fill_from = Vector2(0.5, 0.5)
+	_puff_tex.fill_to = Vector2(1.0, 0.5)
+	_puff_tex.gradient = grad
+	return _puff_tex
+
 func make_wake() -> void:
 	wake = Node3D.new()
 	add_child(wake)
-	for i in 14:
+	var foam_tex := _get_puff_texture()
+	for i in 16:
 		var offset := float(i) + 1.0
+		var fade := 1.0 - smoothstep(1.0, 17.0, offset)
 		for side in [-1.0, 1.0]:
-			var streak := box(wake, Vector3(0.14 + offset * 0.015, 0.012, 0.8 + offset * 0.19), Vector3(side * (0.44 + offset * 0.21), 0.035, 1.8 + offset * 0.93), Color("#a1cbb4").lerp(Color("#64a299"), offset / 15.0))
-			streak.rotation.y = side * 0.22
+			var quad := QuadMesh.new()
+			quad.size = Vector2(0.85 + offset * 0.16, 1.55 + offset * 0.24)
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.albedo_texture = foam_tex
+			m.albedo_color = Color("#e3f3e8", 0.56 * fade).lerp(Color("#8cc8bc", 0.16 * fade), offset / 16.0)
+			var patch := MeshInstance3D.new()
+			patch.mesh = quad
+			patch.material_override = m
+			patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			patch.position = Vector3(side * (0.48 + offset * 0.24), 0.06, 2.2 + offset * 0.95)
+			patch.rotation = Vector3(-PI * 0.5, side * 0.24, 0.0)
+			wake.add_child(patch)
 
-	spray = flight_particles(self, 46, 0.48, Vector3(0, 0.47, 1), Color("#e1efe0"), false)
-	touchdown = flight_particles(self, 54, 0.65, Vector3.UP, Color("#f2efe0"), true)
-	exhaust = flight_particles(plane, 40, 0.53, Vector3(0, -0.25, 1), Color("#e1e9df"), false)
-	exhaust.position = Vector3(0, 0.15, 1.7)
+	spray = flight_particles(self, 46, 0.52, Vector3(0, 0.45, 1), Color("#edf6f0"), false, 0.55)
+	touchdown = flight_particles(self, 68, 0.78, Vector3.UP, Color("#f4f8f2"), true, 0.72)
+	exhaust = flight_particles(plane, 48, 0.58, Vector3(0, -0.15, 1), Color("#eef3ec"), false, 0.68)
+	exhaust.position = Vector3(0, 1.48, 0.45)
+	step_spray_left = flight_particles(self, 36, 0.46, Vector3(-0.68, 0.34, 1.0), Color("#f2faf4"), false, 0.58)
+	step_spray_right = flight_particles(self, 36, 0.46, Vector3(0.68, 0.34, 1.0), Color("#f2faf4"), false, 0.58)
+	wing_vapor_left = flight_particles(plane, 36, 0.62, Vector3(0, 0, 1), Color("#f8fbf8"), false, 0.36)
+	wing_vapor_right = flight_particles(plane, 36, 0.62, Vector3(0, 0, 1), Color("#f8fbf8"), false, 0.36)
+	for v in [wing_vapor_left, wing_vapor_right]:
+		v.local_coords = false
+		v.spread = 3.0
+		v.gravity = Vector3.ZERO
+		v.initial_velocity_min = 1.5
+		v.initial_velocity_max = 3.2
+		v.emission_box_extents = Vector3(0.08, 0.05, 0.08)
+	wing_vapor_left.position = Vector3(-6.75, 1.33, -0.35)
+	wing_vapor_right.position = Vector3(6.75, 1.33, -0.35)
 
-func flight_particles(parent: Node3D, count: int, seconds: float, direction: Vector3, tint: Color, burst: bool) -> CPUParticles3D:
+func flight_particles(parent: Node3D, count: int, seconds: float, direction: Vector3, tint: Color, burst: bool, puff_size := 0.52) -> CPUParticles3D:
 	var plume := CPUParticles3D.new()
 	plume.amount = count
 	plume.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -376,22 +486,30 @@ func flight_particles(parent: Node3D, count: int, seconds: float, direction: Vec
 	plume.explosiveness = 0.92 if burst else 0.0
 	plume.emitting = false
 	plume.direction = direction
-	plume.spread = 75.0 if burst else 27.0
-	plume.gravity = Vector3(0, -4, 0) if parent == self else Vector3(0, 0.6, 0)
+	plume.spread = 75.0 if burst else 24.0
+	plume.gravity = Vector3(0, -4, 0) if parent == self else Vector3(0, 0.5, 0)
 	plume.initial_velocity_min = 2.5
-	plume.initial_velocity_max = 9.5 if burst else 6.0
+	plume.initial_velocity_max = 9.5 if burst else 5.8
 	plume.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	plume.emission_box_extents = Vector3(1.1, 0.07, 0.5)
+	plume.scale_amount_min = 0.75
+	plume.scale_amount_max = 1.45
 	var fade := Gradient.new()
-	fade.colors = PackedColorArray([Color(tint, 0.48), Color(tint, 0.0)])
+	fade.set_offset(0, 0.0)
+	fade.set_color(0, Color(tint, 0.58))
+	fade.set_offset(1, 1.0)
+	fade.set_color(1, Color(tint, 0.0))
+	fade.add_point(0.55, Color(tint, 0.32))
 	plume.color_ramp = fade
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.33, 0.26) if parent == self else Vector2(0.51, 0.44)
+	quad.size = Vector2(puff_size, puff_size)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	material.billboard_keep_scale = true
 	material.vertex_color_use_as_albedo = true
+	material.albedo_texture = _get_puff_texture()
 	quad.material = material
 	plume.mesh = quad
 	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -410,6 +528,114 @@ func make_plane() -> void:
 	moth_model.hide()
 
 func make_airframe(model: Node3D, compact: bool, spinning: bool) -> Array[Node3D]:
+	var airscrews: Array[Node3D] = []
+	var asset_path := "res://game/assets/aircraft/moth.glb" if compact else "res://game/assets/aircraft/albatross.glb"
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(asset_path, state) == OK:
+		var craft := document.generate_scene(state) as Node3D
+		if craft != null:
+			model.add_child(craft)
+			for detail in craft.find_children("CloseDetail*", "MeshInstance3D", true, false):
+				detail.visibility_range_end = 90.0
+				detail.visibility_range_end_margin = 12.0
+			for candidate in craft.find_children("Prop*", "Node3D", true, false):
+				if not candidate.name.contains("_"):
+					airscrews.append(candidate)
+					if spinning:
+						propellers.append(candidate)
+			if not airscrews.is_empty():
+				_attach_step_foils(model, compact)
+				return airscrews
+	var fallback_screws := _make_primitive_airframe(model, compact, spinning)
+	_attach_step_foils(model, compact)
+	return fallback_screws
+
+func _attach_step_foils(model: Node3D, compact: bool) -> void:
+	var rig := Node3D.new()
+	rig.name = "StepFoilsFit"
+	rig.visible = false
+	model.add_child(rig)
+	var brass := StandardMaterial3D.new()
+	brass.albedo_color = Color("#d4a24e")
+	brass.metallic = 0.72
+	brass.roughness = 0.34
+	var sx := 1.02 if compact else 1.32
+	var sy := -0.62 if compact else -0.78
+	var sz := -0.52 if compact else -0.65
+	var blade_size := Vector3(0.76, 0.048, 0.28) if compact else Vector3(0.96, 0.056, 0.36)
+	var strut_size := Vector3(0.055, 0.36, 0.16) if compact else Vector3(0.065, 0.44, 0.20)
+	for side in [-1.0, 1.0]:
+		var blade_mesh := BoxMesh.new()
+		blade_mesh.size = blade_size
+		var blade := MeshInstance3D.new()
+		blade.mesh = blade_mesh
+		blade.material_override = brass
+		blade.position = Vector3(side * sx, sy, sz)
+		blade.rotation.z = side * 0.22
+		rig.add_child(blade)
+		var strut_mesh := BoxMesh.new()
+		strut_mesh.size = strut_size
+		var strut := MeshInstance3D.new()
+		strut.mesh = strut_mesh
+		strut.material_override = brass
+		strut.position = Vector3(side * (sx - 0.18), sy + strut_size.y * 0.45, sz)
+		strut.rotation.z = -side * 0.16
+		rig.add_child(strut)
+
+func sync_workshop_visuals() -> void:
+	var w = career.workshop
+	var piezo: bool = w.is_equipped(Workshop.PIEZO)
+	var foils: bool = w.is_equipped(Workshop.FOILS)
+	var blower: bool = w.is_equipped(Workshop.BLOWER)
+	var token := "%s|%d|%d|%d" % [w.active_livery, int(piezo), int(foils), int(blower)]
+	if token == _visual_outfit_token:
+		return
+	_visual_outfit_token = token
+	var alb_col: Color = w.active_livery_color(false)
+	var moth_col: Color = w.active_livery_color(true)
+	_tint_airframe(albatross_model, false, alb_col, piezo, foils, blower)
+	_tint_airframe(moth_model, true, moth_col, piezo, foils, blower)
+	if rescue_view.stored_boats.has(Service.ALBATROSS):
+		_tint_airframe(rescue_view.stored_boats[Service.ALBATROSS], false, alb_col, piezo, foils, blower)
+	if rescue_view.stored_boats.has(Service.MOTH):
+		_tint_airframe(rescue_view.stored_boats[Service.MOTH], true, moth_col, piezo, foils, blower)
+
+func _tint_airframe(root: Node, compact: bool, paint_color: Color, piezo_active: bool, foils_active: bool, blower_active: bool) -> void:
+	if root == null:
+		return
+	var foils_node := root.get_node_or_null("StepFoilsFit") as Node3D
+	if foils_node != null:
+		foils_node.visible = foils_active
+	var primary_name := "CourierSage" if compact else "HandPaintedVermilion"
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(s) as StandardMaterial3D
+			if m == null:
+				continue
+			if m.resource_name == primary_name or mi.name.contains(primary_name):
+				if mi.get_surface_override_material(s) == null:
+					m = m.duplicate() as StandardMaterial3D
+					mi.set_surface_override_material(s, m)
+				m.albedo_color = paint_color
+			elif m.resource_name == "BoilerCopper" or mi.name.contains("BoilerCopper"):
+				if mi.get_surface_override_material(s) == null:
+					m = m.duplicate() as StandardMaterial3D
+					mi.set_surface_override_material(s, m)
+				m.emission_enabled = piezo_active
+				m.emission = Color("#f09848") if piezo_active else Color.BLACK
+				m.emission_energy_multiplier = 0.85 if piezo_active else 0.0
+			elif m.resource_name == "BurnishedBrass" or mi.name.contains("BurnishedBrass"):
+				if mi.get_surface_override_material(s) == null:
+					m = m.duplicate() as StandardMaterial3D
+					mi.set_surface_override_material(s, m)
+				m.roughness = 0.24 if blower_active else 0.34
+				m.albedo_color = Color("#e3b55f") if blower_active else Color("#cfa04e")
+
+func _make_primitive_airframe(model: Node3D, compact: bool, spinning: bool) -> Array[Node3D]:
 	var airscrews: Array[Node3D] = []
 	var livery := Palette.SAGE.darkened(0.16) if compact else RED
 	if compact:
@@ -452,52 +678,27 @@ func make_airframe(model: Node3D, compact: bool, spinning: bool) -> Array[Node3D
 func make_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var panel := PanelContainer.new()
-	hud_panel = panel
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(Palette.INK, 0.93)
-	style.border_color = Color("#739686")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(14)
-	style.content_margin_left = 22
-	style.content_margin_right = 22
-	style.content_margin_top = 13
-	style.content_margin_bottom = 14
-	panel.add_theme_stylebox_override("panel", style)
-	panel.position = Vector2(22,22)
-	layer.add_child(panel)
+	layer.add_child(cockpit_hud)
 	layer.add_child(board_view)
-	var stack := VBoxContainer.new()
-	panel.add_child(stack)
-	var title := Label.new()
-	title.text = "SLIPWAY & SPIRE"
-	title.add_theme_color_override("font_color", GOLD)
-	title.add_theme_font_size_override("font_size", 21)
-	stack.add_child(title)
-	cue = Label.new()
-	cue.custom_minimum_size.x = 575
-	cue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cue.add_theme_font_size_override("font_size", 18)
-	stack.add_child(cue)
-	hud = Label.new()
-	hud.add_theme_color_override("font_color", CREAM)
-	hud.add_theme_font_size_override("font_size", 16)
-	stack.add_child(hud)
-	notice = Label.new()
-	notice.add_theme_color_override("font_color", GOLD)
-	notice.add_theme_font_size_override("font_size", 18)
-	stack.add_child(notice)
-	control_hint = Label.new()
+	cockpit_hud.action_requested.connect(_queue_ui_key)
+	board_view.action_requested.connect(_queue_ui_key)
+	hud_panel = cockpit_hud.hud_panel
+	cue = cockpit_hud.cue
+	hud = cockpit_hud.hud
+	notice = cockpit_hud.notice
+	control_hint = cockpit_hud.control_hint
 	control_hint.text = PLANE_KEYS
-	control_hint.add_theme_font_size_override("font_size", 16)
-	stack.add_child(control_hint)
+
+func _queue_ui_key(code: int) -> void:
+	if code != 0:
+		pending_ui_keys.append(code)
 
 func key(code: int) -> float:
 	return float(Input.is_physical_key_pressed(code))
 
 func _physics_process(dt: float) -> void:
 	var actions := {}
-	for code in [KEY_C, KEY_R, KEY_F, KEY_E, KEY_G, KEY_T, KEY_B, KEY_H, KEY_I, KEY_N, KEY_V, KEY_J, KEY_K, KEY_X, KEY_Y, KEY_U, KEY_L, KEY_M, KEY_O, KEY_P, KEY_Q, KEY_ESCAPE, KEY_ENTER, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_Z]:
+	for code in [KEY_C, KEY_R, KEY_F, KEY_E, KEY_G, KEY_T, KEY_B, KEY_H, KEY_I, KEY_N, KEY_V, KEY_J, KEY_K, KEY_X, KEY_Y, KEY_U, KEY_L, KEY_M, KEY_O, KEY_P, KEY_Q, KEY_TAB, KEY_ESCAPE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_Z]:
 		actions[code] = bool(key(code))
 	step_controls(dt, key(KEY_W) - key(KEY_S), key(KEY_UP) - key(KEY_DOWN),
 		key(KEY_D) - key(KEY_A), bool(key(KEY_SPACE)), actions)
@@ -510,10 +711,19 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		if not career.passage.occupied():
 			check_saved_position()
 	contact_notice = maxf(0.0, contact_notice - dt)
+	handoff_cooldown = maxf(0.0, handoff_cooldown - dt)
 	var pressed := {}
 	for code in actions:
 		pressed[code] = actions[code] and not held_actions.get(code, false)
 	held_actions = actions.duplicate()
+	for ui_code in pending_ui_keys:
+		pressed[ui_code] = true
+	pending_ui_keys.clear()
+	if not board_mode.is_empty():
+		power = 0.0
+		nose = 0.0
+		turn = 0.0
+		boost = false
 	if pressed.get(KEY_C, false):
 		board_mode = ""
 		postcard = not postcard
@@ -521,6 +731,10 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	if career.passage.occupied():
 		audio_cues.boat_sound(0, 0, false, false, false)
 		spray.emitting = false
+		step_spray_left.emitting = false
+		step_spray_right.emitting = false
+		wing_vapor_left.emitting = false
+		wing_vapor_right.emitting = false
 		exhaust.emitting = false
 		step_cormorant(dt, power, nose, turn, pressed)
 		return
@@ -543,6 +757,8 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	sim.cargo_kg = career.cargo_mass()
 	sim.hull_mass = 4690.0 if compact else 5400.0
 	sim.wing_area = 40.0 if compact else 44.0
+	sim.apply_tuning(career.workshop.flight_tuning())
+	sync_workshop_visuals()
 	if demo:
 		demo_time += dt
 		power = 1.0 if demo_time < 18.0 else -1.0
@@ -563,19 +779,48 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		var pull: Vector3 = tether.pod - sim.pos
 		pull.y = 0.0
 		drift += pull.normalized() * (tether.tension * 2.2)
+	cam_shake = maxf(0.0, cam_shake - dt * 1.8)
+	landing_badge_time = maxf(0.0, landing_badge_time - dt)
 	sim.tick(dt, power, nose, turn, boost, drift, tow_drag, shore.aircraft_motion)
 	if sim.impact_speed > 0.0:
+		cam_shake = maxf(cam_shake, 0.52 if sim.hard_strike else 0.22)
 		pressed.clear()
 		report_contact()
 	if starting and sim.throttle >= 0.03:
-		audio_cues.sound("prop")
+		audio_cues.sound("prop", 1.15 if compact else 1.0)
+	if sim.just_stepped:
+		audio_cues.sound("step_pop", 1.12 if compact else 0.98)
+		cam_shake = maxf(cam_shake, 0.14)
 	if not was_wet and sim.wet:
-		audio_cues.sound("splash", clampf(1.16 - sim.touchdown_speed / 135.0, 0.77, 1.08))
+		var heavy: bool = sim.landing_grade == "Heavy splashdown"
+		var smooth_land: bool = sim.landing_grade == "Smooth splashdown"
+		var splash_cue := "heavy_splash" if heavy else ("smooth_splash" if smooth_land else "splash")
+		audio_cues.sound(splash_cue, clampf(1.14 - sim.touchdown_speed / 135.0, 0.77, 1.08))
 		touchdown.global_position = Vector3(sim.pos.x, 0.25, sim.pos.z)
+		touchdown.initial_velocity_max = 12.5 if heavy else (6.5 if smooth_land else 9.5)
 		touchdown.restart()
 		touchdown.emitting = true
+		cam_shake = maxf(cam_shake, 0.48 if heavy else (0.10 if smooth_land else 0.24))
+		if not sim.landing_grade.is_empty():
+			var outcome: Dictionary = career.workshop.record_landing(sim.landing_grade)
+			var bonus_add: int = int(outcome.get("bonus", 0))
+			var hull_dmg: float = float(outcome.get("damage", 0.0))
+			landing_badge_heavy = heavy
+			landing_badge_text = "%s · %d km/h" % [sim.landing_grade, roundi(sim.touchdown_speed * 3.6)]
+			if bonus_add > 0:
+				landing_badge_text += " · +%d Guild bonus (pot %d)" % [bonus_add, career.workshop.care_pot]
+				save_career()
+			elif smooth_land and career.workshop.care_pot > 0:
+				landing_badge_text += " · Claim +%d at Workshop" % career.workshop.care_pot
+			elif hull_dmg > 0.0:
+				landing_badge_text += " · Hull %d%% · Ease throttle" % roundi(career.workshop.hull * 100.0)
+				save_career()
+			elif heavy:
+				landing_badge_text += " · Ease throttle before touchdown"
+			landing_badge_time = 3.8
 	if boost and sim.steam > 0.02 and sim.throttle > 0.45 and not audio_cues.cues["steam"].playing:
 		audio_cues.sound("steam")
+		cam_shake = maxf(cam_shake, 0.16)
 	var works_was_ready: bool = career.kiln.working(career.clock)
 	if career.tick(dt):
 		report_ferry_arrival()
@@ -615,6 +860,14 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	moth_model.visible = career.service.active == Service.MOTH
 	sea_mat.set_shader_parameter("aircraft_xz", Vector2(sim.pos.x, sim.pos.z))
 	sea_mat.set_shader_parameter("shadow_weight", 0.29 * (1.0 - smoothstep(1.0, 24.0, sim.pos.y)))
+	var forward := Vector3(sin(sim.yaw), 0, -cos(sim.yaw))
+	var side := Vector3(cos(sim.yaw), 0, sin(sim.yaw))
+	var swell := OceanSwell.sample(Vector2(sim.pos.x, sim.pos.z), career.clock)
+	var bob_weight := clampf(1.0 - sim.speed / 26.0, 0.22, 1.0) if sim.wet else 0.0
+	var bob_y: float = float(swell["height"]) * bob_weight
+	var slope: Vector2 = swell["slope"]
+	var wave_pitch := (slope.x * forward.x + slope.y * forward.z) * 0.55 * bob_weight
+	var wave_roll := -(slope.x * side.x + slope.y * side.z) * 0.65 * bob_weight
 	wake.position = Vector3(sim.pos.x, 0, sim.pos.z)
 	wake.rotation.y = -sim.yaw
 	wake.visible = sim.wet and sim.speed > 3.0
@@ -623,16 +876,31 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	spray.position = Vector3(sim.pos.x, 0.24, sim.pos.z)
 	spray.rotation.y = -sim.yaw
 	spray.emitting = sim.wet and sim.on_step
+	var spray_span := 1.45 if compact else 2.05
+	step_spray_left.position = Vector3(sim.pos.x, 0.22, sim.pos.z) - side * spray_span - forward * 0.4
+	step_spray_left.rotation.y = -sim.yaw
+	step_spray_left.emitting = sim.wet and (sim.on_step or sim.speed > 13.5)
+	step_spray_right.position = Vector3(sim.pos.x, 0.22, sim.pos.z) + side * spray_span - forward * 0.4
+	step_spray_right.rotation.y = -sim.yaw
+	step_spray_right.emitting = sim.wet and (sim.on_step or sim.speed > 13.5)
+	exhaust.position = Vector3(0.0, 1.72, 0.45) if compact else Vector3(0.0, 1.56, 0.35)
+	exhaust.emission_box_extents = Vector3(0.45, 0.08, 0.35) if compact else Vector3(3.15, 0.08, 0.35)
 	exhaust.emitting = firing
-	audio_cues.boat_sound(sim.throttle, sim.speed, sim.wet, sim.on_step, firing)
-	plane.position = sim.pos
-	plane.rotation = Vector3(sim.pitch, -sim.yaw, -turn * minf(sim.speed / 85.0, 0.25))
+	var tip_x := 5.32 if compact else 6.76
+	var tip_y := 1.08 if compact else 1.33
+	wing_vapor_left.position = Vector3(-tip_x, tip_y, -0.35)
+	wing_vapor_right.position = Vector3(tip_x, tip_y, -0.35)
+	var vapor_on: bool = not sim.wet and (absf(sim.roll) > 0.27 or firing or sim.pitch > 0.23)
+	wing_vapor_left.emitting = vapor_on
+	wing_vapor_right.emitting = vapor_on
+	audio_cues.boat_sound(sim.throttle, sim.speed, sim.wet, sim.on_step, firing, compact, absf(sim.roll) / 0.58, dt)
+	plane.position = sim.pos + Vector3(0.0, bob_y, 0.0)
+	plane.rotation = Vector3(sim.pitch + sim.plow_pitch + wave_pitch, -sim.yaw, sim.roll + wave_roll)
 	for prop in propellers:
-		prop.rotation.z += dt * (1.5 + sim.throttle * 46)
-	var forward := Vector3(sin(sim.yaw), 0, -cos(sim.yaw))
-	var side := Vector3(cos(sim.yaw), 0, sin(sim.yaw))
-	var goal: Vector3 = sim.pos - forward * 18.0 + side * 5.5 + Vector3.UP * 6.3
-	var look_target: Vector3 = sim.pos + forward * 8.5 + Vector3.UP * 0.6
+		prop.rotation.z += dt * (2.2 + sim.throttle * 48.0 + (12.0 if firing else 0.0))
+	var bank_side: float = 5.3 - float(sim.roll) * 4.2
+	var goal: Vector3 = sim.pos - forward * 18.2 + side * bank_side + Vector3.UP * (6.2 + (0.6 if sim.on_step else 0.0))
+	var look_target: Vector3 = sim.pos + forward * 9.0 + Vector3.UP * (0.75 + float(sim.pitch) * 3.5)
 	if towing:
 		var span: Vector3 = sim.pos.lerp(tether.pod, 0.47)
 		goal = span - forward * 8.0 + side * 15.0 + Vector3.UP * 7.0
@@ -655,8 +923,14 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		# Keep the camera out over water when turning beside the cove wall.
 		goal.z = maxf(goal.z, Career.GROTTO.z - 4.0)
 	var camera_anchor: Vector3 = sim.pos + Vector3.UP * 1.25
-	cam.position = shore.camera_clear(camera_anchor, cam.position.lerp(goal, 1.0 - exp(-dt * 3.1)))
+	var shake_mag := cam_shake + (0.045 if firing else 0.0)
+	var shake_vec := Vector3(sin(career.clock * 53.0), cos(career.clock * 47.0), 0.0) * shake_mag * 0.35 if not postcard else Vector3.ZERO
+	cam.position = shore.camera_clear(camera_anchor, cam.position.lerp(goal, 1.0 - exp(-dt * 3.1))) + shake_vec
 	cam.look_at(look_target)
+	if not postcard:
+		cam.rotation.z += sim.roll * 0.13
+	var target_fov: float = 59.0 if postcard else (58.0 + clampf(float(sim.speed) / 55.0, 0.0, 1.0) * 4.5 + (4.5 if firing else 0.0) + (1.2 if sim.step_pop > 0.0 else 0.0))
+	cam.fov = lerpf(cam.fov, target_fov, 1.0 - exp(-dt * 4.5))
 	var phase := "Afloat" if sim.wet else "Airborne"
 	if sim.on_step:
 		phase = "On the step"
@@ -664,18 +938,95 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	if flash_time > 0.0:
 		cue.text = flash_text
 	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   Steam %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100,sim.steam*100, sky_clock.report_at(career.clock)]
+	cockpit_hud.update_header(career.service.craft_name(career.service.active), career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0)
+	cockpit_hud.update_flight_instruments(phase, sim.speed, sim.pos.y - Flight.WATERLINE, sim.vs, sim.throttle, sim.steam, firing, sim.on_step, false)
+	cockpit_hud.update_workshop_badges(career.workshop.hull, career.workshop.equipped_tags(), false)
+	cockpit_hud.update_landing_feedback(landing_badge_text, landing_badge_heavy, landing_badge_time > 0.0)
+	update_narrative_beats(dt)
+	update_world_signs()
 
 func place_sign(where: Vector3, caption: String) -> Label3D:
 	var sign := Label3D.new()
 	sign.text = caption
-	sign.font_size = 42
-	sign.outline_size = 6
-	sign.pixel_size = 0.026
+	sign.font_size = 38
+	sign.outline_size = 5
+	sign.outline_modulate = Color(Palette.INK, 0.90)
+	sign.pixel_size = 0.022
 	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sign.modulate = CREAM
+	sign.modulate = Color(CREAM, 0.90)
 	add_child(sign)
 	sign.position = where
+	if caption != "◇":
+		world_signs.append({"node": sign, "max_dist": 310.0 if caption.is_empty() else 148.0})
 	return sign
+
+func update_world_signs() -> void:
+	if cam == null:
+		return
+	for entry in world_signs:
+		var lbl: Label3D = entry["node"]
+		if not is_instance_valid(lbl):
+			continue
+		var alpha := 0.0
+		if not postcard:
+			var max_d: float = entry["max_dist"]
+			var dist := cam.global_position.distance_to(lbl.global_position)
+			alpha = 0.90 * (1.0 - smoothstep(max_d * 0.55, max_d, dist))
+		lbl.modulate.a = alpha
+		lbl.outline_modulate.a = alpha
+
+func make_target_ring() -> void:
+	target_ring = Node3D.new()
+	add_child(target_ring)
+	target_ring_mat = StandardMaterial3D.new()
+	target_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	target_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	target_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	target_ring_mat.albedo_color = Color(GOLD, 0.62)
+	target_ring_inner_mat = target_ring_mat.duplicate() as StandardMaterial3D
+	target_ring_inner_mat.albedo_color = Color(GOLD, 0.35)
+	var outer_torus := TorusMesh.new()
+	outer_torus.outer_radius = 1.0
+	outer_torus.inner_radius = 0.96
+	outer_torus.rings = 40
+	outer_torus.ring_segments = 6
+	target_ring_outer = MeshInstance3D.new()
+	target_ring_outer.mesh = outer_torus
+	target_ring_outer.material_override = target_ring_mat
+	target_ring_outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	target_ring.add_child(target_ring_outer)
+	var inner_torus := TorusMesh.new()
+	inner_torus.outer_radius = 0.78
+	inner_torus.inner_radius = 0.76
+	inner_torus.rings = 32
+	inner_torus.ring_segments = 6
+	target_ring_inner = MeshInstance3D.new()
+	target_ring_inner.mesh = inner_torus
+	target_ring_inner.material_override = target_ring_inner_mat
+	target_ring_inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	target_ring.add_child(target_ring_inner)
+	target_ring.hide()
+
+func update_target_ring(where: Vector3, airborne: bool, radius: float, ready: bool, shown: bool) -> void:
+	if target_ring == null:
+		return
+	target_ring.visible = shown and not postcard
+	if not target_ring.visible:
+		return
+	var pulse := 0.5 + 0.5 * sin(career.clock * 2.8)
+	var base_color := Color("#9df2c6").lerp(GOLD, 0.35) if ready else GOLD
+	target_ring_mat.albedo_color = Color(base_color, 0.70 if ready else (0.36 + 0.14 * pulse))
+	target_ring_inner_mat.albedo_color = Color(base_color, 0.38 if ready else (0.16 + 0.10 * pulse))
+	target_ring.position = where if airborne else Vector3(where.x, 0.30, where.z)
+	if airborne and cam != null:
+		var flat_to_cam := cam.global_position - target_ring.position
+		flat_to_cam.y = 0.0
+		if flat_to_cam.length_squared() > 0.01:
+			target_ring.rotation = Vector3(PI * 0.5, atan2(flat_to_cam.x, flat_to_cam.z), 0.0)
+	else:
+		target_ring.rotation = Vector3.ZERO
+	target_ring_outer.scale = Vector3.ONE * radius
+	target_ring_inner.scale = Vector3.ONE * (radius * (0.76 + 0.14 * pulse))
 
 func make_ports() -> void:
 	var crown: Vector3 = Career.CROWN
@@ -706,6 +1057,7 @@ func make_ports() -> void:
 	place_sign(blink + Vector3(0, 9.0, 0), "BOILING KETTLE")
 	make_lampwick()
 	guide = place_sign(Vector3.ZERO, "◇")
+	make_target_ring()
 
 func solid_box(size: Vector3, position_in_lagoon: Vector3, tint: Color) -> MeshInstance3D:
 	var solid := box(self, size, position_in_lagoon, tint)
@@ -714,15 +1066,21 @@ func solid_box(size: Vector3, position_in_lagoon: Vector3, tint: Color) -> MeshI
 
 func report_contact() -> void:
 	if sim.hard_strike:
+		if contact_notice <= 0.0:
+			career.workshop.record_contact(true)
 		var dropped: bool = career.current_tether().release()
 		audio_cues.sound("strain")
-		flash("Hard strike. Pod loose and afloat. R calls a tow." if dropped else
-			"Hard strike. Cargo kept. Turn clear or press R for a tow.")
+		var hull_pct := roundi(career.workshop.hull * 100.0)
+		flash(("Hard strike (Hull %d%%). Pod loose and afloat. R calls a tow." if dropped else
+			"Hard strike (Hull %d%%). Cargo kept. Repair at Workshop [Tab] or press R for a tow.") % hull_pct)
 		contact_notice = 1.0
 		save_career()
 	elif contact_notice <= 0.0:
-		flash("Skimmed a solid surface. Ease off and steer clear.")
+		career.workshop.record_contact(false)
+		var hull_pct := roundi(career.workshop.hull * 100.0)
+		flash("Skimmed a solid surface (Hull %d%%). Ease off and steer clear." % hull_pct)
 		contact_notice = 1.0
+		save_career()
 
 func check_saved_position() -> void:
 	var moved := false
@@ -805,9 +1163,47 @@ func report_ferry_arrival() -> void:
 		audio_cues.sound("lamp")
 	save_career()
 
+func speak(speaker_id: String, line: String, channel := "RADIO", duration := 8.8) -> void:
+	if demo:
+		return
+	cockpit_hud.show_radio(speaker_id, line, channel, duration)
+	audio_cues.sound("radio_click")
+
 func flash(message: String) -> void:
 	flash_text = message
 	flash_time = 4.5
+	var parsed: Dictionary = RadioCard.parse_speaker(message)
+	if not parsed.is_empty():
+		var channel := "QUAYSIDE" if (sim.wet and sim.speed <= 8.0) else "RADIO"
+		speak(str(parsed["id"]), str(parsed["line"]), channel, 8.8)
+
+func update_narrative_beats(dt: float) -> void:
+	cockpit_hud.tick_radio(dt)
+	if demo:
+		return
+	if not _opening_greeted and career.leg == Career.Leg.LOAD and sim.pos.distance_to(Career.HOME) < 35.0:
+		_opening_greeted = true
+		speak("jack", "Morning, pilot. Supplies are stacked for Crown Relay — press F when you’re ready to load.", "QUAYSIDE", 8.5)
+	if not career.kiln.working(career.clock):
+		return
+	var pilot_pos: Vector3 = career.passage.pos if career.passage.occupied() else sim.pos
+	var dist_kiln: float = career.horizontal_distance(pilot_pos, Region.KILN_SLIP)
+	if career.night_shift.ferry_called() and career.night_shift.ferry_progress(career.clock) >= 0.96 and not _kiln_ferry_announced:
+		_kiln_ferry_announced = true
+		if dist_kiln < 480.0:
+			audio_cues.sound("ferry_horn")
+			audio_cues.sound("lamp")
+			speak("mara", "Cinder Bell’s fast to the lit walkway and passengers are stepping ashore! You got Kiln Bay working again — Ada’s posting fresh runs if you’re staying.", "QUAYSIDE", 10.5)
+	if dist_kiln > 520.0:
+		_kiln_visit_zone = false
+	elif dist_kiln < 320.0 and not _kiln_visit_zone:
+		_kiln_visit_zone = true
+		if career.night_shift.ferry_home(career.clock) and _kiln_ferry_announced:
+			speak("mara", "Welcome back to Kiln Bay! Cinder Bell’s moored at the lit walkway — our crew’s ashore and the board & workshop are open.", "RADIO", 9.5)
+		elif not career.night_shift.ferry_called() and not _kiln_cold_hailed:
+			_kiln_cold_hailed = true
+			audio_cues.sound("ferry_horn", 0.94)
+			speak("mara", "Holding outside the mouth in Cinder Bell — Ada’s recovery slip is cold. Get that hoist kit to her quay and we can steam inside.", "RADIO", 9.5)
 
 func update_career(dt: float, pressed: Dictionary) -> void:
 	flash_time = maxf(0.0, flash_time - dt)
@@ -858,16 +1254,25 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			use_public_slip()
 	if pressed.get(KEY_F, false) and not demo:
 		var result := ""
+		var settled_handoff := false
 		if career.night_shift.active():
 			var returning_gauges: bool = career.night_shift.stage == Shift.Stage.GAUGE_HOME
 			var shift_load = career.night_shift.tow
-			result = career.handle_night_shift(sim.pos, sim.speed, sim.wet, not career.night_shift.recovering() or shore.tether_clear(sim.pos, shift_load.pod))
+			var was_recovering: bool = career.night_shift.recovering()
+			var ferry_was_called: bool = career.night_shift.ferry_called()
+			result = career.handle_night_shift(sim.pos, sim.speed, sim.wet, not was_recovering or shore.tether_clear(sim.pos, shift_load.pod))
 			if not result.is_empty():
 				if returning_gauges and not career.service.transferring():
 					chart_south = false
 					chart_kiln = false
 					chart_home = false
-				audio_cues.sound("hook" if shift_load.custody == Salvage.Custody.TOWED else "lamp")
+				if not ferry_was_called and career.night_shift.ferry_called():
+					chart_south = false
+					audio_cues.sound("harbour_wake")
+					audio_cues.sound("ferry_horn")
+				else:
+					audio_cues.sound("hook" if shift_load.custody == Salvage.Custody.TOWED else "lamp")
+				settled_handoff = shift_load.custody != Salvage.Custody.TOWED
 		elif career.kiln.active() and (career.kiln.tow.custody == Salvage.Custody.TOWED \
 			or career.kiln.tow.can_hook(sim.pos, sim.speed, sim.wet, false)):
 			var was_towed: bool = career.kiln.tow.custody == Salvage.Custody.TOWED
@@ -876,18 +1281,32 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 				sim.throttle = 0.0
 				sim.speed = 0.0
 				audio_cues.sound("lamp")
+				settled_handoff = true
 			elif career.kiln.tow.custody == Salvage.Custody.TOWED:
 				audio_cues.sound("winch" if was_towed else "hook")
+		elif career.survey.active() and career.survey_action(sim.pos, sim.speed, sim.wet).begins_with("Z"):
+			result = career.handle_survey(sim.pos, sim.speed, sim.wet)
+			if not result.is_empty():
+				audio_cues.sound("lamp")
+				settled_handoff = true
 		elif career.escort.return_pending() and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
 			result = career.escort_debrief()
+			settled_handoff = not result.is_empty()
 		elif career.service.underway():
 			result = career.attend_rescue(sim.pos, sim.speed, sim.wet)
 			if not result.is_empty():
 				audio_cues.sound("lamp" if career.service.staffed() else "hook")
+				settled_handoff = true
 		elif career.charter.accepted != Charter.NONE:
 			var reward: int = career.charter.deliver(sim.pos, sim.speed, sim.wet, career.clock)
 			if reward > 0:
 				result = "Lampwick delivery logged. +%d scrip. More work back at the Grotto." % reward
+				settled_handoff = true
+		elif career.carrying_packet() and not career.packet_offer(sim.pos, sim.speed, sim.wet).is_empty():
+			result = career.handle_packet(sim.pos, sim.speed, sim.wet)
+			if not result.is_empty():
+				audio_cues.sound("lamp")
+				settled_handoff = true
 		elif career.leg == Career.Leg.BLINK_RUN \
 			and career.lanterns.can_hook(sim.pos, sim.speed, sim.wet, career.window_open()) \
 			and not shore.tether_clear(sim.pos, career.lanterns.pod):
@@ -899,14 +1318,44 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 				if career.lanterns.custody == Salvage.Custody.DELIVERED and before != Salvage.Custody.DELIVERED:
 					audio_cues.sound("lamp")
 					result = "Wren: You brought the relay home. Watch the mast. I’ll signal the incoming tender. +135 scrip."
+					settled_handoff = true
 				elif career.lanterns.custody == Salvage.Custody.TOWED:
 					audio_cues.sound("hook" if before != Salvage.Custody.TOWED else "winch")
-		if not result.is_empty():
+				else:
+					settled_handoff = true
+		if result.is_empty() and handoff_cooldown <= 0.0:
+			var packet_pickup: String = career.packet_offer(sim.pos, sim.speed, sim.wet)
+			if not packet_pickup.is_empty():
+				result = career.handle_packet(sim.pos, sim.speed, sim.wet)
+				if not result.is_empty():
+					audio_cues.sound("lamp")
+					settled_handoff = true
+			elif career.service.staffed() and not sim.wet and sim.pos.distance_to(career.passage.hook_position()) <= 42.0 \
+				and career.passage.capture_status(sim, career.clock).is_empty():
+				try_trapeze()
+				if career.passage.occupied():
+					render_cormorant(dt, true)
+					return
+			elif at_public_slip():
+				use_public_slip()
+				result = "__handled__"
+			elif career.service.staffed() and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
+				berth_at_staff_slip()
+				result = "__handled__"
+			elif can_berth():
+				berth_at_sea_slip()
+				result = "__handled__"
+		if result == "__handled__":
+			pass
+		elif not result.is_empty():
 			sim.cargo_kg = career.cargo_mass()
+			if settled_handoff:
+				handoff_cooldown = 0.35
 			flash(result)
 			save_career()
 		else:
-			flash("Get closer and match the approach shown below.")
+			var hint_msg := build_approach_coach(career.target(), career.place(), career.horizontal_distance(sim.pos, career.target()))
+			flash(hint_msg if not hint_msg.is_empty() else ("Press J to open the %s board." % board_port() if not board_port().is_empty() else "Close on the beacon ring and match the approach shown."))
 	update_world_structures(dt)
 	career.service.track(sim.pos)
 	var rescue_active: bool = career.service.underway()
@@ -938,7 +1387,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	elif to_basin:
 		target = Region.basin_waypoint(sim.pos, career.packet == Career.Packet.REPLY, Charter.HARBOR)
 	var south_guidance: bool = chart_south and career.service.active == Service.MOTH \
-		and (charting_kiln or career.night_shift.stage == Shift.Stage.GAUGE)
+		and (charting_kiln or career.night_shift.stage == Shift.Stage.GAUGE or (career.night_shift.stage == Shift.Stage.PARTS and career.night_shift.ridge_kit))
 	if south_guidance and not Kiln.south_open(career.clock) and sim.pos.z > Region.KILN_SOUTH_SLOT.z + 20.0:
 		chart_south = false
 		south_guidance = false
@@ -1009,7 +1458,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	if south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT]:
 		place_name = "South Shoulder"
 		approach = "Hold marked height · Q returns to west lights"
-	var line := "%s  %s  %dm   ·   %s   ·   %d kg   ·   %d scrip" % [direction, place_name, roundi(range_m), approach, roundi(career.cargo_mass()), career.scrip + career.charter.total_paid]
+	var line := "%s  %s  %dm  ·  %s" % [direction, place_name, roundi(range_m), approach]
 	notice.text = line
 	if active and career.charter.may_deliver(sim.pos, sim.speed, sim.wet):
 		notice.text = "F  Hand over the Lampwick cargo"
@@ -1040,7 +1489,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		notice.text = packet_action
 	if at_public_slip():
 		var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven")))
-		var service := "H  %s slip · Steam and tow service" % slip_name
+		var service := "F/H  %s slip · Steam and tow service" % slip_name
 		notice.text = service if packet_action.is_empty() else packet_action + "    ·    " + service
 		if kiln_service_available() and not fleet_port().is_empty():
 			notice.text += "   ·   K  Fleet"
@@ -1051,10 +1500,179 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		notice.text = survey_offer + ("    ·    H  Steam and tow service" if at_far_lantern() else "")
 	if career.kiln.delivered() and not career.kiln.working(career.clock) and sim.pos.distance_to(Region.KILN_SLIP) < 85.0:
 		notice.text = "Ada is fitting the engine · Steam slip opens in %ds" % ceili(career.kiln.ready_at - career.clock)
+	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or active or rescue_active \
+		or escort_active or surveying or kiln_job or charting_kiln or viewing_carrier or to_basin
+	cockpit_hud.update_compass(sim.yaw, bearing, place_name, range_m, has_objective)
+	var prompts := collect_plane_prompts(target, place_name, range_m, active, rescue_active, escort_active, surveying, kiln_job, charting_kiln, viewing_carrier, to_basin)
+	cockpit_hud.update_prompts(prompts["primary"], prompts["secondary"], prompts["coach"], dt)
+	var ring_airborne: bool = (career.leg == Career.Leg.CROWN_RUN and not active and not kiln_job and not surveying and not rescue_active and not escort_active) \
+		or (active and career.charter.accepted == Charter.PUMPS) or viewing_carrier \
+		or (south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT])
+	var ring_radius := 14.0 if ring_airborne else (9.0 if (target == career.lanterns.pod or target == career.kiln.tow.pod or target == career.night_shift.tow.pod or target == Service.PUNT or target == Region.RAFT_FLOAT) else 12.0)
+	var ring_ready: bool = not prompts["primary"].is_empty() and range_m <= (88.0 if ring_airborne else 45.0)
+	var show_ring: bool = has_objective or not prompts["primary"].is_empty()
+	update_target_ring(target, ring_airborne, ring_radius, ring_ready, show_ring)
 	update_board()
 	dirty_clock += dt
 	if dirty_clock > 8.0:
 		save_career()
+
+func build_approach_coach(target: Vector3, place_name: String, range_m: float) -> String:
+	var active: bool = career.charter.accepted != Charter.NONE
+	var alt_m := maxf(0.0, sim.pos.y - Flight.WATERLINE)
+	var kph := roundi(sim.speed * 3.6)
+	if career.kiln.delivered() and not career.kiln.working(career.clock) and sim.pos.distance_to(Region.KILN_SLIP) < 85.0:
+		return "Ada is fitting Brindle’s engine · ready in %ds" % ceili(career.kiln.ready_at - career.clock)
+	if career.survey.active() and career.survey.stage == Survey.Stage.OUTBOUND and not career.survey.crew_ready(career.clock) and range_m < 140.0:
+		return "Crew still preparing approach · ready in %ds" % ceili(career.survey.ready_at - career.clock)
+	if career.leg == Career.Leg.CROWN_RUN and not active and range_m < 240.0:
+		if sim.wet:
+			return "Accelerate onto the step and pull ↑ to climb toward Crown Relay"
+		if sim.pos.y < Career.CROWN.y - 25.0 or sim.pos.y > Career.CROWN.y + 25.0:
+			return "Pass Crown Relay between 8–58 m altitude (now %d m)" % roundi(alt_m)
+		if sim.speed > 58.0:
+			return "Ease throttle below 208 km/h past Crown Relay"
+		return "Close within 85 m of Crown Relay (%d m)" % roundi(range_m)
+	if active and career.charter.accepted == Charter.PUMPS and range_m < 240.0:
+		if sim.wet:
+			return "Climb to 5–47 m to pass Lampwick Crane"
+		if sim.pos.y < Charter.CRANE.y - 21.0 or sim.pos.y > Charter.CRANE.y + 21.0:
+			return "Pass Lampwick Crane between 5–47 m altitude (now %d m)" % roundi(alt_m)
+		return "Close within 76 m of Lampwick Crane (%d m)" % roundi(range_m)
+	if career.leg == Career.Leg.BLINK_RUN and career.lanterns.custody == Salvage.Custody.SHOAL and not career.window_open() and range_m < 220.0:
+		return "Kettle tide opens in %ds · Wait at Wren’s [T] or hold clear" % ceili(career.window_seconds())
+	if career.service.rescue == Service.Rescue.SEARCH and not career.service.night(career.clock):
+		return "Iona’s signal lights after dusk · Wait at Wren’s [T]"
+	if career.lanterns.custody == Salvage.Custody.TOWED and range_m < 80.0 and not career.tow_at_grotto(sim.pos, sim.speed, sim.wet):
+		if sim.speed > 12.0:
+			return "Slow below 43 km/h to unload the archive pod (now %d km/h)" % kph
+		if career.horizontal_distance(sim.pos, Career.GROTTO) <= 43.0:
+			return "Draw the towed pod inside Wren’s cove to unload"
+	if (career.kiln.active() or career.night_shift.recovering()) and career.current_tether().custody == Salvage.Custody.TOWED and range_m < 90.0:
+		if sim.speed > 6.0:
+			return "Slow below 22 km/h into Ada’s berth (now %d km/h)" % kph
+		if career.horizontal_distance(sim.pos, Region.KILN_SLIP) <= 22.0:
+			return "Bring the towed cradle inside Ada’s marked berth"
+	if range_m < 190.0:
+		if not sim.wet:
+			return "Ease throttle (S) and set down on open water ahead of %s" % place_name
+		var max_mps := 12.0
+		if career.night_shift.active():
+			max_mps = 6.0
+		elif career.service.underway() or career.survey.active():
+			max_mps = 8.0
+		if sim.speed > max_mps:
+			return "Coast below %d km/h afloat (now %d km/h)" % [roundi(max_mps * 3.6), kph]
+		var hooking: bool = (career.leg == Career.Leg.BLINK_RUN and career.lanterns.custody in [Salvage.Custody.SHOAL, Salvage.Custody.FLOATING]) \
+			or (career.kiln.active() and career.kiln.tow.custody == Salvage.Custody.FLOATING) \
+			or (career.night_shift.recovering() and career.night_shift.tow.custody == Salvage.Custody.FLOATING)
+		if hooking and range_m > 18.0:
+			return "Taxi within 18 m of %s (now %d m)" % [place_name, roundi(range_m)]
+	return ""
+
+func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, active: bool, rescue_active: bool, escort_active: bool, surveying: bool, kiln_job: bool, charting_kiln: bool, viewing_carrier: bool, to_basin: bool) -> Dictionary:
+	var primary := {}
+	var secondary: Array = []
+	var tether = career.current_tether()
+	var towing: bool = tether.custody == Salvage.Custody.TOWED
+	if career.night_shift.active():
+		var at_quay: bool = sim.wet and sim.speed <= 6.0 and career.horizontal_distance(sim.pos, Region.KILN_SLIP) <= 22.0
+		match career.night_shift.stage:
+			Shift.Stage.PARTS, Shift.Stage.FREIGHT:
+				if at_quay:
+					var parts_verb := "Deliver hoist relay to Ada" if (career.night_shift.stage == Shift.Stage.PARTS and career.night_shift.ridge_kit) else "Deliver boiler parts to Ada"
+					primary = {"key": KEY_F, "key_label": "F", "verb": parts_verb}
+			Shift.Stage.RECOVERY, Shift.Stage.REPEAT_RECOVERY:
+				if towing:
+					if at_quay and career.horizontal_distance(tether.pod, Region.KILN_SLIP) <= 22.0:
+						primary = {"key": KEY_F, "key_label": "F", "verb": "Hand over condenser to Mara"}
+					elif not tether.reeling:
+						primary = {"key": KEY_F, "key_label": "F", "verb": "Reel in tow line"}
+				elif tether.can_hook(sim.pos, sim.speed, sim.wet, false):
+					primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple condenser cradle"}
+			Shift.Stage.FOLIO:
+				if career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
+					primary = {"key": KEY_F, "key_label": "F", "verb": "Deliver signed folio to Iona"}
+			Shift.Stage.GAUGE:
+				if sim.wet and sim.speed <= 6.0 and career.horizontal_distance(sim.pos, Region.KILN_GAUGE) <= 22.0:
+					primary = {"key": KEY_F, "key_label": "F", "verb": "Hand over gauges to Mara"}
+			Shift.Stage.GAUGE_HOME:
+				if career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
+					primary = {"key": KEY_F, "key_label": "F", "verb": "Log gauge readings with Iona"}
+	elif career.kiln.active():
+		if career.kiln.at_crane(sim.pos, sim.speed, sim.wet):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Hand over Brindle’s engine"}
+		elif career.kiln.tow.custody == Salvage.Custody.TOWED and not career.kiln.tow.reeling:
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Reel in Brindle’s engine"}
+		elif career.kiln.tow.can_hook(sim.pos, sim.speed, sim.wet, false):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brindle’s engine"}
+	elif surveying:
+		var s_offer: String = career.survey_action(sim.pos, sim.speed, sim.wet)
+		if s_offer.begins_with("Z"):
+			primary = {"key": KEY_F, "key_label": "F", "verb": s_offer.substr(3).strip_edges()}
+	elif career.escort.return_pending() and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Iona’s escort debrief"}
+	elif rescue_active:
+		if career.service.can_pick_up(sim.pos, sim.speed, sim.wet, career.clock):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Bring Iona aboard"}
+		elif career.service.can_return(sim.pos, sim.speed, sim.wet):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Bring Iona home to Wren’s"}
+	elif active:
+		if career.charter.may_deliver(sim.pos, sim.speed, sim.wet):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Hand over Lampwick cargo"}
+	elif career.carrying_packet():
+		var p_offer: String = career.packet_offer(sim.pos, sim.speed, sim.wet)
+		if not p_offer.is_empty():
+			primary = {"key": KEY_F, "key_label": "F", "verb": p_offer.substr(3).strip_edges()}
+	elif not charting_kiln and not kiln_job and not surveying and not active and not rescue_active and career.can_act(sim.pos, sim.speed, sim.wet):
+		var c_offer: String = career.offer(sim.pos, sim.speed, sim.wet)
+		if not c_offer.is_empty():
+			primary = {"key": KEY_F, "key_label": "F", "verb": c_offer.substr(3).strip_edges()}
+
+	if primary.is_empty():
+		var pkt: String = career.packet_offer(sim.pos, sim.speed, sim.wet)
+		if not pkt.is_empty():
+			primary = {"key": KEY_F, "key_label": "F", "verb": pkt.substr(3).strip_edges()}
+		elif viewing_carrier and not sim.wet and sim.pos.distance_to(career.passage.hook_position()) <= 42.0 and career.passage.capture_status(sim, career.clock).is_empty():
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Hook Cormorant trapeze"}
+		elif at_public_slip():
+			var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven")))
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor & top up steam · %s" % slip_name}
+		elif career.service.staffed() and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Secure boat & top up steam"}
+		elif can_berth():
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Assisted slip berth"}
+
+	if towing:
+		if career.lanterns.custody == Salvage.Custody.TOWED and career.lanterns.can_stow(sim.pos, sim.speed, sim.wet):
+			secondary.append({"key": KEY_E, "key_label": "E", "verb": "Stow pod aboard"})
+		secondary.append({"key": KEY_G, "key_label": "G", "verb": "Release line"})
+	if career.can_wait(sim.pos, sim.speed, sim.wet):
+		secondary.append({"key": KEY_T, "key_label": "T", "verb": "Wait for Kettle tide"})
+	elif rescue_wait_allowed():
+		secondary.append({"key": KEY_T, "key_label": "T", "verb": "Wait until dusk"})
+	var port := board_port()
+	if not port.is_empty() and career.leg != Career.Leg.LOAD:
+		secondary.append({"key": KEY_J, "key_label": "J", "verb": "%s Board" % port})
+	if not workshop_port().is_empty() and (career.leg != Career.Leg.LOAD or career.balance() >= 70 or career.workshop.needs_repair() or career.workshop.care_pot > 0):
+		secondary.append({"key": KEY_TAB, "key_label": "Tab", "verb": workshop_pill_label()})
+	if not fleet_port().is_empty():
+		secondary.append({"key": KEY_K, "key_label": "K", "verb": "Fleet"})
+	var at_mast_slip: bool = career.passage.owned and ((career.passage.berth == Passage.WREN and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet)) \
+		or (career.passage.berth == Passage.KILN and sim.wet and sim.speed <= 8.0 and career.horizontal_distance(sim.pos, Region.KILN_GUEST_BERTH) < 22.0))
+	if at_mast_slip:
+		secondary.append({"key": KEY_Y, "key_label": "Y", "verb": "Board Cormorant"})
+	if career.service.active == Service.MOTH and (charting_kiln or career.night_shift.stage == Shift.Stage.GAUGE or (career.night_shift.stage == Shift.Stage.PARTS and career.night_shift.ridge_kit)):
+		secondary.append({"key": KEY_Q, "key_label": "Q", "verb": "West lights" if chart_south else "South Shoulder"})
+
+	var coach := ""
+	if primary.is_empty():
+		coach = build_approach_coach(target, place_name, range_m)
+		if coach.is_empty() and career.lanterns.custody == Salvage.Custody.TOWED and not career.lanterns.can_stow(sim.pos, sim.speed, sim.wet):
+			coach = "Tow home to Wren’s, or reel in and slow below 22 km/h to stow [E]"
+		elif coach.is_empty() and not port.is_empty() and secondary.size() > 0 and career.leg == Career.Leg.COMPLETE and not active and not rescue_active and not escort_active and not surveying and not kiln_job and not to_basin:
+			coach = "Docked at %s · Open the job board [J] for work" % port
+	return {"primary": primary, "secondary": secondary, "coach": coach}
 
 func update_world_structures(dt: float) -> void:
 	var blink_height := 0.35 if career.lift_working and career.window_open() else -4.5
@@ -1073,6 +1691,11 @@ func load_career() -> void:
 		return
 	sim = restored_flight
 	sim.cargo_kg = career.cargo_mass()
+	sim.apply_tuning(career.workshop.flight_tuning())
+	sync_workshop_visuals()
+	_kiln_ferry_announced = career.night_shift.ferry_home(career.clock)
+	_kiln_visit_zone = career.horizontal_distance(sim.pos, Region.KILN_SLIP) < 320.0
+	_kiln_cold_hailed = false
 	cormorant.sync(career.passage, 0.0)
 	rescue_view.sync(career)
 	chart_home = career.service.transfer_destination() in [Service.WATER, Service.HANGAR] or (career.service.parked_at_wrens() and sim.pos.x > Region.KILN_GATE.x)
@@ -1107,6 +1730,8 @@ func active_instruction() -> String:
 	if career.night_shift.active():
 		match career.night_shift.stage:
 			Shift.Stage.PARTS, Shift.Stage.FREIGHT:
+				if career.night_shift.stage == Shift.Stage.PARTS and career.night_shift.ridge_kit:
+					return "Mara · Fly Moth over the South Shoulder (Q) or west lights with the hoist relay."
 				return "Ada · Follow the west lights with the boiler parts."
 			Shift.Stage.FOLIO, Shift.Stage.GAUGE_HOME:
 				return "Iona · Return west with the signed paperwork."
@@ -1231,11 +1856,14 @@ func update_conditions() -> void:
 	var basin_air := maxf(smoothstep(960.0, 1630.0, -sim.pos.z), smoothstep(510.0, 1020.0, absf(sim.pos.x)))
 	sky_env.fog_density = lerpf(0.0018, 0.00048, basin_air) + 0.0056 * mist * lerpf(1.0, 0.19, basin_air)
 	sky_env.fog_light_color = Color("#29465a").lerp(Palette.MIST, day)
-	sunlight.light_energy = lerpf(0.12, 0.81, day) * (1.0 - 0.45 * mist)
-	sunlight.light_color = Color("#98bada").lerp(Color("#ffe2b7"), day)
+	sunlight.light_energy = lerpf(0.14, 0.90, day) * (1.0 - 0.42 * mist)
+	sunlight.light_color = Color("#98bada").lerp(Color("#ffe4b8"), day)
 	sunlight.rotation_degrees.x = lerpf(-10.0, -41.0, day)
 	sea_mat.set_shader_parameter("daylight", day)
 	sea_mat.set_shader_parameter("sea_mist", mist)
+	if cloud_mat != null:
+		cloud_mat.set_shader_parameter("daylight", day)
+		cloud_mat.set_shader_parameter("sea_mist", mist)
 	for lamp in lamps:
 		lamp.light_energy = lerpf(1.43, 0.58, day)
 
@@ -1243,6 +1871,21 @@ func update_conditions() -> void:
 func can_berth() -> bool:
 	return career.mast_powered() and career.charter.accepted == Charter.NONE \
 		and career.afloat_at(sim.pos, sim.speed, sim.wet, Career.SLIP)
+
+func berth_at_staff_slip() -> void:
+	sim = Flight.new()
+	sim.pos = Service.STAFF_SLIP
+	sim.yaw = -2.05
+	var report: String = career.escort_debrief()
+	flash(report if not report.is_empty() else "Iona caught your line and topped up the boiler. K opens the fleet board.")
+	save_career()
+
+func berth_at_sea_slip() -> void:
+	sim = Flight.new()
+	sim.pos = Career.SLIP
+	sim.yaw = -1.3
+	flash("Wren’s mechanic caught your line. Secured at the sea slip.")
+	save_career()
 
 func salvage_controls(pressed: Dictionary) -> void:
 	if pressed.get(KEY_T, false) and career.can_wait(sim.pos, sim.speed, sim.wet):
@@ -1260,18 +1903,9 @@ func salvage_controls(pressed: Dictionary) -> void:
 		else:
 			flash("Reel all the way in with F, then slow below 22 km/h to stow.")
 	if pressed.get(KEY_B, false) and career.service.staffed() and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
-		sim = Flight.new()
-		sim.pos = Service.STAFF_SLIP
-		sim.yaw = -2.05
-		var report: String = career.escort_debrief()
-		flash(report if not report.is_empty() else "Iona caught your line and topped up the boiler. K opens the fleet board.")
-		save_career()
+		berth_at_staff_slip()
 	elif pressed.get(KEY_B, false) and can_berth():
-		sim = Flight.new()
-		sim.pos = Career.SLIP
-		sim.yaw = -1.3
-		flash("Wren’s mechanic caught your line. Secured at the sea slip.")
-		save_career()
+		berth_at_sea_slip()
 
 func make_salvage_view() -> void:
 	var blink := Career.BLINK
@@ -1447,6 +2081,24 @@ func board_port() -> String:
 		return "Kiln Bay"
 	return ""
 
+func workshop_port() -> String:
+	if not sim.wet or sim.speed > 4.0:
+		return ""
+	if career.horizontal_distance(sim.pos, Career.GROTTO) <= 43.0:
+		return "Wren’s Grotto"
+	if career.horizontal_distance(sim.pos, Career.HOME) <= 31.0:
+		return "Barnacle Jack’s"
+	if kiln_service_available() or covered_service_available():
+		return "Kiln Bay"
+	return ""
+
+func workshop_pill_label() -> String:
+	if career.workshop.care_pot > 0:
+		return "Workshop · Claim +%d" % career.workshop.care_pot
+	if career.workshop.hull < 0.85:
+		return "Workshop · Repair %d%%" % roundi(career.workshop.hull * 100.0)
+	return "Workshop"
+
 func rescue_wait_allowed() -> bool:
 	return career.service.rescue == Service.Rescue.SEARCH and not career.service.night(career.clock) \
 		and board_port() == "Wren’s Grotto" and sim.speed <= 2.0
@@ -1489,26 +2141,54 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 	if pressed.get(KEY_ESCAPE, false):
 		board_mode = ""
 		return true
+	if not board_mode.is_empty():
+		if pressed.get(KEY_UP, false):
+			board_view.move_selection(-1)
+			return true
+		if pressed.get(KEY_DOWN, false):
+			board_view.move_selection(1)
+			return true
+		if pressed.get(KEY_ENTER, false) and not (board_mode == "jobs" and board_port() == "Wren’s Grotto" and career.leg == Career.Leg.LANTERNS_OFFER):
+			var chosen: int = board_view.selected_key()
+			if chosen != 0 and chosen != KEY_ENTER:
+				pressed = pressed.duplicate()
+				pressed[chosen] = true
 	if board_mode == "kiln" and board_port() in ["Wren’s Grotto", "Kiln Bay"]:
 		var shift = career.night_shift
 		var home := board_port() == "Wren’s Grotto"
 		var job_started := false
 		if career.can_take_night_shift():
-			if home and career.service.active == Service.ALBATROSS and pressed.get(KEY_1, false):
-				if shift.stage == Shift.Stage.OFFER:
-					shift.stage = Shift.Stage.PARTS
-					job_started = true
-				elif shift.stage == Shift.Stage.COMPLETE:
-					shift.stage = Shift.Stage.FREIGHT
-					job_started = true
+			if home and pressed.get(KEY_1, false):
+				if career.service.active == Service.ALBATROSS:
+					if shift.stage == Shift.Stage.OFFER:
+						shift.stage = Shift.Stage.PARTS
+						shift.ridge_kit = false
+						job_started = true
+						speak("ada", "Heavy hoist boiler parts aboard Albatross. Follow the west pilot lights to my quay — Cinder Bell’s waiting outside.", "RADIO", 9.0)
+					elif shift.stage == Shift.Stage.COMPLETE:
+						shift.stage = Shift.Stage.FREIGHT
+						job_started = true
+				elif shift.stage in [Shift.Stage.OFFER, Shift.Stage.COMPLETE]:
+					flash("Heavy boiler parts need Albatross. Swap boats at Iona’s slip (K).")
+			elif home and pressed.get(KEY_2, false):
+				if career.service.active == Service.MOTH:
+					if shift.stage == Shift.Stage.OFFER:
+						shift.start_ridge_run()
+						chart_kiln = true
+						chart_south = Kiln.south_open(career.clock)
+						chart_home = false
+						job_started = true
+						speak("mara", "Express hoist relay aboard Moth! Take the South Shoulder before daylight fades — Cinder Bell’s holding outside the mouth.", "RADIO", 9.5)
+					elif shift.stage == Shift.Stage.COMPLETE:
+						shift.stage = Shift.Stage.GAUGE
+						job_started = true
+				elif shift.stage in [Shift.Stage.OFFER, Shift.Stage.COMPLETE]:
+					flash("The South Shoulder ridge run needs Moth. Swap boats at Iona’s slip (K).")
 			elif not home and shift.stage == Shift.Stage.RECOVERY_OFFER and career.service.active == Service.ALBATROSS:
 				if pressed.get(KEY_3, false) or pressed.get(KEY_4, false):
 					job_started = shift.begin_recovery(pressed.get(KEY_4, false), career.clock)
 			elif not home and shift.stage == Shift.Stage.COMPLETE and career.service.active == Service.ALBATROSS and pressed.get(KEY_3, false):
 				shift.begin_repeat()
-				job_started = true
-			elif home and shift.stage == Shift.Stage.COMPLETE and career.service.active == Service.MOTH and pressed.get(KEY_2, false):
-				shift.stage = Shift.Stage.GAUGE
 				job_started = true
 		if not home and pressed.get(KEY_X, false) and shift.divert():
 			job_started = true
@@ -1566,6 +2246,48 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 	if pressed.get(KEY_K, false) and not fleet_port().is_empty():
 		board_mode = "" if board_mode == "fleet" else "fleet"
 		sim.throttle = 0.0
+		return true
+	if pressed.get(KEY_TAB, false) and not workshop_port().is_empty():
+		board_mode = "" if board_mode == "workshop" else "workshop"
+		if board_mode == "workshop":
+			sim.throttle = 0.0
+		return true
+	if board_mode == "workshop":
+		if workshop_port().is_empty():
+			board_mode = ""
+			return false
+		var res := {}
+		var avail: int = career.balance()
+		if pressed.get(KEY_1, false):
+			res = career.workshop.buy_or_toggle_relic(Workshop.PIEZO, avail)
+		elif pressed.get(KEY_2, false):
+			res = career.workshop.buy_or_toggle_relic(Workshop.FOILS, avail)
+		elif pressed.get(KEY_3, false):
+			res = career.workshop.buy_or_toggle_relic(Workshop.BLOWER, avail)
+		elif pressed.get(KEY_4, false):
+			res = career.workshop.buy_or_apply_livery(Workshop.LIVERY_COBALT, avail)
+		elif pressed.get(KEY_5, false):
+			res = career.workshop.buy_or_apply_livery(Workshop.LIVERY_OCHRE, avail)
+		elif pressed.get(KEY_6, false):
+			res = career.workshop.buy_or_apply_livery(Workshop.LIVERY_CRIMSON, avail)
+		elif pressed.get(KEY_0, false):
+			res = career.workshop.buy_or_apply_livery(Workshop.LIVERY_DEFAULT, avail)
+		elif pressed.get(KEY_7, false):
+			res = career.workshop.repair(avail)
+		elif pressed.get(KEY_8, false):
+			res = career.workshop.claim_care_bonus()
+		if not res.is_empty():
+			if res.get("ok", false):
+				if int(res.get("claimed", 0)) > 0 or bool(res.get("bought", false)):
+					audio_cues.sound("coin")
+				else:
+					audio_cues.sound("wrench")
+				sim.apply_tuning(career.workshop.flight_tuning())
+				sync_workshop_visuals()
+				save_career()
+			else:
+				audio_cues.sound("strain", 0.85)
+			flash(str(res.get("message", "")))
 		return true
 	if board_mode == "jobs" and not board_port().is_empty():
 		if pressed.get(KEY_O, false):
@@ -1649,10 +2371,65 @@ func start_ferry_chart() -> void:
 
 func update_board() -> void:
 	board_view.visible = not board_mode.is_empty() and not postcard
+	cockpit_hud.set_board_open(board_view.visible)
 	if not board_view.visible:
 		return
+	board_view.position.y = maxf(136.0, hud_panel.position.y + maxf(hud_panel.size.y, hud_panel.get_combined_minimum_size().y) + 10.0)
 	var service = career.service
 	var rows: Array[String] = []
+	var quick: Array = []
+	if board_mode == "workshop":
+		var wport := workshop_port()
+		if wport.is_empty():
+			board_mode = ""
+			board_view.hide()
+			cockpit_hud.set_board_open(false)
+			return
+		var w = career.workshop
+		var avail: int = career.balance()
+		var hull_pct := roundi(w.hull * 100.0)
+		var wear_note := " (drag penalty)" if w.hull < 0.80 else ""
+		var summary := "Balance: %d scrip   ·   Hull: %d%%%s   ·   Paint: %s" % [avail, hull_pct, wear_note, w.active_livery_name()]
+		if w.care_pot > 0:
+			summary += "   ·   Guild bonus: +%d scrip" % w.care_pot
+		var actions: Array = []
+		for i in Workshop.RELICS.size():
+			var spec: Dictionary = Workshop.RELICS[i]
+			var rid: String = spec["id"]
+			var status := "%d scrip" % int(spec["cost"])
+			if w.is_equipped(rid):
+				status = "FITTED · click to stow"
+			elif w.has_relic(rid):
+				status = "STOWED · click to fit"
+			elif avail < int(spec["cost"]):
+				status = "%d scrip · need %d more" % [int(spec["cost"]), int(spec["cost"]) - avail]
+			rows.append("%d  %s  ·  %s\n%s" % [i + 1, spec["name"], status, spec["summary"]])
+			actions.append(int(spec["key"]))
+		for i in range(1, Workshop.LIVERIES.size()):
+			var lspec: Dictionary = Workshop.LIVERIES[i]
+			var lid: String = lspec["id"]
+			var lstatus := "%d scrip" % int(lspec["cost"])
+			if w.active_livery == lid:
+				lstatus = "ACTIVE"
+			elif w.has_livery(lid):
+				lstatus = "OWNED · free repaint"
+			rows.append("%d  %s  ·  %s  ·  %s" % [i + 3, lspec["name"], lstatus, lspec["summary"]])
+			actions.append(int(lspec["key"]))
+		if w.care_pot > 0:
+			quick.append({"label": "8 · Claim +%d Guild Care Bonus" % w.care_pot, "key": KEY_8})
+		if w.needs_repair():
+			var rcost: int = w.repair_cost()
+			if avail >= rcost:
+				quick.append({"label": "7 · Repair hull to 100%% (%d scrip)" % rcost, "key": KEY_7})
+			elif w.hull < 0.85:
+				quick.append({"label": "7 · Emergency patch to 85% (free)", "key": KEY_7})
+			else:
+				quick.append({"label": "7 · Overhaul hull (%d scrip)" % rcost, "key": KEY_7})
+		if w.active_livery != Workshop.LIVERY_DEFAULT:
+			quick.append({"label": "0 · Restore First Light Vermilion", "key": KEY_0})
+		quick.append({"label": "J · Job Board", "key": KEY_J})
+		board_view.present(wport + " · Workshop & Outfitting", summary, rows, "Click a fitting or paint, use ↑/↓ + Enter, or press its key  ·  Tab or Esc  Close", actions, quick)
+		return
 	if board_mode == "fleet":
 		var parked: Dictionary = service.parked
 		var stored: String = service.craft_name(parked["id"])
@@ -1675,33 +2452,57 @@ func update_board() -> void:
 			rows.append("4  Send %s with %s to Wren’s cliff hangar · %ds" % [stored, Service.FERRY_CREW, int(Service.TRANSFER_SECONDS)])
 		if not can_exchange_craft():
 			rows.append("Finish your active job before changing boats.")
-		var hint := "K or Esc  Close"
+		var hint := "Click a row or press its key  ·  K or Esc  Close"
 		if career.kiln.working(career.clock):
-			hint += "    ·    I  Toggle the crossing chart after closing"
-		board_view.present(port + " · Fleet", "Each boat keeps its name, berth and steam.", rows, hint)
+			hint += "  ·  I  Crossing chart"
+		board_view.present(port + " · Fleet", "Each boat keeps its name, berth and steam.", rows, hint, [], quick)
 		return
 	if board_mode == "kiln" and career.kiln.working(career.clock):
 		var stage: int = career.night_shift.stage
 		rows.append(Kiln.approach_report(career.clock))
-		rows.append("Ada works the crane. Mara rigs the condenser. Iona stamps the return folio.")
+		if stage == Shift.Stage.OFFER:
+			rows.append("Mara’s ferry Cinder Bell is held outside the caldera while Ada’s recovery slip is cold. Same harbour, two ways in:")
+		elif career.night_shift.ferry_home(career.clock):
+			rows.append("Cinder Bell is home at the lit walkway. Mara’s ferry crew is ashore and Ada’s works are open.")
+		else:
+			rows.append("Ada works the crane. Mara rigs the condenser. Iona stamps the return folio.")
+		var k_actions: Array = [0, 0]
 		if stage == Shift.Stage.RECOVERY_OFFER:
 			if career.service.active == Service.ALBATROSS:
 				rows.append("3  Mara draws the cradle into the lee · 85 scrip")
 				rows.append("4  Exposed plume recovery · opt-in · 130 scrip · daylight lull only")
+				k_actions.append(KEY_3)
+				k_actions.append(KEY_4)
 			else:
 				rows.append("Bring Albatross for Mara’s condenser tow.")
-		elif stage == Shift.Stage.OFFER or stage == Shift.Stage.COMPLETE:
+				k_actions.append(0)
+		elif stage == Shift.Stage.OFFER:
+			var alb_note := "" if career.service.active == Service.ALBATROSS else " · Swap to Albatross (K)"
+			var moth_note := "" if career.service.active == Service.MOTH else " · Swap to Moth (K)"
+			rows.append("1  Albatross · Boiler parts via west pilot lights · 480 kg · +105 scrip" + alb_note)
+			rows.append("2  Moth · Express hoist relay over South Shoulder · 85 kg · +125 scrip" + moth_note)
+			k_actions.append(KEY_1)
+			k_actions.append(KEY_2)
+		elif stage == Shift.Stage.COMPLETE:
 			rows.append("1  From Wren’s: Albatross boiler parts · 480 kg · west lights")
-			if stage == Shift.Stage.COMPLETE:
-				rows.append("2  From Wren’s: Moth gauge dispatch · 85 kg · Q charts the south shoulder")
-				rows.append("3  At Kiln: Albatross workshop tow · 85 scrip · sheltered water")
-				rows.append("Covered slip open · H steam and tow · Cormorant loads bulk supplies with F at Wren’s mast")
+			rows.append("2  From Wren’s: Moth gauge dispatch · 85 kg · Q charts the south shoulder")
+			rows.append("3  At Kiln: Albatross workshop tow · 85 scrip · sheltered water")
+			rows.append("Covered slip & lit walkway open · F/H steam and tow · Cormorant loads bulk at Wren’s mast")
+			k_actions.append(KEY_1)
+			k_actions.append(KEY_2)
+			k_actions.append(KEY_3)
+			k_actions.append(0)
 		elif career.night_shift.active():
 			rows.append("Manifest active · F handles the next handoff")
-		var hint := "Esc  Close"
+			k_actions.append(0)
+		if stage == Shift.Stage.RECOVERY and career.night_shift.exposed and board_port() == "Kiln Bay":
+			quick.append({"label": "X · Divert cradle to lee", "key": KEY_X})
+		quick.append({"label": "J · Back to Jobs", "key": KEY_J})
+		var hint := "Click a contract or press its key  ·  Esc  Close"
 		if stage == Shift.Stage.RECOVERY:
 			hint += " · X  Ask Mara to bring the loose cradle into the lee"
-		board_view.present("Kiln Bay · The Night Shift", "Working port · Peaceful freight", rows, hint)
+		var subtitle := "Mara’s ferry Cinder Bell waiting outside" if stage == Shift.Stage.OFFER else "Working port · Peaceful freight"
+		board_view.present("Kiln Bay · The Night Shift", subtitle, rows, hint, k_actions, quick)
 		return
 	if board_mode == "kiln":
 		rows.append("Ada’s steam tender Brindle needs its engine back. Fly east to the sheltered caldera mouth.")
@@ -1709,23 +2510,30 @@ func update_board() -> void:
 		rows.append("F at the amber cradle grapples it. F again reels. G releases without losing the cradle.")
 		rows.append("Tow both hull and cradle into the engine berth below 22 km/h. F hands it over for 155 scrip.")
 		var status := "8  Accept peaceful salvage    ·    X  Decline" if career.can_start_kiln() else "Clear your active job to accept"
-		if career.kiln.delivered():
+		if career.can_start_kiln():
+			quick.append({"label": "8 · Accept Brindle salvage (+155 scrip)", "key": KEY_8})
+			quick.append({"label": "X · Decline", "key": KEY_X})
+		elif career.kiln.delivered():
 			status = "Steam and tow service is open" if career.kiln.working(career.clock) else "Ada is fitting the recovered engine"
 		elif career.kiln.active():
 			status = "Salvage in progress    ·    X  Stand down once the line is off"
-		board_view.present("Kiln Bay · Brindle’s engine", "Peaceful wreck recovery", rows, status + "    ·    J  Back")
+			quick.append({"label": "X · Stand down", "key": KEY_X})
+		quick.append({"label": "J · Back to Jobs", "key": KEY_J})
+		board_view.present("Kiln Bay · Brindle’s engine", "Peaceful wreck recovery", rows, status + "    ·    J  Back", [], quick)
 		return
 	if board_mode == "survey":
 		rows.append("Peaceful round trip · Exchange a folio at Far Lantern and log the return at Wren’s.")
 		rows.append("3  Assign Iona to the lee lamps · Longer sheltered approach, ready in 32 seconds.")
 		rows.append("4  Assign Plover’s launch to the open reach · Shorter approach, crosswind, ready in 19 seconds.")
-		rows.append("Z  Handoff below 29 km/h from the marked water. H at the guest berth tops up steam.")
+		rows.append("F or Z  Handoff below 29 km/h from marked water. F or H at the guest berth tops up steam.")
 		if career.survey.finished():
 			rows.append("8  Drift gauge salvage · Iona marks the floating load in the lee. +75 scrip.")
 		var available := "Survey +90 scrip" if career.survey.finished() else "First chart +180 scrip"
 		if not career.can_assign_survey():
 			available = "Finish active work before assigning a crew"
-		board_view.present("Far Lantern", "Outer route · " + available, rows, "X  Decline    ·    J  Back")
+		quick.append({"label": "X · Decline", "key": KEY_X})
+		quick.append({"label": "J · Back to Jobs", "key": KEY_J})
+		board_view.present("Far Lantern", "Outer route · " + available, rows, "Click a crew assignment or press its key  ·  J  Back", [], quick)
 		return
 	if board_mode == "escort":
 		rows.append("Contested work   ·   Corsair signal craft outside Wren’s truce buoys.")
@@ -1734,7 +2542,9 @@ func update_board() -> void:
 		rows.append("4  Accept the open reach   ·   Direct crossing with no cover")
 		rows.append("P  One steam whistle to settle the crew. X withdraws to Wren’s. Debrief and repairs at the mast or Iona’s slip.")
 		var hint := "X  Decline   ·   J  Back" if career.can_take_escort() else "Escort unavailable: finish other work and berth Cormorant at Wren’s. J  Back."
-		board_view.present("Last Light Escort", "One run for Plover   ·   145 scrip on safe return", rows, hint)
+		quick.append({"label": "X · Decline", "key": KEY_X})
+		quick.append({"label": "J · Back to Jobs", "key": KEY_J})
+		board_view.present("Last Light Escort", "One run for Plover   ·   145 scrip on safe return", rows, hint, [], quick)
 		return
 	var port := board_port()
 	if port == "Wren’s Grotto":
@@ -1747,6 +2557,8 @@ Bellwater mechanic Iona Vale is drifting in a survey punt. Amber signal after du
 					if career.can_accept_rescue():
 						rescue_row += "
 3  Lee buoys, longer and sheltered   /   4  Open reach, shorter with crosswind"
+						quick.append({"label": "3 · Night Watch (Sheltered lee)", "key": KEY_3})
+						quick.append({"label": "4 · Night Watch (Open reach)", "key": KEY_4})
 					else:
 						rescue_row += "
 Finish your active work before taking the call."
@@ -1755,6 +2567,9 @@ Finish your active work before taking the call."
 X  Stand down and retry later" % [
 						"Lee" if service.route == Service.Route.LEE else "Open reach",
 						"Signal is lit" if service.night(career.clock) else "T  Wait here until dusk"]
+					if rescue_wait_allowed():
+						quick.append({"label": "T · Wait until dusk", "key": KEY_T})
+					quick.append({"label": "X · Stand down Night Watch", "key": KEY_X})
 				Service.Rescue.ABOARD:
 					rescue_row = "Night Watch   ·   Iona aboard. F at the sheltered slip to complete."
 				Service.Rescue.HOME:
@@ -1763,6 +2578,7 @@ X  Stand down and retry later" % [
 		var lanterns_status: String = "Mast restored" if career.mast_powered() else career.instruction()
 		if career.leg == Career.Leg.LANTERNS_OFFER:
 			lanterns_status = "Peaceful · Dusk tide and sea mist · Slow to 43 km/h, grapple with F · Tow or stow and return to Wren’s\nEnter or F  Accept"
+			quick.append({"label": "Enter · Accept Lanterns in the Kettle", "key": KEY_ENTER})
 		rows.append("Lanterns in the Kettle   ·   " + lanterns_status)
 		var available: bool = career.leg == Career.Leg.COMPLETE and not service.underway() and not career.carrying_packet() and not career.survey.active() and not career.escort.underway() and not career.kiln.active() 			and career.charter.may_load(sim.pos, sim.speed, sim.wet, career.clock)
 		var mail_status := "Available" if available else ("In transit" if career.charter.accepted == Charter.MAIL else "Unavailable")
@@ -1771,10 +2587,12 @@ X  Stand down and retry later" % [
 		rows.append("1  Lampwick mail   ·   Peaceful, sheltered water   ·   260 kg / 94 s / up to 65 scrip   ·   " + mail_status)
 		rows.append("2  Crane pumps   ·   Peaceful, exposed ridge   ·   610 kg / 51 s / up to 130 scrip   ·   " + pump_status)
 		rows.append("5  Grotto courier   ·   %s" % ("Returned" if career.dispatch_paid else (
-			"En route" if career.dispatch_sent else "Uses the lift, +45 scrip on return")))
+			"En route" if career.dispatch_sent else ("Uses the lift, +45 scrip on return" if career.leg == Career.Leg.COMPLETE else "Unlocks after mast"))))
 		if career.passage.delivered_to_wren:
 			rows.append("6  Last Light Escort   ·   Contested outside truce   ·   Read briefing%s" % (
 				"   /   Recurring" if career.survey.finished() else ("   /   Completed" if career.escort.stage == Escort.Stage.COMPLETE else "")))
+			if career.escort.underway():
+				quick.append({"label": "X · Call off escort", "key": KEY_X})
 		elif service.staffed():
 			rows.append("Crown passage   ·   %s   ·   O charts Cormorant" % ("Wren’s berth commissioned" if career.passage.delivered_to_wren else "Report to the Crown trapeze"))
 		if career.escort.stores_open:
@@ -1782,12 +2600,12 @@ X  Stand down and retry later" % [
 		if career.survey.finished():
 			rows.append("8  Kiln Bay   ·   " + ("Workshop restored" if career.kiln.delivered() else "Peaceful engine recovery"))
 	elif port == "Kiln Bay":
-		rows.append("Ada’s workshop   ·   " + ("H for steam and tow service" if career.kiln.working(career.clock) else "Boiler service offline"))
+		rows.append("Ada’s workshop   ·   " + ("F or H for steam and tow service" if career.kiln.working(career.clock) else "Boiler service offline"))
 		if career.survey.finished():
-			rows.append("8  Brindle’s engine   ·   Read briefing")
+			rows.append("8  Kiln Bay operations   ·   Read briefing")
 	elif port == "Far Lantern":
-		rows.append("Guest berth   ·   H for steam and tow service")
-		rows.append("Chart quay   ·   Z for signed survey handoffs")
+		rows.append("Guest berth   ·   F or H for steam and tow service")
+		rows.append("Chart quay   ·   F or Z for signed survey handoffs")
 		rows.append("Drift gauge salvage is offered from Wren’s.")
 	elif port == "Barnacle Jack’s":
 		rows.append("The Crown Run   ·   " + career.instruction())
@@ -1796,8 +2614,17 @@ X  Stand down and retry later" % [
 		rows.append("Bellwater packet   ·   Peaceful two-leg coastal work   ·   +110 scrip on return")
 		var action: String = career.packet_offer(sim.pos, sim.speed, sim.wet)
 		rows.append(action if not action.is_empty() else ("Complete" if career.packet == Career.Packet.COMPLETE else "Packet desk opens when you are berthed with the correct load."))
-		rows.append("Lampwick charter handoffs still use F at the marked water desk or crane.")
-	board_view.present(port + " · Job board", "Weather  " + sky_clock.report_at(career.clock), rows, "J or Esc  Close")
+		if not action.is_empty():
+			quick.append({"label": "F · " + action.substr(3).strip_edges(), "key": KEY_V})
+		rows.append("Lampwick charter handoffs use F at the marked water desk or crane.")
+	if not workshop_port().is_empty():
+		var w_label := "Tab · Workshop & Outfitting"
+		if career.workshop.care_pot > 0:
+			w_label = "Tab · Workshop (+%d bonus)" % career.workshop.care_pot
+		elif career.workshop.needs_repair():
+			w_label = "Tab · Workshop (Hull %d%%)" % roundi(career.workshop.hull * 100.0)
+		quick.append({"label": w_label, "key": KEY_TAB})
+	board_view.present(port + " · Job board", "Weather  " + sky_clock.report_at(career.clock), rows, "Click a job, use ↑/↓ + Enter, or press its key  ·  J or Esc  Close", [], quick)
 
 func try_trapeze() -> void:
 	var passage = career.passage
@@ -1881,18 +2708,26 @@ func step_cormorant(dt: float, power: float, vertical: float, turn: float, press
 				save_career()
 			else:
 				flash(status)
-	if pressed.get(KEY_F, false) and passage.moored():
-		if passage.berth == Passage.WREN and career.night_shift.stage == Shift.Stage.COMPLETE and career.can_take_night_shift():
-			career.night_shift.stage = Shift.Stage.BULK
-			mast_target = Passage.KILN
-			flash("Bulk supply manifest aboard Cormorant. F hands it over at Kiln’s high mast.")
-			save_career()
-		elif passage.berth == Passage.KILN and career.night_shift.stage == Shift.Stage.BULK:
-			career.night_shift.stage = Shift.Stage.COMPLETE
-			career.scrip += 210
-			career.routes_flown += 1
-			flash("Kiln mast delivery logged. +210 scrip.")
-			save_career()
+	if pressed.get(KEY_F, false):
+		if passage.moored():
+			if passage.berth == Passage.WREN and career.night_shift.stage == Shift.Stage.COMPLETE and career.can_take_night_shift():
+				career.night_shift.stage = Shift.Stage.BULK
+				mast_target = Passage.KILN
+				flash("Bulk supply manifest aboard Cormorant. F hands it over at Kiln’s high mast.")
+				save_career()
+			elif passage.berth == Passage.KILN and career.night_shift.stage == Shift.Stage.BULK:
+				career.night_shift.stage = Shift.Stage.COMPLETE
+				career.scrip += 210
+				career.routes_flown += 1
+				flash("Kiln mast delivery logged. +210 scrip.")
+				save_career()
+		elif not career.escort.underway() or career.escort.return_pending():
+			var port: String = passage.nearest_port(career.night_shift.commissioned())
+			if passage.mooring_status(port).is_empty() and passage.moor(port):
+				audio_cues.sound("mooring")
+				var report: String = career.escort_debrief() if port == Passage.WREN else ""
+				flash(report if not report.is_empty() else "Made fast at %s. Airship and flying boat secured." % passage.port_name(port))
+				save_career()
 	if pressed.get(KEY_R, false):
 		flash("Airship recovery: back off with S or climb. The flying boat remains secured.")
 	if pressed.get(KEY_B, false) and passage.berth in [Passage.WREN, Passage.KILN] and career.night_shift.stage != Shift.Stage.BULK:
@@ -1964,6 +2799,8 @@ func render_cormorant(dt: float, piloting: bool) -> void:
 		look_target = sim.pos + forward * 12.0
 	cam.position = cam.position.lerp(camera_goal, 1.0 - exp(-dt * 3.7))
 	cam.look_at(look_target)
+	cam.fov = lerpf(cam.fov, 59.0, 1.0 - exp(-dt * 4.0))
+	cockpit_hud.update_landing_feedback("", false, false)
 	if not piloting:
 		return
 	var bulk: bool = career.night_shift.stage == Shift.Stage.BULK
@@ -1973,7 +2810,7 @@ func render_cormorant(dt: float, piloting: bool) -> void:
 	var arrow := "↑" if absf(bearing) < 0.24 else ("→" if bearing > 0.0 else "←")
 	var range_m := roundi(Vector2(target.x - passage.pos.x, target.z - passage.pos.z).length())
 	var angle_error := absf(rad_to_deg(wrapf(passage.port_heading(destination) - passage.yaw, -PI, PI)))
-	control_hint.text = "W/S  Ahead and astern    ↑/↓  Ballast    A/D  Rudder    C  Postcard"
+	control_hint.text = AIRSHIP_KEYS
 	cue.text = flash_text if flash_time > 0.0 else ("CORMORANT   ·   Kiln bulk supplies aboard" if bulk else "CORMORANT   ·   %s secured on the trapeze" % career.service.craft_name(passage.boat_id))
 	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %+3.0f%%   ·   Climb %+.1f m/s" % [
 		"Made fast at " + passage.port_name(passage.berth) if passage.moored() else "Under way",
@@ -1988,6 +2825,15 @@ func render_cormorant(dt: float, piloting: bool) -> void:
 		if not bulk:
 			notice.text += "   M mast   L launch"
 
+	var compass_bearing := bearing
+	var compass_name: String = passage.port_name(destination)
+	var compass_range := float(range_m)
+	var ring_target := target
+	var ring_air := true
+	var airship_primary := {}
+	var airship_secondary: Array = []
+	var airship_coach := ""
+
 	if career.escort.underway():
 		var orders := escort_orders(passage.pos)
 		if flash_time <= 0.0:
@@ -1999,8 +2845,52 @@ func render_cormorant(dt: float, piloting: bool) -> void:
 			if career.escort.return_pending():
 				notice.text = "%s Wren’s truce · %dm · U moor for debrief   M mast" % [arrow, range_m] if mast_target == Passage.WREN else "M  Set Wren’s mast for debrief"
 			else:
-				notice.text = "%s Plover %dm   ·   %s" % [pointer, roundi(career.escort.over_water(passage.pos, waypoint)),
+				compass_bearing = course
+				compass_name = "Plover"
+				compass_range = career.escort.over_water(passage.pos, waypoint)
+				ring_target = waypoint
+				ring_air = false
+				notice.text = "%s Plover %dm   ·   %s" % [pointer, roundi(compass_range),
 					"F rally   X withdraw" if career.escort.stage == Escort.Stage.MUSTER else "P whistle   X withdraw"]
+				if career.escort.stage == Escort.Stage.MUSTER and compass_range <= 47.0:
+					airship_primary = {"key": KEY_F, "key_label": "F", "verb": "Rally Plover"}
+				elif career.escort.stage == Escort.Stage.CROSSING and not career.escort.steam_used:
+					airship_secondary.append({"key": KEY_P, "key_label": "P", "verb": "Reserve steam whistle"})
+				airship_secondary.append({"key": KEY_X, "key_label": "X", "verb": "Withdraw to Wren’s"})
+
+	if passage.moored():
+		if career.night_shift.commissioned() and passage.berth == Passage.WREN and career.night_shift.stage == Shift.Stage.COMPLETE and career.can_take_night_shift():
+			airship_primary = {"key": KEY_F, "key_label": "F", "verb": "Load Kiln bulk supplies"}
+			airship_secondary.append({"key": KEY_U, "key_label": "U", "verb": "Cast off"})
+		elif passage.berth == Passage.KILN and bulk:
+			airship_primary = {"key": KEY_F, "key_label": "F", "verb": "Deliver Kiln bulk supplies (+210 scrip)"}
+			airship_secondary.append({"key": KEY_U, "key_label": "U", "verb": "Cast off"})
+		else:
+			airship_primary = {"key": KEY_U, "key_label": "U", "verb": "Cast off from %s" % passage.port_name(passage.berth)}
+		if not bulk and passage.berth in [Passage.WREN, Passage.KILN]:
+			airship_secondary.append({"key": KEY_B, "key_label": "B", "verb": "Lower flying boat"})
+	else:
+		var near_port: String = passage.nearest_port(career.night_shift.commissioned())
+		var moor_err: String = passage.mooring_status(near_port)
+		if airship_primary.is_empty():
+			if moor_err.is_empty():
+				airship_primary = {"key": KEY_F, "key_label": "F / U", "verb": "Moor at %s" % passage.port_name(near_port)}
+			elif range_m < 140:
+				airship_coach = moor_err
+		if not bulk and passage.launch_status().is_empty():
+			airship_secondary.append({"key": KEY_L, "key_label": "L", "verb": "Launch %s" % career.service.craft_name(passage.boat_id)})
+		if not bulk:
+			airship_secondary.append({"key": KEY_M, "key_label": "M", "verb": "Switch mast"})
+
+	cockpit_hud.set_board_open(false)
+	cockpit_hud.update_header("Cormorant", career.balance(), 1600.0 if bulk else 0.0, sky_clock.report_at(career.clock), flash_time > 0.0)
+	cockpit_hud.update_compass(passage.yaw, compass_bearing, compass_name, compass_range, not passage.moored())
+	cockpit_hud.update_flight_instruments("Made fast" if passage.moored() else "Under way", passage.speed, passage.pos.y, passage.heave, passage.throttle, 1.0, false, false, true)
+	cockpit_hud.update_workshop_badges(career.workshop.hull, "", true)
+	cockpit_hud.update_prompts(airship_primary, airship_secondary, airship_coach, dt)
+	update_narrative_beats(dt)
+	update_target_ring(ring_target, ring_air, 16.0 if ring_air else 14.0, not airship_primary.is_empty(), not passage.moored())
+	update_world_signs()
 
 func escort_orders(pilot_pos: Vector3) -> String:
 	var run = career.escort

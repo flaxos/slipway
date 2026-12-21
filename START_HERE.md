@@ -4,7 +4,7 @@ Play the first cargo-and-salvage chapter:
 
     ~/games/slipway-and-spire/play.sh
 
-At Barnacle Jack’s, **F** loads the cargo. Hold **W** to add throttle and **S** to reduce it; throttle stays where you leave it. **↑/↓** pitches, **A/D** turns and **Space** runs the steam boost. **C** switches to a wide postcard camera. **R** calls a tow to Jack’s with stowed cargo intact. A pod on the line stays afloat where you left it. Cliffs and major harbour structures stop the hull or a wingtip on contact. A light scrape keeps some forward motion. After a hard strike, turn clear or press **R**.
+At Barnacle Jack’s, **F** is the universal context action (loading, delivering, grappling, reeling, packets, surveys, public slips and Cormorant mooring); legacy keys (**V**, **Z**, **H**, **B**, **Y**, **U**) still work. The bottom-center action pill shows the active verb and can also be clicked with the mouse, **J** opens the clickable harbour board (browse with mouse, **↑/↓ + Enter**, or row keys), and **Tab** opens **Workshop & Outfitting** at Barnacle Jack’s, Wren’s Grotto, or working Kiln Bay slips to spend scrip on Pre-Surge Relics, paint liveries, hull repairs and Guild Care Bonuses. Hold **W** to add throttle and **S** to reduce it; throttle stays where you leave it. **↑/↓** pitches, **A/D** turns and **Space** runs the steam boost. **C** switches to a wide postcard camera. **R** calls a tow to Jack’s with stowed cargo intact. A pod on the line stays afloat where you left it. Cliffs and major harbour structures stop the hull or a wingtip on contact. A light scrape keeps some forward motion. After a hard strike, turn clear or press **R**.
 
 1. **Crown Relay:** steer by the waypoint and let the heavier Albatross build speed before pitching up. Fly past the relay at **8–58 m** on the altimeter and use **F** when offered. The relay pays and gives you a lift regulator.
 2. **Wren’s Grotto:** turn towards the Grotto, ease off the throttle, splash down and coast below about **43 km/h**. **F** fits the regulator. Open **J** for Wren’s peaceful salvage briefing and press **Enter** to accept. **F** at the slip also accepts. Depart early or press **T** while nearly stopped at Wren’s to wait for the opening.
@@ -28,6 +28,10 @@ Your logbook saves the track, cargo and chapter on actions, periodically, and on
     godot --headless --path . --script tests/charter_test.gd
     ./play.sh --headless --script tests/sky_clock_test.gd
     ./play.sh --headless --script tests/lanterns_test.gd -- --lanterns-preview
+    ./play.sh --headless --script tests/ux_clarity_test.gd -- --no-save
+    ./play.sh --headless --script tests/flight_feel_test.gd -- --no-save
+    ./play.sh --headless --script tests/workshop_test.gd
+    ./play.sh --headless --script tests/living_kiln_test.gd
     godot --path . --script tests/render_smoke.gd
 
 The flight test covers unloaded/loaded takeoff, splashdown and steam. The career test flies a loaded Crown approach with the same flight model, then drives the other port interactions through exact approach fixtures. It cold-reloads several times and checks that a missed tide, pod custody, repairs and courier payment are preserved. Those fixtures do not substitute for a full hands-on flight or landing at each port.
@@ -75,6 +79,21 @@ The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records the Lanterns replay, nati
 
 `./play.sh -- --return-ferry-preview` starts at Kiln Bay with Moth tied up. Open **K** at Ada’s public slip. Press **3** for Wren’s water cradle or **4** for the cliff hangar. Follow the westbound chart in Albatross and land well east of Wren’s before taxiing to Iona. [Return ferry controls](docs/KILN_FLEET_TRANSFER.md#send-a-boat-back-to-wrens).
 
-## Kiln Bay · The Night Shift
+## Kiln Bay · The Night Shift & Mara’s Ferry Evening
 
-Run `./play.sh -- --fleet-preview` for a disposable start at Iona’s slip after Brindle’s restoration. Open **J → 8 → 1** in Albatross. Follow the west pilot lights to Ada’s quay, hand off with **F**, then reopen **J → 8** to choose Mara’s sheltered or exposed recovery. Return her signed folio to Iona to open the covered slip, repeat freight and tow work, Moth’s gauge dispatch and Cormorant’s bulk run to the high mast. [Night Shift routes, controls and benchmark](docs/KILN_BAY.md#the-night-shift).
+Run `./play.sh -- --kiln-evening-preview` (or `./play.sh -- --fleet-preview`) for a disposable late-afternoon start at Iona’s slip while Mara’s harbour ferry *Cinder Bell* holds outside the Kiln caldera waiting for Ada’s cold recovery slip. Open **J → 8** for two ways to solve the same evening crisis:
+
+- **Albatross (`1`, west pilot lights):** Carry 480 kg of boiler parts through the west mouth to Ada’s quay (+105 scrip), then tow Mara’s condenser cradle (sheltered lee or daylight exposed plume) to wake the hoist and bring *Cinder Bell* in.
+- **Moth (`2`, South Shoulder ridge):** Swap to Moth (`K`), load Mara’s 85 kg express hoist relay, and race over the daylight South Shoulder ridge (`Q`) to Ada’s quay (+125 scrip) to fire the slip immediately.
+
+When the hoist wakes, hear the winch and ferry horn, watch the lantern-strung **Ferry Walkway** light up, see *Cinder Bell* steam inside and lower her gangplank, and find Mara’s crew waiting on the lit walkway on every return visit—alongside character radio/quayside cards (Jack, Wren, Iona, Ada, Mara, Nell, Plover), Ada’s covered slip, repeat freight/tows, Moth’s gauge dispatch, and Cormorant’s bulk run. [Night Shift routes, controls and benchmark](docs/KILN_BAY.md#the-night-shift).
+
+## Workshop, Relics & Hull Care
+
+While stopped afloat at Barnacle Jack’s, Wren’s Grotto, or a working Kiln Bay slip, press **Tab** (or click the **Workshop** pill / Job Board quick-bar link) to open **Workshop & Outfitting**:
+
+- **Pre-Surge Relics (`1`–`3`):** **Piezothermal Boiler Core** (120 scrip; 2.2× steam recharge, slower burn & glowing boiler pipes, +110 kg nose mass), **Cavitating Step-Foils** (95 scrip; early `ON STEP`, -38% water drag, visible brass step-foils & softer touchdowns, -4% top speed), and **Harmonic Supercharger** (155 scrip; +16% radial thrust for heavy freight climbs). Owned relics toggle free between fitted and stowed.
+- **Paint Liveries (`4`–`6`, `0`):** **Adriatic Cobalt** (70 scrip), **Charter Brass Ochre** (85 scrip), **Corsair Sun-Crimson** (110 scrip), and **First Light Vermilion** (free restore). Liveries repaint both active and stored fleet craft live and persist across reloads.
+- **Hull Care & Guild Care Bonus (`7`–`8`):** Smooth splashdowns build a streakable **Guild Care Bonus** pot (+15 / +20 streak scrip, up to 120) claimable at the Workshop (`8`). Heavy splashdowns (-10%) and shore contacts (-6% light / -22% hard) wear the hull; below 80% hull adds water drag and trims thrust. Repair to 100% (`7`) for scrip, or take a free Guild emergency patch to 85% if short on scrip.
+
+Try a disposable session at Wren’s with `./play.sh -- --lampwick-preview` or `./play.sh -- --fleet-preview`, or run `tests/workshop_test.gd` with an isolated `XDG_DATA_HOME`.

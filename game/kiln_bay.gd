@@ -9,6 +9,9 @@ const SLATE := Color("#546a70")
 const LIME := Color("#c6ad86")
 const COPPER := Color("#98b09b")
 const SOOT := Color("#555453")
+const FERRY_HOLD := Vector3(736, 0.9, -206)
+const FERRY_BERTH := Vector3(1123, 0.9, -277.5)
+const FERRY_WALKWAY := Vector3(1123, 1.05, -285.5)
 
 var world
 var cradle := Node3D.new()
@@ -19,6 +22,15 @@ var wheel := Node3D.new()
 var mechanic := Node3D.new()
 var exhaust: Array[Sprite3D] = []
 var vent_steam: Array[Sprite3D] = []
+var ferry_smoke: Array[Sprite3D] = []
+var ferry_vessel := Node3D.new()
+var ferry_lamps := Node3D.new()
+var ferry_gangplank := Node3D.new()
+var ferry_walkway_lights := Node3D.new()
+var ferry_crew: Array[Node3D] = []
+var ferry_path: Curve3D
+var ferry_sign: Label3D
+var walkway_sign: Label3D
 var engine_eye := Node3D.new()
 var ready_sign: Label3D
 var shoulder_lenses: Array[MeshInstance3D] = []
@@ -67,6 +79,7 @@ func _ready() -> void:
 	make_shift_dock()
 	make_high_mast()
 	make_lashings()
+	make_ferry_homecoming()
 	var hoist := Region.KILN_SLIP + Vector3(-7, 8.1, -7.4)
 	crane_block = fit_model("crane-block", hoist)
 	crane_cable = world.box(self, Vector3(0.095, 1, 0.095), hoist + Vector3.UP * 4.0, IRON)
@@ -75,6 +88,8 @@ func _ready() -> void:
 		vent_steam.append(puff())
 	for i in 4:
 		exhaust.append(puff())
+	for i in 4:
+		ferry_smoke.append(puff())
 	sync(Kiln.new(), 0.0)
 
 func block(at: Vector3, size: Vector3, tint: Color) -> void:
@@ -316,6 +331,116 @@ func make_lashings() -> void:
 	var plate: Label3D = world.place_sign(Vector3(1046, 8.5, -319), "THE LASHINGS")
 	plate.pixel_size = 0.031
 
+func make_ferry_homecoming() -> void:
+	# Lit timber ferry walkway flush along the west stone quay face (clear of KILN_SLIP & KILN_GAUGE).
+	var deck := FERRY_WALKWAY
+	world.box(self, Vector3(26.0, 0.45, 6.0), deck + Vector3(0, 0.72, 0), Palette.TIMBER)
+	for x in range(-12, 13, 4):
+		world.barrel(self, 0.22, 0.30, 3.1, deck + Vector3(x, -0.45, 2.75), Palette.TIMBER, 8)
+		world.box(self, Vector3(0.16, 0.08, 5.85), deck + Vector3(x, 0.98, 0), IRON)
+		# Brass bollard posts along the ferry face
+		world.barrel(self, 0.14, 0.18, 0.56, deck + Vector3(x, 1.20, 2.45), IRON, 8)
+	add_child(ferry_walkway_lights)
+	for x in [-10.5, -3.5, 3.5, 10.5]:
+		var post := deck + Vector3(x, 2.45, 2.25)
+		world.barrel(self, 0.10, 0.14, 3.3, post - Vector3.UP * 0.2, IRON, 8)
+		world.box(ferry_walkway_lights, Vector3(0.46, 0.58, 0.46), post + Vector3.UP * 1.65, Palette.LANTERN, true)
+		var glow := OmniLight3D.new()
+		ferry_walkway_lights.add_child(glow)
+		glow.position = post + Vector3.UP * 1.45
+		glow.light_color = Palette.LANTERN
+		glow.light_energy = 1.65
+		glow.omni_range = 13.5
+	# Festoon string of warm lanterns connecting the walkway posts
+	for i in 12:
+		var t := float(i) / 11.0
+		var x := lerpf(-10.5, 10.5, t)
+		var sag := sin(fposmod(t * 3.0, 1.0) * PI) * 0.48
+		world.box(ferry_walkway_lights, Vector3(0.24, 0.28, 0.24), deck + Vector3(x, 3.92 - sag, 2.25), Palette.LANTERN, true)
+	walkway_sign = world.place_sign(deck + Vector3(0, 5.2, 2.1), "FERRY WALKWAY")
+	walkway_sign.pixel_size = 0.025
+
+	# Mara's harbour ferry "Cinder Bell": slate hull, cream promenade cabin, vermilion funnel & gangplank.
+	add_child(ferry_vessel)
+	ferry_vessel.add_child(ferry_lamps)
+	var hull_shape := SphereMesh.new()
+	hull_shape.radial_segments = 20
+	hull_shape.rings = 10
+	var hull: MeshInstance3D = world.mesh(ferry_vessel, hull_shape, Vector3(0, 0.15, 0), SLATE.darkened(0.20))
+	hull.scale = Vector3(2.65, 1.55, 9.2)
+	world.box(ferry_vessel, Vector3(4.9, 0.26, 15.6), Vector3(0, 0.95, 0), Palette.SAIL)
+	world.box(ferry_vessel, Vector3(5.05, 0.14, 15.8), Vector3(0, 0.72, 0), BRICK)
+	# Lower passenger saloon & upper bridge wheelhouse
+	world.box(ferry_vessel, Vector3(3.85, 2.05, 9.4), Vector3(0, 2.08, 0.35), Palette.SAIL.darkened(0.06))
+	world.box(ferry_vessel, Vector3(4.25, 0.24, 10.4), Vector3(0, 3.22, 0.35), BRICK)
+	world.box(ferry_vessel, Vector3(2.75, 1.55, 3.6), Vector3(0, 4.05, -1.75), Palette.SAIL)
+	world.box(ferry_vessel, Vector3(3.15, 0.22, 4.05), Vector3(0, 4.92, -1.75), SLATE)
+	# Brass-collared steam funnel
+	world.barrel(ferry_vessel, 0.56, 0.64, 3.2, Vector3(0, 4.75, 1.85), Palette.VERMILION, 12)
+	world.barrel(ferry_vessel, 0.62, 0.62, 0.42, Vector3(0, 5.75, 1.85), Color("#cfa04e"), 12)
+	world.barrel(ferry_vessel, 0.58, 0.58, 0.46, Vector3(0, 6.22, 1.85), IRON, 12)
+	# Masthead signal lantern
+	world.barrel(ferry_vessel, 0.09, 0.13, 3.8, Vector3(0, 6.55, -2.65), Palette.TIMBER, 8)
+	world.box(ferry_lamps, Vector3(0.54, 0.66, 0.54), Vector3(0, 8.45, -2.65), Palette.LANTERN, true)
+	var mast_glow := OmniLight3D.new()
+	ferry_lamps.add_child(mast_glow)
+	mast_glow.position = Vector3(0, 8.2, -2.65)
+	mast_glow.light_color = Palette.LANTERN
+	mast_glow.light_energy = 1.9
+	mast_glow.omni_range = 18.0
+	# Glowing saloon and wheelhouse windows
+	for side in [-1.0, 1.0]:
+		for z in [-2.6, -0.4, 1.8, 3.8]:
+			world.box(ferry_lamps, Vector3(0.14, 0.92, 1.28), Vector3(side * 1.96, 2.25, z), Palette.LANTERN, true)
+		world.box(ferry_lamps, Vector3(0.14, 0.72, 2.2), Vector3(side * 1.40, 4.15, -1.75), Palette.LANTERN, true)
+	world.box(ferry_lamps, Vector3(2.1, 0.72, 0.14), Vector3(0, 4.15, -3.56), Palette.LANTERN, true)
+	var cabin_glow := OmniLight3D.new()
+	ferry_lamps.add_child(cabin_glow)
+	cabin_glow.position = Vector3(0, 2.6, 0.5)
+	cabin_glow.light_color = Palette.LANTERN
+	cabin_glow.light_energy = 1.4
+	cabin_glow.omni_range = 14.0
+
+	# Animated timber gangplank hinged on the port side (faces north toward walkway when moored facing east)
+	ferry_vessel.add_child(ferry_gangplank)
+	ferry_gangplank.position = Vector3(-2.35, 1.05, 0.8)
+	world.box(ferry_gangplank, Vector3(4.3, 0.18, 1.45), Vector3(-2.15, 0.0, 0.0), Palette.TIMBER)
+	for z in [-0.66, 0.66]:
+		world.box(ferry_gangplank, Vector3(4.3, 0.09, 0.09), Vector3(-2.15, 0.78, z), Color("#cfa04e"))
+	ferry_sign = world.place_sign(FERRY_HOLD + Vector3(0, 9.8, 0), "CINDER BELL · HOLDING OUTSIDE")
+	ferry_sign.pixel_size = 0.026
+
+	# Mara (ferry skipper) + 3 ferry crew/passengers who step onto the lit walkway on arrival.
+	var coats := [Color("#2c586b"), Palette.VERMILION, Palette.SAGE, Color("#cfa04e")]
+	for i in coats.size():
+		var member: Node3D = world.rescue_view.person(self, coats[i])
+		if i == 0:
+			# Mara carries a warm harbour lantern on the walkway
+			world.box(member, Vector3(0.24, 0.34, 0.24), Vector3(0.36, 0.96, 0.18), Palette.LANTERN, true)
+		member.hide()
+		ferry_crew.append(member)
+
+	# Smooth navigable curve from outside the caldera mouth into the lit ferry walkway.
+	ferry_path = Curve3D.new()
+	ferry_path.bake_interval = 3.0
+	var pts := PackedVector3Array([
+		FERRY_HOLD,
+		Vector3(828, 0.9, -238),
+		Vector3(924, 0.9, -248),
+		Vector3(1038, 0.9, -258),
+		Vector3(1098, 0.9, -274),
+		FERRY_BERTH,
+	])
+	for i in pts.size():
+		if i == 0 or i == pts.size() - 1:
+			ferry_path.add_point(pts[i])
+		else:
+			var prev := pts[i] - pts[i - 1]
+			var nxt := pts[i + 1] - pts[i]
+			var tan_v := (prev.normalized() + nxt.normalized()).normalized()
+			var reach := minf(prev.length(), nxt.length()) * 0.24
+			ferry_path.add_point(pts[i], -tan_v * reach, tan_v * reach)
+
 func make_high_mast() -> void:
 	# The mast stands 56 m off the centerline, outside the carrier sweep.
 	var stem := Region.KILN_MAST + Vector3(10, 0, -56)
@@ -401,8 +526,10 @@ func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
 	cradle.visible = cargo.custody in [Kiln.Tether.Custody.FLOATING, Kiln.Tether.Custody.TOWED]
 	cradle.position = cargo.pod + Vector3.UP * sin(clock * 3.1) * 0.11
 	var running := job.working(clock)
+	var ferry_called := shift != null and shift.ferry_called()
+	var ferry_prog := shift.ferry_progress(clock) if ferry_called else 0.0
 	if crane_block != null:
-		var crane_working := running and (night_lights.visible or (shift != null and shift.recovering()))
+		var crane_working := running and (night_lights.visible or (shift != null and shift.recovering()) or (ferry_called and ferry_prog < 1.0))
 		var payout := 0.5 - 0.5 * cos(TAU * fposmod(clock + 2.0, 11.0) / 11.0) if crane_working else 0.0
 		var hoist := Region.KILN_SLIP + Vector3(-7, 8.1 - 2.1 * payout, -7.4)
 		var crane_head := Region.KILN_SLIP + Vector3(-7, 16.4, -7.4)
@@ -419,12 +546,81 @@ func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
 	var leg := smoothstep(6.0, 19.0, f) * (1.0 - smoothstep(24.0, 41.0, f))
 	tender.position = Region.KILN_TENDER + Vector3(57 * leg, sin(clock * 2.9) * 0.10, 31 * leg)
 	tender.rotation.y = 0.48 if f < 23.0 or f > 43.0 else PI + 0.48
+	sync_ferry(clock, running, ferry_called, ferry_prog)
 	rise(vent_steam, Region.KILN_VENT + Vector3.UP * 14.0, clock, 13.0)
 	for steam in exhaust:
 		steam.visible = running
 	if running:
 		rise(exhaust, Region.KILN_SLIP + Vector3(45.1, 24.0, -41.1), clock, 3.7)
-	shift_audio(clock, running, shift != null and shift.commissioned())
+	shift_audio(clock, running, shift != null and shift.commissioned(), ferry_called and ferry_prog < 1.0)
+
+func sync_ferry(clock: float, running: bool, ferry_called: bool, prog: float) -> void:
+	ferry_vessel.visible = running
+	ferry_sign.visible = running
+	ferry_walkway_lights.visible = running and ferry_called
+	walkway_sign.visible = running and ferry_called
+	if not running:
+		for member in ferry_crew:
+			member.hide()
+		for p in ferry_smoke:
+			p.hide()
+		return
+	var bob := sin(clock * 2.1) * 0.11
+	var roll_bob := sin(clock * 1.45) * 0.025
+	var move_t := smoothstep(0.12, 0.82, prog)
+	var span := ferry_path.get_baked_length()
+	var dist := move_t * span
+	var pos := ferry_path.sample_baked(dist)
+	var ahead := ferry_path.sample_baked(minf(dist + 6.0, span))
+	var astern := ferry_path.sample_baked(maxf(dist - 6.0, 0.0))
+	var dir := (ahead - astern).normalized()
+	# Ferry model bow points toward -Z; when facing east (+X), rotation.y = -PI/2 puts port side (-X) facing north (-Z) toward the walkway!
+	var yaw := atan2(-dir.x, -dir.z) if dir.length_squared() > 0.01 else (-PI * 0.5)
+	if move_t >= 0.995:
+		yaw = -PI * 0.5
+	ferry_vessel.position = pos + Vector3(0.0, bob, 0.0)
+	ferry_vessel.rotation = Vector3(0.0, yaw, roll_bob)
+	# Gangplank starts stowed upright (rotation.z = -1.35 rad) and lowers flat onto the walkway at 0.82..0.90.
+	var plank_down := smoothstep(0.82, 0.90, prog)
+	ferry_gangplank.rotation.z = lerpf(-1.32, -0.05, plank_down)
+	# Funnel smoke rises continuously while holding or steaming, gentler once moored.
+	var funnel_world := ferry_vessel.to_global(Vector3(0, 6.5, 1.85))
+	for p in ferry_smoke:
+		p.visible = true
+	rise(ferry_smoke, funnel_world, clock * (1.25 if (ferry_called and prog < 0.85) else 0.72), 2.6 if prog < 0.85 else 1.7)
+	ferry_sign.position = ferry_vessel.position + Vector3(0, 10.2, 0)
+	if not ferry_called:
+		ferry_sign.text = "CINDER BELL · HOLDING OUTSIDE"
+	elif prog < 0.96:
+		ferry_sign.text = "CINDER BELL · STEAMING IN"
+	else:
+		ferry_sign.text = "CINDER BELL · KILN FERRY"
+	# Passengers & Mara step down the gangplank onto the lit walkway as prog passes 0.86..1.0.
+	var walkway_y := FERRY_WALKWAY.y + 0.96
+	var embark_start := FERRY_BERTH + Vector3(-0.8, 1.05, -2.6)
+	var walkway_spots := [
+		FERRY_WALKWAY + Vector3(-0.6, 0.96, 1.70),
+		FERRY_WALKWAY + Vector3(-3.8, 0.96, 1.45),
+		FERRY_WALKWAY + Vector3(2.8, 0.96, 1.65),
+		FERRY_WALKWAY + Vector3(6.2, 0.96, 1.35),
+	]
+	for i in ferry_crew.size():
+		var member := ferry_crew[i]
+		var step_start := 0.85 + float(i) * 0.025
+		if not ferry_called or prog < step_start:
+			member.hide()
+			continue
+		member.show()
+		var walk_t := smoothstep(step_start, minf(1.0, step_start + 0.075), prog)
+		var spot: Vector3 = walkway_spots[i]
+		if walk_t < 1.0:
+			member.position = embark_start.lerp(spot, walk_t)
+			member.position.y = lerpf(embark_start.y, walkway_y, walk_t)
+			member.rotation.y = atan2(spot.x - embark_start.x, spot.z - embark_start.z)
+		else:
+			var sway := sin(clock * (0.65 + float(i) * 0.19) + float(i) * 1.4) * 0.85
+			member.position = spot + Vector3(sway, 0.0, 0.0)
+			member.rotation.y = sin(clock * 0.45 + float(i)) * 0.35
 
 func port_sound(id: String, at: Vector3, reach: float) -> AudioStreamPlayer3D:
 	var sound := AudioStreamPlayer3D.new()
@@ -435,7 +631,7 @@ func port_sound(id: String, at: Vector3, reach: float) -> AudioStreamPlayer3D:
 	add_child(sound)
 	return sound
 
-func shift_audio(clock: float, running: bool, commissioned: bool) -> void:
+func shift_audio(clock: float, running: bool, commissioned: bool, waking_hoist := false) -> void:
 	if boiler_audio == null:
 		if not world.audio_cues.cues.has("kiln_boiler"):
 			return
@@ -454,6 +650,6 @@ func shift_audio(clock: float, running: bool, commissioned: bool) -> void:
 		last_vent = vent_cycle
 	var crane_cycle := floori((clock + 2.0) / 11.0)
 	if crane_cycle != last_crane:
-		if commissioned and night_lights.visible and nearby:
+		if (waking_hoist or (commissioned and night_lights.visible)) and nearby:
 			crane_audio.play()
 		last_crane = crane_cycle
