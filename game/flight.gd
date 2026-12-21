@@ -37,6 +37,7 @@ var max_speed := 72.0
 var smooth_vs_limit := 3.8
 var outfit_mass_kg := 0.0
 var green_boost_scale := 1.0
+var turn_scale := 1.0
 
 func apply_tuning(t: Dictionary) -> void:
 	thrust_scale = float(t.get("thrust_scale", 1.0))
@@ -50,6 +51,7 @@ func apply_tuning(t: Dictionary) -> void:
 	smooth_vs_limit = float(t.get("smooth_vs_limit", 3.8))
 	outfit_mass_kg = float(t.get("outfit_mass_kg", 0.0))
 	green_boost_scale = float(t.get("green_boost_scale", 1.0))
+	turn_scale = float(t.get("turn_scale", 1.0))
 
 func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind := Vector3.ZERO, tow_drag := 0.0, query_contact := Callable()) -> void:
 	var was_on_step := on_step
@@ -62,7 +64,7 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	var target_pitch := nose * (0.31 if not wet else 0.22)
 	pitch = move_toward(pitch, target_pitch, dt * 0.75)
 	var previous_yaw := yaw
-	yaw += turn * dt * (0.20 + 0.48 * clampf(speed / 15.0, 0, 1))
+	yaw += turn * turn_scale * dt * (0.20 + 0.48 * clampf(speed / 15.0, 0, 1))
 	# Expressive aircraft bank in flight (up to ~33 deg) and subtle outward heel on water.
 	var speed_authority := clampf(speed / 22.0, 0.0, 1.0)
 	var target_roll := (-turn * 0.58 * speed_authority) if not wet else (turn * 0.11 * clampf(speed / 16.0, 0.0, 1.0))

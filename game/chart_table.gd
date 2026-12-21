@@ -129,12 +129,12 @@ func _ready() -> void:
 	intel_label.custom_minimum_size.x = 298
 
 	var fleet_box := _section_box(side, "FLEET LEDGER · ONE BERTH EACH")
-	fleet_label = _make_label(fleet_box, 12, Color("#cfe3d9"))
+	fleet_label = _make_label(fleet_box, 11, Color("#cfe3d9"))
 	fleet_label.custom_minimum_size.x = 298
 	base_label = _make_label(fleet_box, 11, Palette.LANTERN)
 	base_label.custom_minimum_size.x = 298
 
-	var disp_box := _section_box(side, "NELL’S CREW DISPATCH")
+	var disp_box := _section_box(side, "CREW DISPATCH · NELL & TOMAS")
 	dispatch_status = _make_label(disp_box, 12, Color("#b8d7ca"))
 	dispatch_status.custom_minimum_size.x = 298
 	for i in FleetDispatch.ROUTES.size():
@@ -230,11 +230,21 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	var seis_tag := " [SEISMIC]" if has_seismic else ""
 	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s" % [seis_tag, tide_txt, shoulder_txt, breach_txt]
 
-	# Single-location fleet ledger
+	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6, Cormorant)
 	var svc = career.service
 	var flt = career.fleet
-	var alb_loc := "Piloted by you" if svc.active == Service.ALBATROSS else "Not yet acquired"
-	var moth_loc := "Piloted by you" if svc.active == Service.MOTH else "Locked (Night Watch)"
+	var clip = career.clipper
+	var alb_loc := "Piloted by you" if (svc.active == Service.ALBATROSS and not clip.sovereign_active) else "Not yet acquired"
+	var moth_loc := "Piloted by you" if (svc.active == Service.MOTH and not clip.sovereign_active) else "Locked (Night Watch)"
+	if clip.sovereign_active:
+		var disp_loc := "Deep Lagoon Buoy"
+		if clip.tomas_active() and clip.tomas_craft == svc.active:
+			var tr := FleetDispatch.route_spec(clip.tomas_route)
+			disp_loc = "Tomas · %s (%ds)" % [str(tr.get("dest_name", "")), ceili(clip.tomas_remaining(career.clock))]
+		if svc.active == Service.ALBATROSS:
+			alb_loc = disp_loc
+		elif svc.active == Service.MOTH:
+			moth_loc = disp_loc
 	if svc.staffed():
 		var parked_id: String = str(svc.parked.get("id", ""))
 		var loc := svc.berth_name(str(svc.parked.get("berth", "")))
@@ -250,7 +260,15 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	var corm_loc := "Moored at Crown Relay"
 	if career.passage.owned:
 		corm_loc = "Underway" if not career.passage.moored() else ("Moored at " + career.passage.port_name(career.passage.berth))
-	fleet_label.text = "Albatross: %s\nMoth: %s\nCormorant: %s" % [alb_loc, moth_loc, corm_loc]
+	var flines := ["Albatross: %s" % alb_loc, "Moth: %s" % moth_loc]
+	if clip.sovereign_owned:
+		var sov_loc := "Piloted by you" if clip.sovereign_active else "Deep Lagoon Buoy"
+		if clip.tomas_active() and clip.tomas_craft == clip.SOVEREIGN_ID:
+			var trs := FleetDispatch.route_spec(clip.tomas_route)
+			sov_loc = "Tomas · %s (%ds)" % [str(trs.get("dest_name", "")), ceili(clip.tomas_remaining(career.clock))]
+		flines.append("Sovereign-6: %s" % sov_loc)
+	flines.append("Cormorant: %s" % corm_loc)
+	fleet_label.text = "\n".join(flines)
 
 	var btags: Array[String] = []
 	if flt.has_base(FleetDispatch.GEOTHERMAL):
@@ -261,32 +279,52 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		btags.append("Seismic")
 	base_label.text = "Wren’s Base: " + (" · ".join(btags) if not btags.is_empty() else "Stock (upgrade via Tab)")
 
-	# Nell Crew Dispatch panel
+	# Crew Dispatch panel (Nell primary, or Tomas independent slot when hired & spare boat free!)
 	var kiln_ready: bool = career.kiln.working(career.clock)
+	var nell_free: bool = svc.staffed() and not flt.active() and not svc.transferring() and not wingman_active and not svc.parked.is_empty()
+	var tomas_craft: String = clip.free_craft_for_tomas(svc, flt, wingman_active) if (clip.tomas_hired and not clip.tomas_active()) else ""
+	var use_tomas: bool = (not nell_free) and not tomas_craft.is_empty()
+	var status_parts: Array[String] = []
 	if flt.active():
 		var rspec := FleetDispatch.route_spec(flt.active_route)
-		var pct := roundi(flt.progress(career.clock) * 100.0)
-		dispatch_status.text = "Underway: Nell in %s → %s (%d%% · %ds left · +%d scrip)" % [
-			svc.craft_name(flt.craft_id), str(rspec.get("dest_name", "")), pct, ceili(flt.remaining(career.clock)), flt.pending_pay]
+		status_parts.append("Nell (%s → %s · %ds · +%d)" % [
+			svc.craft_name(flt.craft_id), str(rspec.get("dest_name", "")), ceili(flt.remaining(career.clock)), flt.pending_pay])
+	elif wingman_active:
+		status_parts.append("Nell flying wingman (%s)" % wingman_mode)
+	if clip.tomas_active():
+		var tr2 := FleetDispatch.route_spec(clip.tomas_route)
+		status_parts.append("Tomas (%s → %s · %ds · +%d)" % [
+			clip.craft_display_name(clip.tomas_craft), str(tr2.get("dest_name", "")), ceili(clip.tomas_remaining(career.clock)), clip.tomas_pay])
+	if use_tomas:
+		var bonus_t := " (+30% Sovereign!)" if tomas_craft == clip.SOVEREIGN_ID else ""
+		dispatch_status.text = (" · ".join(status_parts) + "\n" if not status_parts.is_empty() else "") + "Ready: Assign Tomas in %s%s" % [clip.craft_display_name(tomas_craft), bonus_t]
+	elif not status_parts.is_empty() and not nell_free:
+		dispatch_status.text = " · ".join(status_parts)
 	elif not svc.staffed():
-		dispatch_status.text = "Bring Iona home (Night Watch at Wren’s) to unlock Nell’s autonomous fleet dispatches."
+		dispatch_status.text = "Bring Iona home (Night Watch at Wren’s) to unlock autonomous crew dispatches."
 	elif svc.transferring():
 		dispatch_status.text = "Nell is ferrying %s between harbours (%ds)." % [svc.craft_name(str(svc.parked.get("id", ""))), ceili(svc.transfer_remaining(career.clock))]
-	elif wingman_active:
-		dispatch_status.text = "Nell is flying wingman (%s) in %s. Press U to cycle or RTB." % [wingman_mode, svc.craft_name(str(svc.parked.get("id", "")))]
 	else:
 		var bonus_note := " (+25% Seismic bonus!)" if has_seismic else ""
-		dispatch_status.text = "Ready: Assign Nell in %s (%s)%s" % [svc.craft_name(str(svc.parked.get("id", ""))), svc.berth_name(str(svc.parked.get("berth", ""))), bonus_note]
+		dispatch_status.text = ("Tomas active · " if clip.tomas_active() else "") + "Ready: Assign Nell in %s (%s)%s" % [svc.craft_name(str(svc.parked.get("id", ""))), svc.berth_name(str(svc.parked.get("berth", ""))), bonus_note]
 
 	for i in FleetDispatch.ROUTES.size():
 		var route: Dictionary = FleetDispatch.ROUTES[i]
 		var rid: String = route["id"]
 		var btn := dispatch_buttons[i]
-		var gate: Dictionary = flt.can_dispatch(rid, svc, kiln_ready, career.orlov.visited)
-		var pay: int = flt.route_payout(rid)
+		var ok := false
+		var pay := 0
+		if use_tomas:
+			var tgate: Dictionary = clip.can_tomas_dispatch(rid, svc, flt, wingman_active, kiln_ready, career.orlov.visited)
+			ok = bool(tgate["ok"])
+			pay = clip.tomas_route_payout(rid, tomas_craft, has_seismic)
+		else:
+			var gate: Dictionary = flt.can_dispatch(rid, svc, kiln_ready, career.orlov.visited)
+			ok = bool(gate["ok"]) and not wingman_active
+			pay = flt.route_payout(rid)
 		var lock_note := " (visit NW)" if (bool(route.get("needs_orlov", false)) and not career.orlov.visited) else ""
-		btn.text = "%d  %s · +%d · %ds%s" % [i + 1, str(route["name"]), pay, roundi(float(route["duration"])), lock_note]
-		var ok: bool = bool(gate["ok"]) and not wingman_active
+		var crew_tag := " [Tomas]" if use_tomas else ""
+		btn.text = "%d  %s · +%d · %ds%s%s" % [i + 1, str(route["name"]), pay, roundi(float(route["duration"])), lock_note, crew_tag]
 		btn.disabled = not ok
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if ok else Control.CURSOR_ARROW
 		btn.add_theme_stylebox_override("normal", _btn_normal if ok else _btn_disabled)
@@ -328,6 +366,10 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"dispatch_origin": dispatch_origin,
 		"dispatch_dest": dispatch_dest,
 		"dispatch_pos": dispatch_pos,
+		"tomas_active": clip.tomas_active(),
+		"tomas_origin": Region.LAGOON_BUOY,
+		"tomas_dest": FleetDispatch.route_spec(clip.tomas_route).get("dest", Region.LAGOON_BUOY) if clip.tomas_active() else Vector3.ZERO,
+		"tomas_pos": clip.tomas_world_position(career.clock) if clip.tomas_active() else Vector3.ZERO,
 		"wingman_active": wingman_active,
 		"wingman_pos": wingman_pos,
 		"breach_visible": breach_visible,
@@ -433,6 +475,16 @@ class _ChartCanvas extends Control:
 			draw_circle(wp, 4.8, Color("#8ee6bc"))
 			draw_arc(wp, 8.5, 0.0, TAU, 16, Color("#8ee6bc", 0.65), 1.5)
 			draw_string(font, wp + Vector2(8, 3), "NELL (WING)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#b9f5d7"))
+
+		# Independent Tomas crew dispatch arc & moving craft (runs even alongside Nell!)
+		if bool(state.get("tomas_active", false)):
+			var tp0 := world_to_map(state["tomas_origin"])
+			var tp1 := world_to_map(state["tomas_dest"])
+			var tcur := world_to_map(state["tomas_pos"])
+			draw_dashed_line(tp0, tp1, Color("#f2c86b", 0.80), 2.0, 5.0)
+			draw_circle(tcur, 5.5, Color("#f2c86b"))
+			draw_arc(tcur, 9.0, 0.0, TAU, 16, Color("#f2c86b", 0.60), 1.4)
+			draw_string(font, tcur + Vector2(9, 10), "TOMAS", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ffe3a3"))
 
 		# Active or incoming Blink-Island seismic breach marker (clickable!)
 		if bool(state.get("breach_visible", false)):

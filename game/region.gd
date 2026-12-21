@@ -82,3 +82,6 @@ const ORLOV_ID := "port_orlov"
 const ORLOV_SLIP := Vector3(-1180.0, 0.9, -1380.0)
 const ORLOV_APPROACH := Vector3(-1045.0, 0.9, -1245.0)
 const ORLOV_MAST := Vector3(-1192.0, 118.0, -1434.0)
+
+# Dedicated deep-water buoy outside Wren's cove for mooring Sovereign-6 (or the displaced small boat).
+const LAGOON_BUOY := Vector3(36.0, 0.9, -296.0)

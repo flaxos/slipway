@@ -283,8 +283,8 @@ func sound(id: String, pitch := 1.0) -> void:
 	player.pitch_scale = pitch
 	player.play()
 
-func boat_sound(throttle: float, speed: float, wet: bool, stepping: bool, boost: bool, compact := false, bank_load := 0.0, dt := 0.016) -> void:
-	var pitch_mul := 1.18 if compact else 1.0
+func boat_sound(throttle: float, speed: float, wet: bool, stepping: bool, boost: bool, compact := false, bank_load := 0.0, dt := 0.016, heavy := false) -> void:
+	var pitch_mul := 0.76 if heavy else (1.18 if compact else 1.0)
 	bed_level("engine_bed", -31.0 + 13.5 * throttle + (2.5 if boost else 0.0),
 		(0.62 + 0.84 * throttle + clampf(speed / 120.0, 0.0, 0.25)) * pitch_mul,
 		wet or speed > 0.0 or throttle > 0.0)

@@ -94,6 +94,16 @@ const CAST := {
 		"skin": Color("#e6bc9c"),
 		"prop": "corsair",
 	},
+	"tomas": {
+		"name": "Tomas",
+		"role": "Clipper Pilot · Fleet Crew",
+		"accent": Color("#6cc9b0"),
+		"coat": Color("#395466"),
+		"hat": Color("#486970"),
+		"hair": Color("#3b2d24"),
+		"skin": Color("#d6a37e"),
+		"prop": "beanie",
+	},
 }
 
 var portrait: _PortraitBadge
@@ -349,5 +359,8 @@ class _PortraitBadge extends Control:
 				draw_circle(Vector2(cx + 4.5, h * 0.29), 3.3, Color("#e8c87a"))
 				draw_circle(Vector2(cx - 4.5, h * 0.29), 1.8, Color("#9ad5d2"))
 				draw_circle(Vector2(cx + 4.5, h * 0.29), 1.8, Color("#9ad5d2"))
+			"beanie":
+				draw_arc(Vector2(cx, h * 0.39), 12.4, PI, TAU, 16, hat, 6.2)
+				draw_rect(Rect2(cx - 12.5, h * 0.29, 25, 4.2), accent, true)
 		# Brass frame border
 		draw_rect(Rect2(0.5, 0.5, w - 1.0, h - 1.0), accent, false, 2.0)
