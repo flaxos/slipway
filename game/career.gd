@@ -1,5 +1,7 @@
 extends RefCounted
 ## Shared local cargo ledger, survey clock and pilot progression.
+const Workshop = preload("res://game/workshop.gd")
+var workshop := Workshop.new()
 const Escort = preload("res://game/kettle_escort.gd")
 var escort = Escort.new()
 const Survey = preload("res://game/outer_survey.gd")
@@ -47,6 +49,9 @@ var dispatch_paid := false
 var visitor_started := -1.0
 var recovery_mooring := ""
 const VISITOR_TRAVEL := 26.0
+
+func balance() -> int:
+	return scrip + charter.total_paid + workshop.bonus_claimed - workshop.spent
 
 func cargo_mass() -> float:
 	if leg == Leg.COMPLETE:
@@ -317,9 +322,17 @@ func handle_night_shift(pos: Vector3, speed: float, wet: bool, clear_line: bool)
 		NightShift.Stage.PARTS, NightShift.Stage.FREIGHT:
 			if at_quay:
 				var first := night_shift.stage == NightShift.Stage.PARTS
+				if first and night_shift.ridge_kit:
+					night_shift.stage = NightShift.Stage.COMPLETE
+					night_shift.ridge_kit = false
+					night_shift.tow.custody = Lanterns.Custody.DELIVERED
+					night_shift.call_ferry(clock)
+					scrip += 125
+					routes_flown += 1
+					return "Ada: Express relay’s in and the winch is taking up! Calling Cinder Bell into the lit walkway now. +125 scrip."
 				night_shift.stage = NightShift.Stage.RECOVERY_OFFER if first else NightShift.Stage.COMPLETE
 				scrip += 105
-				return "Ada: Parts ashore. Ask Mara about the condenser. +105 scrip." if first else "Ada: Freight received. +105 scrip."
+				return "Ada: Parts ashore — boiler’s warming up. Ask Mara about the condenser so Cinder Bell can come in. +105 scrip." if first else "Ada: Freight received. +105 scrip."
 		NightShift.Stage.RECOVERY, NightShift.Stage.REPEAT_RECOVERY:
 			var tow := night_shift.tow
 			if tow.custody == Lanterns.Custody.TOWED:
@@ -332,9 +345,10 @@ func handle_night_shift(pos: Vector3, speed: float, wet: bool, clear_line: bool)
 						routes_flown += 1
 						return "Mara: Workshop cradle secured. +85 scrip."
 					night_shift.stage = NightShift.Stage.FOLIO
+					night_shift.call_ferry(clock)
 					var pay := 130 if night_shift.exposed else 85
 					scrip += pay
-					return "Mara: Condenser in the works. +%d scrip. Take the folio to Iona." % pay
+					return "Mara: Condenser’s on the hoist and the walkway lights are up — Cinder Bell is steaming in! +%d scrip. Take the folio to Iona." % pay
 				tow.reeling = true
 				return "Reeling. Bring both boat and cradle inside the marked berth."
 			if clear_line and tow.can_hook(pos, speed, wet, false):
@@ -411,7 +425,7 @@ func escort_debrief() -> String:
 
 func record() -> Dictionary:
 	return {
-		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "leg": leg, "clock": clock, "scrip": scrip,
+		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "leg": leg, "clock": clock, "scrip": scrip,
 		"lift": lift_working, "missed": missed_windows, "last_missed": last_missed,
 		"routes_flown": routes_flown, "dispatch_remaining": dispatch_remaining,
 		"dispatch_sent": dispatch_sent, "dispatch_paid": dispatch_paid, "charter": charter.record(), Lanterns.ID: lanterns.record(),
@@ -519,14 +533,24 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if next_shift.stage in [NightShift.Stage.GAUGE, NightShift.Stage.GAUGE_HOME] and other_service.active != Service.MOTH:
 		return false
-	if (next_shift.recovering() or next_shift.stage in [NightShift.Stage.PARTS, NightShift.Stage.FREIGHT, NightShift.Stage.FOLIO]) \
+	if (next_shift.recovering() or next_shift.stage in [NightShift.Stage.FREIGHT, NightShift.Stage.FOLIO] \
+		or (next_shift.stage == NightShift.Stage.PARTS and not next_shift.ridge_kit)) \
 		and other_service.active != Service.ALBATROSS:
+		return false
+	if next_shift.stage == NightShift.Stage.PARTS and next_shift.ridge_kit and other_service.active != Service.MOTH:
 		return false
 	if next_shift.active() and (charter_kind != Charter.NONE or packet_active or other_service.underway() or other_escort.underway() or next_survey.active() or next_kiln.active()):
 		return false
 	other_service.advance_transfer(float(data["clock"]))
 	if not charter.restore(optional_charter):
 		return false
+	var next_workshop := Workshop.new()
+	var workshop_data: Variant = data.get("workshop", {}) if version == 2 else {}
+	if not workshop_data is Dictionary or not next_workshop.restore(workshop_data):
+		return false
+	if next_workshop.spent > int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed:
+		return false
+	workshop = next_workshop
 	night_shift = next_shift
 	kiln = next_kiln
 	survey = next_survey

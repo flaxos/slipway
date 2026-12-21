@@ -1,0 +1,603 @@
+extends Control
+
+signal action_requested(key_code: int)
+
+const Palette = preload("res://game/palette.gd")
+const RadioCard = preload("res://game/radio_card.gd")
+const SEA_GLASS := Color("#4fad9c")
+
+var hud_panel: PanelContainer
+var cue: Label
+var notice: Label
+var hud: Label
+var control_hint: Label
+
+var craft_badge: Label
+var weather_badge: Label
+var scrip_badge: Label
+var cargo_badge: Label
+
+var compass_panel: PanelContainer
+var compass_tape: _CompassTape
+var compass_target: Label
+
+var action_tray: VBoxContainer
+var landing_panel: PanelContainer
+var landing_label: Label
+var coach_panel: PanelContainer
+var coach_label: Label
+var pills_row: HBoxContainer
+
+var instruments_panel: PanelContainer
+var phase_badge: Label
+var hull_badge: Label
+var speed_value: Label
+var alt_value: Label
+var vs_value: Label
+var step_gauge: _StepGauge
+var throttle_bar: _MetricBar
+var steam_bar: _MetricBar
+var outfit_badge: Label
+
+var controls_panel: PanelContainer
+var radio_card: RadioCard
+
+var _primary_normal: StyleBoxFlat
+var _primary_hover: StyleBoxFlat
+var _secondary_normal: StyleBoxFlat
+var _secondary_hover: StyleBoxFlat
+var _coach_style: StyleBoxFlat
+var _last_pill_sig := ""
+var _pulse_time := 0.0
+var _primary_btn: Button = null
+var _board_open := false
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_styles()
+	_build_top_left()
+	_build_compass()
+	_build_action_tray()
+	_build_instruments()
+	_build_controls_footer()
+	radio_card = RadioCard.new()
+	add_child(radio_card)
+	hud_panel.visibility_changed.connect(_sync_visibility)
+	_sync_visibility()
+
+func _build_styles() -> void:
+	_primary_normal = _panel_style(Color("#1d4445", 0.96), Palette.LANTERN, 2, 10, 16, 9)
+	_primary_hover = _panel_style(Color("#2a5d5b", 0.99), Color("#ffe0a6"), 2, 10, 16, 9)
+	_secondary_normal = _panel_style(Color(Palette.INK, 0.92), Color("#739c90", 0.88), 1, 9, 13, 8)
+	_secondary_hover = _panel_style(Color("#255051", 0.97), Palette.LANTERN, 1, 9, 13, 8)
+	_coach_style = _panel_style(Color(Palette.INK, 0.86), Color("#6c958a", 0.78), 1, 9, 14, 6)
+
+func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(border_w)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = pad_x
+	s.content_margin_right = pad_x
+	s.content_margin_top = pad_y
+	s.content_margin_bottom = pad_y
+	return s
+
+func _build_top_left() -> void:
+	hud_panel = PanelContainer.new()
+	hud_panel.position = Vector2(20, 16)
+	hud_panel.custom_minimum_size = Vector2(412, 0)
+	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := _panel_style(Color(Palette.INK, 0.88), Color("#678f85", 0.85), 1, 11, 14, 9)
+	style.border_width_top = 3
+	style.border_color = Palette.LANTERN.lerp(Color("#678f85"), 0.40)
+	hud_panel.add_theme_stylebox_override("panel", style)
+	add_child(hud_panel)
+
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 4)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_panel.add_child(stack)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 8)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(top_row)
+
+	var title := Label.new()
+	title.text = "SLIPWAY & SPIRE"
+	title.add_theme_color_override("font_color", Palette.LANTERN)
+	title.add_theme_font_size_override("font_size", 14)
+	top_row.add_child(title)
+
+	craft_badge = Label.new()
+	craft_badge.text = "ALBATROSS"
+	craft_badge.add_theme_color_override("font_color", Color("#9ec6b9"))
+	craft_badge.add_theme_font_size_override("font_size", 12)
+	craft_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(craft_badge)
+
+	cargo_badge = Label.new()
+	cargo_badge.add_theme_color_override("font_color", Palette.SAIL)
+	cargo_badge.add_theme_font_size_override("font_size", 12)
+	cargo_badge.visible = false
+	top_row.add_child(cargo_badge)
+
+	scrip_badge = Label.new()
+	scrip_badge.text = "0 scrip"
+	scrip_badge.add_theme_color_override("font_color", Palette.LANTERN)
+	scrip_badge.add_theme_font_size_override("font_size", 13)
+	top_row.add_child(scrip_badge)
+
+	cue = Label.new()
+	cue.custom_minimum_size.x = 384
+	cue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cue.add_theme_color_override("font_color", Palette.SAIL)
+	cue.add_theme_font_size_override("font_size", 15)
+	stack.add_child(cue)
+
+	var meta_row := HBoxContainer.new()
+	meta_row.add_theme_constant_override("separation", 8)
+	meta_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(meta_row)
+
+	notice = Label.new()
+	notice.custom_minimum_size.x = 270
+	notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.add_theme_color_override("font_color", Color("#b9d8cb"))
+	notice.add_theme_font_size_override("font_size", 13)
+	meta_row.add_child(notice)
+
+	weather_badge = Label.new()
+	weather_badge.add_theme_color_override("font_color", Color("#90b8ad"))
+	weather_badge.add_theme_font_size_override("font_size", 12)
+	weather_badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	meta_row.add_child(weather_badge)
+
+func _build_compass() -> void:
+	compass_panel = PanelContainer.new()
+	compass_panel.anchor_left = 0.5
+	compass_panel.anchor_right = 0.5
+	compass_panel.offset_left = -156
+	compass_panel.offset_right = 156
+	compass_panel.offset_top = 16
+	compass_panel.offset_bottom = 72
+	compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	compass_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.84), Color("#638a81", 0.78), 1, 10, 12, 6))
+	add_child(compass_panel)
+
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 2)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	compass_panel.add_child(stack)
+
+	compass_tape = _CompassTape.new()
+	compass_tape.custom_minimum_size = Vector2(288, 24)
+	compass_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(compass_tape)
+
+	compass_target = Label.new()
+	compass_target.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	compass_target.add_theme_color_override("font_color", Palette.LANTERN)
+	compass_target.add_theme_font_size_override("font_size", 13)
+	stack.add_child(compass_target)
+
+func _build_action_tray() -> void:
+	action_tray = VBoxContainer.new()
+	action_tray.anchor_left = 0.5
+	action_tray.anchor_right = 0.5
+	action_tray.anchor_top = 1.0
+	action_tray.anchor_bottom = 1.0
+	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	action_tray.offset_left = -360
+	action_tray.offset_right = 360
+	action_tray.offset_top = -132
+	action_tray.offset_bottom = -50
+	action_tray.alignment = BoxContainer.ALIGNMENT_END
+	action_tray.add_theme_constant_override("separation", 7)
+	action_tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(action_tray)
+
+	var landing_center := HBoxContainer.new()
+	landing_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	landing_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	action_tray.add_child(landing_center)
+
+	landing_panel = PanelContainer.new()
+	landing_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	landing_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.90), SEA_GLASS, 1, 8, 12, 5))
+	landing_panel.hide()
+	landing_center.add_child(landing_panel)
+
+	landing_label = Label.new()
+	landing_label.add_theme_color_override("font_color", Color("#b8f2d4"))
+	landing_label.add_theme_font_size_override("font_size", 13)
+	landing_panel.add_child(landing_label)
+
+	var coach_center := HBoxContainer.new()
+	coach_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	coach_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	action_tray.add_child(coach_center)
+
+	coach_panel = PanelContainer.new()
+	coach_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	coach_panel.add_theme_stylebox_override("panel", _coach_style)
+	coach_panel.hide()
+	coach_center.add_child(coach_panel)
+
+	coach_label = Label.new()
+	coach_label.add_theme_color_override("font_color", Palette.SAIL)
+	coach_label.add_theme_font_size_override("font_size", 14)
+	coach_panel.add_child(coach_label)
+
+	pills_row = HBoxContainer.new()
+	pills_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	pills_row.add_theme_constant_override("separation", 10)
+	pills_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	action_tray.add_child(pills_row)
+
+func _build_instruments() -> void:
+	instruments_panel = PanelContainer.new()
+	instruments_panel.anchor_left = 1.0
+	instruments_panel.anchor_right = 1.0
+	instruments_panel.anchor_top = 1.0
+	instruments_panel.anchor_bottom = 1.0
+	instruments_panel.offset_left = -284
+	instruments_panel.offset_right = -20
+	instruments_panel.offset_top = -168
+	instruments_panel.offset_bottom = -18
+	instruments_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	instruments_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.88), Color("#678f85", 0.84), 1, 11, 14, 10))
+	add_child(instruments_panel)
+
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 6)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	instruments_panel.add_child(stack)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(top)
+
+	phase_badge = Label.new()
+	phase_badge.text = "AFLOAT"
+	phase_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	phase_badge.add_theme_color_override("font_color", SEA_GLASS)
+	phase_badge.add_theme_font_size_override("font_size", 12)
+	top.add_child(phase_badge)
+
+	hull_badge = Label.new()
+	hull_badge.text = "HULL 100%"
+	hull_badge.add_theme_color_override("font_color", Color("#9ec4b7"))
+	hull_badge.add_theme_font_size_override("font_size", 11)
+	top.add_child(hull_badge)
+
+	vs_value = Label.new()
+	vs_value.text = "— 0 m/s"
+	vs_value.add_theme_color_override("font_color", Color("#9ec4b7"))
+	vs_value.add_theme_font_size_override("font_size", 12)
+	top.add_child(vs_value)
+
+	var dials := HBoxContainer.new()
+	dials.add_theme_constant_override("separation", 14)
+	dials.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(dials)
+
+	speed_value = Label.new()
+	speed_value.text = "0 km/h"
+	speed_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speed_value.add_theme_color_override("font_color", Palette.SAIL)
+	speed_value.add_theme_font_size_override("font_size", 21)
+	dials.add_child(speed_value)
+
+	alt_value = Label.new()
+	alt_value.text = "0 m"
+	alt_value.add_theme_color_override("font_color", Palette.SAIL)
+	alt_value.add_theme_font_size_override("font_size", 21)
+	dials.add_child(alt_value)
+
+	step_gauge = _StepGauge.new()
+	step_gauge.custom_minimum_size = Vector2(230, 14)
+	step_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(step_gauge)
+
+	var bars := HBoxContainer.new()
+	bars.add_theme_constant_override("separation", 10)
+	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(bars)
+
+	throttle_bar = _MetricBar.new("THR", Color("#a9ccb7"))
+	throttle_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bars.add_child(throttle_bar)
+
+	steam_bar = _MetricBar.new("STM", Palette.LANTERN)
+	steam_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bars.add_child(steam_bar)
+
+	outfit_badge = Label.new()
+	outfit_badge.visible = false
+	outfit_badge.add_theme_color_override("font_color", Palette.LANTERN)
+	outfit_badge.add_theme_font_size_override("font_size", 11)
+	stack.add_child(outfit_badge)
+
+	hud = Label.new()
+	hud.visible = false
+	stack.add_child(hud)
+
+func _build_controls_footer() -> void:
+	controls_panel = PanelContainer.new()
+	controls_panel.anchor_left = 0.0
+	controls_panel.anchor_top = 1.0
+	controls_panel.anchor_bottom = 1.0
+	controls_panel.offset_left = 20
+	controls_panel.offset_right = 830
+	controls_panel.offset_top = -42
+	controls_panel.offset_bottom = -16
+	controls_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.72), Color("#547870", 0.55), 1, 8, 12, 4))
+	add_child(controls_panel)
+
+	control_hint = Label.new()
+	control_hint.add_theme_color_override("font_color", Color("#b8d2c6"))
+	control_hint.add_theme_font_size_override("font_size", 12)
+	controls_panel.add_child(control_hint)
+
+func _sync_visibility() -> void:
+	var shown := hud_panel.visible
+	compass_panel.visible = shown
+	instruments_panel.visible = shown
+	controls_panel.visible = shown
+	action_tray.visible = shown and not _board_open
+	if not shown and radio_card != null:
+		radio_card.visible = false
+
+func show_radio(speaker_id: String, line: String, channel := "RADIO", duration := 8.5) -> void:
+	if radio_card != null:
+		radio_card.show_beat(speaker_id, line, channel, duration)
+		if not hud_panel.visible:
+			radio_card.visible = false
+
+func tick_radio(dt: float) -> void:
+	if radio_card != null:
+		radio_card.tick_card(dt, hud_panel.visible)
+
+func set_board_open(opened: bool) -> void:
+	_board_open = opened
+	action_tray.visible = hud_panel.visible and not _board_open
+
+func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weather_report: String, flashing: bool) -> void:
+	craft_badge.text = craft_name.to_upper()
+	scrip_badge.text = "%d scrip" % scrip_total
+	cargo_badge.visible = cargo_kg > 0.5
+	if cargo_badge.visible:
+		cargo_badge.text = "%d kg" % roundi(cargo_kg)
+	weather_badge.text = weather_report
+	cue.add_theme_color_override("font_color", Palette.LANTERN if flashing else Palette.SAIL)
+
+func update_compass(heading_yaw: float, bearing_rad: float, target_name: String, range_m: float, has_target: bool) -> void:
+	compass_tape.set_state(heading_yaw, bearing_rad, has_target and range_m >= 6.0)
+	if has_target and not target_name.is_empty():
+		compass_target.text = "%s  ·  At berth" % target_name if range_m < 6.0 else "%s  ·  %d m" % [target_name, roundi(range_m)]
+	else:
+		compass_target.text = target_name if not target_name.is_empty() else "Open archipelago"
+
+func update_flight_instruments(phase: String, speed_mps: float, altitude_m: float, vs_mps: float, throttle: float, steam: float, firing: bool, on_step: bool, is_airship := false) -> void:
+	phase_badge.text = phase.to_upper()
+	if on_step:
+		phase_badge.add_theme_color_override("font_color", Palette.LANTERN)
+	elif phase == "Airborne" or phase == "Under way":
+		phase_badge.add_theme_color_override("font_color", Color("#9fd4d9"))
+	else:
+		phase_badge.add_theme_color_override("font_color", SEA_GLASS)
+	speed_value.text = "%d km/h" % roundi(speed_mps * 3.6)
+	alt_value.text = "%d m" % roundi(maxf(0.0, altitude_m))
+	if absf(vs_mps) < 0.35:
+		vs_value.text = "— 0.0 m/s"
+	elif vs_mps > 0.0:
+		vs_value.text = "▲ +%.1f m/s" % vs_mps
+	else:
+		vs_value.text = "▼ %.1f m/s" % vs_mps
+	step_gauge.set_state(speed_mps, on_step, is_airship)
+	if is_airship:
+		throttle_bar.set_value("PWR", absf(throttle), "%+d%%" % roundi(throttle * 100.0), Palette.LANTERN if throttle < -0.05 else Color("#a9ccb7"))
+		steam_bar.set_value("TRIM", clampf((vs_mps + 6.0) / 12.0, 0.0, 1.0), "%+.1f" % vs_mps, Color("#9fd4d9"))
+	else:
+		throttle_bar.set_value("THR", clampf(throttle, 0.0, 1.0), "%d%%" % roundi(throttle * 100.0), Color("#a9ccb7"))
+		steam_bar.set_value("STM", clampf(steam, 0.0, 1.0), "BOOST" if firing else "%d%%" % roundi(steam * 100.0), Color("#ff8f5c") if firing else Palette.LANTERN)
+
+func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
+	hull_badge.visible = not is_airship
+	if hull_badge.visible:
+		var pct := roundi(hull_pct * 100.0)
+		hull_badge.text = "HULL %d%%" % pct
+		if pct < 55:
+			hull_badge.add_theme_color_override("font_color", Color("#ff8f70"))
+		elif pct < 80:
+			hull_badge.add_theme_color_override("font_color", Palette.LANTERN)
+		else:
+			hull_badge.add_theme_color_override("font_color", Color("#9ec4b7"))
+	outfit_badge.visible = not is_airship and not outfit_tags.is_empty()
+	if outfit_badge.visible:
+		outfit_badge.text = "FITTED  ·  " + outfit_tags
+
+func update_landing_feedback(text: String, heavy: bool, shown: bool) -> void:
+	landing_panel.visible = shown and not text.is_empty()
+	if not landing_panel.visible:
+		return
+	landing_label.text = text
+	var tint := Palette.VERMILION.lightened(0.28) if heavy else Color("#8ee6bc")
+	landing_label.add_theme_color_override("font_color", Color("#ffd6b8") if heavy else Color("#c9f7de"))
+	var st := landing_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if st != null:
+		st.border_color = tint
+
+func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: float) -> void:
+	coach_panel.visible = not coach.is_empty() and primary.is_empty()
+	if coach_panel.visible:
+		coach_label.text = coach
+
+	var items: Array = []
+	if not primary.is_empty():
+		items.append({"primary": true, "key": int(primary["key"]), "key_label": str(primary["key_label"]), "verb": str(primary["verb"])})
+	for item in secondary:
+		items.append({"primary": false, "key": int(item["key"]), "key_label": str(item["key_label"]), "verb": str(item["verb"])})
+
+	var sig := ""
+	for item in items:
+		sig += "%s|%d|%s|%s;" % [str(item["primary"]), item["key"], item["key_label"], item["verb"]]
+
+	if sig != _last_pill_sig:
+		_last_pill_sig = sig
+		_pulse_time = 0.0
+		_primary_btn = null
+		for child in pills_row.get_children():
+			pills_row.remove_child(child)
+			child.queue_free()
+		for item in items:
+			var btn := Button.new()
+			btn.text = "[%s]  %s" % [item["key_label"], item["verb"]]
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			btn.add_theme_font_size_override("font_size", 15 if item["primary"] else 13)
+			btn.add_theme_color_override("font_color", Palette.LANTERN if item["primary"] else Palette.SAIL)
+			btn.add_theme_color_override("font_hover_color", Color("#fff2d4"))
+			btn.add_theme_color_override("font_pressed_color", Palette.LANTERN)
+			btn.add_theme_stylebox_override("normal", _primary_normal.duplicate() if item["primary"] else _secondary_normal)
+			btn.add_theme_stylebox_override("hover", _primary_hover if item["primary"] else _secondary_hover)
+			btn.add_theme_stylebox_override("pressed", _primary_hover if item["primary"] else _secondary_hover)
+			var key_code: int = item["key"]
+			btn.pressed.connect(func() -> void: action_requested.emit(key_code))
+			pills_row.add_child(btn)
+			if item["primary"]:
+				_primary_btn = btn
+	elif _primary_btn != null and is_instance_valid(_primary_btn):
+		_pulse_time += dt
+		var style := _primary_btn.get_theme_stylebox("normal") as StyleBoxFlat
+		if style != null:
+			var glow := 0.5 + 0.5 * sin(_pulse_time * 4.2)
+			style.border_color = Palette.LANTERN.lerp(Color("#fff1cc"), glow * 0.45)
+
+	pills_row.visible = not items.is_empty()
+
+class _CompassTape extends Control:
+	const PaletteRef = preload("res://game/palette.gd")
+	const CARDINALS := {0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW"}
+	var heading := 0.0
+	var target_bearing := 0.0
+	var show_target := false
+
+	func set_state(yaw_rad: float, bearing_rad: float, has_target: bool) -> void:
+		heading = fposmod(rad_to_deg(yaw_rad), 360.0)
+		target_bearing = bearing_rad
+		show_target = has_target
+		queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var cx := w * 0.5
+		var half_fov := 68.0
+		var font := ThemeDB.fallback_font
+		draw_line(Vector2(0, h - 2), Vector2(w, h - 2), Color("#587e76", 0.55), 1.0)
+		for step in range(-75, 76, 5):
+			var deg := fposmod(roundf(heading / 5.0) * 5.0 + float(step), 360.0)
+			var delta := wrapf(deg - heading, -180.0, 180.0)
+			if absf(delta) > half_fov:
+				continue
+			var x := cx + (delta / half_fov) * (cx - 10.0)
+			var ideg := int(roundf(deg)) % 360
+			var major := ideg % 45 == 0
+			var mid := ideg % 15 == 0
+			var tick_h := 8.0 if major else (5.0 if mid else 3.0)
+			draw_line(Vector2(x, h - 2), Vector2(x, h - 2 - tick_h), Color("#9bc1b4", 0.85 if major else 0.45), 1.5 if major else 1.0)
+			if CARDINALS.has(ideg):
+				var txt: String = CARDINALS[ideg]
+				var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+				draw_string(font, Vector2(x - tw * 0.5, 11.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PaletteRef.SAIL if ideg % 90 == 0 else Color("#8eb4a8"))
+		# Center lubber triangle
+		draw_colored_polygon(PackedVector2Array([Vector2(cx, h - 1), Vector2(cx - 4, h - 7), Vector2(cx + 4, h - 7)]), PaletteRef.SAIL)
+		if show_target:
+			var rel_deg := rad_to_deg(target_bearing)
+			var clamped := clampf(rel_deg, -half_fov, half_fov)
+			var tx := cx + (clamped / half_fov) * (cx - 10.0)
+			if absf(rel_deg) > half_fov:
+				var dir := 1.0 if rel_deg > 0.0 else -1.0
+				draw_colored_polygon(PackedVector2Array([
+					Vector2(tx + dir * 4.0, h * 0.5),
+					Vector2(tx - dir * 3.0, h * 0.5 - 5.0),
+					Vector2(tx - dir * 3.0, h * 0.5 + 5.0),
+				]), PaletteRef.LANTERN)
+			else:
+				draw_colored_polygon(PackedVector2Array([
+					Vector2(tx, 3.0),
+					Vector2(tx + 5.5, 9.5),
+					Vector2(tx, 16.0),
+					Vector2(tx - 5.5, 9.5),
+				]), PaletteRef.LANTERN)
+
+class _StepGauge extends Control:
+	const PaletteRef = preload("res://game/palette.gd")
+	var speed := 0.0
+	var stepping := false
+	var airship := false
+
+	func set_state(speed_mps: float, on_step: bool, is_airship: bool) -> void:
+		speed = speed_mps
+		stepping = on_step
+		airship = is_airship
+		queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var bar_y := 5.0
+		var bar_h := 6.0
+		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#0f2526", 0.9), true)
+		var max_spd := 30.0 if airship else 62.0
+		if not airship:
+			var step_x0 := (16.0 / max_spd) * w
+			var step_x1 := (28.0 / max_spd) * w
+			draw_rect(Rect2(step_x0, bar_y, step_x1 - step_x0, bar_h), Color("#4fad9c", 0.45), true)
+		var fill := clampf(absf(speed) / max_spd, 0.0, 1.0)
+		var fill_col := PaletteRef.LANTERN if stepping else (Color("#9fd4d9") if airship else PaletteRef.SAIL)
+		draw_rect(Rect2(0, bar_y, fill * w, bar_h), fill_col, true)
+		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#587e76", 0.6), false, 1.0)
+
+class _MetricBar extends VBoxContainer:
+	var caption: Label
+	var bar: _FillBar
+
+	func _init(label_text: String, tint: Color) -> void:
+		add_theme_constant_override("separation", 2)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		caption = Label.new()
+		caption.text = label_text
+		caption.add_theme_color_override("font_color", Color("#b8d2c6"))
+		caption.add_theme_font_size_override("font_size", 11)
+		add_child(caption)
+		bar = _FillBar.new()
+		bar.custom_minimum_size = Vector2(96, 7)
+		bar.fill_color = tint
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(bar)
+
+	func set_value(tag: String, ratio: float, readout: String, tint: Color) -> void:
+		caption.text = "%s  %s" % [tag, readout]
+		bar.fill_color = tint
+		bar.ratio = clampf(ratio, 0.0, 1.0)
+		bar.queue_redraw()
+
+class _FillBar extends Control:
+	var ratio := 0.0
+	var fill_color := Color.WHITE
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#0f2526", 0.92), true)
+		if ratio > 0.005:
+			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * ratio, size.y)), fill_color, true)
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#587e76", 0.55), false, 1.0)

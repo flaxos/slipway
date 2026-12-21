@@ -43,3 +43,12 @@ At harbour: hear a short character beat, read local wind/tide and choose a job, 
 6. Expand the same missions and places into a campaign and dynamic work board: new geography, fleet dispatch using the same cargo/clock, meaningful crew choices, stronger weather variation, a mix of authored and quiet play. Do not build a second world sim behind the first.
 
 These are phases, not same-sized sprints. Codex is to split each into finished player outcomes, prerequisites, targeted tests and a demo. Aesthetic reviews are alongside implementation, not a parallel branch that never reaches play.
+
+## 21 December 2026 pivot: Feel, Clarity & Loop before more geography
+
+Playtest review after Kiln Bay confirmed that the campaign spine, berths and 20 automated suites outran moment-to-moment play feel. Before adding another port, four player-facing gaps take priority:
+
+1. **Legible controls and cockpit HUD first (P1).** No player should have to stumble onto `F` or memorize 32 hotkeys. Unify in-world interactions under `F` (retaining legacy shortcuts), surface high-contrast contextual action pills and live approach coaching, draw a diegetic docking/pass ring at the active target, replace the top-left text wall with compact flight instruments and a compass tape, tame floating uppercase 3D labels, and make harbour/fleet boards clickable as well as keyboard-driven.
+2. **Tactile flight, hero silhouettes and warm sound (P2).** Make the 60 seconds between docks feel alive: real banking into turns, expressive step-planing and touchdown feel, gentle swells, modeled Blender hero airframes for Albatross and Moth, cleaner water shading without tiled glints, and ambient harbour/wind/prop audio.
+3. **A real scrip and stakes loop (P3).** Earned scrip must buy tangible things at Jack’s and Wren’s (Pre-Surge Relics, hull fittings, liveries and workshop upgrades from the fleet brief), paired with light repair/bonus-fare stakes so route and cargo choices pay into the next flight.
+4. **Faces, radio beats and one unforgettable harbour evening (P4).** Replace 4.5-second HUD flashes with styled character radio/dock cards and visible arrival beats—starting with Wren’s and paying off at Kiln Bay with Mara’s ferry waiting outside the caldera while the recovery slip is cold, winch and walkway coming alive, and crew present on return visits.

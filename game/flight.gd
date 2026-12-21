@@ -1,5 +1,6 @@
 extends RefCounted
-## Sim-lite: one continuous position/velocity. Flat water, explicit safety assists.
+## Sim-lite: one continuous position/velocity. Flat waterline datum with expressive
+## banking, step-planing transition feel, and landing-quality grading.
 const WATERLINE := 0.9
 var hull_mass := 5400.0
 var wing_area := 44.0
@@ -8,6 +9,7 @@ var speed := 0.0
 var vs := 0.0
 var pitch := 0.0
 var yaw := 0.0
+var roll := 0.0
 var throttle := 0.0
 var steam := 1.0
 var wet := true
@@ -17,27 +19,73 @@ var landed := false
 var cargo_kg := 0.0
 var distance := 0.0
 var touchdown_speed := 0.0
+var touchdown_vs := 0.0
+var landing_grade := ""
+var just_stepped := false
+var step_pop := 0.0
+var plow_pitch := 0.0
 var impact_speed := 0.0
 var hard_strike := false
+var thrust_scale := 1.0
+var water_drag_scale := 1.0
+var steam_burn_rate := 0.26
+var steam_recharge_rate := 0.075
+var steam_thrust := 2.8
+var step_enter_speed := 19.0
+var step_exit_speed := 16.0
+var max_speed := 72.0
+var smooth_vs_limit := 3.8
+var outfit_mass_kg := 0.0
+
+func apply_tuning(t: Dictionary) -> void:
+	thrust_scale = float(t.get("thrust_scale", 1.0))
+	water_drag_scale = float(t.get("water_drag_scale", 1.0))
+	steam_burn_rate = float(t.get("steam_burn_rate", 0.26))
+	steam_recharge_rate = float(t.get("steam_recharge_rate", 0.075))
+	steam_thrust = float(t.get("steam_thrust", 2.8))
+	step_enter_speed = float(t.get("step_enter_speed", 19.0))
+	step_exit_speed = float(t.get("step_exit_speed", 16.0))
+	max_speed = float(t.get("max_speed", 72.0))
+	smooth_vs_limit = float(t.get("smooth_vs_limit", 3.8))
+	outfit_mass_kg = float(t.get("outfit_mass_kg", 0.0))
 
 func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind := Vector3.ZERO, tow_drag := 0.0, query_contact := Callable()) -> void:
+	var was_on_step := on_step
+	just_stepped = false
+	landing_grade = ""
+	step_pop = maxf(0.0, step_pop - dt)
 	throttle = clampf(throttle + power * dt * 0.65, 0.0, 1.0)
 	var firing := boost and steam > 0.02 and throttle > 0.45
-	steam = clampf(steam + dt * (-0.26 if firing else 0.075), 0.0, 1.0)
+	steam = clampf(steam + dt * (-steam_burn_rate if firing else steam_recharge_rate), 0.0, 1.0)
 	var target_pitch := nose * (0.31 if not wet else 0.22)
 	pitch = move_toward(pitch, target_pitch, dt * 0.75)
 	var previous_yaw := yaw
 	yaw += turn * dt * (0.20 + 0.48 * clampf(speed / 15.0, 0, 1))
-	var weight_factor := hull_mass / (hull_mass + cargo_kg)
+	# Expressive aircraft bank in flight (up to ~33 deg) and subtle outward heel on water.
+	var speed_authority := clampf(speed / 22.0, 0.0, 1.0)
+	var target_roll := (-turn * 0.58 * speed_authority) if not wet else (turn * 0.11 * clampf(speed / 16.0, 0.0, 1.0))
+	var roll_rate := 4.4 if absf(turn) > 0.05 else 3.2
+	roll = lerpf(roll, target_roll, 1.0 - exp(-dt * roll_rate))
+	var total_mass := hull_mass + cargo_kg + outfit_mass_kg
+	var weight_factor := hull_mass / total_mass
 	# 44 m² / 5.4 t at sea level; about 37 m/s at CL=1.45.
 	var lift := 0.5 * 1.225 * wing_area * speed * speed * clampf(0.72 + pitch * 3.5, 0.05, 1.55)
-	var planing := smoothstep(13.0, 26.0, speed)
+	var planing := smoothstep(step_enter_speed - 6.0, step_enter_speed + 7.0, speed)
 	var drag := 0.00175 * speed * speed
 	if wet:
-		drag += lerpf(0.5, 0.10, planing) * speed * 0.28
-	speed = clampf(speed + ((6.2 * throttle + (2.8 if firing else 0.0)) * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, 72.0)
-	on_step = wet and (speed > (16.0 if on_step else 19.0))
-	var accel_y := lift / (hull_mass + cargo_kg) - 9.81
+		drag += lerpf(0.5, 0.10, planing) * speed * 0.28 * water_drag_scale
+	speed = clampf(speed + ((6.2 * thrust_scale * throttle + (steam_thrust if firing else 0.0)) * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed)
+	on_step = wet and (speed > (step_exit_speed if on_step else step_enter_speed))
+	if on_step and not was_on_step and wet:
+		just_stepped = true
+		step_pop = 0.65
+	# Bow rides slightly nose-high while plowing water, then settles cleanly onto the step.
+	var plow_target := 0.0
+	if wet:
+		var hump := smoothstep(3.0, 14.0, speed) * (1.0 - smoothstep(15.5, 22.0, speed))
+		plow_target = hump * 0.095 + (0.025 if on_step else 0.0)
+	plow_pitch = lerpf(plow_pitch, plow_target, 1.0 - exp(-dt * 5.0))
+	var accel_y := lift / total_mass - 9.81
 	if wet: # Water supports weight without pinning the craft to a plane.
 		accel_y += maxf(0, (WATERLINE - pos.y) * 45.0 - vs * 9.0)
 	else:
@@ -58,9 +106,16 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 		has_flown = true
 	if not wet and pos.y <= WATERLINE and vs < 0.0:
 		touchdown_speed = speed
+		touchdown_vs = absf(vs)
 		wet = true
 		if has_flown:
 			landed = true
+			if touchdown_vs <= smooth_vs_limit and touchdown_speed <= 40.0:
+				landing_grade = "Smooth splashdown"
+			elif touchdown_vs <= 6.2 and touchdown_speed <= 48.0:
+				landing_grade = "Clean landing"
+			else:
+				landing_grade = "Heavy splashdown"
 
 func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, previous_yaw: float) -> void:
 	var motion := velocity * dt
@@ -80,6 +135,7 @@ func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, p
 		if hard_strike:
 			throttle = 0.0
 			pitch = 0.0
+			roll = 0.0
 			speed = 0.0
 			vs = 0.0
 		else:
@@ -114,6 +170,9 @@ func restore(data: Dictionary) -> bool:
 	vs = clampf(data["vs"], -13.0, 14.0)
 	yaw = wrapf(data["yaw"], -PI, PI)
 	pitch = clampf(data["pitch"], -0.31, 0.31)
+	roll = 0.0
+	plow_pitch = 0.0
+	step_pop = 0.0
 	throttle = clampf(data["throttle"], 0.0, 1.0)
 	steam = clampf(data["steam"], 0.0, 1.0)
 	wet = data["wet"]
