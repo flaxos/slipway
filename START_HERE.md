@@ -42,6 +42,7 @@ Your logbook saves the track, cargo and chapter on actions, periodically, and on
     ./play.sh --headless --script tests/grand_biomes_test.gd
     ./play.sh --headless --script tests/aerial_rigging_test.gd
     ./play.sh --headless --script tests/carrier_onfoot_test.gd
+    ./play.sh --headless --script tests/pirates_harpoon_test.gd
     godot --path . --script tests/render_smoke.gd
 
 The flight test covers unloaded/loaded takeoff, splashdown and steam. The career test flies a loaded Crown approach with the same flight model, then drives the other port interactions through exact approach fixtures. It cold-reloads several times and checks that a missed tide, pod custody, repairs and courier payment are preserved. Those fixtures do not substitute for a full hands-on flight or landing at each port.
@@ -164,3 +165,18 @@ Try `./play.sh -- --kiln-evening-preview` or `./play.sh -- --fleet-preview` for 
   - **Crown Airship Mast (`210 scrip`):** Raises a 36 m illuminated mooring spire adding **`+15%` to all Nell & Tomas Chart Table dispatch payouts** per built mast (stacking up to `+45%` across all 3 mesas).
   - **Crown Settlement (`190 scrip`):** Builds timber cottages, a rotating windmill, and lantern walkways, awarding a **`+45 scrip` Charter Inauguration Grant** and raising **Crown Plateau Express Airmail** fares by **`+25 scrip`**.
 - **Crown Plateau Express Airmail & Navigable Volcanic Sea Caves:** Land on any public or built Crown strip and press **`F`** to load **110 kg Crown Express Airmail** to another hilltop airfield (`+150 scrip`, or `+175 scrip` with any Crown Settlement built; `X` cancels cleanly). Boat inside the **3 sculpted Volcanic Sea Caves** (**Kiln Caldera Grotto Cave**, **Wren’s Smuggler Cave**, **Bellwater East Sea-Cave**) and press **`F`** beside the pulsing brass chart buoy for **`+55 scrip`** per charted cove.
+
+## Grand Archipelago Reboot · 4 Biomes, Aerial Rigging, 310 m Carriers, On-Foot Walk & Sky-Piracy (Milestones R1–R4)
+
+Try any pillar immediately on a disposable save (leaving your normal logbook untouched):
+
+    ./play.sh -- --no-save              # Sunbreak Shoals: vivid blue sky, turquoise water, yellow sand, swaying wooden pontoon homes & Burnished Brass HUD
+    ./play.sh -- --grand-world-preview  # Caldera Hot Springs: colossal stitched Solstice Thermal Balloon Sky-Hub (290 m) with moored airships & landable timber deck
+    ./play.sh -- --rigging-preview      # Aerial Rigging (I) & Fly-the-Line Cable Towing (N): build pontoons, pulley towers, cliff-lifts & deployable 175 m hot-spring balloons
+    ./play.sh -- --carrier-preview      # Colossal 310 m Carrier Airship CSS Sovereign Dawn: moving-deck ON RUNWAY landings, Carrier Helm (H) & On-Foot Deck Walk (E)
+    ./play.sh -- --pirate-preview       # Red-Arch Pirate Reef: Manual Nose Guns (Ctrl/LMB), Multi-Purpose Harpoon (Shift/RMB) & Gunner Bram (,) vs Red-Pennant raiders
+
+- **4 Contrasting Regions on a Live Spatial Biome Engine (R1):** Fly seamlessly across **Sunbreak Shoals** (safe haven · azure sky, emerald-turquoise water, yellow sand beaches, wooden pontoon villages), **Caldera Hot Springs** (golden thermal haze, steaming mineral pools, 450 m cliffs & the tethered **Solstice Thermal Balloon Sky-Hub**), **Red-Arch Pirate Reef** (terracotta sandstone arches, deep cobalt sea & Corsair coves), and **Cloud-Deck Citadel** (alpine sky above a billowing cloud sea, 550 m brass spires & **Highspire Citadel’s** 420 m deck), all framed in a **Burnished Brass & Dark-Iron** HUD & 4-quadrant Grand Chart Table (`M`).
+- **Hands-On Aerial Rigging, Pulleys, Lifts & Hot-Spring Balloons (R2):** Press **`I`** to open Aerial Rigging View (`1–6` place Wooden Pontoons, Cliff Pylons, Pulley Sheave Towers, Counterweight Cliff-Lifts, 76 m Hot-Spring Lift Balloons hoisting landable 175 m sky-platforms, and Sky-Dock Mooring Booms drawing in trader airships; `L` links anchors; `C`/`F` collects haul earnings every 35 s), OR hook a live tow cable right from your cockpit with **`N`** and physically fly it across space to splice into a second anchor!
+- **Colossal 310 m Landable Moving Carrier & Hybrid On-Foot Walk (R3):** Touch down `ON RUNWAY` on the cruising **`176 × 33 m`** dorsal flight deck of ***CSS Sovereign Dawn*** (`+180 scrip` qualification), ride solidly along as she sails across the sky, press **`H`** to take the **Carrier Flagship Helm** (`W/S` ahead/astern, `↑/↓` ballast altitude, `A/D` rudder), or press **`E`** when stopped on the moving carrier deck, sky-hubs, or Barnacle Jack’s wooden pontoon village to step out **on foot** as an aviator (`W/S` walk, `A/D` turn, `Space` hop, `E` re-board).
+- **Sky-Piracy, Guns, Gunners & Multi-Purpose Harpoon (R4):** Neutral Sunbreak Shoals stays safe under **Slipway Truce Flak**, while **Red-Arch Pirate Reef** and **Cloud-Deck Citadel** feature live roaming Red-Pennant Skiffs, the 78 m pirate gunboat ***The Red Brigand***, and the 92 m Charter convoy ***CSS Gilded Tariff***. Fire **Nose Autocannons (`Ctrl`/LMB)**, hire **Gunner Bram (`120 scrip`, `,` cycles `AI AUTO`/`MANUAL`/`HOLD`)**, and launch the **4-mode Harpoon (`Shift`/RMB)** to tether skiffs, snatch slung cargo pods (`+140 scrip`) & sever rigging cables (`-55%` speed) on rival airships, or fire free **Brass Cliff Anchor Bolts** straight into your R2 rigging network!

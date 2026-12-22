@@ -25,7 +25,7 @@ const PORTS := [
 	{"id": "lampwick", "name": "Lampwick Inlet", "pos": Charter.HARBOR, "kind": "port", "label_off": Vector2(-98, -6)},
 	{"id": "bellwater", "name": "Bellwater Basin", "pos": Region.BELLWATER, "kind": "port", "label_off": Vector2(12, 4)},
 	{"id": "far_lantern", "name": "Far Lantern", "pos": Region.RAFT_DESK, "kind": "raft", "label_off": Vector2(-34, 20)},
-	{"id": "kiln_bay", "name": "Kiln Bay", "pos": Region.KILN_SLIP, "kind": "volcano", "label_off": Vector2(-24, -14)},
+	{"id": "kiln_bay", "name": "Kiln Bay", "pos": Region.KILN_SLIP, "kind": "volcano", "label_off": Vector2(-12, 16)},
 	{"id": "port_orlov", "name": "Port Orlov", "pos": Region.ORLOV_SLIP, "kind": "citadel", "label_off": Vector2(-28, 22)},
 ]
 
@@ -433,6 +433,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"convoy_pos": Outpost.convoy_pose(career.clock)["pos"],
 		"convoy_mail": outp.mail_available(career.clock),
 		"leviathan_pos": career.leviathan.pos,
+		"pirate_actors": career.combat.actors,
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
 		"sos_pos": outp.current_sos_site()["pos"] if outp.sos_stage == Outpost.SosStage.SIGNAL else Vector3.ZERO,
 		"sos_name": str(outp.current_sos_site()["name"]) if outp.sos_stage == Outpost.SosStage.SIGNAL else "",
@@ -610,6 +611,19 @@ class _ChartCanvas extends Control:
 			draw_rect(Rect2(wpos - Vector2(6, 6), Vector2(12, 12)), PaletteRef.LANTERN, false, 1.8)
 			var wtag := "WAYFARER" + (" (TRANSIT)" if bool(state.get("wayfarer_transit", false)) else "")
 			draw_string(font, wpos + Vector2(10, 14), wtag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a7f0e0"))
+
+		# Live outer-region Red-Pennant Pirate Fleet & Charter Convoy markers!
+		for pa in state.get("pirate_actors", []):
+			if not bool(pa.get("alive", false)):
+				continue
+			var pap := world_to_map(pa["pos"])
+			var is_ch := str(pa.get("faction", "")) == "charter"
+			var pcol := PaletteRef.BRASS_BRIGHT if is_ch else Color("#e85542")
+			var r_dot := 5.5 if str(pa.get("kind", "")) in ["gunboat", "convoy"] else 3.2
+			draw_circle(pap, r_dot, pcol)
+			if str(pa.get("kind", "")) in ["gunboat", "convoy"]:
+				draw_arc(pap, 9.5, 0.0, TAU, 14, Color(pcol, 0.72), 1.5)
+				draw_string(font, pap + Vector2(10, 4), "CHARTER CONVOY" if is_ch else "RED BRIGAND", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, pcol)
 
 		# Colossal 310 m Carrier Airship (CSS Sovereign Dawn) live flagship marker!
 		var lv_p: Vector3 = state.get("leviathan_pos", Vector3.ZERO)

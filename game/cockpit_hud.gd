@@ -39,6 +39,8 @@ var step_gauge: _StepGauge
 var throttle_bar: _MetricBar
 var steam_bar: _MetricBar
 var outfit_badge: Label
+var weapons_badge: Label
+var reticle: _BrassReticle
 
 var controls_panel: PanelContainer
 var radio_card: RadioCard
@@ -62,6 +64,11 @@ func _ready() -> void:
 	_build_action_tray()
 	_build_instruments()
 	_build_controls_footer()
+	reticle = _BrassReticle.new()
+	reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	reticle.visible = false
+	add_child(reticle)
 	radio_card = RadioCard.new()
 	add_child(radio_card)
 	hud_panel.visibility_changed.connect(_sync_visibility)
@@ -342,6 +349,12 @@ func _build_instruments() -> void:
 	outfit_badge.add_theme_font_size_override("font_size", 11)
 	stack.add_child(outfit_badge)
 
+	weapons_badge = Label.new()
+	weapons_badge.visible = false
+	weapons_badge.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	weapons_badge.add_theme_font_size_override("font_size", 11)
+	stack.add_child(weapons_badge)
+
 	hud = Label.new()
 	hud.visible = false
 	stack.add_child(hud)
@@ -374,6 +387,8 @@ func _sync_visibility() -> void:
 	action_tray.visible = shown and not _board_open
 	if not shown and radio_card != null:
 		radio_card.visible = false
+	if not shown and reticle != null:
+		reticle.visible = false
 
 func show_radio(speaker_id: String, line: String, channel := "RADIO", duration := 8.5) -> void:
 	if radio_card != null:
@@ -446,6 +461,19 @@ func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := 
 	outfit_badge.visible = not is_airship and not outfit_tags.is_empty()
 	if outfit_badge.visible:
 		outfit_badge.text = "FITTED  ·  " + outfit_tags
+
+func update_combat_hud(show_reticle: bool, target_name: String, target_hp_frac: float, gunner_label: String, harpoon_tethered: bool, safe_haven: bool) -> void:
+	if reticle != null:
+		reticle.visible = show_reticle and hud_panel.visible and not _board_open
+		if reticle.visible:
+			reticle.set_target(target_name, target_hp_frac, harpoon_tethered)
+	if weapons_badge != null:
+		weapons_badge.visible = show_reticle or harpoon_tethered or gunner_label != "UNSTAFFED"
+		if weapons_badge.visible:
+			var h_tag := "HARPOON LOCKED" if harpoon_tethered else "HARPOON [Shift]"
+			var s_tag := "TRUCE LOCK" if safe_haven else "GUNS [Ctrl]"
+			weapons_badge.text = "%s · %s · %s" % [s_tag, h_tag, gunner_label]
+			weapons_badge.add_theme_color_override("font_color", Palette.VERDIGRIS if safe_haven else (Palette.AMBER_GLOW if harpoon_tethered else Palette.BRASS_BRIGHT))
 
 func update_landing_feedback(text: String, heavy: bool, shown: bool) -> void:
 	landing_panel.visible = shown and not text.is_empty()
@@ -627,3 +655,33 @@ class _FillBar extends Control:
 		if ratio > 0.005:
 			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * ratio, size.y)), fill_color, true)
 		draw_rect(Rect2(Vector2.ZERO, size), Palette.BRASS_DIM, false, 1.0)
+
+class _BrassReticle extends Control:
+	const PaletteRef = preload("res://game/palette.gd")
+	var t_name := ""
+	var t_hp := 1.0
+	var tethered := false
+
+	func set_target(nm: String, hp_f: float, is_tether: bool) -> void:
+		t_name = nm
+		t_hp = clampf(hp_f, 0.0, 1.0)
+		tethered = is_tether
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var col := PaletteRef.AMBER_GLOW if tethered else PaletteRef.BRASS_BRIGHT
+		draw_arc(c, 22.0, 0.0, TAU, 32, Color(col, 0.85), 1.6)
+		draw_line(c + Vector2(-32, 0), c + Vector2(-12, 0), col, 1.6)
+		draw_line(c + Vector2(12, 0), c + Vector2(32, 0), col, 1.6)
+		draw_line(c + Vector2(0, -32), c + Vector2(0, -12), col, 1.6)
+		draw_line(c + Vector2(0, 12), c + Vector2(0, 32), col, 1.6)
+		draw_circle(c, 2.2, PaletteRef.CRIMSON.lightened(0.2))
+		if not t_name.is_empty():
+			var font := ThemeDB.fallback_font
+			var txt := t_name + (" [HARPOONED]" if tethered else "")
+			var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+			draw_string(font, c + Vector2(-tw * 0.5, 42.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+			draw_rect(Rect2(c + Vector2(-42, 48), Vector2(84, 5)), Color(PaletteRef.IRON_DARK, 0.9), true)
+			draw_rect(Rect2(c + Vector2(-42, 48), Vector2(84.0 * t_hp, 5)), PaletteRef.CRIMSON.lightened(0.18), true)
+			draw_rect(Rect2(c + Vector2(-42, 48), Vector2(84, 5)), PaletteRef.BRASS_DIM, false, 1.0)

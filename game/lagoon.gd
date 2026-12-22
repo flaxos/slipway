@@ -61,6 +61,8 @@ const RiggingHud = preload("res://game/rigging_hud.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const LeviathanView = preload("res://game/leviathan_view.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
+const CombatHarpoon = preload("res://game/combat_harpoon.gd")
+const CombatView = preload("res://game/combat_view.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -106,6 +108,7 @@ var rigging_view := RiggingView.new()
 var rigging_hud := RiggingHud.new()
 var leviathan_view := LeviathanView.new()
 var pilot_walk := PilotWalk.new()
+var combat_view := CombatView.new()
 var rigging_mode := false
 var rigging_kind := "pontoon"
 var rigging_cursor := Vector3.ZERO
@@ -206,6 +209,8 @@ func _ready() -> void:
 	add_child(leviathan_view)
 	pilot_walk.name = "PilotWalk"
 	add_child(pilot_walk)
+	combat_view.name = "CombatAndPirates"
+	add_child(combat_view)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -222,7 +227,8 @@ func _ready() -> void:
 	var preview_grand_world := "--grand-world-preview" in OS.get_cmdline_user_args()
 	var preview_rigging := "--rigging-preview" in OS.get_cmdline_user_args()
 	var preview_carrier := "--carrier-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier
+	var preview_pirates := "--pirate-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -377,6 +383,19 @@ func _ready() -> void:
 						sim.has_flown = true
 						sim.speed = 34.0
 						sim.throttle = 0.42
+					if preview_pirates:
+						career.clock = 216.0  # Red-Arch Pirate Reef dogfight & multi-purpose Harpoon showcase!
+						career.kiln.deliver(150.0)
+						career.scrip = 1400
+						career.fleet.owned_bases.assign([FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC])
+						career.combat.hire_gunner(career.balance())
+						sim.pos = Biomes.DEADMANS_ARCH + Vector3(240.0, 118.0, 40.0)
+						sim.yaw = -PI * 0.5
+						sim.wet = false
+						sim.on_deck = false
+						sim.has_flown = true
+						sim.speed = 46.0
+						sim.throttle = 0.68
 					if preview_return:
 						career.service.send_to_kiln(career.clock - Service.TRANSFER_SECONDS)
 						career.service.advance_transfer(career.clock)
@@ -1137,8 +1156,13 @@ func key(code: int) -> float:
 
 func _physics_process(dt: float) -> void:
 	var actions := {}
-	for code in [KEY_C, KEY_R, KEY_F, KEY_E, KEY_G, KEY_T, KEY_B, KEY_H, KEY_I, KEY_N, KEY_V, KEY_J, KEY_K, KEY_X, KEY_Y, KEY_U, KEY_L, KEY_M, KEY_O, KEY_P, KEY_Q, KEY_TAB, KEY_ESCAPE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_Z]:
+	for code in [KEY_C, KEY_R, KEY_F, KEY_E, KEY_G, KEY_T, KEY_B, KEY_H, KEY_I, KEY_N, KEY_V, KEY_J, KEY_K, KEY_X, KEY_Y, KEY_U, KEY_L, KEY_M, KEY_O, KEY_P, KEY_Q, KEY_TAB, KEY_ESCAPE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_Z, KEY_CTRL, KEY_SHIFT, KEY_COMMA]:
 		actions[code] = bool(key(code))
+	if board_mode.is_empty() and not rigging_mode and not pilot_walk.active:
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			actions[KEY_CTRL] = true
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			actions[KEY_SHIFT] = true
 	step_controls(dt, key(KEY_W) - key(KEY_S), key(KEY_UP) - key(KEY_DOWN),
 		key(KEY_D) - key(KEY_A), bool(key(KEY_SPACE)), actions)
 
@@ -1422,6 +1446,49 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		flash("Wren: Your pulley contraption network completed its first haul (+%d scrip waiting in purse — press I or F near any rig to collect)!" % career.rigging.pending_scrip)
 	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, career.rigging.snap_position(rigging_kind, rigging_cursor))
 	leviathan_view.sync(career.leviathan, career.clock, dt)
+	var player_safe_sky: bool = career.combat.in_safe_haven(sim.pos)
+	var aim_fwd := Vector3(sin(sim.yaw) * cos(sim.pitch), sin(sim.pitch), -cos(sim.yaw) * cos(sim.pitch)).normalized()
+	if board_mode.is_empty() and not rigging_mode:
+		if bool(actions.get(KEY_CTRL, false)):
+			var gres: Dictionary = career.combat.fire_nose_guns(sim.pos, aim_fwd)
+			if bool(gres.get("fired", false)):
+				audio_cues.sound("strain", 1.38)
+				cam_shake = maxf(cam_shake, 0.08)
+			elif bool(gres.get("truce", false)) and pressed.get(KEY_CTRL, false):
+				audio_cues.sound("escort_call")
+				flash(str(gres.get("message", "")))
+		if pressed.get(KEY_SHIFT, false):
+			var hres: Dictionary = career.combat.fire_harpoon(sim.pos, aim_fwd, career.rigging)
+			if bool(hres.get("ok", false)):
+				audio_cues.sound("hook")
+				audio_cues.sound("coin" if str(hres.get("mode", "")) == "snatch_cut" else "wrench")
+				save_career()
+			flash(str(hres.get("message", "")))
+		if pressed.get(KEY_COMMA, false):
+			if not career.combat.gunner_hired and not workshop_port().is_empty():
+				var hire_r: Dictionary = career.combat.hire_gunner(career.balance())
+				if bool(hire_r.get("ok", false)):
+					audio_cues.sound("coin")
+					save_career()
+				flash(str(hire_r.get("message", "")))
+			else:
+				flash(career.combat.cycle_gunner_mode())
+	var cev: Dictionary = career.combat.tick(dt, sim.pos, player_safe_sky, career.leviathan.pos, false)
+	for cm in cev.get("events", []):
+		audio_cues.sound("coin")
+		flash(str(cm))
+		save_career()
+	if int(cev.get("player_hits", 0)) > 0:
+		career.workshop.hull = maxf(0.35, career.workshop.hull - 0.03 * float(int(cev["player_hits"])))
+		cam_shake = maxf(cam_shake, 0.32)
+		audio_cues.sound("strain")
+	if bool(cev.get("gunner_fired", false)):
+		audio_cues.sound("strain", 1.52)
+	combat_view.sync(career.combat, sim.pos, dt)
+	var near_hostile: Dictionary = career.combat.nearest_hostile(sim.pos, 520.0)
+	var show_ret: bool = (not player_safe_sky) and not near_hostile.is_empty() and not postcard
+	var h_frac: float = (float(near_hostile["hp"]) / maxf(1.0, float(near_hostile["max_hp"]))) if not near_hostile.is_empty() else 1.0
+	cockpit_hud.update_combat_hud(show_ret, str(near_hostile.get("name", "")), h_frac, career.combat.gunner_mode_label(), not career.combat.harpoon_target_id.is_empty(), player_safe_sky)
 	if rigging_mode:
 		rigging_hud.sync_rigging(career.rigging, rigging_kind, career.balance(), career.rigging.snap_position(rigging_kind, rigging_cursor))
 	escort_view.sync(career.escort, sim.pos, career.clock)
@@ -4836,6 +4903,13 @@ func _step_leviathan_helm(dt: float, power: float, alt_in: float, turn: float, p
 	grand_regions.tick(career.clock, dt)
 	leviathan_view.sync(career.leviathan, career.clock, dt)
 	rigging_view.sync(career.rigging, career.clock, dt, career.leviathan.pos, false, Vector3.ZERO)
+	var lev_safe: bool = career.combat.in_safe_haven(career.leviathan.pos)
+	var lev_cev: Dictionary = career.combat.tick(dt, career.leviathan.pos, lev_safe, career.leviathan.pos, true)
+	for lcm in lev_cev.get("events", []):
+		audio_cues.sound("coin")
+		flash(str(lcm))
+		save_career()
+	combat_view.sync(career.combat, career.leviathan.pos, dt)
 	update_conditions()
 	var lf: Vector3 = career.leviathan.forward()
 	var lr: Vector3 = career.leviathan.right()

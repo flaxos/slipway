@@ -104,6 +104,16 @@ const CAST := {
 		"skin": Color("#d6a37e"),
 		"prop": "beanie",
 	},
+	"bram": {
+		"name": "Gunner Bram",
+		"role": "Dorsal & Deck Turret Chief",
+		"accent": Color("#e8a84a"),
+		"coat": Color("#4a3628"),
+		"hat": Color("#323840"),
+		"hair": Color("#473428"),
+		"skin": Color("#d9a982"),
+		"prop": "goggles",
+	},
 }
 
 var portrait: _PortraitBadge

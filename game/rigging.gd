@@ -141,11 +141,11 @@ func nearest_node(pos: Vector3, max_dist := 70.0, filter_kind := "", exclude_id 
 			best = n
 	return best
 
-func place_module(kind: String, raw_pos: Vector3, available_scrip: int) -> Dictionary:
+func place_module(kind: String, raw_pos: Vector3, available_scrip: int, free_bolt := false) -> Dictionary:
 	var spec := module_spec(kind)
 	if spec.is_empty():
 		return {"ok": false, "message": "Unknown rigging module."}
-	var cost := int(spec["cost"])
+	var cost := 0 if (free_bolt and kind == "pylon") else int(spec["cost"])
 	if available_scrip < cost:
 		return {"ok": false, "message": "%s needs %d scrip (%d available)." % [str(spec["name"]), cost, available_scrip]}
 	var pos := snap_position(kind, raw_pos)
@@ -162,6 +162,7 @@ func place_module(kind: String, raw_pos: Vector3, available_scrip: int) -> Dicti
 		"pos": pos,
 		"over_spring": over_spring,
 		"inflation": 0.25 if (kind == "balloon" and over_spring) else 0.0,
+		"free": free_bolt and kind == "pylon",
 	}
 	nodes.append(node_rec)
 	spent_rigging += cost
@@ -349,6 +350,7 @@ func record() -> Dictionary:
 			"pos": [p.x, p.y, p.z],
 			"over_spring": bool(n.get("over_spring", false)),
 			"inflation": float(n.get("inflation", 0.0)),
+			"free": bool(n.get("free", false)),
 		})
 	var out_links: Array = []
 	for lk in links:
@@ -396,7 +398,11 @@ func restore(data: Dictionary) -> bool:
 		if nid.is_empty() or id_set.has(nid) or not (kind in VALID_KINDS) or not (pa is Array) or pa.size() != 3:
 			return false
 		var spec := module_spec(kind)
-		expected_spent += int(spec["cost"])
+		var is_free := bool(raw_n.get("free", false))
+		if is_free and kind != "pylon":
+			return false
+		if not is_free:
+			expected_spent += int(spec["cost"])
 		var pos := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
 		var infl := float(raw_n.get("inflation", 0.0))
 		if infl < 0.0 or infl > 1.05:
@@ -409,6 +415,7 @@ func restore(data: Dictionary) -> bool:
 			"pos": pos,
 			"over_spring": bool(raw_n.get("over_spring", false)),
 			"inflation": clampf(infl, 0.0, 1.0),
+			"free": is_free,
 		})
 	for raw_l in data["links"]:
 		if not (raw_l is Dictionary):
