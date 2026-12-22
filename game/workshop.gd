@@ -88,6 +88,7 @@ const LIVERIES := [
 
 const MIN_HULL := 0.25
 const MAX_CARE_POT := 120
+const GREEN_THROTTLE_COST := 35
 
 var hull := 1.0
 var owned_relics: Array[String] = []
@@ -98,6 +99,7 @@ var care_pot := 0
 var smooth_streak := 0
 var bonus_claimed := 0
 var spent := 0
+var green_throttle_charge := 0.0
 
 func has_relic(id: String) -> bool:
 	return id in owned_relics
@@ -136,6 +138,8 @@ func equipped_tags() -> String:
 			tags.append(r["short"])
 	if is_equipped(GYRO):
 		tags.append(ADVANCED_RELIC["short"])
+	if has_green_throttle():
+		tags.append("GREEN-THROTTLE")
 	return " · ".join(tags)
 
 func needs_repair() -> bool:
@@ -201,6 +205,33 @@ func free_touch_up(amount := 0.15) -> bool:
 	hull = minf(1.0, hull + amount)
 	return true
 
+func buy_green_throttle(available_scrip: int) -> Dictionary:
+	if green_throttle_charge >= 0.99:
+		return {"ok": false, "message": "Green-Throttle sulfur-salt tank is already full."}
+	if available_scrip < GREEN_THROTTLE_COST:
+		return {"ok": false, "message": "Spark-Spiked Green-Throttle costs %d scrip (%d available)." % [GREEN_THROTTLE_COST, available_scrip]}
+	spent += GREEN_THROTTLE_COST
+	green_throttle_charge = 1.0
+	return {
+		"ok": true,
+		"cost": GREEN_THROTTLE_COST,
+		"message": "Vance: Doped your manifolds with Spark-Spiked Green-Throttle (-%d scrip). +18%% emerald boost on Space!" % GREEN_THROTTLE_COST,
+	}
+
+func has_green_throttle() -> bool:
+	return green_throttle_charge > 0.01
+
+func burn_green_throttle(dt: float) -> bool:
+	if green_throttle_charge <= 0.0:
+		return false
+	var prev := green_throttle_charge
+	green_throttle_charge = maxf(0.0, green_throttle_charge - dt * 0.095)
+	if prev > 0.0 and green_throttle_charge <= 0.0:
+		# Mild sulfur-salt cylinder fouling when a doped tank runs dry
+		hull = maxf(MIN_HULL, hull - 0.03)
+		return true
+	return false
+
 func claim_care_bonus() -> Dictionary:
 	if care_pot <= 0:
 		return {"ok": false, "claimed": 0, "message": "No Guild Care Bonus waiting yet. Land smoothly to build one."}
@@ -255,6 +286,7 @@ func flight_tuning() -> Dictionary:
 		"smooth_vs_limit": 4.6 if is_equipped(FOILS) else 3.8,
 		"outfit_mass_kg": 110.0 if is_equipped(PIEZO) else 0.0,
 		"wind_damp_scale": 0.35 if is_equipped(GYRO) else 1.0,
+		"green_boost_scale": 1.18 if has_green_throttle() else 1.0,
 	}
 
 func record() -> Dictionary:
@@ -268,6 +300,7 @@ func record() -> Dictionary:
 		"smooth_streak": smooth_streak,
 		"bonus_claimed": bonus_claimed,
 		"spent": spent,
+		"green_throttle_charge": green_throttle_charge,
 	}
 
 func restore(data: Dictionary) -> bool:
@@ -311,6 +344,9 @@ func restore(data: Dictionary) -> bool:
 	var act_liv: Variant = data.get("active_livery", LIVERY_DEFAULT)
 	if not act_liv is String or not act_liv in o_livs:
 		return false
+	var gtc: Variant = data.get("green_throttle_charge", 0.0)
+	if typeof(gtc) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(gtc)) or float(gtc) < -0.001 or float(gtc) > 1.001:
+		return false
 	hull = clampf(float(h), MIN_HULL, 1.0)
 	owned_relics = o_relics
 	equipped_relics = e_relics
@@ -320,4 +356,5 @@ func restore(data: Dictionary) -> bool:
 	smooth_streak = int(data.get("smooth_streak", 0))
 	bonus_claimed = int(data.get("bonus_claimed", 0))
 	spent = int(data.get("spent", 0))
+	green_throttle_charge = clampf(float(gtc), 0.0, 1.0)
 	return true

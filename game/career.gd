@@ -6,6 +6,8 @@ const FleetDispatch = preload("res://game/fleet_dispatch.gd")
 var fleet := FleetDispatch.new()
 const BlinkBreach = preload("res://game/blink_breach.gd")
 var breach := BlinkBreach.new()
+const Orlov = preload("res://game/orlov_chapter.gd")
+var orlov := Orlov.new()
 const Escort = preload("res://game/kettle_escort.gd")
 var escort = Escort.new()
 const Survey = preload("res://game/outer_survey.gd")
@@ -55,7 +57,7 @@ var recovery_mooring := ""
 const VISITOR_TRAVEL := 26.0
 
 func balance() -> int:
-	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned - workshop.spent - fleet.spent_base
+	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned - workshop.spent - fleet.spent_base
 
 func advance_dispatch() -> Dictionary:
 	return fleet.advance(clock)
@@ -64,6 +66,8 @@ func cargo_mass() -> float:
 	if leg == Leg.COMPLETE:
 		if breach.custody == BlinkBreach.Custody.ABOARD:
 			return breach.mass()
+		if orlov.plane_active():
+			return orlov.cargo_mass()
 		if night_shift.active():
 			return night_shift.mass()
 		if survey.active():
@@ -434,7 +438,7 @@ func escort_debrief() -> String:
 
 func record() -> Dictionary:
 	return {
-		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "leg": leg, "clock": clock, "scrip": scrip,
+		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "leg": leg, "clock": clock, "scrip": scrip,
 		"lift": lift_working, "missed": missed_windows, "last_missed": last_missed,
 		"routes_flown": routes_flown, "dispatch_remaining": dispatch_remaining,
 		"dispatch_sent": dispatch_sent, "dispatch_paid": dispatch_paid, "charter": charter.record(), Lanterns.ID: lanterns.record(),
@@ -483,7 +487,7 @@ func restore(data: Dictionary) -> bool:
 		or (arrival != -1.0 and (next_leg != Leg.COMPLETE or arrival < 0 or arrival > data["clock"])):
 		return false
 	var mooring: Variant = data.get("recovery_mooring", "") if version == 2 else ""
-	if not mooring in ["", Region.NEEDLEHAVEN_ID, Region.BELLWATER_ID, Region.RAFT_ID, Region.KILN_ID, Region.KILN_COVERED_ID]:
+	if not mooring in ["", Region.NEEDLEHAVEN_ID, Region.BELLWATER_ID, Region.RAFT_ID, Region.KILN_ID, Region.KILN_COVERED_ID, Region.ORLOV_ID]:
 		return false
 	var optional_charter: Variant = data.get("charter", {})
 	var saved_packet: Variant = data.get("bellwater_packet", Packet.AVAILABLE) if version == 2 else Packet.AVAILABLE
@@ -567,12 +571,17 @@ func restore(data: Dictionary) -> bool:
 	var breach_data: Variant = data.get("blink_breach", {}) if version == 2 else {}
 	if not breach_data is Dictionary or not next_breach.restore(breach_data):
 		return false
-	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned
+	var next_orlov := Orlov.new()
+	var orlov_data: Variant = data.get("orlov", {}) if version == 2 else {}
+	if not orlov_data is Dictionary or not next_orlov.restore(orlov_data, other_passage.occupied()):
+		return false
+	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned
 	if next_workshop.spent + next_fleet.spent_base > gross_income:
 		return false
 	workshop = next_workshop
 	fleet = next_fleet
 	breach = next_breach
+	orlov = next_orlov
 	night_shift = next_shift
 	kiln = next_kiln
 	survey = next_survey

@@ -36,6 +36,7 @@ var step_exit_speed := 16.0
 var max_speed := 72.0
 var smooth_vs_limit := 3.8
 var outfit_mass_kg := 0.0
+var green_boost_scale := 1.0
 
 func apply_tuning(t: Dictionary) -> void:
 	thrust_scale = float(t.get("thrust_scale", 1.0))
@@ -48,6 +49,7 @@ func apply_tuning(t: Dictionary) -> void:
 	max_speed = float(t.get("max_speed", 72.0))
 	smooth_vs_limit = float(t.get("smooth_vs_limit", 3.8))
 	outfit_mass_kg = float(t.get("outfit_mass_kg", 0.0))
+	green_boost_scale = float(t.get("green_boost_scale", 1.0))
 
 func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind := Vector3.ZERO, tow_drag := 0.0, query_contact := Callable()) -> void:
 	var was_on_step := on_step
@@ -74,7 +76,8 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	var drag := 0.00175 * speed * speed
 	if wet:
 		drag += lerpf(0.5, 0.10, planing) * speed * 0.28 * water_drag_scale
-	speed = clampf(speed + ((6.2 * thrust_scale * throttle + (steam_thrust if firing else 0.0)) * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed)
+	var boost_mult := green_boost_scale if firing else 1.0
+	speed = clampf(speed + ((6.2 * thrust_scale * throttle + (steam_thrust if firing else 0.0)) * boost_mult * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed * (1.08 if (firing and green_boost_scale > 1.01) else 1.0))
 	on_step = wet and (speed > (step_exit_speed if on_step else step_enter_speed))
 	if on_step and not was_on_step and wet:
 		just_stepped = true
