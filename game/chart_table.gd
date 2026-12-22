@@ -13,6 +13,7 @@ const Service = preload("res://game/grotto_service.gd")
 const Kiln = preload("res://game/kiln_recovery.gd")
 const FleetDispatch = preload("res://game/fleet_dispatch.gd")
 const Outpost = preload("res://game/outpost_charter.gd")
+const CrownBases = preload("res://game/crown_bases.gd")
 
 const PORTS := [
 	{"id": "jacks", "name": "Barnacle Jack’s", "pos": Career.HOME, "kind": "home", "label_off": Vector2(10, 6)},
@@ -247,8 +248,10 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 			breach_txt = "TREMOR %s (%ds)" % [breach_name, ceili(career.breach.warn_remaining(career.clock))]
 	var seis_tag := " [SEISMIC]" if has_seismic else ""
 	var reg = career.regatta
+	var bases = career.bases
 	var exp_txt := " · Postcards %d/6" % reg.postcards.size() if (reg.postcards.size() > 0 or reg.gannet_owned or reg.races_finished > 0) else ""
-	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt]
+	var mesa_txt := " · Mesas %d/12 · Caves %d/3" % [bases.total_built_tiers(), bases.charted_caves.size()] if (bases.total_built_tiers() > 0 or bases.charted_caves.size() > 0) else ""
+	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt, mesa_txt]
 
 	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6 & Gannet Mk.II, Cormorant)
 	var svc = career.service
@@ -380,6 +383,15 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	if svc.staffed() and not flt.active() and not svc.transferring() and not wingman_active:
 		parked_pos = svc.berth_position(str(svc.parked.get("berth", "")))
 		parked_name = svc.craft_name(str(svc.parked.get("id", "")))
+	var mesa_markers: Array = []
+	for ms in CrownBases.SITES:
+		var msid: String = str(ms["id"])
+		mesa_markers.append({
+			"id": msid,
+			"name": str(ms["name"]),
+			"pos": ms["pos"],
+			"tiers": bases.site_tier_count(msid),
+		})
 	canvas.set_state({
 		"player_pos": sim_pos,
 		"player_yaw": sim_yaw,
@@ -420,6 +432,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
 		"sos_pos": outp.current_sos_site()["pos"] if outp.sos_stage == Outpost.SosStage.SIGNAL else Vector3.ZERO,
 		"sos_name": str(outp.current_sos_site()["name"]) if outp.sos_stage == Outpost.SosStage.SIGNAL else "",
+		"mesa_sites": mesa_markers,
 	})
 
 class _ChartCanvas extends Control:
@@ -470,6 +483,11 @@ class _ChartCanvas extends Control:
 			if d < best_d:
 				best_d = d
 				best = str(spec["id"])
+		if best.is_empty():
+			for ms in state.get("mesa_sites", []):
+				var mp := world_to_map(ms["pos"]) + Vector2(-10, -10)
+				if mp.distance_to(pt) < 20.0:
+					return "mesa:" + str(ms["id"])
 		return best
 
 	func _gui_input(event: InputEvent) -> void:
@@ -595,8 +613,24 @@ class _ChartCanvas extends Control:
 			var tgt_pt := world_to_map(tgt_pos)
 			draw_dashed_line(pl_pt, tgt_pt, Color(PaletteRef.LANTERN, 0.65), 1.6, 7.0)
 
-		# Plot all 9 archipelago ports
+		# Claimable / Built Crown Mesa Base Sites (diamond markers offset cleanly from sea ports)
 		var pin_id: String = str(state.get("pin_id", ""))
+		for ms in state.get("mesa_sites", []):
+			var mpt := world_to_map(ms["pos"]) + Vector2(-10, -10)
+			var mtiers: int = int(ms.get("tiers", 0))
+			var mid: String = "mesa:" + str(ms["id"])
+			var mcol := Color("#8ee6bc") if mtiers > 0 else Color("#d8c78a")
+			var diamond := PackedVector2Array([
+				mpt + Vector2(0, -5.5), mpt + Vector2(5.5, 0),
+				mpt + Vector2(0, 5.5), mpt + Vector2(-5.5, 0),
+			])
+			draw_colored_polygon(diamond, mcol if mtiers > 0 else Color(mcol, 0.55))
+			if pin_id == mid or _hovered_id == mid:
+				draw_arc(mpt, 9.5, 0.0, TAU, 16, Color("#8ee6bc"), 1.8)
+			if mtiers > 0:
+				draw_string(font, mpt + Vector2(-24, -8), "MESA %d/4" % mtiers, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#a7f0e0"))
+
+		# Plot all 9 archipelago ports
 		for spec in ChartRef.PORTS:
 			var pid: String = spec["id"]
 			var pt := world_to_map(spec["pos"])

@@ -104,27 +104,11 @@ func _apply_steel_to_model(root: Node) -> void:
 
 func _ready() -> void:
 	world = get_parent()
-	_rock_mat = ShaderMaterial.new()
-	_masonry_mat = ShaderMaterial.new()
-	var rock_nor := _load_surface_tex(ROCK_NORMAL_PATH)
-	var rock_rough := _load_surface_tex(ROCK_ROUGH_PATH)
-	if rock_nor != null and rock_rough != null:
-		_rock_mat.shader = preload("res://game/terrain/kiln_rock.gdshader")
-		_rock_mat.set_shader_parameter("rock_normal", rock_nor)
-		_rock_mat.set_shader_parameter("rock_roughness", rock_rough)
-		_rock_mat.set_shader_parameter("grass_amount", 1.0)
-		_masonry_mat.shader = preload("res://game/terrain/kiln_rock.gdshader")
-		_masonry_mat.set_shader_parameter("rock_normal", rock_nor)
-		_masonry_mat.set_shader_parameter("rock_roughness", rock_rough)
-		_masonry_mat.set_shader_parameter("grass_amount", 0.0)
-		_masonry_mat.set_shader_parameter("masonry_tint", Vector3(0.35, 0.34, 0.30))
-	else:
-		_rock_mat.shader = preload("res://game/terrain/bellwater_stone.gdshader")
-		_masonry_mat.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+	_rock_mat = shared_rock_material()
+	_masonry_mat = shared_masonry_material()
 	_steel_normal_tex = _load_surface_tex(STEEL_NORMAL_PATH)
 	_steel_rough_tex = _load_surface_tex(STEEL_ROUGH_PATH)
-	for seed_v in [1.1, 2.7, 4.3, 6.2]:
-		_crag_meshes.append(rock_crag_mesh(float(seed_v)))
+	_crag_meshes = shared_crag_meshes()
 
 	# Massive interlocking volcanic earth-and-basalt horseshoe caldera with craggy buttresses,
 	# stepped terraces, sheltered coastal coves, carved sea-cave nooks, and wide flat buildable
@@ -785,8 +769,8 @@ func make_crown_settlements() -> void:
 		[Vector3(1060, y_top + 0.4, -516), Vector3(14, 9.2, 11), LIME, BRICK],
 		[Vector3(1086, y_top + 0.4, -522), Vector3(15, 6.8, 12), LIME, COPPER],
 		[Vector3(1114, y_top + 0.4, -518), Vector3(18, 8.4, 13), LIME, BRICK],
-		[Vector3(1144, y_top + 0.4, -516), Vector3(15, 7.8, 11), BRICK, SLATE],
-		[Vector3(1170, y_top + 0.4, -520), Vector3(14, 6.5, 11), LIME, COPPER],
+		[Vector3(1144, y_top + 0.4, -508), Vector3(15, 7.8, 11), BRICK, SLATE],
+		[Vector3(1164, y_top + 0.4, -504), Vector3(14, 6.5, 11), LIME, COPPER],
 		[Vector3(1054, y_top + 0.4, -548), Vector3(16, 8.0, 12), LIME, BRICK],
 		[Vector3(1082, y_top + 0.4, -552), Vector3(14, 10.5, 12), BRICK, COPPER],
 		[Vector3(1112, y_top + 0.4, -550), Vector3(16, 7.4, 11), LIME, SLATE],
@@ -820,9 +804,9 @@ func make_crown_settlements() -> void:
 		crown_rotors.append(rotor)
 
 	# --- B. KILN CROWN HILLTOP AIRFIELD tucked 100% inside the flat eastern meadow wing (y = 112.3 m) ---
-	var af := Vector3(1242.0, y_top + 0.35, -530.0)
-	var runway: MeshInstance3D = world.box(self, Vector3(96.0, 0.65, 18.0), af, SOOT.lightened(0.08))
-	Contact.mark_box(runway)
+	# Visual runway flush with plateau (flight.gd handles smooth amphibious runway landing/takeoff without slab snags).
+	var af := Vector3(1242.0, y_top + 0.30, -530.0)
+	world.box(self, Vector3(96.0, 0.55, 18.0), af, SOOT.lightened(0.08))
 	# Threshold stripes, centerline dashes & glowing amber edge lights
 	for end_x in [-42.0, 42.0]:
 		var ex: float = float(end_x)
@@ -850,19 +834,17 @@ func make_crown_settlements() -> void:
 	var af_sign: Label3D = world.place_sign(af + Vector3(0.0, 16.0, -14.0), "KILN CROWN AIRFIELD")
 	af_sign.pixel_size = 0.032
 
-	# --- C. CLAIMABLE CLIFF-TOP BASE PAD on flat NW Harbor Headland Mesa (y = 96.2 m) ---
-	var bpad := Vector3(845.0, 96.2, -455.0)
-	var pad_mesh: MeshInstance3D = world.box(self, Vector3(44.0, 0.75, 34.0), bpad, Palette.TIMBER.darkened(0.08))
-	Contact.mark_box(pad_mesh)
-	world.box(self, Vector3(38.0, 0.16, 28.0), bpad + Vector3(0, 0.42, 0), LIME.darkened(0.28))
-	for sx in [-18.5, 18.5]:
-		for sz in [-13.5, 13.5]:
-			world.barrel(self, 0.18, 0.24, 3.6, bpad + Vector3(float(sx), 2.1, float(sz)), IRON, 6)
-			world.box(self, Vector3(0.68, 0.74, 0.68), bpad + Vector3(float(sx), 4.2, float(sz)), Palette.LANTERN, true)
-	building(bpad + Vector3(-12.0, 0.4, -8.0), Vector3(9.5, 4.8, 7.5), LIME, COPPER)
-	world.box(self, Vector3(2.8, 1.4, 0.16), bpad + Vector3(-12.0, 2.9, -4.15), Palette.LANTERN, true)
-	var pad_sign: Label3D = world.place_sign(bpad + Vector3(0.0, 9.5, 0.0), "NW MESA · OPEN BASE SITE")
-	pad_sign.pixel_size = 0.030
+	# --- C. CLAIMABLE CLIFF-TOP BASE SITE on flat NW Harbor Headland Mesa (y = 96.2 m) ---
+	# Open timber survey marker & hut (upgraded dynamically in 3D by crown_bases_view.gd when built!).
+	var bpad := Vector3(845.0, 96.15, -455.0)
+	world.box(self, Vector3(40.0, 0.45, 30.0), bpad, Palette.TIMBER.darkened(0.08))
+	world.box(self, Vector3(34.0, 0.14, 24.0), bpad + Vector3(0, 0.28, 0), LIME.darkened(0.28))
+	for sx in [-17.0, 17.0]:
+		for sz in [-12.0, 12.0]:
+			world.barrel(self, 0.18, 0.24, 3.4, bpad + Vector3(float(sx), 1.9, float(sz)), IRON, 6)
+			world.box(self, Vector3(0.68, 0.74, 0.68), bpad + Vector3(float(sx), 3.9, float(sz)), Palette.LANTERN, true)
+	building(bpad + Vector3(-18.0, 0.2, -16.0), Vector3(9.5, 4.8, 7.5), LIME, COPPER)
+	world.box(self, Vector3(2.8, 1.4, 0.16), bpad + Vector3(-18.0, 2.7, -12.15), Palette.LANTERN, true)
 
 	# --- D. CALDERA MOUTH LIGHTHOUSE on flat SW Mouth Headland Mesa (y = 100.2 m) ---
 	var lh := Vector3(818.0, 100.2, -72.0)

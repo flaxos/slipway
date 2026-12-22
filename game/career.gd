@@ -14,6 +14,8 @@ const Regatta = preload("res://game/regatta.gd")
 var regatta := Regatta.new()
 const OutpostCharter = preload("res://game/outpost_charter.gd")
 var outpost := OutpostCharter.new()
+const CrownBases = preload("res://game/crown_bases.gd")
+var bases := CrownBases.new()
 const Escort = preload("res://game/kettle_escort.gd")
 var escort = Escort.new()
 const Survey = preload("res://game/outer_survey.gd")
@@ -63,7 +65,7 @@ var recovery_mooring := ""
 const VISITOR_TRAVEL := 26.0
 
 func balance() -> int:
-	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned + clipper.total_earned + regatta.total_earned + outpost.total_earned - workshop.spent - fleet.spent_base - clipper.spent_fleet - regatta.spent_regatta - outpost.spent_outpost
+	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned + clipper.total_earned + regatta.total_earned + outpost.total_earned + bases.total_earned - workshop.spent - fleet.spent_base - clipper.spent_fleet - regatta.spent_regatta - outpost.spent_outpost - bases.spent_bases
 
 func advance_dispatch() -> Dictionary:
 	return fleet.advance(clock)
@@ -78,6 +80,8 @@ func cargo_mass() -> float:
 			return orlov.cargo_mass()
 		if outpost.cargo_mass() > 0.0:
 			return outpost.cargo_mass()
+		if bases.express_active():
+			return bases.cargo_mass()
 		if night_shift.active():
 			return night_shift.mass()
 		if survey.active():
@@ -448,7 +452,7 @@ func escort_debrief() -> String:
 
 func record() -> Dictionary:
 	return {
-		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "clipper_fleet": clipper.record(), "regatta": regatta.record(), "outpost_charter": outpost.record(), "leg": leg, "clock": clock, "scrip": scrip,
+		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "clipper_fleet": clipper.record(), "regatta": regatta.record(), "outpost_charter": outpost.record(), "crown_bases": bases.record(), "leg": leg, "clock": clock, "scrip": scrip,
 		"lift": lift_working, "missed": missed_windows, "last_missed": last_missed,
 		"routes_flown": routes_flown, "dispatch_remaining": dispatch_remaining,
 		"dispatch_sent": dispatch_sent, "dispatch_paid": dispatch_paid, "charter": charter.record(), Lanterns.ID: lanterns.record(),
@@ -599,8 +603,12 @@ func restore(data: Dictionary) -> bool:
 		return false
 	if mooring == Region.WAYFARER_ID and not next_outpost.owned:
 		return false
-	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned + next_clipper.total_earned + next_regatta.total_earned + next_outpost.total_earned
-	if next_workshop.spent + next_fleet.spent_base + next_clipper.spent_fleet + next_regatta.spent_regatta + next_outpost.spent_outpost > gross_income:
+	var next_bases := CrownBases.new()
+	var bases_data: Variant = data.get("crown_bases", {}) if version == 2 else {}
+	if not bases_data is Dictionary or not next_bases.restore(bases_data, other_service.staffed()):
+		return false
+	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned + next_clipper.total_earned + next_regatta.total_earned + next_outpost.total_earned + next_bases.total_earned
+	if next_workshop.spent + next_fleet.spent_base + next_clipper.spent_fleet + next_regatta.spent_regatta + next_outpost.spent_outpost + next_bases.spent_bases > gross_income:
 		return false
 	workshop = next_workshop
 	fleet = next_fleet
@@ -609,6 +617,7 @@ func restore(data: Dictionary) -> bool:
 	clipper = next_clipper
 	regatta = next_regatta
 	outpost = next_outpost
+	bases = next_bases
 	night_shift = next_shift
 	kiln = next_kiln
 	survey = next_survey

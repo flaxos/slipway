@@ -135,12 +135,12 @@ func progress(clock: float) -> float:
 		return 0.0
 	return clampf((clock - departed) / duration, 0.0, 1.0)
 
-func route_payout(route_id: String) -> int:
+func route_payout(route_id: String, mast_bonus := 1.0) -> int:
 	var spec := route_spec(route_id)
 	if spec.is_empty():
 		return 0
 	var base: float = float(spec["pay"])
-	return roundi(base * (1.25 if has_base(SEISMIC) else 1.0))
+	return roundi(base * (1.25 if has_base(SEISMIC) else 1.0) * mast_bonus)
 
 func world_position(clock: float, service: Service) -> Vector3:
 	if not active():
@@ -172,7 +172,7 @@ func can_dispatch(route_id: String, service: Service, kiln_working: bool, orlov_
 		return {"ok": false, "reason": "No second aircraft available at berth."}
 	return {"ok": true, "reason": ""}
 
-func start_dispatch(route_id: String, service: Service, clock: float, kiln_working: bool, orlov_visited := false, speed_scale := 1.0) -> Dictionary:
+func start_dispatch(route_id: String, service: Service, clock: float, kiln_working: bool, orlov_visited := false, speed_scale := 1.0, mast_bonus := 1.0) -> Dictionary:
 	var gate := can_dispatch(route_id, service, kiln_working, orlov_visited)
 	if not bool(gate["ok"]):
 		return {"ok": false, "message": str(gate["reason"])}
@@ -182,7 +182,7 @@ func start_dispatch(route_id: String, service: Service, clock: float, kiln_worki
 	origin_berth = str(service.parked["berth"])
 	departed = clock
 	duration = maxf(10.0, float(spec["duration"]) * speed_scale)
-	pending_pay = route_payout(route_id)
+	pending_pay = route_payout(route_id, mast_bonus)
 	return {
 		"ok": true,
 		"craft": service.craft_name(craft_id),

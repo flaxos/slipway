@@ -13,6 +13,7 @@ var roll := 0.0
 var throttle := 0.0
 var steam := 1.0
 var wet := true
+var on_deck := false
 var on_step := false
 var has_flown := false
 var landed := false
@@ -53,21 +54,26 @@ func apply_tuning(t: Dictionary) -> void:
 	green_boost_scale = float(t.get("green_boost_scale", 1.0))
 	turn_scale = float(t.get("turn_scale", 1.0))
 
-func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind := Vector3.ZERO, tow_drag := 0.0, query_contact := Callable()) -> void:
+func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind := Vector3.ZERO, tow_drag := 0.0, query_contact := Callable(), runway_y := -1000.0) -> void:
 	var was_on_step := on_step
 	just_stepped = false
 	landing_grade = ""
 	step_pop = maxf(0.0, step_pop - dt)
+	var has_runway := runway_y > WATERLINE + 2.0 and pos.y >= runway_y - 2.6
+	var deck_plane := runway_y + 1.05
+	if on_deck and not has_runway:
+		on_deck = false
+	var grounded := wet or on_deck
 	throttle = clampf(throttle + power * dt * 0.65, 0.0, 1.0)
 	var firing := boost and steam > 0.02 and throttle > 0.45
 	steam = clampf(steam + dt * (-steam_burn_rate if firing else steam_recharge_rate), 0.0, 1.0)
-	var target_pitch := nose * (0.31 if not wet else 0.22)
+	var target_pitch := nose * (0.31 if (not grounded or (on_deck and speed > 22.0)) else 0.22)
 	pitch = move_toward(pitch, target_pitch, dt * 0.75)
 	var previous_yaw := yaw
 	yaw += turn * turn_scale * dt * (0.20 + 0.48 * clampf(speed / 15.0, 0, 1))
-	# Expressive aircraft bank in flight (up to ~33 deg) and subtle outward heel on water.
+	# Expressive aircraft bank in flight (up to ~33 deg) and subtle outward heel on water (level on runway).
 	var speed_authority := clampf(speed / 22.0, 0.0, 1.0)
-	var target_roll := (-turn * 0.58 * speed_authority) if not wet else (turn * 0.11 * clampf(speed / 16.0, 0.0, 1.0))
+	var target_roll := 0.0 if on_deck else ((-turn * 0.58 * speed_authority) if not wet else (turn * 0.11 * clampf(speed / 16.0, 0.0, 1.0)))
 	var roll_rate := 4.4 if absf(turn) > 0.05 else 3.2
 	roll = lerpf(roll, target_roll, 1.0 - exp(-dt * roll_rate))
 	var total_mass := hull_mass + cargo_kg + outfit_mass_kg
@@ -78,8 +84,12 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	var drag := 0.00175 * speed * speed
 	if wet:
 		drag += lerpf(0.5, 0.10, planing) * speed * 0.28 * water_drag_scale
+	elif on_deck:
+		# Smooth STOL runway roll + firm wheel/skid braking when throttle is cut
+		drag += (0.62 * speed + 3.2) if throttle < 0.08 else (0.014 * speed)
 	var boost_mult := green_boost_scale if firing else 1.0
-	speed = clampf(speed + ((6.2 * thrust_scale * throttle + (steam_thrust if firing else 0.0)) * boost_mult * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed * (1.08 if (firing and green_boost_scale > 1.01) else 1.0))
+	var runway_accel := 1.45 if (on_deck and throttle > 0.45) else 1.0
+	speed = clampf(speed + ((6.2 * thrust_scale * runway_accel * throttle + (steam_thrust if firing else 0.0)) * boost_mult * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed * (1.08 if (firing and green_boost_scale > 1.01) else 1.0))
 	on_step = wet and (speed > (step_exit_speed if on_step else step_enter_speed))
 	if on_step and not was_on_step and wet:
 		just_stepped = true
@@ -93,23 +103,44 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	var accel_y := lift / total_mass - 9.81
 	if wet: # Water supports weight without pinning the craft to a plane.
 		accel_y += maxf(0, (WATERLINE - pos.y) * 45.0 - vs * 9.0)
+	elif on_deck:
+		accel_y += maxf(0.0, (deck_plane - pos.y) * 45.0 - vs * 9.0)
 	else:
 		accel_y -= vs * 0.60
 		# Gentle descent limiter for the first-fly experience.
 		if vs < -8.0:
 			accel_y += (-8.0 - vs) * 2.5
 	vs = clampf(vs + accel_y * dt, -13.0, 14.0)
-	var velocity := Vector3(sin(yaw) * speed, vs, -cos(yaw) * speed) + wind
+	var velocity := Vector3(sin(yaw) * speed, vs, -cos(yaw) * speed) + (Vector3.ZERO if on_deck else wind)
 	move_through_world(velocity, dt, query_contact, previous_yaw)
 	if pos.y < 0.12: # Prevent submergence on an intentionally rough landing.
 		pos.y = 0.12
 		vs = maxf(vs, 0.0)
+	if on_deck and pos.y < deck_plane - 0.12:
+		pos.y = deck_plane - 0.12
+		vs = maxf(vs, 0.0)
 	if wet and pos.y > 1.10 and vs > 0.0:
 		wet = false
 		on_step = false
-	if not wet and pos.y > 5.0:
+	if on_deck and pos.y > deck_plane + 0.22 and vs > 0.0:
+		on_deck = false
+	if not wet and not on_deck and pos.y > 5.0:
 		has_flown = true
-	if not wet and pos.y <= WATERLINE and vs < 0.0:
+	if not wet and not on_deck and has_runway and pos.y <= deck_plane + 0.45 and vs < 0.0:
+		touchdown_speed = speed
+		touchdown_vs = absf(vs)
+		pos.y = deck_plane
+		vs = 0.0
+		on_deck = true
+		if has_flown:
+			landed = true
+			if touchdown_vs <= smooth_vs_limit and touchdown_speed <= 42.0:
+				landing_grade = "Smooth runway touchdown"
+			elif touchdown_vs <= 6.2 and touchdown_speed <= 50.0:
+				landing_grade = "Clean runway landing"
+			else:
+				landing_grade = "Firm runway touchdown"
+	if not wet and not on_deck and pos.y <= WATERLINE and vs < 0.0:
 		touchdown_speed = speed
 		touchdown_vs = absf(vs)
 		wet = true
@@ -154,7 +185,7 @@ func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, p
 
 func snapshot() -> Dictionary:
 	return {"pos": [pos.x, pos.y, pos.z], "speed": speed, "vs": vs, "yaw": yaw,
-		"pitch": pitch, "throttle": throttle, "steam": steam, "wet": wet,
+		"pitch": pitch, "throttle": throttle, "steam": steam, "wet": wet, "on_deck": on_deck,
 		"has_flown": has_flown, "landed": landed}
 
 func restore(data: Dictionary) -> bool:
@@ -170,6 +201,8 @@ func restore(data: Dictionary) -> bool:
 	for field in ["wet","has_flown","landed"]:
 		if typeof(data.get(field)) != TYPE_BOOL:
 			return false
+	if data.has("on_deck") and typeof(data.get("on_deck")) != TYPE_BOOL:
+		return false
 	pos = Vector3(p[0], p[1], p[2])
 	speed = clampf(data["speed"], 0.0, 72.0)
 	vs = clampf(data["vs"], -13.0, 14.0)
@@ -181,6 +214,7 @@ func restore(data: Dictionary) -> bool:
 	throttle = clampf(data["throttle"], 0.0, 1.0)
 	steam = clampf(data["steam"], 0.0, 1.0)
 	wet = data["wet"]
+	on_deck = bool(data.get("on_deck", false))
 	has_flown = data["has_flown"]
 	landed = data["landed"]
 	return true

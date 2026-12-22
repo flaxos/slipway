@@ -9,35 +9,149 @@ const REEF_MOUTH := -0.80
 const REEF_HALF_GAP := 0.50
 
 const ReefStone = preload("res://game/terrain/reef.tres")
+const POLYHAVEN_ROCK_NOR := "res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg"
+const POLYHAVEN_ROCK_ROUGH := "res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg"
+
+static var _shared_rock_mat: ShaderMaterial
+static var _shared_masonry_mat: ShaderMaterial
+static var _shared_crags: Array[ArrayMesh] = []
 
 var full_triangles := 0
 var lod_triangles := 0
 
-func _ready() -> void:
-	# Keep the working face behind Wren's lift. The lower ledges meet one ridge,
-	# while the higher peaks run inland and leave the sea slip in open water.
-	landform("Wren Headland", Vector3(128, -3, -375), Vector2(28, 19), 68, 0.45, 96, 48)
-	landform("Wren High Ridge", Vector3(151, -5, -392), Vector2(32, 23), 104, 2.1, 64, 32)
-	landform("Wren Eastern Spur", Vector3(168, -4, -369), Vector2(24, 19), 72, 4.8, 48, 24)
-	landform("Wren Tidal Foot", Vector3(146, -2, -357), Vector2(17, 10), 9, 1.7, 32, 16)
-	landform("Wren Separated Stack", Vector3(166, -3, -346), Vector2(8, 7), 22, 5.2, 32, 16)
+static func _load_shared_tex(res_path: String) -> ImageTexture:
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
+		return null
+	var img := Image.new()
+	if img.load(abs_path) != OK:
+		return null
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
-	cluster("Kettle Rim", Vector3(-216, -4, -424), Vector2(42, 29), 91, 1.0)
-	cluster("Kettle Outer Islets", Vector3(-177, -3, -421), Vector2(17, 12), 29, 3.0)
-	cluster("Kettle Shorn Rock", Vector3(-87, -3, -325), Vector2(13, 10), 23, 2.7)
-	cluster("Jack East", Vector3(72, -4, -97), Vector2(24, 17), 47, 4.2)
-	cluster("Jack Middle", Vector3(107, -4, -186), Vector2(25, 26), 56, 1.2)
-	cluster("Jack West", Vector3(-116, -4, -188), Vector2(22, 16), 31, 1.9)
-	cluster("Grotto Outer Rampart", Vector3(167, -4, -273), Vector2(26, 20), 59, 2.6)
-	cluster("Outer Peaks", Vector3(230, -6, -458), Vector2(34, 27), 128, 3.7)
-	cluster("Far Kettle", Vector3(-288, -6, -480), Vector2(30, 18), 67, 2.2)
-	cluster("Needlehaven Leigh", Vector3(-63, -4, -499), Vector2(18, 19), 33, 1.4)
-	landform("Needlehaven Rampart", Vector3(-85, -4, -522), Vector2(23, 15), 54, 4.6, 32, 16)
-	cluster("Crown Buttress", Vector3(66, -5, -623), Vector2(27, 25), 86, 3.9)
-	landform("Lampwick Terraced Lee", Vector3(-158, -3, -706), Vector2(17, 10), 22, 1.9, 40, 20)
-	landform("Lampwick Low Point", Vector3(-143, -2, -704), Vector2(7, 7), 8, 4.2, 24, 12)
-	cluster("Lampwick Shelf", Vector3(-198, -4, -741), Vector2(28, 21), 49, 2.5)
+static func shared_rock_material() -> ShaderMaterial:
+	if _shared_rock_mat != null:
+		return _shared_rock_mat
+	_shared_rock_mat = ShaderMaterial.new()
+	var nor := _load_shared_tex(POLYHAVEN_ROCK_NOR)
+	var rough := _load_shared_tex(POLYHAVEN_ROCK_ROUGH)
+	if nor != null and rough != null:
+		_shared_rock_mat.shader = preload("res://game/terrain/kiln_rock.gdshader")
+		_shared_rock_mat.set_shader_parameter("rock_normal", nor)
+		_shared_rock_mat.set_shader_parameter("rock_roughness", rough)
+		_shared_rock_mat.set_shader_parameter("grass_amount", 1.0)
+	else:
+		_shared_rock_mat.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+	return _shared_rock_mat
+
+static func shared_masonry_material() -> ShaderMaterial:
+	if _shared_masonry_mat != null:
+		return _shared_masonry_mat
+	_shared_masonry_mat = ShaderMaterial.new()
+	var nor := _load_shared_tex(POLYHAVEN_ROCK_NOR)
+	var rough := _load_shared_tex(POLYHAVEN_ROCK_ROUGH)
+	if nor != null and rough != null:
+		_shared_masonry_mat.shader = preload("res://game/terrain/kiln_rock.gdshader")
+		_shared_masonry_mat.set_shader_parameter("rock_normal", nor)
+		_shared_masonry_mat.set_shader_parameter("rock_roughness", rough)
+		_shared_masonry_mat.set_shader_parameter("grass_amount", 0.0)
+		_shared_masonry_mat.set_shader_parameter("masonry_tint", Vector3(0.35, 0.34, 0.30))
+	else:
+		_shared_masonry_mat.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+	return _shared_masonry_mat
+
+static func build_crag_mesh(seed_val: float, segs := 14, rings := 9) -> ArrayMesh:
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for r in rings + 1:
+		var v := float(r) / float(rings)
+		var phi := v * PI
+		var sin_p := sin(phi)
+		var cos_p := cos(phi)
+		for s in segs:
+			var theta := TAU * float(s) / float(segs)
+			var dir := Vector3(cos(theta) * sin_p, cos_p, sin(theta) * sin_p)
+			var f1 := 1.0 - absf(sin(theta * 3.0 + seed_val + phi * 1.4))
+			var f2 := cos(theta * 5.0 - seed_val * 1.7 + phi * 2.6)
+			var f3 := sin(phi * 4.0 + seed_val * 0.6 + cos(theta * 2.0) * 1.2)
+			var rad := 0.88 + f1 * 0.19 + f2 * 0.075 + f3 * 0.055
+			var pt := dir * rad
+			if pt.y < -0.55:
+				pt.y = lerpf(pt.y, -0.58, 0.65)
+			points.append(pt)
+			normals.append(Vector3.ZERO)
+	for r in rings:
+		for s in segs:
+			var next_s := (s + 1) % segs
+			var a := r * segs + s
+			var b := (r + 1) * segs + s
+			var c := r * segs + next_s
+			var d := (r + 1) * segs + next_s
+			indices.append_array([a, b, c, c, b, d])
+	for i in range(0, indices.size(), 3):
+		var i0 := indices[i]
+		var i1 := indices[i + 1]
+		var i2 := indices[i + 2]
+		var fn := (points[i2] - points[i0]).cross(points[i1] - points[i0])
+		normals[i0] += fn
+		normals[i1] += fn
+		normals[i2] += fn
+	for i in normals.size():
+		normals[i] = normals[i].normalized() if normals[i].length_squared() > 1e-6 else Vector3.UP
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+static func shared_crag_meshes() -> Array[ArrayMesh]:
+	if _shared_crags.is_empty():
+		for seed_v in [1.1, 2.7, 4.3, 6.2]:
+			_shared_crags.append(build_crag_mesh(float(seed_v)))
+	return _shared_crags
+
+func _ready() -> void:
+	# Grounded volcanic earth-and-basalt mesas with broad coastal skirts, stepped terraces,
+	# recessed cave nooks, and flat green Crown plateaus — keeping every working water slip,
+	# approach channel, and reef opening clear while staying well under the 55k triangle budget.
+	var rock_mat := shared_rock_material()
+	mesa_landform("Wren Headland", Vector3(128, -3, -378), Vector2(26, 17), 68, 0.45, 48, 20, 0.68, 0.36).material_override = rock_mat
+	mesa_landform("Wren High Ridge", Vector3(154, -5, -396), Vector2(34, 24), 98, 2.1, 48, 20, 0.74, 0.34).material_override = rock_mat
+	mesa_landform("Wren Eastern Spur", Vector3(174, -4, -372), Vector2(24, 18), 70, 4.8, 32, 16, 0.66, 0.36, PI * 0.58, 0.22).material_override = rock_mat
+	mesa_landform("Wren Tidal Foot", Vector3(146, -2, -357), Vector2(15, 9), 11, 1.7, 24, 12, 0.52, 0.40).material_override = rock_mat
+	mesa_landform("Wren Separated Stack", Vector3(169, -3, -346), Vector2(8, 7), 22, 5.2, 24, 12, 0.44, 0.42).material_override = rock_mat
+
+	# Kettle Rim: wide flat green plateau at y = 84.0 m hosting Claimable Mesa Base #2!
+	mesa_cluster("Kettle Rim", Vector3(-220, -4, -426), Vector2(40, 29), 88, 1.0, 0.78, rock_mat, 40, 16)
+	mesa_cluster("Kettle Outer Islets", Vector3(-177, -3, -425), Vector2(15, 11), 29, 3.0, 0.56, rock_mat)
+	mesa_cluster("Kettle Shorn Rock", Vector3(-87, -3, -319), Vector2(10, 7.5), 23, 2.7, 0.52, rock_mat)
+	mesa_cluster("Jack East", Vector3(75, -4, -97), Vector2(21, 15), 48, 4.2, 0.66, rock_mat)
+	mesa_cluster("Jack Middle", Vector3(110, -4, -186), Vector2(22, 22), 58, 1.2, 0.68, rock_mat)
+	mesa_cluster("Jack West", Vector3(-118, -4, -188), Vector2(20, 15), 34, 1.9, 0.64, rock_mat)
+	mesa_cluster("Grotto Outer Rampart", Vector3(172, -4, -273), Vector2(24, 18), 60, 2.6, 0.66, rock_mat)
+	# Outer Peaks: wide flat green Crown plateau at y = 112.0 m hosting Wren's Crown Village & Airstrip!
+	mesa_cluster("Outer Peaks", Vector3(238, -6, -468), Vector2(52, 40), 118, 3.7, 0.78, rock_mat, 48, 20)
+	mesa_cluster("Far Kettle", Vector3(-290, -6, -482), Vector2(30, 19), 72, 2.2, 0.68, rock_mat)
+	mesa_cluster("Needlehaven Leigh", Vector3(-74, -4, -496), Vector2(13, 13), 34, 1.4, 0.62, rock_mat)
+	mesa_landform("Needlehaven Rampart", Vector3(-92, -4, -528), Vector2(20, 13), 55, 4.6, 32, 16, 0.66, 0.36).material_override = rock_mat
+	mesa_cluster("Crown Buttress", Vector3(68, -5, -626), Vector2(27, 23), 86, 3.9, 0.72, rock_mat)
+	mesa_landform("Lampwick Terraced Lee", Vector3(-162, -3, -708), Vector2(16, 10), 24, 1.9, 32, 16, 0.62, 0.38).material_override = rock_mat
+	mesa_landform("Lampwick Low Point", Vector3(-143, -2, -704), Vector2(7, 7), 9, 4.2, 24, 12, 0.46, 0.42).material_override = rock_mat
+	# Lampwick Shelf: flat green bluff at y = 50.0 m hosting Lampwick Bluff Market & Lighthouse!
+	mesa_cluster("Lampwick Shelf", Vector3(-208, -4, -748), Vector2(34, 24), 54, 2.5, 0.76, rock_mat, 40, 16)
 	make_reef()
+
+func mesa_cluster(label: String, center: Vector3, radii: Vector2, height: float, phase: float,
+		plateau_ratio: float, mat: Material, sides := 32, layers := 16) -> void:
+	mesa_landform(label, center, radii, height, phase, sides, layers, plateau_ratio, 0.36).material_override = mat
+	mesa_landform(label + " Shoulder", center + Vector3(-radii.x * 0.66, 1, radii.y * 0.44),
+		radii * 0.46, height * 0.48, phase + 1.5, 24, 12, maxf(0.50, plateau_ratio - 0.14), 0.38).material_override = mat
+	mesa_landform(label + " Islet", center + Vector3(radii.x * 1.18, 2, radii.y * 0.48),
+		radii * 0.22, height * 0.18, phase - 0.9, 16, 8, 0.42, 0.42).material_override = mat
 
 func cluster(label: String, center: Vector3, radii: Vector2, height: float, phase: float) -> void:
 	landform(label, center, radii, height, phase, 32, 16)
@@ -260,52 +374,4 @@ func _mesa_point(angle: float, row: int, wall_layers: int, total_layers: int,
 
 ## Sculpted organic crag/boulder mesh for natural sea-cave vaults, sea-arches, and rocky buttresses.
 func rock_crag_mesh(seed_val: float, segs := 14, rings := 9) -> ArrayMesh:
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
-	for r in rings + 1:
-		var v := float(r) / float(rings)
-		var phi := v * PI
-		var sin_p := sin(phi)
-		var cos_p := cos(phi)
-		for s in segs:
-			var theta := TAU * float(s) / float(segs)
-			var dir := Vector3(cos(theta) * sin_p, cos_p, sin(theta) * sin_p)
-			# Faceted angular volcanic crag perturbation (organic rock, never a smooth ball or box)
-			var f1 := 1.0 - absf(sin(theta * 3.0 + seed_val + phi * 1.4))
-			var f2 := cos(theta * 5.0 - seed_val * 1.7 + phi * 2.6)
-			var f3 := sin(phi * 4.0 + seed_val * 0.6 + cos(theta * 2.0) * 1.2)
-			var rad := 0.88 + f1 * 0.19 + f2 * 0.075 + f3 * 0.055
-			# Slightly flatten bottom so boulders seat solidly on water or cliff ledges
-			var pt := dir * rad
-			if pt.y < -0.55:
-				pt.y = lerpf(pt.y, -0.58, 0.65)
-			points.append(pt)
-			normals.append(Vector3.ZERO)
-	for r in rings:
-		for s in segs:
-			var next_s := (s + 1) % segs
-			var a := r * segs + s
-			var b := (r + 1) * segs + s
-			var c := r * segs + next_s
-			var d := (r + 1) * segs + next_s
-			# Outward CCW winding (phi runs north->south while theta runs CCW around +Y)
-			indices.append_array([a, b, c, c, b, d])
-	for i in range(0, indices.size(), 3):
-		var i0 := indices[i]
-		var i1 := indices[i + 1]
-		var i2 := indices[i + 2]
-		var fn := (points[i2] - points[i0]).cross(points[i1] - points[i0])
-		normals[i0] += fn
-		normals[i1] += fn
-		normals[i2] += fn
-	for i in normals.size():
-		normals[i] = normals[i].normalized() if normals[i].length_squared() > 1e-6 else Vector3.UP
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
+	return build_crag_mesh(seed_val, segs, rings)
