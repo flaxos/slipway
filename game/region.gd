@@ -88,3 +88,6 @@ const LAGOON_BUOY := Vector3(36.0, 0.9, -296.0)
 
 # Dedicated racing pontoon slip north of The Bent Prop Tavern for Gannet Mk.II Skimmer (clear of Jack's runway).
 const GANNET_SLIP := Vector3(-11.5, 0.9, -15.5)
+
+# Dynamic tow/recovery mooring ID tracking the player's anchored Wayfarer Mobile Outpost Barge.
+const WAYFARER_ID := "wayfarer"
