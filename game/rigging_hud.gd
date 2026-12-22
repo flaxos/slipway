@@ -22,18 +22,18 @@ var _btn_selected: StyleBoxFlat
 var _btn_hover: StyleBoxFlat
 
 func _ready() -> void:
-	position = Vector2(20, 186)
-	custom_minimum_size = Vector2(368, 0)
+	position = Vector2(20, 198)
+	custom_minimum_size = Vector2(448, 0)
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(Palette.IRON_DARK, 0.95)
 	bg.border_color = Palette.BRASS
 	bg.set_border_width_all(2)
 	bg.border_width_top = 4
 	bg.set_corner_radius_all(3)
-	bg.content_margin_left = 14
-	bg.content_margin_right = 14
-	bg.content_margin_top = 10
-	bg.content_margin_bottom = 10
+	bg.content_margin_left = 12
+	bg.content_margin_right = 12
+	bg.content_margin_top = 8
+	bg.content_margin_bottom = 8
 	add_theme_stylebox_override("panel", bg)
 
 	_btn_normal = _style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 1)
@@ -42,7 +42,7 @@ func _ready() -> void:
 	_btn_hover = _style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS, 1)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 3)
+	col.add_theme_constant_override("separation", 4)
 	add_child(col)
 
 	var head := HBoxContainer.new()
@@ -56,19 +56,26 @@ func _ready() -> void:
 	status_label = _lbl(col, "WASD/↑↓ Pan Cursor · Enter Place · L Link Nearest · N Fly Cable", 11, Palette.PARCHMENT_DIM)
 	col.add_child(HSeparator.new())
 
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 4)
+	col.add_child(grid)
+
 	for idx in Rigging.MODULES.size():
 		var m: Dictionary = Rigging.MODULES[idx]
 		var kind := str(m["kind"])
 		var b := Button.new()
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		b.text = "%d  %s  (%d scrip)" % [idx + 1, str(m["name"]), int(m["cost"])]
-		b.add_theme_font_size_override("font_size", 12)
+		b.text = "%d  %s (%d)" % [idx + 1, str(m["name"]), int(m["cost"])]
+		b.add_theme_font_size_override("font_size", 11)
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
 		b.pressed.connect(func() -> void: module_selected.emit(kind))
-		col.add_child(b)
+		grid.add_child(b)
 		mod_buttons[kind] = b
 
 	col.add_child(HSeparator.new())
@@ -92,10 +99,10 @@ func _style(bg: Color, bd: Color, w: int) -> StyleBoxFlat:
 	s.border_color = bd
 	s.set_border_width_all(w)
 	s.set_corner_radius_all(2)
-	s.content_margin_left = 9
-	s.content_margin_right = 9
-	s.content_margin_top = 3
-	s.content_margin_bottom = 3
+	s.content_margin_left = 8
+	s.content_margin_right = 8
+	s.content_margin_top = 2
+	s.content_margin_bottom = 2
 	return s
 
 func _lbl(parent: Control, txt: String, sz: int, col: Color) -> Label:

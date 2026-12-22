@@ -117,6 +117,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 	var cottage: Node3D = null
 	var docked_ship: Node3D = null
 	var turret_head: Node3D = null
+	var beacon_ring: Node3D = null
 
 	match kind:
 		"pontoon":
@@ -260,6 +261,21 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 			_cyl(turret_head, 0.34, 0.44, 7.8, Vector3(0.85, 0.3, -4.4), brass, 8, Vector3(PI * 0.5, 0, 0))
 			_box(turret_head, Vector3(1.1, 0.9, 1.1), Vector3(0, 1.5, 0.6), glow)
 
+		"beacon_mast":
+			# Thermal Updraft Steam Beacon Spire crowned with a glowing emerald-gold updraft ring!
+			var emerald := _mat("rig_emerald", Color("#58f0c8"), 0.32, 0.1, 2.0)
+			_box(root, Vector3(10.5, 1.6, 10.5), Vector3(0, 0.2, 0), plank)
+			for sx in [-2.6, 2.6]:
+				_box(root, Vector3(0.85, 24.0, 0.85), Vector3(sx, 12.2, 0), iron, Vector3(0, 0, -sx * 0.04))
+			_cyl(root, 2.4, 3.6, 4.0, Vector3(0, 24.5, 0), brass, 10)
+			beacon_ring = Node3D.new()
+			beacon_ring.position = Vector3(0, 29.0, 0)
+			root.add_child(beacon_ring)
+			for k in 8:
+				var a := float(k) * (TAU / 8.0)
+				_box(beacon_ring, Vector3(3.6, 0.75, 0.75), Vector3(cos(a) * 6.5, 0.0, sin(a) * 6.5), emerald, Vector3(0, -a, 0))
+			_box(beacon_ring, Vector3(1.8, 2.2, 1.8), Vector3.ZERO, glow)
+
 	return {
 		"root": root,
 		"kind": kind,
@@ -269,6 +285,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 		"cottage": cottage,
 		"docked_ship": docked_ship,
 		"turret_head": turret_head,
+		"beacon_ring": beacon_ring,
 	}
 
 func _build_link_mesh(lk: Dictionary) -> Dictionary:
@@ -294,11 +311,20 @@ func _build_link_mesh(lk: Dictionary) -> Dictionary:
 	_box(carriage, Vector3(0.3, 2.2, 0.3), Vector3(0, -1.1, 0), brass)
 	_box(carriage, Vector3(2.8, 2.1, 2.4), Vector3(0, -2.9, 0), wood)
 	_box(carriage, Vector3(0.6, 0.7, 0.6), Vector3(0, -2.5, 1.25), glow)
+	# Winged Brass Zip-Skiff Glider upgrade (activates visually when a Steam Beacon Mast powers the network!)
+	var zip_wings := Node3D.new()
+	zip_wings.position = Vector3(0, -2.0, 0)
+	zip_wings.visible = false
+	carriage.add_child(zip_wings)
+	var wing_m := _mat("rig_zip_wing", Palette.PARCHMENT, 0.72)
+	_box(zip_wings, Vector3(6.8, 0.16, 1.4), Vector3.ZERO, wing_m)
+	_box(zip_wings, Vector3(1.4, 0.45, 3.6), Vector3(0, -0.2, 0), brass)
 
 	return {
 		"root": root,
 		"cable_mesh": cable_mesh,
 		"carriage": carriage,
+		"zip_wings": zip_wings,
 		"a_id": str(lk["a"]),
 		"b_id": str(lk["b"]),
 	}
@@ -338,6 +364,10 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 		if v.get("turret_head") != null:
 			var th: Node3D = v["turret_head"]
 			th.rotation.y = -float(n.get("aim_yaw", clock * 0.45))
+		if v.get("beacon_ring") != null:
+			var br: Node3D = v["beacon_ring"]
+			br.rotation.y = clock * 1.9
+			br.position.y = 29.0 + sin(clock * 2.6) * 0.65
 
 	for old_id in _node_views.keys():
 		if not seen_nodes.has(old_id):
@@ -368,11 +398,13 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 			var pt := pa.lerp(pb, t) - Vector3.UP * (4.0 * sag * t * (1.0 - t))
 			cmesh.surface_add_vertex(pt)
 		cmesh.surface_end()
-		# Ping-pong pulley carriage smoothly back and forth along the catenary rope!
+		# Ping-pong pulley carriage (with winged Brass Zip-Skiff Glider when Steam Beacon Mast is built!)
 		var ph := float(lk.get("phase", 0.0))
 		var ping := ph * 2.0 if ph < 0.5 else (2.0 - ph * 2.0)
 		var cpos := pa.lerp(pb, ping) - Vector3.UP * (4.0 * sag * ping * (1.0 - ping))
 		(lv["carriage"] as Node3D).position = cpos
+		if lv.get("zip_wings") != null:
+			(lv["zip_wings"] as Node3D).visible = rigging.active_beacon_count() > 0
 
 	for old_lid in _link_views.keys():
 		if not seen_links.has(old_lid):

@@ -65,6 +65,8 @@ const CombatHarpoon = preload("res://game/combat_harpoon.gd")
 const CombatView = preload("res://game/combat_view.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const WorldEconomy = preload("res://game/world_economy.gd")
+const SkyFortress = preload("res://game/sky_fortress.gd")
+const SkyFortressView = preload("res://game/sky_fortress_view.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -112,6 +114,7 @@ var leviathan_view := LeviathanView.new()
 var pilot_walk := PilotWalk.new()
 var combat_view := CombatView.new()
 var living_world := LivingWorld.new()
+var sky_fortress_view := SkyFortressView.new()
 var carrier_turret_mode := false
 var carrier_turret_yaw := 0.0
 var carrier_turret_pitch := 0.08
@@ -220,6 +223,8 @@ func _ready() -> void:
 	add_child(combat_view)
 	living_world.name = "LivingWorld"
 	add_child(living_world)
+	sky_fortress_view.name = "SkyFortressIronhook"
+	add_child(sky_fortress_view)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -238,7 +243,8 @@ func _ready() -> void:
 	var preview_carrier := "--carrier-preview" in OS.get_cmdline_user_args()
 	var preview_pirates := "--pirate-preview" in OS.get_cmdline_user_args()
 	var preview_living := "--living-world-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living
+	var preview_siege := "--siege-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -422,6 +428,25 @@ func _ready() -> void:
 						career.leviathan.pos = Vector3(2520.0, 265.0, -760.0)
 						career.leviathan.yaw = 0.65
 						sim.pos = career.leviathan.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y + 1.05, 18.0))
+						sim.yaw = career.leviathan.yaw
+						sim.wet = false
+						sim.on_deck = true
+						sim.has_flown = true
+						sim.speed = 0.0
+						sim.throttle = 0.0
+					if preview_siege:
+						career.clock = 216.0  # R6 Sky-Dreadnought Boss Siege showcase over terracotta Red-Arch Pirate Reef!
+						career.kiln.deliver(150.0)
+						career.scrip = 2000
+						career.fleet.owned_bases.assign([FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC])
+						career.combat.hire_gunner(career.balance())
+						var sp_p1: Dictionary = career.rigging.place_module("pontoon", Biomes.SULFUR_SPRING + Vector3(-55.0, 0.9, 45.0), career.balance())
+						var sp_p2: Dictionary = career.rigging.place_module("beacon_mast", Biomes.SULFUR_SPRING + Vector3(38.0, 2.0, 18.0), career.balance())
+						career.rigging.link_nodes(str(sp_p1.get("id", "")), str(sp_p2.get("id", "")))
+						career.fortress.reset_boss()
+						career.leviathan.pos = career.fortress.boss_pos + Vector3(235.0, -18.0, 150.0)
+						career.leviathan.yaw = -0.82
+						sim.pos = career.leviathan.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y + 1.05, 14.0))
 						sim.yaw = career.leviathan.yaw
 						sim.wet = false
 						sim.on_deck = true
@@ -1144,6 +1169,14 @@ func _toggle_chart_pin(port_id: String) -> void:
 		audio_cues.sound("radio_click")
 		flash("Compass pinned to 310 m carrier CSS Sovereign Dawn (%d m flight deck)." % roundi(career.leviathan.deck_world_y()))
 		return
+	if port_id == "ironhook" and career.fortress.boss_alive:
+		chart_pin_id = "ironhook"
+		chart_pin_pos = career.fortress.boss_pos
+		chart_pin_name = "The Ironhook (195 m Dreadnought)"
+		carrier_chart = false
+		audio_cues.sound("flare_whoosh")
+		flash("Compass locked onto 195 m pirate sky-dreadnought THE IRONHOOK!")
+		return
 	if port_id == "sos_flare" and career.outpost.sos_stage == Outpost.SosStage.SIGNAL:
 		var ssite: Dictionary = career.outpost.current_sos_site()
 		chart_pin_id = "sos_flare"
@@ -1237,7 +1270,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		step_cormorant(dt, power, nose, turn, pressed)
 		return
 	if career.leviathan.helm_active:
-		_step_leviathan_helm(dt, power, nose, turn, pressed)
+		_step_leviathan_helm(dt, power, nose, turn, boost, actions, pressed)
 		return
 	if carrier_turret_mode:
 		_step_carrier_turret(dt, nose, turn, actions, pressed)
@@ -1310,7 +1343,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	drift += career.breach.thermal_wind(sim.pos, career.clock, breach_unlocked)
 	var lev_deck_y: float = career.leviathan.deck_height_at(sim.pos)
 	var runway_y: float = maxf(maxf(maxf(career.bases.runway_height_at(sim.pos), grand_regions.runway_height_at(sim.pos)), career.rigging.runway_height_at(sim.pos)), lev_deck_y)
-	var hot_updraft: float = grand_regions.thermal_updraft_at(sim.pos)
+	var hot_updraft: float = grand_regions.thermal_updraft_at(sim.pos) + career.rigging.beacon_updraft_at(sim.pos)
 	if hot_updraft > 0.05 and runway_y <= 2.0 and not sim.wet and not sim.on_deck:
 		drift.y += hot_updraft
 	var outer_wind := 1.0 - smoothstep(65.0, 240.0, sim.pos.distance_to(Region.RAFT_REACH))
@@ -1480,7 +1513,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		audio_cues.sound("coin")
 		flash("Wren: Your pulley contraption network completed its first haul (+%d scrip waiting in purse — press I or F near any rig to collect)!" % career.rigging.pending_scrip)
 	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, career.rigging.snap_position(rigging_kind, rigging_cursor))
-	leviathan_view.sync(career.leviathan, career.clock, dt)
+	leviathan_view.sync(career.leviathan, career.clock, dt, career.fortress)
 	var player_safe_sky: bool = career.combat.in_safe_haven(sim.pos)
 	var aim_fwd := Vector3(sin(sim.yaw) * cos(sim.pitch), sin(sim.pitch), -cos(sim.yaw) * cos(sim.pitch)).normalized()
 	if board_mode.is_empty() and not rigging_mode:
@@ -1493,12 +1526,23 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 				audio_cues.sound("escort_call")
 				flash(str(gres.get("message", "")))
 		if pressed.get(KEY_SHIFT, false):
-			var hres: Dictionary = career.combat.fire_harpoon(sim.pos, aim_fwd, career.rigging)
-			if bool(hres.get("ok", false)):
+			var boss_h: Dictionary = career.fortress.try_harpoon_strike(sim.pos, aim_fwd)
+			if bool(boss_h.get("handled", false)):
 				audio_cues.sound("hook")
-				audio_cues.sound("coin" if str(hres.get("mode", "")) == "snatch_cut" else "wrench")
-				save_career()
-			flash(str(hres.get("message", "")))
+				audio_cues.sound("coin" if bool(boss_h.get("defeated", false)) else "strain")
+				cam_shake = maxf(cam_shake, 0.24)
+				career.combat.effects.append({"kind": "explosion" if bool(boss_h.get("broken", false)) or bool(boss_h.get("defeated", false)) else "spark", "pos": boss_h.get("pos", career.fortress.boss_pos), "ttl": 0.65})
+				if bool(boss_h.get("broken", false)) or bool(boss_h.get("defeated", false)):
+					cockpit_hud.show_radio("bram", str(boss_h.get("message", "")), "SIEGE", 6.5)
+					save_career()
+				flash(str(boss_h.get("message", "")))
+			else:
+				var hres: Dictionary = career.combat.fire_harpoon(sim.pos, aim_fwd, career.rigging)
+				if bool(hres.get("ok", false)):
+					audio_cues.sound("hook")
+					audio_cues.sound("coin" if str(hres.get("mode", "")) == "snatch_cut" else "wrench")
+					save_career()
+				flash(str(hres.get("message", "")))
 		if pressed.get(KEY_COMMA, false):
 			if not career.combat.gunner_hired and not workshop_port().is_empty():
 				var hire_r: Dictionary = career.combat.hire_gunner(career.balance())
@@ -1509,6 +1553,21 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 			else:
 				flash(career.combat.cycle_gunner_mode())
 	var cev: Dictionary = career.combat.tick(dt, sim.pos, player_safe_sky, career.leviathan.pos, false)
+	var fev: Dictionary = career.fortress.tick(dt, career.combat, sim.pos, player_safe_sky, career.leviathan.pos)
+	for fm in fev.get("events", []):
+		audio_cues.sound("coin")
+		audio_cues.sound("lamp")
+		cam_shake = maxf(cam_shake, 0.35)
+		cockpit_hud.show_radio("bram", str(fm), "DREADNOUGHT", 7.0)
+		flash(str(fm))
+		save_career()
+	var adm_ev: Dictionary = career.fortress.check_admiral_commission(career.rigging, career.economy)
+	if bool(adm_ev.get("awarded", false)):
+		audio_cues.sound("coin")
+		audio_cues.sound("lamp")
+		cockpit_hud.show_radio("wren", str(adm_ev["message"]), "SKY-ADMIRAL", 8.0)
+		flash(str(adm_ev["message"]))
+		save_career()
 	if career.rigging.tick_turrets(dt, career.combat) > 0:
 		audio_cues.sound("strain", 1.48)
 	var raid_done: Dictionary = career.economy.check_raid_status(career.combat)
@@ -1528,11 +1587,14 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	if bool(cev.get("gunner_fired", false)):
 		audio_cues.sound("strain", 1.52)
 	combat_view.sync(career.combat, sim.pos, dt)
+	sky_fortress_view.sync(career.fortress, career.clock, dt, sim.pos)
 	living_world.tick(career.clock, career.leviathan)
 	var near_hostile: Dictionary = career.combat.nearest_hostile(sim.pos, 520.0)
-	var show_ret: bool = (not player_safe_sky) and not near_hostile.is_empty() and not postcard
-	var h_frac: float = (float(near_hostile["hp"]) / maxf(1.0, float(near_hostile["max_hp"]))) if not near_hostile.is_empty() else 1.0
-	cockpit_hud.update_combat_hud(show_ret, str(near_hostile.get("name", "")), h_frac, career.combat.gunner_mode_label(), not career.combat.harpoon_target_id.is_empty(), player_safe_sky)
+	var boss_in_range: bool = career.fortress.boss_alive and sim.pos.distance_to(career.fortress.boss_pos) <= 640.0
+	var show_ret: bool = (not player_safe_sky) and (boss_in_range or not near_hostile.is_empty()) and not postcard
+	var ret_name: String = "THE IRONHOOK (195m) · %d/3 SUBS" % (3 - career.fortress.broken_subsystems_count()) if boss_in_range else str(near_hostile.get("name", ""))
+	var h_frac: float = career.fortress.boss_hp_fraction() if boss_in_range else ((float(near_hostile["hp"]) / maxf(1.0, float(near_hostile["max_hp"]))) if not near_hostile.is_empty() else 1.0)
+	cockpit_hud.update_combat_hud(show_ret, ret_name, h_frac, career.combat.gunner_mode_label(), not career.combat.harpoon_target_id.is_empty(), player_safe_sky)
 	if rigging_mode:
 		rigging_hud.sync_rigging(career.rigging, rigging_kind, career.balance(), career.rigging.snap_position(rigging_kind, rigging_cursor))
 	escort_view.sync(career.escort, sim.pos, career.clock)
@@ -2415,6 +2477,8 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			chart_pin_pos = Outpost.convoy_pose(career.clock)["pos"]
 		elif chart_pin_id == "leviathan":
 			chart_pin_pos = career.leviathan.pos + Vector3.UP * Leviathan.DECK_OFFSET_Y
+		elif chart_pin_id == "ironhook" and career.fortress.boss_alive:
+			chart_pin_pos = career.fortress.boss_pos
 		if career.horizontal_distance(sim.pos, chart_pin_pos) <= (62.0 if chart_pin_id == "convoy" else 48.0):
 			var arrived := chart_pin_name
 			chart_pin_id = ""
@@ -3707,10 +3771,18 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 			if bool(rres.get("ok", false)):
 				board_mode = ""
 				audio_cues.sound("flare_whoosh")
-				cockpit_hud.show_radio("bram", "GUNNER BRAM · RED ALERT", str(rres["message"]), 6.5)
+				cockpit_hud.show_radio("bram", str(rres["message"]), "RED ALERT", 6.5)
 			else:
 				audio_cues.sound("strain", 0.85)
 			flash(str(rres.get("message", "")))
+			return true
+		if pressed.get(KEY_8, false):
+			var bres: Dictionary = career.fortress.launch_dreadnought_hunt()
+			board_mode = ""
+			_toggle_chart_pin("ironhook")
+			audio_cues.sound("wayfarer_horn")
+			cockpit_hud.show_radio("bram", str(bres["message"]), "DREADNOUGHT", 7.0)
+			flash(str(bres["message"]))
 			return true
 		var route_idx := 0 if pressed.get(KEY_1, false) else (1 if pressed.get(KEY_2, false) else (2 if pressed.get(KEY_3, false) else (3 if pressed.get(KEY_4, false) else -1)))
 		if route_idx >= 0 and route_idx < FleetDispatch.ROUTES.size():
@@ -4921,13 +4993,15 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 		plane.rotation = Vector3(0.0, -sim.yaw, 0.0)
 	pilot_walk.tick(dt, move_fwd, move_turn, jump, career.clock, career.leviathan if was_carrier else null)
 	grand_regions.tick(career.clock, dt)
-	leviathan_view.sync(career.leviathan, career.clock, dt)
+	leviathan_view.sync(career.leviathan, career.clock, dt, career.fortress)
 	rigging_view.sync(career.rigging, career.clock, dt, pilot_walk.pos, false, Vector3.ZERO)
 	living_world.tick(career.clock, career.leviathan)
 	var walk_safe: bool = career.combat.in_safe_haven(pilot_walk.pos)
 	career.combat.tick(dt, pilot_walk.pos, walk_safe, career.leviathan.pos, false)
+	career.fortress.tick(dt, career.combat, pilot_walk.pos, walk_safe, career.leviathan.pos)
 	career.rigging.tick_turrets(dt, career.combat)
 	combat_view.sync(career.combat, pilot_walk.pos, dt)
+	sky_fortress_view.sync(career.fortress, career.clock, dt, pilot_walk.pos)
 	update_conditions()
 	var wfwd := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 	var wcam := pilot_walk.pos - wfwd * 7.2 + Vector3.UP * 3.1
@@ -4935,11 +5009,15 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 	cam.look_at(pilot_walk.pos + wfwd * 4.5 + Vector3.UP * 1.45)
 	var near_npc: Dictionary = living_world.nearest_crew(pilot_walk.pos, 8.5)
 	var near_sponson := was_carrier and _near_carrier_sponson(pilot_walk.pos)
-	control_hint.text = "ON FOOT · W/S Walk  A/D Turn  Space Hop  F Crew/Deck Gun  E Re-board Aircraft" + ("  H Carrier Helm" if was_carrier else "")
+	var near_hangar := was_carrier and _near_carrier_hangar(pilot_walk.pos)
+	control_hint.text = "ON FOOT · W/S Walk  A/D Turn  Space Hop  F Crew/Hangar/Deck Gun  E Re-board" + ("  H Carrier Helm" if was_carrier else "")
 	var sec: Array = []
 	var pri: Dictionary = {}
 	if near_sponson:
 		pri = {"key": KEY_F, "key_label": "F", "verb": "Man Heavy Twin-Brass Deck Turret"}
+	elif near_hangar:
+		var h_verb := "Hangar Refit · Install Broadside Capacitors (-220)" if not career.fortress.upgrade_broadsides else ("Hangar Refit · Install Gantry Crane (-240)" if not career.fortress.upgrade_hangar_crane else "Hangar Refit · Full Repair & Steam")
+		pri = {"key": KEY_F, "key_label": "F", "verb": h_verb}
 	elif not near_npc.is_empty():
 		pri = {"key": KEY_F, "key_label": "F", "verb": "Talk to %s" % str(near_npc["name"])}
 	elif pilot_walk.near_craft():
@@ -4948,8 +5026,9 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 		sec.append({"key": KEY_E, "key_label": "E", "verb": "Climb Aboard Aircraft"})
 	if was_carrier:
 		sec.append({"key": KEY_H, "key_label": "H", "verb": "Take Helm · CSS Sovereign Dawn"})
-	cockpit_hud.update_prompts(pri, sec, "Walking %s · Press [F] near crew/turrets or [E] beside your plane" % pilot_walk.surface_name if pri.is_empty() else "", dt)
+	cockpit_hud.update_prompts(pri, sec, "Walking %s · Press [F] near crew/hangar/turrets or [E] beside your plane" % pilot_walk.surface_name if pri.is_empty() else "", dt)
 	cockpit_hud.update_flight_instruments("ON FOOT", 7.8 if absf(move_fwd) > 0.05 else 0.0, pilot_walk.pos.y, pilot_walk.vy, 0.0, sim.steam, false, false, false)
+	cockpit_hud.update_workshop_badges(career.workshop.hull, career.workshop.equipped_tags(), false)
 	cockpit_hud.update_header("PILOT ON FOOT", career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0, str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
 	cockpit_hud.tick_radio(dt)
 	if pressed.get(KEY_F, false) and near_sponson:
@@ -4958,6 +5037,9 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 		carrier_turret_pitch = 0.06
 		audio_cues.sound("wrench")
 		flash("Manning CSS Sovereign Dawn Heavy Twin-Brass Deck Turret! A/D Aim · ↑/↓ Elevate · Ctrl/Space Fire · F/Esc Exit.")
+		return
+	if pressed.get(KEY_F, false) and near_hangar:
+		_handle_carrier_hangar_refit()
 		return
 	if pressed.get(KEY_F, false) and not near_npc.is_empty():
 		audio_cues.sound("radio_click")
@@ -4983,7 +5065,7 @@ func _enter_leviathan_helm() -> void:
 	audio_cues.sound("wayfarer_horn")
 	flash("Helm of 310 m Carrier CSS Sovereign Dawn — W/S Ahead/Astern · ↑/↓ Altitude · A/D Rudder · H/L Return to Flight Deck.")
 
-func _step_leviathan_helm(dt: float, power: float, alt_in: float, turn: float, pressed: Dictionary) -> void:
+func _step_leviathan_helm(dt: float, power: float, alt_in: float, turn: float, boost: bool, actions: Dictionary, pressed: Dictionary) -> void:
 	career.tick(dt)
 	career.leviathan.tick(dt, power, alt_in, turn)
 	sim.pos = career.leviathan.carry_point(sim.pos)
@@ -4991,15 +5073,41 @@ func _step_leviathan_helm(dt: float, power: float, alt_in: float, turn: float, p
 	plane.position = sim.pos
 	plane.rotation = Vector3(0.0, -sim.yaw, 0.0)
 	grand_regions.tick(career.clock, dt)
-	leviathan_view.sync(career.leviathan, career.clock, dt)
+	leviathan_view.sync(career.leviathan, career.clock, dt, career.fortress)
 	rigging_view.sync(career.rigging, career.clock, dt, career.leviathan.pos, false, Vector3.ZERO)
 	var lev_safe: bool = career.combat.in_safe_haven(career.leviathan.pos)
+	if boost or bool(actions.get(KEY_CTRL, false)) or pressed.get(KEY_SPACE, false):
+		var bs_res: Dictionary = career.fortress.fire_carrier_broadside(career.leviathan, career.combat)
+		if bool(bs_res.get("ok", false)):
+			audio_cues.sound("wayfarer_horn")
+			audio_cues.sound("strain", 0.85)
+			cam_shake = maxf(cam_shake, 0.42)
+			cockpit_hud.show_radio("bram", str(bs_res["message"]), "BROADSIDE", 4.5)
+			flash(str(bs_res["message"]))
+		elif bool(bs_res.get("truce", false)) and (pressed.get(KEY_SPACE, false) or pressed.get(KEY_CTRL, false)):
+			audio_cues.sound("escort_call")
+			flash(str(bs_res.get("message", "")))
 	var lev_cev: Dictionary = career.combat.tick(dt, career.leviathan.pos, lev_safe, career.leviathan.pos, true)
+	var lev_fev: Dictionary = career.fortress.tick(dt, career.combat, career.leviathan.pos, lev_safe, career.leviathan.pos)
 	for lcm in lev_cev.get("events", []):
 		audio_cues.sound("coin")
 		flash(str(lcm))
 		save_career()
+	for lfm in lev_fev.get("events", []):
+		audio_cues.sound("coin")
+		audio_cues.sound("lamp")
+		cam_shake = maxf(cam_shake, 0.48)
+		cockpit_hud.show_radio("bram", str(lfm), "DREADNOUGHT", 7.0)
+		flash(str(lfm))
+		save_career()
+	var adm_h: Dictionary = career.fortress.check_admiral_commission(career.rigging, career.economy)
+	if bool(adm_h.get("awarded", false)):
+		audio_cues.sound("coin")
+		cockpit_hud.show_radio("wren", str(adm_h["message"]), "SKY-ADMIRAL", 8.0)
+		flash(str(adm_h["message"]))
+		save_career()
 	combat_view.sync(career.combat, career.leviathan.pos, dt)
+	sky_fortress_view.sync(career.fortress, career.clock, dt, career.leviathan.pos)
 	living_world.tick(career.clock, career.leviathan)
 	update_conditions()
 	var lf: Vector3 = career.leviathan.forward()
@@ -5007,9 +5115,11 @@ func _step_leviathan_helm(dt: float, power: float, alt_in: float, turn: float, p
 	var hcam: Vector3 = career.leviathan.pos - lf * 215.0 + lr * 75.0 + Vector3.UP * 82.0
 	cam.position = cam.position.lerp(hcam, 1.0 - exp(-dt * 3.5))
 	cam.look_at(career.leviathan.pos + lf * 30.0 + Vector3.UP * 16.0)
-	control_hint.text = "CARRIER HELM (310 m) · W/S Ahead/Astern  ↑/↓ Ballast Altitude  A/D Rudder  H / L Return to Aircraft on Deck"
-	cockpit_hud.update_prompts({"key": KEY_H, "key_label": "H", "verb": "Return to Aircraft on Flight Deck"}, [], "", dt)
-	cockpit_hud.update_flight_instruments("CARRIER HELM", career.leviathan.speed, career.leviathan.pos.y, 0.0, career.leviathan.throttle, 1.0, false, false, true)
+	var boss_near: bool = career.fortress.boss_alive and career.leviathan.pos.distance_to(career.fortress.boss_pos) <= 720.0
+	cockpit_hud.update_combat_hud(boss_near and not lev_safe, "THE IRONHOOK (195m) · %d/3 SUBS" % (3 - career.fortress.broken_subsystems_count()), career.fortress.boss_hp_fraction(), "BROADSIDE READY" if career.fortress.broadside_cd <= 0.0 else "RELOAD %.1fs" % career.fortress.broadside_cd, false, lev_safe)
+	control_hint.text = "CARRIER HELM (310 m) · W/S Ahead/Astern  ↑/↓ Altitude  A/D Rudder  Space/Ctrl 6-Gun Broadside  H Return to Deck"
+	cockpit_hud.update_prompts({"key": KEY_SPACE, "key_label": "Space", "verb": "Fire 6-Gun Brass Broadside Salvo"} if not lev_safe else {"key": KEY_H, "key_label": "H", "verb": "Return to Aircraft on Flight Deck"}, [{"key": KEY_H, "key_label": "H", "verb": "Return to Flight Deck"}] if not lev_safe else [], "", dt)
+	cockpit_hud.update_flight_instruments("CARRIER HELM", career.leviathan.speed, career.leviathan.pos.y, 0.0, career.leviathan.throttle, 1.0, career.fortress.last_broadside_flash > 0.0, false, true)
 	cockpit_hud.update_header("CSS SOVEREIGN DAWN (310m)", career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0, str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
 	cockpit_hud.tick_radio(dt)
 	if pressed.get(KEY_H, false) or pressed.get(KEY_L, false) or pressed.get(KEY_ESCAPE, false):
@@ -5042,7 +5152,7 @@ func _handle_regional_trade() -> void:
 		flash(str(sres["message"]))
 		save_career()
 		return
-	var bres: Dictionary = career.economy.buy_local_crate(reg, career.balance(), on_carrier)
+	var bres: Dictionary = career.economy.buy_local_crate(reg, career.balance(), on_carrier, career.fortress.carrier_crate_cap())
 	if bool(bres.get("ok", false)):
 		audio_cues.sound("coin")
 		save_career()
@@ -5051,6 +5161,35 @@ func _handle_regional_trade() -> void:
 func _near_carrier_sponson(wpos: Vector3) -> bool:
 	var lp: Vector3 = career.leviathan.world_to_local(wpos)
 	return absf(lp.x) >= 10.5 and absf(lp.z) >= 52.0
+
+func _near_carrier_hangar(wpos: Vector3) -> bool:
+	var lp: Vector3 = career.leviathan.world_to_local(wpos)
+	return lp.x <= -4.5 and lp.z >= -36.0 and lp.z <= -8.0
+
+func _handle_carrier_hangar_refit() -> void:
+	career.workshop.hull = 1.0
+	sim.steam = 1.0
+	if not career.fortress.upgrade_broadsides:
+		var r1: Dictionary = career.fortress.buy_broadside_upgrade(career.balance())
+		if bool(r1.get("ok", false)):
+			audio_cues.sound("wrench")
+			audio_cues.sound("coin")
+			cockpit_hud.show_radio("ada", str(r1["message"]), "HANGAR REFIT", 6.5)
+			save_career()
+		flash(str(r1.get("message", "")))
+		return
+	if not career.fortress.upgrade_hangar_crane:
+		var r2: Dictionary = career.fortress.buy_hangar_crane(career.balance())
+		if bool(r2.get("ok", false)):
+			audio_cues.sound("wrench")
+			audio_cues.sound("coin")
+			cockpit_hud.show_radio("ada", str(r2["message"]), "HANGAR REFIT", 6.5)
+			save_career()
+		flash(str(r2.get("message", "")))
+		return
+	audio_cues.sound("wrench")
+	audio_cues.sound("steam")
+	flash("Port Hangar Crew: Aircraft repaired to 100% hull & Flash-Steam topped up aboard CSS Sovereign Dawn!")
 
 func _step_carrier_turret(dt: float, nose: float, turn: float, actions: Dictionary, pressed: Dictionary) -> void:
 	career.tick(dt)
@@ -5085,10 +5224,16 @@ func _step_carrier_turret(dt: float, nose: float, turn: float, actions: Dictiona
 		cam_shake = maxf(cam_shake, 0.16)
 	var t_safe: bool = career.combat.in_safe_haven(gun_pos)
 	var cev: Dictionary = career.combat.tick(dt, gun_pos, t_safe, career.leviathan.pos, true)
+	var t_fev: Dictionary = career.fortress.tick(dt, career.combat, gun_pos, t_safe, career.leviathan.pos)
 	career.rigging.tick_turrets(dt, career.combat)
 	for cm in cev.get("events", []):
 		audio_cues.sound("coin")
 		flash(str(cm))
+		save_career()
+	for tfm in t_fev.get("events", []):
+		audio_cues.sound("coin")
+		cockpit_hud.show_radio("bram", str(tfm), "DREADNOUGHT", 7.0)
+		flash(str(tfm))
 		save_career()
 	var rdone: Dictionary = career.economy.check_raid_status(career.combat)
 	if bool(rdone.get("repelled", false)):
@@ -5096,9 +5241,10 @@ func _step_carrier_turret(dt: float, nose: float, turn: float, actions: Dictiona
 		flash(str(rdone["message"]))
 		save_career()
 	grand_regions.tick(career.clock, dt)
-	leviathan_view.sync(career.leviathan, career.clock, dt)
+	leviathan_view.sync(career.leviathan, career.clock, dt, career.fortress)
 	rigging_view.sync(career.rigging, career.clock, dt, gun_pos, false, Vector3.ZERO)
 	combat_view.sync(career.combat, gun_pos, dt)
+	sky_fortress_view.sync(career.fortress, career.clock, dt, gun_pos)
 	living_world.tick(career.clock, career.leviathan)
 	update_conditions()
 	cam.position = gun_pos - dir * 8.5 + Vector3.UP * 3.4
