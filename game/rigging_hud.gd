@@ -7,6 +7,7 @@ signal module_selected(kind: String)
 signal action_pressed(action: String)
 
 const Palette = preload("res://game/palette.gd")
+const UiCraft = preload("res://game/ui_craft.gd")
 const Rigging = preload("res://game/rigging.gd")
 
 var title_label: Label
@@ -24,22 +25,11 @@ var _btn_hover: StyleBoxFlat
 func _ready() -> void:
 	position = Vector2(20, 198)
 	custom_minimum_size = Vector2(448, 0)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(Palette.IRON_DARK, 0.95)
-	bg.border_color = Palette.BRASS
-	bg.set_border_width_all(2)
-	bg.border_width_top = 4
-	bg.set_corner_radius_all(3)
-	bg.content_margin_left = 12
-	bg.content_margin_right = 12
-	bg.content_margin_top = 8
-	bg.content_margin_bottom = 8
-	add_theme_stylebox_override("panel", bg)
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 10, true))
 
-	_btn_normal = _style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 1)
-	_btn_selected = _style(Color(Palette.WALNUT, 0.98), Palette.BRASS_BRIGHT, 2)
-	_btn_selected.border_width_left = 4
-	_btn_hover = _style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS, 1)
+	_btn_normal = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 8, 2, false, false)
+	_btn_selected = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.98), Palette.BRASS_BRIGHT, 8, 2, true, false)
+	_btn_hover = UiCraft.make_plate_style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS, 8, 2, false, false)
 
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 4)

@@ -3,6 +3,7 @@ extends Control
 signal action_requested(key_code: int)
 
 const Palette = preload("res://game/palette.gd")
+const UiCraft = preload("res://game/ui_craft.gd")
 const RadioCard = preload("res://game/radio_card.gd")
 const SEA_GLASS := Color("#4fad9c")
 
@@ -35,6 +36,8 @@ var hull_badge: Label
 var speed_value: Label
 var alt_value: Label
 var vs_value: Label
+var speed_dial: _AnalogDial
+var alt_dial: _AnalogDial
 var step_gauge: _StepGauge
 var throttle_bar: _MetricBar
 var steam_bar: _MetricBar
@@ -43,6 +46,7 @@ var weapons_badge: Label
 var reticle: _BrassReticle
 
 var controls_panel: PanelContainer
+var controls_btn: Button
 var radio_card: RadioCard
 
 var _primary_normal: StyleBoxFlat
@@ -75,17 +79,12 @@ func _ready() -> void:
 	_sync_visibility()
 
 func _build_styles() -> void:
-	# Forged dark-iron & burnished brass hardware frames (zero soft pastel rounded pills!)
-	_primary_normal = _panel_style(Color(Palette.WALNUT, 0.96), Palette.BRASS_BRIGHT, 2, 2, 16, 8)
-	_primary_normal.border_width_left = 4
-	_primary_hover = _panel_style(Color("#3a2b1d", 0.99), Color("#ffe4a3"), 2, 2, 16, 8)
-	_primary_hover.border_width_left = 4
-	_secondary_normal = _panel_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS, 1, 2, 10, 6)
-	_secondary_normal.border_width_top = 2
-	_secondary_hover = _panel_style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS_BRIGHT, 1, 2, 10, 6)
-	_secondary_hover.border_width_top = 2
-	_coach_style = _panel_style(Color(Palette.IRON_DARK, 0.90), Palette.BRASS_DIM, 1, 2, 14, 6)
-	_coach_style.border_width_left = 3
+	# Tactile forged dark-iron & burnished brass hardware plates with directional bevels & drop shadows!
+	_primary_normal = UiCraft.make_plate_style(Color("#362619", 0.97), Palette.BRASS_BRIGHT, 16, 7, true, false)
+	_primary_hover = UiCraft.make_plate_style(Color("#473321", 0.99), Color("#ffe8ad"), 16, 7, true, false)
+	_secondary_normal = UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS, 10, 5, false, false)
+	_secondary_hover = UiCraft.make_plate_style(Color("#2d3540", 0.98), Palette.BRASS_BRIGHT, 10, 5, false, false)
+	_coach_style = UiCraft.make_plate_style(Color("#151a20", 0.92), Palette.BRASS_DIM, 14, 5, true, false)
 
 func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -104,10 +103,7 @@ func _build_top_left() -> void:
 	hud_panel.position = Vector2(20, 14)
 	hud_panel.custom_minimum_size = Vector2(416, 0)
 	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := _panel_style(Color(Palette.IRON_DARK, 0.92), Palette.BRASS, 1, 2, 14, 8)
-	style.border_width_top = 3
-	style.border_width_left = 3
-	hud_panel.add_theme_stylebox_override("panel", style)
+	hud_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 16, 11, true))
 	add_child(hud_panel)
 
 	var stack := VBoxContainer.new()
@@ -181,14 +177,12 @@ func _build_compass() -> void:
 	compass_panel = PanelContainer.new()
 	compass_panel.anchor_left = 0.5
 	compass_panel.anchor_right = 0.5
-	compass_panel.offset_left = -164
-	compass_panel.offset_right = 164
+	compass_panel.offset_left = -168
+	compass_panel.offset_right = 168
 	compass_panel.offset_top = 14
-	compass_panel.offset_bottom = 72
+	compass_panel.offset_bottom = 76
 	compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var cstyle := _panel_style(Color(Palette.IRON_DARK, 0.90), Palette.BRASS, 1, 2, 12, 6)
-	cstyle.border_width_top = 3
-	compass_panel.add_theme_stylebox_override("panel", cstyle)
+	compass_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 9, true))
 	add_child(compass_panel)
 
 	var stack := VBoxContainer.new()
@@ -216,7 +210,7 @@ func _build_action_tray() -> void:
 	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	action_tray.offset_left = 20
-	action_tray.offset_right = -302
+	action_tray.offset_right = -312
 	action_tray.offset_top = -132
 	action_tray.offset_bottom = -50
 	action_tray.alignment = BoxContainer.ALIGNMENT_END
@@ -268,18 +262,16 @@ func _build_instruments() -> void:
 	instruments_panel.anchor_right = 1.0
 	instruments_panel.anchor_top = 1.0
 	instruments_panel.anchor_bottom = 1.0
-	instruments_panel.offset_left = -286
+	instruments_panel.offset_left = -298
 	instruments_panel.offset_right = -20
-	instruments_panel.offset_top = -172
+	instruments_panel.offset_top = -182
 	instruments_panel.offset_bottom = -16
 	instruments_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var istyle := _panel_style(Color(Palette.IRON_DARK, 0.93), Palette.BRASS, 2, 2, 14, 10)
-	istyle.border_width_top = 3
-	instruments_panel.add_theme_stylebox_override("panel", istyle)
+	instruments_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 15, 11, true))
 	add_child(instruments_panel)
 
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 6)
+	stack.add_theme_constant_override("separation", 5)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	instruments_panel.add_child(stack)
 
@@ -307,22 +299,35 @@ func _build_instruments() -> void:
 	vs_value.add_theme_font_size_override("font_size", 12)
 	top.add_child(vs_value)
 
+	# Analog Glass-Domed Brass Airspeed & Altimeter Mini-Dials flanking crisp numerals!
 	var dials := HBoxContainer.new()
-	dials.add_theme_constant_override("separation", 14)
+	dials.add_theme_constant_override("separation", 8)
 	dials.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(dials)
+
+	speed_dial = _AnalogDial.new("SPD", Palette.BRASS_BRIGHT)
+	speed_dial.custom_minimum_size = Vector2(44, 44)
+	speed_dial.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dials.add_child(speed_dial)
 
 	speed_value = Label.new()
 	speed_value.text = "0 km/h"
 	speed_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speed_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	speed_value.add_theme_color_override("font_color", Palette.SAIL)
-	speed_value.add_theme_font_size_override("font_size", 21)
+	speed_value.add_theme_font_size_override("font_size", 19)
 	dials.add_child(speed_value)
+
+	alt_dial = _AnalogDial.new("ALT", Palette.VERDIGRIS)
+	alt_dial.custom_minimum_size = Vector2(44, 44)
+	alt_dial.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dials.add_child(alt_dial)
 
 	alt_value = Label.new()
 	alt_value.text = "0 m"
+	alt_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	alt_value.add_theme_color_override("font_color", Palette.SAIL)
-	alt_value.add_theme_font_size_override("font_size", 21)
+	alt_value.add_theme_font_size_override("font_size", 19)
 	dials.add_child(alt_value)
 
 	step_gauge = _StepGauge.new()
@@ -365,19 +370,38 @@ func _build_controls_footer() -> void:
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
 	controls_panel.offset_left = 20
-	controls_panel.offset_right = 910
-	controls_panel.offset_top = -42
-	controls_panel.offset_bottom = -16
-	controls_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var fstyle := _panel_style(Color(Palette.IRON_DARK, 0.86), Palette.BRASS_DIM, 1, 2, 12, 4)
-	fstyle.border_width_left = 3
-	controls_panel.add_theme_stylebox_override("panel", fstyle)
+	controls_panel.offset_right = 964
+	controls_panel.offset_top = -44
+	controls_panel.offset_bottom = -14
+	controls_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	controls_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("footer", 12, 4, false))
 	add_child(controls_panel)
 
+	var frow := HBoxContainer.new()
+	frow.add_theme_constant_override("separation", 10)
+	frow.mouse_filter = Control.MOUSE_FILTER_PASS
+	controls_panel.add_child(frow)
+
 	control_hint = Label.new()
+	control_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	control_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	control_hint.clip_text = true
 	control_hint.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
-	control_hint.add_theme_font_size_override("font_size", 12)
-	controls_panel.add_child(control_hint)
+	control_hint.add_theme_font_size_override("font_size", 11)
+	frow.add_child(control_hint)
+
+	controls_btn = Button.new()
+	controls_btn.text = "F1 · Controls & Axes"
+	controls_btn.focus_mode = Control.FOCUS_NONE
+	controls_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	controls_btn.add_theme_font_size_override("font_size", 11)
+	controls_btn.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	controls_btn.add_theme_color_override("font_hover_color", Color("#fff2cc"))
+	controls_btn.add_theme_stylebox_override("normal", UiCraft.make_plate_style(Color("#242b34", 0.96), Palette.BRASS, 9, 2, false, false))
+	controls_btn.add_theme_stylebox_override("hover", UiCraft.make_plate_style(Color("#362a1d", 0.99), Palette.BRASS_BRIGHT, 9, 2, false, false))
+	controls_btn.add_theme_stylebox_override("pressed", UiCraft.make_plate_style(Color("#241b12", 1.0), Palette.AMBER_GLOW, 9, 2, false, true))
+	controls_btn.pressed.connect(func() -> void: action_requested.emit(KEY_F1))
+	frow.add_child(controls_btn)
 
 func _sync_visibility() -> void:
 	var shown := hud_panel.visible
@@ -433,6 +457,10 @@ func update_flight_instruments(phase: String, speed_mps: float, altitude_m: floa
 		phase_badge.add_theme_color_override("font_color", SEA_GLASS)
 	speed_value.text = "%d km/h" % roundi(speed_mps * 3.6)
 	alt_value.text = "%d m" % roundi(maxf(0.0, altitude_m))
+	if speed_dial != null:
+		speed_dial.set_fraction(clampf(absf(speed_mps) / (30.0 if is_airship else 62.0), 0.0, 1.0), Palette.AMBER_GLOW if on_step else Palette.BRASS_BRIGHT)
+	if alt_dial != null:
+		alt_dial.set_fraction(clampf(maxf(0.0, altitude_m) / 420.0, 0.0, 1.0), Palette.VERDIGRIS if vs_mps >= -0.8 else Palette.CRIMSON.lightened(0.2))
 	if absf(vs_mps) < 0.35:
 		vs_value.text = "— 0.0 m/s"
 	elif vs_mps > 0.0:
@@ -605,22 +633,74 @@ class _StepGauge extends Control:
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
-		var bar_y := 4.0
-		var bar_h := 7.0
-		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#0d1014", 0.96), true)
+		var bar_y := 3.0
+		var bar_h := 8.0
+		# Recessed dark-glass sight-tube well
+		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#090c10", 0.98), true)
 		var max_spd := 30.0 if airship else 62.0
 		if not airship:
 			var step_x0 := (16.0 / max_spd) * w
 			var step_x1 := (28.0 / max_spd) * w
-			draw_rect(Rect2(step_x0, bar_y, step_x1 - step_x0, bar_h), Color(PaletteRef.VERDIGRIS, 0.42), true)
+			draw_rect(Rect2(step_x0, bar_y + 1.0, step_x1 - step_x0, bar_h - 2.0), Color(PaletteRef.VERDIGRIS, 0.45), true)
 		var fill := clampf(absf(speed) / max_spd, 0.0, 1.0)
 		var fill_col := PaletteRef.AMBER_GLOW if stepping else (Color("#8cc4d8") if airship else PaletteRef.BRASS_BRIGHT)
-		draw_rect(Rect2(0, bar_y, fill * w, bar_h), fill_col, true)
-		# Engraved brass instrument ticks
+		if fill > 0.005:
+			draw_rect(Rect2(1.0, bar_y + 1.0, maxf(0.0, fill * w - 2.0), bar_h - 2.0), fill_col, true)
+			# Crisp top glass specular highlight strip across gauge fluid
+			draw_line(Vector2(2.0, bar_y + 2.0), Vector2(maxf(2.0, fill * w - 2.0), bar_y + 2.0), Color(1.0, 0.98, 0.90, 0.48), 1.2)
+		# Engraved brass instrument ticks & brass bezel end-caps
 		for t in range(1, 6):
 			var tx := w * float(t) / 6.0
-			draw_line(Vector2(tx, bar_y), Vector2(tx, bar_y + bar_h), Color(PaletteRef.IRON_DARK, 0.72), 1.0)
-		draw_rect(Rect2(0, bar_y, w, bar_h), PaletteRef.BRASS, false, 1.2)
+			draw_line(Vector2(tx, bar_y), Vector2(tx, bar_y + bar_h), Color(PaletteRef.IRON_DARK, 0.78), 1.0)
+		draw_line(Vector2(0, bar_y), Vector2(w, bar_y), PaletteRef.BRASS_DIM, 1.2)
+		draw_line(Vector2(0, bar_y + bar_h), Vector2(w, bar_y + bar_h), PaletteRef.BRASS_BRIGHT, 1.2)
+		draw_rect(Rect2(0, bar_y, 3.0, bar_h), PaletteRef.BRASS, true)
+		draw_rect(Rect2(w - 3.0, bar_y, 3.0, bar_h), PaletteRef.BRASS, true)
+
+class _AnalogDial extends Control:
+	const PaletteRef = preload("res://game/palette.gd")
+	var tag := ""
+	var needle_col := Color.WHITE
+	var frac := 0.0
+
+	func _init(lbl: String, col: Color) -> void:
+		tag = lbl
+		needle_col = col
+
+	func set_fraction(f: float, col: Color) -> void:
+		frac = clampf(f, 0.0, 1.0)
+		needle_col = col
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.48
+		# Outer forged-shadow drop ring + machined burnished brass bezel
+		draw_circle(c + Vector2(0, 2.0), r + 1.0, Color(0.02, 0.03, 0.04, 0.65))
+		draw_circle(c, r, PaletteRef.BRASS_DIM)
+		draw_arc(c, r - 0.6, PI * 0.85, PI * 2.15, 22, PaletteRef.BRASS_BRIGHT, 1.8)
+		# Deep recessed enamelled black dial well
+		draw_circle(c, r - 2.6, Color("#0a0e14", 0.98))
+		draw_arc(c, r - 3.0, 0.0, TAU, 24, Color(0.03, 0.04, 0.06, 0.9), 1.4)
+		# Engraved brass dial ticks along 240-degree sweep
+		var a0 := deg_to_rad(145.0)
+		var sweep := deg_to_rad(250.0)
+		for i in 9:
+			var ang := a0 + sweep * (float(i) / 8.0)
+			var dir := Vector2(cos(ang), sin(ang))
+			var inner := r - (7.0 if i % 2 == 0 else 5.2)
+			draw_line(c + dir * inner, c + dir * (r - 3.4), PaletteRef.BRASS if i % 2 == 0 else PaletteRef.BRASS_DIM, 1.2 if i % 2 == 0 else 0.9)
+		# Glowing analog brass needle pivoting cleanly from center boss
+		var nang := a0 + sweep * frac
+		var ndir := Vector2(cos(nang), sin(nang))
+		draw_line(c - ndir * 3.0, c + ndir * (r - 5.5), needle_col, 2.0)
+		draw_circle(c, 3.0, PaletteRef.BRASS_BRIGHT)
+		draw_circle(c, 1.4, Color("#1a1510"))
+		# Curved glass-dome top-left specular glare reflection!
+		draw_arc(c, r - 5.0, deg_to_rad(205.0), deg_to_rad(275.0), 12, Color(1.0, 0.98, 0.92, 0.28), 1.8)
+		var font := ThemeDB.fallback_font
+		var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
+		draw_string(font, Vector2(c.x - tw * 0.5, c.y + r * 0.62), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, PaletteRef.PARCHMENT_DIM)
 
 class _MetricBar extends VBoxContainer:
 	var caption: Label
@@ -651,9 +731,12 @@ class _FillBar extends Control:
 	var fill_color := Color.WHITE
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#0d1014", 0.95), true)
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#080b10", 0.98), true)
 		if ratio > 0.005:
-			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * ratio, size.y)), fill_color, true)
+			var fw := maxf(0.0, size.x * ratio - 2.0)
+			draw_rect(Rect2(Vector2(1.0, 1.0), Vector2(fw, size.y - 2.0)), fill_color, true)
+			draw_line(Vector2(1.5, 2.0), Vector2(1.5 + fw, 2.0), Color(1.0, 0.98, 0.90, 0.44), 1.0)
+		draw_line(Vector2(0, 0), Vector2(size.x, 0), Color(0.03, 0.04, 0.06, 0.95), 1.2)
 		draw_rect(Rect2(Vector2.ZERO, size), Palette.BRASS_DIM, false, 1.0)
 
 class _BrassReticle extends Control:

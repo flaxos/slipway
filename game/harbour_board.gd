@@ -3,6 +3,7 @@ extends PanelContainer
 signal action_requested(key_code: int)
 
 const Palette = preload("res://game/palette.gd")
+const UiCraft = preload("res://game/ui_craft.gd")
 
 var heading: Label
 var intro: Label
@@ -24,17 +25,7 @@ var _pill_pressed: StyleBoxFlat
 func _ready() -> void:
 	position = Vector2(24, 136)
 	custom_minimum_size = Vector2(588, 0)
-	var border := StyleBoxFlat.new()
-	border.bg_color = Color(Palette.IRON_DARK, 0.96)
-	border.border_color = Palette.BRASS
-	border.set_border_width_all(2)
-	border.border_width_top = 4
-	border.set_corner_radius_all(3)
-	border.content_margin_left = 20
-	border.content_margin_right = 20
-	border.content_margin_top = 14
-	border.content_margin_bottom = 14
-	add_theme_stylebox_override("panel", border)
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 22, 16, true))
 	_build_styles()
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 6)
@@ -65,16 +56,14 @@ func _ready() -> void:
 	hide()
 
 func _build_styles() -> void:
-	_row_normal = _style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 1, 2, 12, 7)
-	_row_hover = _style(Color(Palette.WALNUT, 0.98), Palette.BRASS_BRIGHT, 1, 2, 12, 7)
-	_row_hover.border_width_left = 4
-	_row_pressed = _style(Color("#3a2b1d", 1.0), Palette.AMBER_GLOW, 2, 2, 12, 7)
-	_row_selected = _style(Color(Palette.WALNUT, 0.96), Palette.BRASS_BRIGHT, 1, 2, 12, 7)
-	_row_selected.border_width_left = 4
-	_row_info = _style(Color(Palette.IRON_DARK, 0.50), Color(Palette.BRASS_DIM, 0.35), 0, 2, 8, 4)
-	_pill_normal = _style(Color(Palette.IRON_PANEL, 0.96), Palette.BRASS, 1, 2, 11, 5)
-	_pill_hover = _style(Color(Palette.WALNUT, 1.0), Palette.BRASS_BRIGHT, 1, 2, 11, 5)
-	_pill_pressed = _style(Color("#3a2b1d", 1.0), Palette.AMBER_GLOW, 2, 2, 11, 5)
+	_row_normal = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 12, 7, false, false)
+	_row_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.98), Palette.BRASS_BRIGHT, 12, 7, true, false)
+	_row_pressed = UiCraft.make_plate_style(Color("#3a2b1d", 1.0), Palette.AMBER_GLOW, 12, 7, true, true)
+	_row_selected = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.96), Palette.BRASS_BRIGHT, 12, 7, true, false)
+	_row_info = UiCraft.make_recessed_style(8, 4, Color(Palette.BRASS_DIM, 0.45))
+	_pill_normal = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.96), Palette.BRASS, 11, 5, false, false)
+	_pill_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 1.0), Palette.BRASS_BRIGHT, 11, 5, false, false)
+	_pill_pressed = UiCraft.make_plate_style(Color("#3a2b1d", 1.0), Palette.AMBER_GLOW, 11, 5, false, true)
 
 func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
