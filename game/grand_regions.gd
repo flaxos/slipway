@@ -137,7 +137,7 @@ func _rope_span(parent: Node3D, a: Vector3, b: Vector3, sag: float, radius: floa
 func _add_mesa(parent: Node3D, label: String, pos: Vector3, rx: float, rz: float, height: float, yaw: float, seed_id: int, cave_dir := -999.0, solid := true) -> void:
 	var phase := fposmod(float(seed_id) * 1.37, TAU)
 	var world_pos := pos + (parent.position if parent != self else Vector3.ZERO)
-	var mi := mesa_landform(label, world_pos, Vector2(rx, rz), height, phase, 44, 18, 0.72, 0.36, cave_dir, 0.28 if cave_dir > -100.0 else 0.0, yaw)
+	var mi := mesa_landform(label, world_pos, Vector2(rx, rz), height, phase, 44, 20, 0.72, 0.36, cave_dir, 0.28 if cave_dir > -100.0 else 0.0, yaw)
 	mi.material_override = _rock_mat
 	if solid:
 		var body := StaticBody3D.new()

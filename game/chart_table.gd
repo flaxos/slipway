@@ -432,6 +432,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"wayfarer_anchor": Outpost.anchor_name(outp.anchor_id),
 		"convoy_pos": Outpost.convoy_pose(career.clock)["pos"],
 		"convoy_mail": outp.mail_available(career.clock),
+		"leviathan_pos": career.leviathan.pos,
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
 		"sos_pos": outp.current_sos_site()["pos"] if outp.sos_stage == Outpost.SosStage.SIGNAL else Vector3.ZERO,
 		"sos_name": str(outp.current_sos_site()["name"]) if outp.sos_stage == Outpost.SosStage.SIGNAL else "",
@@ -471,6 +472,9 @@ class _ChartCanvas extends Control:
 			var wp := world_to_map(state["wayfarer_pos"])
 			if wp.distance_to(pt) < 24.0:
 				return "wayfarer"
+		var lev_pos: Vector3 = state.get("leviathan_pos", Vector3.ZERO)
+		if lev_pos != Vector3.ZERO and world_to_map(lev_pos).distance_to(pt) < 26.0:
+			return "leviathan"
 		var cv_pos: Vector3 = state.get("convoy_pos", Vector3.ZERO)
 		if cv_pos != Vector3.ZERO and world_to_map(cv_pos).distance_to(pt) < 22.0:
 			return "convoy"
@@ -606,6 +610,15 @@ class _ChartCanvas extends Control:
 			draw_rect(Rect2(wpos - Vector2(6, 6), Vector2(12, 12)), PaletteRef.LANTERN, false, 1.8)
 			var wtag := "WAYFARER" + (" (TRANSIT)" if bool(state.get("wayfarer_transit", false)) else "")
 			draw_string(font, wpos + Vector2(10, 14), wtag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a7f0e0"))
+
+		# Colossal 310 m Carrier Airship (CSS Sovereign Dawn) live flagship marker!
+		var lv_p: Vector3 = state.get("leviathan_pos", Vector3.ZERO)
+		if lv_p != Vector3.ZERO:
+			var lvp := world_to_map(lv_p)
+			draw_rect(Rect2(lvp - Vector2(10, 5), Vector2(20, 4)), PaletteRef.BRASS_BRIGHT, true)
+			draw_rect(Rect2(lvp - Vector2(10, -1), Vector2(20, 4)), PaletteRef.BRASS_BRIGHT, true)
+			draw_rect(Rect2(lvp - Vector2(7, 2), Vector2(14, 4)), Color("#a63c2d"), true)
+			draw_string(font, lvp + Vector2(13, 3), "SOVEREIGN DAWN (310m)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, PaletteRef.BRASS_BRIGHT)
 
 		# CSS Ironwake Brass Charter Twin-Hull Dirigible (Crown Layer patrol)
 		var cv_p: Vector3 = state.get("convoy_pos", Vector3.ZERO)

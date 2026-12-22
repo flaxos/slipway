@@ -237,12 +237,13 @@ func coast_colour(angle: float, t: float, phase: float, reef: bool) -> Color:
 func ring_indices(sides: int, layers: int, stride: int) -> PackedInt32Array:
 	var indices := PackedInt32Array()
 	for row in range(0, layers, stride):
+		var next_row := mini(row + stride, layers)
 		for col in range(0, sides, stride):
 			var a := row * sides + col
-			var b := (row + stride) * sides + col
+			var b := next_row * sides + col
 			var next := (col + stride) % sides
 			var c := row * sides + next
-			var d := (row + stride) * sides + next
+			var d := next_row * sides + next
 			indices.append_array([a, c, b, c, d, b])
 	return indices
 
