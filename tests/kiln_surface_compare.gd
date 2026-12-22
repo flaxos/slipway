@@ -85,5 +85,23 @@ func run() -> void:
 	var crane_focus := slip + Vector3(-7.0, 10.5, -18.5)
 	await shoot("dusk-crane-close", slip + Vector3(-24.0, 12.5, -1.5), crane_focus)
 
+	if tag == "redesigned":
+		# Switch to sunlit golden late afternoon (clock = 216.0) to showcase the massive green mesas, town, airfield & caves clearly!
+		scene.career.clock = 216.0
+		scene.last_sky_sample = -100.0
+		scene.step_controls(DT, 0.58, 0.0, 0.0, false, {})
+		scene.postcard = true
+		scene.hud_panel.visible = false
+		scene.update_world_signs()
+
+		# Shot 4: Aerial overview of Grand North Crown Mesa — Crown Town, Clocktower, Windmills, Arched Viaduct, Grounded Airfield & East Outpost
+		await shoot("crown-mesa-town-airfield", Vector3(950.0, 195.0, -290.0), Vector3(1155.0, 112.0, -515.0))
+
+		# Shot 5: Sea-level view of the sculpted basalt Caldera Grotto Cave behind The Lashings & craggy cliff rising above
+		await shoot("sea-cave-grotto", Vector3(1038.0, 11.5, -312.0), Vector3(1048.0, 11.0, -384.0))
+
+		# Shot 6: Wide caldera mouth framing SW Lighthouse Mesa, Natural Basalt Sea-Arch, Grounded South Beacons & Crown Town behind
+		await shoot("mouth-lighthouse-arch", Vector3(620.0, 68.0, -255.0), Vector3(1080.0, 66.0, -290.0))
+
 	print("Kiln surface compare [%s] done." % tag)
 	quit(0)

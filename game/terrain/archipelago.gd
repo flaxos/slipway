@@ -150,3 +150,162 @@ func set_water_features(water: ShaderMaterial) -> void:
 	water.set_shader_parameter("reef_radii", REEF_RADII)
 	water.set_shader_parameter("reef_mouth", REEF_MOUTH)
 	water.set_shader_parameter("reef_half_gap", REEF_HALF_GAP)
+
+## Massive, grounded earth-and-basalt headland with craggy volcanic buttresses,
+## stepped mid-cliff terraces, optional carved cave nook, and a genuinely flat
+## buildable Crown mesa plateau on top (for cliff towns, airfields, and bases).
+func mesa_landform(label: String, center: Vector3, radii: Vector2, height: float,
+		phase: float, sides: int, layers: int, plateau_ratio := 0.70,
+		shelf_t := 0.36, nook_angle := -999.0, nook_depth := 0.0, heading := 0.0) -> MeshInstance3D:
+	var wall_layers := maxi(layers - 3, 8)
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colours := PackedColorArray()
+	for row in layers + 1:
+		for col in sides:
+			var angle := TAU * float(col) / sides
+			var pt := _mesa_point(angle, row, wall_layers, layers, radii, height, phase, plateau_ratio, shelf_t, nook_angle, nook_depth)
+			points.append(pt)
+			var is_top := row >= wall_layers
+			colours.append(Palette.SAGE if is_top else Color("#3b524d"))
+	for row in layers + 1:
+		for col in sides:
+			if row >= wall_layers:
+				normals.append(Vector3.UP)
+			else:
+				var left := points[row * sides + posmod(col - 1, sides)]
+				var right := points[row * sides + posmod(col + 1, sides)]
+				var down := points[maxi(row - 1, 0) * sides + col]
+				var up := points[mini(row + 1, layers) * sides + col]
+				normals.append((up - down).cross(right - left).normalized())
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colours
+	var full := ring_indices(sides, layers, 1)
+	var half := ring_indices(sides, layers, 2)
+	var quarter := ring_indices(sides, layers, 4)
+	arrays[Mesh.ARRAY_INDEX] = full
+	var shape := ArrayMesh.new()
+	shape.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {0.65: half, 2.5: quarter})
+	shape.surface_set_material(0, Stone)
+	var feature := MeshInstance3D.new()
+	feature.name = label
+	feature.mesh = shape
+	feature.position = center
+	feature.rotation.y = heading
+	add_child(feature)
+	var rock := ConcavePolygonShape3D.new()
+	var faces := PackedVector3Array()
+	faces.resize(half.size())
+	for i in half.size():
+		faces[i] = points[half[i]]
+	rock.set_faces(faces)
+	rock.backface_collision = true
+	Contact.solid(feature, rock, Vector3.ZERO, Contact.TERRAIN)
+	full_triangles += full.size() / 3
+	lod_triangles += quarter.size() / 3
+	return feature
+
+func _mesa_outline(angle: float, phase: float) -> float:
+	# Broad volcanic headland silhouette keeping plateau tops generous (>= 0.82)
+	return 0.96 + 0.085 * sin(angle * 2.0 + phase) \
+		+ 0.055 * cos(angle * 3.0 - phase * 0.7) \
+		+ 0.028 * sin(angle * 5.0 + phase * 1.3)
+
+func _mesa_point(angle: float, row: int, wall_layers: int, total_layers: int,
+		radii: Vector2, height: float, phase: float, plateau_ratio: float,
+		shelf_t: float, nook_angle: float, nook_depth: float) -> Vector3:
+	var outline := _mesa_outline(angle, phase)
+	if row >= wall_layers:
+		# Flat buildable mesa top plateau at exact y = height
+		var top_step := float(row - wall_layers) / float(maxi(total_layers - wall_layers, 1))
+		var r_frac := plateau_ratio * (1.0 - top_step)
+		if row == total_layers:
+			return Vector3(0.0, height, 0.0)
+		var rim_plan := Vector2(cos(angle), sin(angle)) * radii * (outline * r_frac)
+		return Vector3(rim_plan.x, height, rim_plan.y)
+	var t := float(row) / float(wall_layers)
+	# Broad flaring earth/basalt coastal skirt at sea level tapering monotonically up into craggy rock walls
+	var coastal_skirt := lerpf(1.28, 0.98, smoothstep(0.0, 0.30, t))
+	var upper_taper := lerpf(1.06, plateau_ratio / 0.98, smoothstep(0.18, 1.0, t))
+	# Two distinct geological earth-and-basalt terrace ledges for layered volume & nooks
+	var low_shelf := exp(-pow((t - shelf_t) / 0.085, 2.0)) * (0.12 + 0.045 * sin(angle * 3.0 + phase))
+	var high_shelf := exp(-pow((t - (shelf_t + 0.34)) / 0.075, 2.0)) * (0.065 + 0.03 * cos(angle * 4.0 - phase))
+	# Angular ridged basalt buttress fins & rocky clefts (fading cleanly before the flat rim)
+	var crag_env := (1.0 - smoothstep(0.80, 1.0, t)) * smoothstep(0.0, 0.08, t + 0.04)
+	var ridge_a := 1.0 - absf(sin(angle * 4.0 + phase * 0.9 + t * 0.55))
+	var ridge_b := 1.0 - absf(cos(angle * 7.0 - phase * 1.2 - t * 0.90))
+	var ridge_c := sin(angle * 13.0 + phase * 1.7 + t * 4.2)
+	var buttresses := ((ridge_a - 0.50) * 0.12 + (ridge_b - 0.50) * 0.065 + ridge_c * 0.020) * crag_env
+	# Horizontal stepped basalt rock bedding ledges
+	var strata_step := (smoothstep(0.35, 0.65, fposmod(t * 5.0 + sin(angle * 2.0 + phase) * 0.18, 1.0)) - 0.5) * 0.036 * crag_env
+	var width := outline * coastal_skirt * upper_taper + low_shelf + high_shelf + buttresses + strata_step
+	# Prevent inverted mushroom undercuts: cliff walls always support the plateau rim above them
+	var rim_floor := outline * plateau_ratio * lerpf(1.06, 1.005, smoothstep(0.55, 1.0, t))
+	width = maxf(width, rim_floor)
+	# Optional deeply recessed rocky alcove / sea-cave nook carved into the lower cliff face
+	if nook_depth > 0.01 and nook_angle > -100.0:
+		var ang_diff := absf(wrapf(angle - nook_angle, -PI, PI))
+		var nook_arc := 1.0 - smoothstep(0.16, 0.56, ang_diff)
+		var nook_vert := 1.0 - smoothstep(0.24, 0.58, t)
+		width *= 1.0 - nook_depth * nook_arc * nook_vert
+	var y_val := height * t
+	# Flatten both cliff terraces slightly so stepped rocky benches catch grass & light cleanly
+	y_val -= exp(-pow((t - shelf_t) / 0.075, 2.0)) * height * 0.030
+	y_val -= exp(-pow((t - (shelf_t + 0.34)) / 0.065, 2.0)) * height * 0.016
+	var plan := Vector2(cos(angle), sin(angle)) * radii * maxf(0.18, width)
+	return Vector3(plan.x, y_val, plan.y)
+
+## Sculpted organic crag/boulder mesh for natural sea-cave vaults, sea-arches, and rocky buttresses.
+func rock_crag_mesh(seed_val: float, segs := 14, rings := 9) -> ArrayMesh:
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for r in rings + 1:
+		var v := float(r) / float(rings)
+		var phi := v * PI
+		var sin_p := sin(phi)
+		var cos_p := cos(phi)
+		for s in segs:
+			var theta := TAU * float(s) / float(segs)
+			var dir := Vector3(cos(theta) * sin_p, cos_p, sin(theta) * sin_p)
+			# Faceted angular volcanic crag perturbation (organic rock, never a smooth ball or box)
+			var f1 := 1.0 - absf(sin(theta * 3.0 + seed_val + phi * 1.4))
+			var f2 := cos(theta * 5.0 - seed_val * 1.7 + phi * 2.6)
+			var f3 := sin(phi * 4.0 + seed_val * 0.6 + cos(theta * 2.0) * 1.2)
+			var rad := 0.88 + f1 * 0.19 + f2 * 0.075 + f3 * 0.055
+			# Slightly flatten bottom so boulders seat solidly on water or cliff ledges
+			var pt := dir * rad
+			if pt.y < -0.55:
+				pt.y = lerpf(pt.y, -0.58, 0.65)
+			points.append(pt)
+			normals.append(Vector3.ZERO)
+	for r in rings:
+		for s in segs:
+			var next_s := (s + 1) % segs
+			var a := r * segs + s
+			var b := (r + 1) * segs + s
+			var c := r * segs + next_s
+			var d := (r + 1) * segs + next_s
+			# Outward CCW winding (phi runs north->south while theta runs CCW around +Y)
+			indices.append_array([a, b, c, c, b, d])
+	for i in range(0, indices.size(), 3):
+		var i0 := indices[i]
+		var i1 := indices[i + 1]
+		var i2 := indices[i + 2]
+		var fn := (points[i2] - points[i0]).cross(points[i1] - points[i0])
+		normals[i0] += fn
+		normals[i1] += fn
+		normals[i2] += fn
+	for i in normals.size():
+		normals[i] = normals[i].normalized() if normals[i].length_squared() > 1e-6 else Vector3.UP
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh

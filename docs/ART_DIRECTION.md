@@ -40,5 +40,12 @@ To add tactile stone and weathered-metal grain without adding heavy geometry or 
 
 | Asset ID | Source | Author | Licence | Resolution & Maps | Import Path | Status |
 |---|---|---|---|---|---|---|
-| `seaside_rock` | https://polyhaven.com/a/seaside_rock | Dimitrios Savva | CC0 1.0 | 1K JPG `nor_gl`, `rough` | `game/assets/textures/polyhaven/seaside_rock_{nor_gl,rough}_1k.jpg` | Active on Kiln Bay caldera cliffs |
-| `rusty_metal_sheet` | https://polyhaven.com/a/rusty_metal_sheet | Amal Kumar | CC0 1.0 | 1K JPG `nor_gl`, `rough` | `game/assets/textures/polyhaven/rusty_metal_sheet_{nor_gl,rough}_1k.jpg` | Active on Kiln Bay gantry crane & hoist block |
+| `seaside_rock` | https://polyhaven.com/a/seaside_rock | Dimitrios Savva | CC0 1.0 | 1K JPG `nor_gl`, `rough` | `game/assets/textures/polyhaven/seaside_rock_{nor_gl,rough}_1k.jpg` | Active on Kiln Bay mesa cliffs, sea caves & viaduct masonry |
+| `rusty_metal_sheet` | https://polyhaven.com/a/rusty_metal_sheet | Amal Kumar | CC0 1.0 | 1K JPG `nor_gl`, `rough` | `game/assets/textures/polyhaven/rusty_metal_sheet_{nor_gl,rough}_1k.jpg` | Active on Kiln Bay gantry crane, hoist block & signal/mooring towers |
+
+### Monumental earth-and-basalt mesas, sea caves & buildable Crown plateaus (Kiln Bay template)
+
+Replacing thin vertical spires with interlocking volcanic mesa headlands (`mesa_landform()` and `rock_crag_mesh()` in [archipelago.gd](../game/terrain/archipelago.gd)) gives harbours genuine geological weight, coastal nooks, sheltered caves, and genuinely flat green buildable land up top:
+- **Continuous stepped volume**: Broad coastal skirts flare into the sea, climb through two stepped volcanic earth-and-basalt terrace ledges with angular buttress ribs (strictly monotonic taper — no mushroom undercuts), and top out in flat lush Ghibli sage-meadow plateaus (`kiln_rock.gdshader`, with `grass_amount = 0.0` for dressed stone viaducts and retaining walls).
+- **Organic caves & arches**: Sea-cave grottos (`CALDERA GROTTO CAVE`, `EAST FUEL CAVERN`) and natural coastal sea-arches are sculpted from overlapping outward-wound volcanic crag meshes blended directly into recessed cliff nooks, with hidden `Contact.LAYER` colliders tucked inside the stone so aircraft sweeps collide cleanly without triggering false `under_terrain()` water checks inside caves.
+- **Grounded Crown landmarks**: All settlements, hilltop runways, viaduct retaining walls, lighthouse mesas, and coastal approach signal towers seat solidly inside the flat plateau footprints or deep into the cliff slopes — zero floating or overhanging geometry — while preserving every established harbour, tow, ferry, high-mast, and South Shoulder flight corridor.

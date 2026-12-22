@@ -1,15 +1,18 @@
 shader_type spatial;
 render_mode diffuse_burley;
 
-// Kiln Bay caldera cliffs: retains the locked stylised basalt/weathered/crown palette
-// while adding tactile 1K normal + roughness surface detail from Poly Haven's CC0
-// `seaside_rock` maps via seamless world-space triplanar projection (zero extra geometry).
+// Kiln Bay Earth-and-Basalt Mesa Cliffs:
+// Stratified warm volcanic earth, dark surf-washed basalt ledges, sunlit Ghibli
+// sage-meadow grass on flat plateau tops & mid-cliff terraces, and Poly Haven CC0
+// 1K `seaside_rock` normal + roughness detail on sheer rock faces.
 
 uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform float primary_scale = 0.026;
-uniform float detail_scale = 0.088;
+uniform float primary_scale = 0.024;
+uniform float detail_scale = 0.086;
 uniform float normal_strength = 2.65;
+uniform float grass_amount = 1.0;
+uniform vec3 masonry_tint = vec3(0.32, 0.33, 0.30);
 
 varying vec3 world_point;
 varying vec3 world_normal;
@@ -43,52 +46,61 @@ void fragment() {
 	vec3 p = world_point;
 	vec3 wn = normalize(world_normal);
 	float cam_dist = distance(CAMERA_POSITION_WORLD, p);
+	float detail_fade = 1.0 - smoothstep(480.0, 1300.0, cam_dist);
 
-	// Locked stylised Kiln Bay / Bellwater stone albedo palette
-	float warp = sin(p.x * 0.027 + p.z * 0.022) * 1.0;
-	float buttress = sin(p.x * 0.095 - p.z * 0.045 + warp + p.y * 0.006);
-	float fracture = smoothstep(0.77, 0.97, sin(p.x * 0.29 + p.z * 0.22 + warp));
-	float ledge = smoothstep(0.49, 0.82, sin(p.y * 0.19 + warp + p.x * 0.015 - p.z * 0.008));
-	float distinct = 1.0 - smoothstep(520.0, 1290.0, cam_dist);
-	float slope = smoothstep(0.27, 0.83, abs(wn.y));
-	float shoulder = slope * smoothstep(76.0, 330.0, p.y + warp * 12.0);
-	vec3 blue_stone = vec3(0.075, 0.133, 0.17);
-	vec3 weathered = vec3(0.23, 0.24, 0.175);
-	vec3 crown = vec3(0.31, 0.31, 0.19);
-	vec3 color = mix(blue_stone, weathered, clamp(0.48 + buttress * 0.22 + ledge * 0.12, 0.0, 1.0));
-	color = mix(color, crown, shoulder * 0.71);
-	color *= 1.0 - fracture * (1.0 - slope) * distinct * 0.18;
-	color *= mix(0.67, 1.0, smoothstep(-2.0, 17.0, p.y));
-
-	// Two-scale seamless triplanar normal + roughness from Poly Haven seaside_rock (1K)
+	// Seamless triplanar normal + contrast-normalized roughness from Poly Haven seaside_rock
 	vec3 w = pow(abs(wn), vec3(4.0));
 	w /= max(w.x + w.y + w.z, 1e-4);
-	float detail_fade = 1.0 - smoothstep(420.0, 1150.0, cam_dist);
 	vec3 n_macro = sample_triplanar_normal(p, wn, w, primary_scale, normal_strength);
-	vec3 n_micro = sample_triplanar_normal(p, wn, w, detail_scale, normal_strength * 0.65);
-	vec3 n_world = normalize(mix(n_macro, n_micro, 0.36));
-	vec3 n_view = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
+	vec3 n_micro = sample_triplanar_normal(p, wn, w, detail_scale, normal_strength * 0.62);
+	vec3 n_world = normalize(mix(n_macro, n_micro, 0.38));
+
+	// Flat plateau tops & gentle grassy terraces keep calmer micro-normals than sheer cliffs
+	float flatness = smoothstep(0.56, 0.86, wn.y) * grass_amount;
+	float rock_mask = 1.0 - flatness;
+	vec3 final_wn = normalize(mix(wn, n_world, mix(0.26, 1.0, rock_mask)));
+	vec3 n_view = normalize((VIEW_MATRIX * vec4(final_wn, 0.0)).xyz);
 	NORMAL = normalize(mix(NORMAL, n_view, detail_fade));
 
-	// Normalize seaside_rock_rough_1k.jpg around its actual scanned mean (~0.818)
-	float r_macro = sample_triplanar_rough(p, w, primary_scale);
-	float r_micro = sample_triplanar_rough(p, w, detail_scale);
-	float r_raw = mix(r_macro, r_micro, 0.38);
+	float r_raw = mix(sample_triplanar_rough(p, w, primary_scale), sample_triplanar_rough(p, w, detail_scale), 0.35);
 	float r_norm = clamp((r_raw - 0.785) / 0.065, 0.0, 1.0);
 
-	// Subtle damp-shelf sheen near the surf line; matte tactile volcanic stone above
-	float wet_band = 1.0 - smoothstep(-1.0, 22.0, p.y);
-	float rough_dry = mix(0.54, 0.97, r_norm);
-	float rough_wet = mix(0.30, 0.80, r_norm);
-	ROUGHNESS = mix(0.96, mix(rough_dry, rough_wet, wet_band), detail_fade);
-	SPECULAR = mix(0.35, 0.62, (1.0 - r_norm) * detail_fade);
+	// Stratified volcanic earth & basalt rock layers (horizontal warped bedding, NO vertical stripes)
+	float warp = sin(p.x * 0.015 + p.z * 0.012) * 8.0 + cos(p.x * 0.036 - p.z * 0.027) * 3.2;
+	float y_strata = p.y + warp;
+	float band_a = 0.5 + 0.5 * sin(y_strata * 0.15);
+	float band_b = 0.5 + 0.5 * cos(y_strata * 0.36 + sin(p.x * 0.024) * 1.9);
 
-	// Directional sky-hemisphere & crevice relief driven purely by the scanned normal map
-	// so facets read crisply even in soft dusk shadow without leaving our locked palette.
-	float up_catch = clamp((n_world.y - wn.y) * 1.15, -0.32, 0.36);
+	vec3 wet_basalt = vec3(0.062, 0.105, 0.125);
+	vec3 slate_rock = vec3(0.130, 0.180, 0.195);
+	vec3 warm_tuff = vec3(0.310, 0.245, 0.175);
+	vec3 cliff_earth = vec3(0.385, 0.285, 0.190);
+	vec3 meadow_deep = vec3(0.220, 0.335, 0.210);
+	vec3 meadow_sun = vec3(0.425, 0.495, 0.285);
+
+	// Build rich earth-and-stone cliff gradient (or dressed volcanic ashlar masonry when grass_amount == 0)
+	vec3 rock_col = mix(slate_rock, warm_tuff, clamp(band_a * 0.62 + band_b * 0.32, 0.0, 1.0));
+	float earth_shoulder = smoothstep(0.24, 0.60, wn.y) * smoothstep(14.0, 38.0, p.y) * grass_amount;
+	rock_col = mix(rock_col, cliff_earth, earth_shoulder * 0.68);
+	// When rendered on viaduct piers / retaining walls (grass_amount == 0), lean into dressed coastal stone
+	rock_col = mix(masonry_tint * mix(0.84, 1.12, band_b), rock_col, clamp(grass_amount, 0.0, 1.0));
+	// Dark wet surf band at sea level
+	float surf_wet = 1.0 - smoothstep(-1.0, 14.5, p.y);
+	rock_col = mix(rock_col, wet_basalt, surf_wet * 0.78);
+
+	// Sculpted sky-catch & deep crevice relief from scanned normal map on cliff faces
+	float up_catch = clamp((n_world.y - wn.y) * 1.15, -0.34, 0.36);
 	float crevice = clamp(1.0 - dot(n_world, wn), 0.0, 1.0);
-	vec3 dusk_ledge_tint = mix(blue_stone * 0.85, crown * 1.08, smoothstep(-0.30, 0.32, up_catch));
-	vec3 sculpted = mix(color, dusk_ledge_tint, abs(up_catch) * 0.68 * detail_fade);
-	sculpted *= 1.0 - crevice * 0.42 * detail_fade;
-	ALBEDO = sculpted;
+	rock_col *= 1.0 + up_catch * 0.42 * detail_fade;
+	rock_col *= 1.0 - crevice * 0.48 * detail_fade;
+
+	// Lush Ghibli sage-and-gold meadow covering flat mesa plateaus & stepped cliff terraces
+	float grass_patch = 0.5 + 0.5 * sin(p.x * 0.032 + cos(p.z * 0.026) * 1.8);
+	vec3 grass_col = mix(meadow_deep, meadow_sun, clamp(grass_patch * 0.68 + (1.0 - r_norm) * 0.22, 0.0, 1.0));
+	vec3 color = mix(rock_col, grass_col, flatness * smoothstep(6.0, 18.0, p.y));
+
+	float rough_rock = mix(mix(0.54, 0.97, r_norm), mix(0.28, 0.74, r_norm), surf_wet);
+	ROUGHNESS = mix(0.95, mix(rough_rock, 0.94, flatness), detail_fade);
+	SPECULAR = mix(0.36, 0.58, (1.0 - r_norm) * rock_mask * detail_fade);
+	ALBEDO = color;
 }

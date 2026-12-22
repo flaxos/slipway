@@ -396,3 +396,38 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Close gantry crane & hoist block: [before](evidence/kiln-polyhaven-surfaces/dusk-crane-close-before.png) · [after](evidence/kiln-polyhaven-surfaces/dusk-crane-close-after.png) · [split](evidence/kiln-polyhaven-surfaces/dusk-crane-close-split.png)
 
 **Deferred human validation and next dependency** — Human aesthetic sign-off on whether to extend this CC0 normal/roughness triplanar technique to Wren’s Grotto, Bellwater, Port Orlov cliffs, and harbour timber decks remains open for review.
+
+---
+
+## Kiln Bay Cliff Mass, Sea Caves & Buildable Crown Mesa Redesign (2026-12-22)
+
+**Files and player change** — Following player review that the surface texture pass alone wasn’t enough and that Kiln Bay’s cliffs needed real earth mass, volume, craggy nooks, sea caves, and wide flat buildable Crown plateaus up top for towns, airfields, airship docks, and bases:
+- Extended [game/terrain/archipelago.gd](../game/terrain/archipelago.gd) with reusable `mesa_landform(...)` (flaring volcanic coastal skirt, two stepped earth-and-basalt cliff benches, angular buttress fins with monotonic undercut prevention, optional recessed coastal cave nook, and genuinely flat buildable plateau top) and `rock_crag_mesh(...)` (faceted outward-wound volcanic crag boulders for organic cave vaults, sea-arches, and coastal stacks), keeping original `landform()` untouched for earlier islands.
+- Upgraded [game/terrain/kiln_rock.gdshader](../game/terrain/kiln_rock.gdshader) from vertical stripes to warped horizontal volcanic basalt/tuff/earth bedding strata, wet surf rock (`y < 14.5 m`), lush Ghibli sage-meadow grass on flat plateaus & cliff terraces, and a `grass_amount` uniform (`0.0` for dressed stone viaducts, retaining walls, and tower plinths) backed by Poly Haven CC0 1K `seaside_rock` triplanar normal & roughness maps.
+- Rebuilt Kiln Bay’s caldera in [game/kiln_bay.gd](../game/kiln_bay.gd) from 12 narrow vertical pillars into **11 interlocking earth-and-basalt mesa massifs** plus coastal crag clusters, two sculpted rock-carved sea caves (**Caldera Grotto Cave** behind *The Lashings* and **East Fuel Cavern** behind Ada’s Covered Slip with interior timber catwalks, warm amber cove lanterns, and safe `Contact.LAYER` cave colliders), an open **Natural Volcanic Sea-Arch** springing off the SW headland with a cove buoy underneath, a grounded **Arched Stone Masonry Airship Viaduct & Cantilevered Mooring Pylon** (clear behind Ada’s quay houses, dark slate roadway, stone arches), twin grounded **South Shoulder Signal Towers** flanking Moth’s ridge pass, and five flat Crown mesa landmarks: **Kiln Crown Town** (16 houses, clocktower, 3 rotating windmills, stone retaining terrace, Airship Terminal Hall), **Kiln Crown Hilltop Airfield** (runway, hangar, control tower with rotating beacon — 100% inside the flat meadow), **NW Mesa Open Base Site** (buildable timber/stone pad & survey hut), **Kiln Mouth Lighthouse** (SW headland plateau), and **East Highland Weather Outpost & Windmill**.
+
+**Disposable launch flags** — `./play.sh -- --kiln-evening-preview` or `./play.sh -- --fleet-preview` (disposable saves entering Kiln Bay without touching the player logbook). Reproducible 6-angle 1280×720 capture script: [tests/kiln_surface_compare.gd](../tests/kiln_surface_compare.gd) (`--tag=redesigned --captures=docs/evidence/kiln-polyhaven-surfaces`).
+
+**Automated proof** — **11/11 automated suites passed with 0 failures and 0 shore contacts** on isolated disposable `XDG_DATA_HOME` directories:
+- `tests/terrain_test.gd` (**0 failures**)
+- `tests/kiln_test.gd -- --kiln-preview` (**0 failures**, 0 approach contacts, 0 engine tow contacts)
+- `tests/kiln_approaches_test.gd -- --kiln-preview` (**0 failures**, 0 contacts — confirms Moth’s South Shoulder corridor & grounded signal towers)
+- `tests/kiln_chapter_test.gd -- --fleet-preview` (**0 failures**, 0 contacts)
+- `tests/kiln_end_to_end_test.gd -- --fleet-preview` (**0 failures**, 212.08 s exposed crane-to-commissioning, 0 contacts)
+- `tests/kiln_mast_test.gd -- --fleet-preview` (**0 failures**, 82.37 s loaded Cormorant to High Mast alongside new arched viaduct, 0 contacts)
+- `tests/fleet_transfer_test.gd -- --fleet-preview` (**0 failures**, 0 contacts)
+- `tests/return_ferry_test.gd -- --return-ferry-preview` (**0 failures**, 0 contacts)
+- `tests/living_kiln_test.gd` (**0 failures** — *Cinder Bell* homecoming & both Moth/Albatross routes)
+- `tests/regatta_postcards_test.gd` (**0 failures** — Caldera Ridge pylon race & postcards)
+- `tests/outpost_charter_test.gd` (**0 failures** — Wayfarer Outpost, CSS Ironwake & SOS flares)
+
+**Native RTX 3060 1280×720 visual evidence & GPU timing** — Godot 4.4.1 Compatibility on NVIDIA GeForce RTX 3060 (driver 595.112.07), visually inspected across all 6 camera angles & before/after splits:
+- **GPU frame time (`tests/kiln_benchmark.gd -- --smoke`, `--disable-vsync`):** Far Lantern median **1.15 ms** (p95 1.53 ms, 263 calls, 20,074 primitives) · Kiln Bay median **1.57 ms** (p95 2.37 ms, 653 calls, 104,026 primitives) · Kiln chase sweep median **2.50 ms** (p95 4.04 ms, 854 calls, 137,979 primitives).
+- **Visually inspected captures:**
+  - Dusk approach BEFORE vs AFTER split: [dusk-approach-redesign-split.png](evidence/kiln-polyhaven-surfaces/dusk-approach-redesign-split.png) · full dusk view: [dusk-approach-redesigned.png](evidence/kiln-polyhaven-surfaces/dusk-approach-redesigned.png)
+  - Close cliffs & viaduct arches: [dusk-cliffs-close-redesigned.png](evidence/kiln-polyhaven-surfaces/dusk-cliffs-close-redesigned.png) · weathered gantry crane & cliff backdrop: [dusk-crane-close-redesigned.png](evidence/kiln-polyhaven-surfaces/dusk-crane-close-redesigned.png)
+  - Crown Town, Clocktower, Windmills, Arched Viaduct & Grounded Hilltop Airfield: [crown-mesa-town-airfield-redesigned.png](evidence/kiln-polyhaven-surfaces/crown-mesa-town-airfield-redesigned.png)
+  - Sculpted basalt Caldera Grotto Sea-Cave behind *The Lashings*: [sea-cave-grotto-redesigned.png](evidence/kiln-polyhaven-surfaces/sea-cave-grotto-redesigned.png)
+  - Caldera Mouth showing continuous mesa walls, Natural Volcanic Sea-Arch & grounded South Shoulder Signal Towers: [mouth-lighthouse-arch-redesigned.png](evidence/kiln-polyhaven-surfaces/mouth-lighthouse-arch-redesigned.png)
+
+**Deferred human validation and next dependency** — Live hands-on flight around the redesigned Kiln Bay caldera (boating into the Caldera Grotto Cave & under the Natural Sea-Arch, landing on the Crown Hilltop Airfield, and inspecting the NW Mesa Open Base Site) remains deferred to human playtest. **Next ready direction:** Player sign-off on extending this mesa/sea-cave/buildable-Crown-plateau architecture to Wren’s Grotto, Bellwater, Port Orlov, and the wider archipelago (and enabling interactive player base-building on open mesa pads).

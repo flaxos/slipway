@@ -52,6 +52,12 @@ const STEEL_NORMAL_PATH := "res://game/assets/textures/polyhaven/rusty_metal_she
 const STEEL_ROUGH_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
 var _steel_normal_tex: ImageTexture
 var _steel_rough_tex: ImageTexture
+var _rock_mat: ShaderMaterial
+var _masonry_mat: ShaderMaterial
+var _crag_meshes: Array[ArrayMesh] = []
+var crown_rotors: Array[Node3D] = []
+var airfield_beacon: Node3D
+var mouth_beacon: Node3D
 var last_vent := -1
 var last_crane := -1
 
@@ -98,35 +104,58 @@ func _apply_steel_to_model(root: Node) -> void:
 
 func _ready() -> void:
 	world = get_parent()
-	for spec in [
-		[Vector3(824, -7, -391), Vector2(89, 82), 142.0, 2.9],
-		[Vector3(952, -10, -456), Vector2(123, 112), 219.0, 4.8],
-		[Vector3(1091, -13, -482), Vector2(147, 126), 278.0, 2.0],
-		[Vector3(1233, -15, -457), Vector2(154, 121), 322.0, 4.4],
-		[Vector3(1369, -12, -342), Vector2(165, 150), 341.0, 1.5],
-		[Vector3(1354, -11, -151), Vector2(164, 121), 259.0, 3.8],
-		[Vector3(1212, -13, -73), Vector2(141, 111), 203.0, 5.5],
-		[Vector3(1055, -9, -49), Vector2(137, 108), 163.0, 3.3],
-		[Vector3(889, -7, -107), Vector2(95, 85), 111.0, 1.6],
-		[Vector3(771, -3, -148), Vector2(28, 23), 52.0, 5.8],
-		[Vector3(713, -4, -382), Vector2(37, 26), 70.0, 1.1],
-		[Vector3(1226, -6, -343), Vector2(76, 38), 74.0, 5.4],
-	]:
-		landform("Kiln caldera wall", spec[0], spec[1], spec[2], spec[3], 48, 24)
-	var rock := ShaderMaterial.new()
+	_rock_mat = ShaderMaterial.new()
+	_masonry_mat = ShaderMaterial.new()
 	var rock_nor := _load_surface_tex(ROCK_NORMAL_PATH)
 	var rock_rough := _load_surface_tex(ROCK_ROUGH_PATH)
 	if rock_nor != null and rock_rough != null:
-		rock.shader = preload("res://game/terrain/kiln_rock.gdshader")
-		rock.set_shader_parameter("rock_normal", rock_nor)
-		rock.set_shader_parameter("rock_roughness", rock_rough)
+		_rock_mat.shader = preload("res://game/terrain/kiln_rock.gdshader")
+		_rock_mat.set_shader_parameter("rock_normal", rock_nor)
+		_rock_mat.set_shader_parameter("rock_roughness", rock_rough)
+		_rock_mat.set_shader_parameter("grass_amount", 1.0)
+		_masonry_mat.shader = preload("res://game/terrain/kiln_rock.gdshader")
+		_masonry_mat.set_shader_parameter("rock_normal", rock_nor)
+		_masonry_mat.set_shader_parameter("rock_roughness", rock_rough)
+		_masonry_mat.set_shader_parameter("grass_amount", 0.0)
+		_masonry_mat.set_shader_parameter("masonry_tint", Vector3(0.35, 0.34, 0.30))
 	else:
-		rock.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+		_rock_mat.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+		_masonry_mat.shader = preload("res://game/terrain/bellwater_stone.gdshader")
 	_steel_normal_tex = _load_surface_tex(STEEL_NORMAL_PATH)
 	_steel_rough_tex = _load_surface_tex(STEEL_ROUGH_PATH)
-	for child in get_children():
-		if child is MeshInstance3D:
-			child.material_override = rock
+	for seed_v in [1.1, 2.7, 4.3, 6.2]:
+		_crag_meshes.append(rock_crag_mesh(float(seed_v)))
+
+	# Massive interlocking volcanic earth-and-basalt horseshoe caldera with craggy buttresses,
+	# stepped terraces, sheltered coastal coves, carved sea-cave nooks, and wide flat buildable
+	# Crown mesa plateaus up top (supporting a town, hilltop airfield, airship terminal, lighthouse,
+	# and open base sites). All west mouth, Cormorant high-mast, and Moth South Shoulder corridors stay clear.
+	for spec in [
+		# [name, center, radii, height, phase, sides, layers, plateau_ratio, shelf_t, nook_angle, nook_depth]
+		["Kiln NW Base Mesa", Vector3(845, -8, -455), Vector2(142, 98), 104.0, 1.8, 56, 22, 0.72, 0.34, PI * 0.45, 0.14],
+		["Kiln NW-North Saddle Ridge", Vector3(982, -9, -495), Vector2(105, 86), 108.0, 0.7, 48, 20, 0.66, 0.36, PI * 0.50, 0.22],
+		["Kiln North Crown Mesa", Vector3(1148, -10, -545), Vector2(278, 162), 122.0, 2.4, 64, 26, 0.78, 0.32, PI * 0.56, 0.16],
+		["Kiln Quay Backing Crag", Vector3(1176, -6, -396), Vector2(92, 54), 78.0, 3.9, 44, 18, 0.58, 0.38, -999.0, 0.0],
+		["Kiln NE Caldera Col", Vector3(1390, -10, -460), Vector2(145, 118), 148.0, 1.3, 48, 22, 0.58, 0.40, -999.0, 0.0],
+		["Kiln East Highland Mesa", Vector3(1455, -12, -295), Vector2(172, 165), 174.0, 4.1, 56, 24, 0.66, 0.36, PI, 0.18],
+		["Kiln East-SE Buttress Ridge", Vector3(1425, -11, -155), Vector2(145, 118), 152.0, 2.9, 48, 22, 0.60, 0.38, -999.0, 0.0],
+		["Kiln SE Rampart Mesa", Vector3(1290, -11, -55), Vector2(168, 122), 144.0, 5.2, 52, 22, 0.66, 0.36, -999.0, 0.0],
+		["Kiln South Shoulder Saddle", Vector3(1065, -9, -12), Vector2(185, 108), 96.0, 3.3, 56, 22, 0.72, 0.36, -999.0, 0.0],
+		["Kiln SW Lighthouse Mesa", Vector3(818, -8, -72), Vector2(126, 92), 108.0, 0.9, 52, 22, 0.68, 0.35, -PI * 0.42, 0.14],
+		["Kiln NW Mouth Headland", Vector3(712, -5, -396), Vector2(72, 54), 66.0, 1.1, 40, 16, 0.56, 0.38, -999.0, 0.0],
+		["Kiln SW Mouth Headland", Vector3(708, -5, -126), Vector2(62, 46), 56.0, 5.6, 40, 16, 0.54, 0.38, -999.0, 0.0],
+		["Kiln South Arch Buttress", Vector3(885, -4, -148), Vector2(40, 32), 42.0, 2.2, 36, 14, 0.44, 0.40, -999.0, 0.0],
+	]:
+		var m := mesa_landform(spec[0], spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], spec[7], spec[8], spec[9], spec[10])
+		m.material_override = _rock_mat
+	# Sculpted volcanic boulder clusters & rocky headland crags adding nooks along the coastline
+	for stack_spec in [
+		[0, Vector3(772, 8.0, -342), Vector3(18.0, 16.0, 15.0), Vector3(0.0, 0.6, 0.05)],
+		[2, Vector3(786, 4.0, -334), Vector3(11.0, 9.5, 10.0), Vector3(0.1, 2.1, 0.0)],
+		[1, Vector3(1148, 10.0, -148), Vector3(22.0, 20.0, 18.0), Vector3(0.0, 1.3, -0.06)],
+		[3, Vector3(1168, 5.0, -162), Vector3(13.0, 11.0, 12.0), Vector3(0.05, 3.0, 0.0)],
+	]:
+		_crag(self, stack_spec[0], stack_spec[1], stack_spec[2], stack_spec[3])
 	make_quays()
 	make_guest_cradle()
 	make_load_and_launch()
@@ -134,6 +163,8 @@ func _ready() -> void:
 	make_approach_marks()
 	make_shift_dock()
 	make_high_mast()
+	make_sea_caves()
+	make_crown_settlements()
 	make_lashings()
 	make_ferry_homecoming()
 	var hoist := Region.KILN_SLIP + Vector3(-7, 8.1, -7.4)
@@ -314,14 +345,25 @@ func make_pilot_lights() -> void:
 			world.box(self, Vector3(0.85, 0.68, 0.85), point + Vector3.UP * 3.88, tint, true)
 
 func make_approach_marks() -> void:
-	# Suspended pilot lights mark the air corridor; the lower gate stays lit.
+	# Grounded stone-and-iron lighthouse-style signal towers flanking Moth's South Shoulder corridor
+	# (rooted solidly into the South Shoulder Saddle slope with warm bands so nothing floats in mid-air).
+	var iron_mat := _steel_material(IRON, 0.45, 6.2, 0.48)
 	for side in [-1.0, 1.0]:
-		var marker := Region.KILN_SOUTH_SLOT + Vector3(side * 35.0, -17.0, 8.0)
-		var beacon: MeshInstance3D = world.barrel(self, 0.8, 1.35, 3.4, marker, IRON, 12)
-		beacon.rotation.z = side * 0.12
-		var lens: MeshInstance3D = world.box(self, Vector3(2.3, 1.6, 2.3), marker + Vector3.UP * 1.7, Palette.LANTERN, true)
+		var s: float = float(side)
+		var marker := Region.KILN_SOUTH_SLOT + Vector3(s * 35.0, -17.0, 8.0)
+		# Stepped stone masonry base plinth descending deep into the rocky cliff flank
+		var plinth: MeshInstance3D = world.barrel(self, 3.0, 6.2, 92.0, Vector3(marker.x, 54.0, marker.z), SOOT, 10)
+		plinth.material_override = _masonry_mat
+		world.barrel(self, 3.8, 3.8, 2.6, Vector3(marker.x, 100.5, marker.z), LIME.darkened(0.12), 10)
+		# Cream & brick banded signal tower upper shaft + copper lantern gallery at exact marker height
+		world.barrel(self, 1.8, 2.8, 27.0, Vector3(marker.x, 115.0, marker.z), LIME, 10)
+		world.barrel(self, 2.25, 2.55, 5.2, Vector3(marker.x, 112.0, marker.z), BRICK, 10)
+		world.barrel(self, 1.95, 2.15, 4.6, Vector3(marker.x, 122.0, marker.z), BRICK, 10)
+		world.barrel(self, 2.8, 2.8, 1.4, marker + Vector3.DOWN * 2.4, COPPER, 10)
+		var beacon: MeshInstance3D = world.barrel(self, 1.0, 1.55, 3.4, marker, IRON, 12)
+		beacon.material_override = iron_mat
+		var lens: MeshInstance3D = world.box(self, Vector3(2.4, 1.8, 2.4), marker + Vector3.UP * 1.7, Palette.LANTERN, true)
 		shoulder_lenses.append(lens)
-		world.barrel(self, 0.48, 0.55, 6.0, marker + Vector3.DOWN * 4.5, IRON, 8)
 	shoulder_board = world.place_sign(Region.KILN_SOUTH_SLOT + Vector3(0, -13, 12), "")
 	shoulder_board.pixel_size = 0.044
 	# The rollout marks sit well south of the engine cradle's tow path.
@@ -506,14 +548,51 @@ func make_ferry_homecoming() -> void:
 			var reach := minf(prev.length(), nxt.length()) * 0.24
 			ferry_path.add_point(pts[i], -tan_v * reach, tan_v * reach)
 
+func _crag(parent: Node3D, idx: int, pos: Vector3, scale_v: Vector3, rot_v := Vector3.ZERO, mat: Material = null) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _crag_meshes[posmod(idx, _crag_meshes.size())]
+	mi.position = pos
+	mi.scale = scale_v
+	mi.rotation = rot_v
+	mi.material_override = mat if mat != null else _rock_mat
+	parent.add_child(mi)
+	return mi
+
 func make_high_mast() -> void:
-	# The mast stands 56 m off the centerline, outside the carrier sweep.
+	# Monumental Stone-and-Iron Airship Mooring Tower & Arched Masonry Viaduct.
+	# Stands 56 m north of Cormorant's KILN_MAST centerline (z = -302 -> -468), completely clear of the carrier sweep.
 	var stem := Region.KILN_MAST + Vector3(10, 0, -56)
-	for h in [22.0, 55.0, 88.0]:
-		for side in [-1.0, 1.0]:
-			block(Vector3(stem.x + side * 4.0, h, stem.z), Vector3(1.25, 34.0, 1.25), IRON)
-		world.box(self, Vector3(10.0, 2.8, 4.0), Vector3(stem.x, h + 14.0, stem.z), COPPER)
-	world.box(self, Vector3(9.2, 2.3, 15.0), stem + Vector3(0, -2.5, 5.0), BRICK)
+	var iron_mat := _steel_material(IRON, 0.46, 6.4, 0.45)
+	var brick_mat := _steel_material(BRICK, 0.24, 5.4, 0.38)
+
+	# 1. Grounded Airship Mooring Pylon Tower tucked cleanly behind Ada's Quay houses (z = -321)
+	# with cantilevered iron-and-brick docking apron reaching exact KILN_MAST stem (z = -302).
+	var pylon_z := stem.z - 19.0
+	for b_spec in [
+		[0, Vector3(stem.x, 2.6, pylon_z - 2.0), Vector3(11.0, 7.0, 10.5), Vector3(0.0, 0.4, 0.0)],
+		[2, Vector3(stem.x - 6.2, 1.8, pylon_z - 3.5), Vector3(7.2, 5.2, 6.8), Vector3(0.1, 1.4, 0.0)],
+	]:
+		_crag(self, b_spec[0], b_spec[1], b_spec[2], b_spec[3])
+	# Tapered battered stone masonry lower shaft (100% clear behind Ada's quay & houses!)
+	var base_tower: MeshInstance3D = world.barrel(self, 5.4, 7.8, 88.0, Vector3(stem.x, 44.0, pylon_z), SOOT, 10)
+	base_tower.material_override = _masonry_mat
+	var tower_col := BoxShape3D.new()
+	tower_col.size = Vector3(10.8, 118.0, 11.0)
+	Contact.solid(self, tower_col, Vector3(stem.x, 59.0, pylon_z))
+	# Stone gallery ring & riveted steel cantilevered airship mooring belfry (y = 88 -> 118 m)
+	world.barrel(self, 6.6, 6.6, 3.2, Vector3(stem.x, 88.0, pylon_z), LIME.darkened(0.20), 10)
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		var col_m: MeshInstance3D = world.box(self, Vector3(1.6, 30.0, 1.6), Vector3(stem.x + s * 4.0, 103.0, pylon_z), IRON)
+		col_m.material_override = iron_mat
+		# Diagonal iron knee-braces supporting the cantilevered airship apron out to stem.z = -302
+		var strut: MeshInstance3D = world.box(self, Vector3(1.1, 1.2, 26.0), Vector3(stem.x + s * 3.8, 104.5, pylon_z + 10.5), IRON)
+		strut.rotation.x = -0.68
+		strut.material_override = iron_mat
+	world.box(self, Vector3(11.4, 2.8, 11.4), Vector3(stem.x, 103.0, pylon_z), COPPER)
+	# Brick airship docking apron cantilevered smoothly off the viaduct head + glowing crown beacon
+	var apron: MeshInstance3D = world.box(self, Vector3(11.6, 2.8, 28.0), Vector3(stem.x, stem.y - 2.5, stem.z - 5.0), BRICK)
+	apron.material_override = brick_mat
 	high_beacon = world.box(self, Vector3(2.6, 2.6, 2.6), stem + Vector3.UP * 0.9, Palette.LANTERN, true)
 	mast_hawsers = Node3D.new()
 	add_child(mast_hawsers)
@@ -521,6 +600,302 @@ func make_high_mast() -> void:
 		var start := stem + Vector3(0, -2.0, 3.0)
 		var rope: MeshInstance3D = world.box(mast_hawsers, Vector3(0.19, 0.19, start.distance_to(end)), start.lerp(end, 0.5), Palette.TIMBER)
 		rope.look_at(end)
+
+	# 2. Arched Stone Masonry Airship Viaduct connecting Mooring Pylon (z = -321) -> Crown Town Terminal (z = -468)
+	var v_deck := Vector3(stem.x, 111.8, -394.5)
+	var deck_m: MeshInstance3D = world.box(self, Vector3(13.0, 2.6, 152.0), v_deck, SOOT)
+	deck_m.material_override = _masonry_mat
+	# Dark slate carriageway & dressed cream stone parapet walls (ZERO grass on road!)
+	world.box(self, Vector3(9.4, 0.28, 150.0), v_deck + Vector3(0.0, 1.38, 0.0), SLATE.darkened(0.28))
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		world.box(self, Vector3(0.75, 1.45, 151.0), v_deck + Vector3(s * 6.0, 1.9, 0.0), LIME.darkened(0.16))
+	# Heavy battered stone piers & sculpted masonry arch spandrels stepping cleanly into the cliff terraces
+	var pier_zs := [pylon_z, -358.0, -396.0, -434.0, -468.0]
+	for pi in pier_zs.size():
+		var pz: float = float(pier_zs[pi])
+		if pi > 0:
+			# Battered lower pier footing + tapered masonry shaft + stone capital (reaches deep below water & hill slopes)
+			var pier_base: MeshInstance3D = world.box(self, Vector3(12.4, 72.0, 11.0), Vector3(stem.x, 14.0, pz), SOOT)
+			pier_base.material_override = _masonry_mat
+			var pier_mid: MeshInstance3D = world.box(self, Vector3(9.8, 66.0, 8.0), Vector3(stem.x, 76.0, pz), SOOT)
+			pier_mid.material_override = _masonry_mat
+			world.box(self, Vector3(12.8, 3.0, 11.4), Vector3(stem.x, 108.8, pz), LIME.darkened(0.22))
+			if pi == 1:
+				_crag(self, 3, Vector3(stem.x, 2.4, pz), Vector3(10.2, 6.8, 9.6), Vector3(0.0, 0.8, 0.0))
+			for side in [-1.0, 1.0]:
+				var s: float = float(side)
+				world.barrel(self, 0.14, 0.20, 3.2, Vector3(stem.x + s * 6.0, 114.2, pz), IRON, 6)
+				world.box(self, Vector3(0.62, 0.68, 0.62), Vector3(stem.x + s * 6.0, 116.1, pz), Palette.LANTERN, true)
+		# Sculpted Roman/Ghibli masonry arch spandrels spanning every viaduct bay
+		if pi < pier_zs.size() - 1:
+			var next_z: float = float(pier_zs[pi + 1])
+			var mid_z := (pz + next_z) * 0.5
+			var bay_len := absf(next_z - pz)
+			var crown_ring: MeshInstance3D = world.box(self, Vector3(9.8, 3.6, bay_len * 0.42), Vector3(stem.x, 108.6, mid_z), SOOT)
+			crown_ring.material_override = _masonry_mat
+			for dir in [-1.0, 1.0]:
+				var d: float = float(dir)
+				var h1: MeshInstance3D = world.box(self, Vector3(9.4, 5.2, bay_len * 0.36), Vector3(stem.x, 102.5, mid_z + d * bay_len * 0.26), SOOT)
+				h1.rotation.x = d * 0.48
+				h1.material_override = _masonry_mat
+				var h2: MeshInstance3D = world.box(self, Vector3(9.0, 5.6, bay_len * 0.28), Vector3(stem.x, 91.5, mid_z + d * bay_len * 0.39), SOOT)
+				h2.rotation.x = d * 1.08
+				h2.material_override = _masonry_mat
+
+func _build_cave_portal(where: Vector3, heading_y: float, width: float, height: float, depth: float, caption: String) -> void:
+	# Organic rock-carved basalt sea-cave grotto blended seamlessly into the cliff flank
+	# (collision tucked strictly inside solid rock on Contact.LAYER so water mooring inside stays safe).
+	var cave := Node3D.new()
+	cave.position = where
+	cave.rotation.y = heading_y
+	add_child(cave)
+	var half_w := width * 0.5
+
+	# Sculpted horseshoe arch of 11 overlapping irregular volcanic crags framing a wide, inviting cave mouth
+	var arch_count := 11
+	for i in arch_count:
+		var t := float(i) / float(arch_count - 1)
+		var ang := lerpf(PI, 0.0, t)
+		var rx := cos(ang) * (half_w + 8.2)
+		var ry := sin(ang) * (height + 7.0)
+		var crag_s := Vector3(
+			lerpf(7.8, 9.5, sin(t * PI)),
+			lerpf(8.8, 6.2, sin(t * PI)),
+			lerpf(11.5, 14.5, sin(t * PI))
+		)
+		_crag(cave, i, Vector3(rx, ry, -depth * 0.16 - sin(t * PI) * 2.0), crag_s, Vector3(0.08 * sin(float(i)), float(i) * 0.7, ang - PI * 0.5))
+		# Secondary deeper recessed rock shoulder blending back seamlessly into the main mesa wall
+		_crag(cave, i + 2, Vector3(rx * 1.16, ry * 1.14 + 2.5, -depth * 0.38), crag_s * Vector3(1.20, 1.15, 1.35), Vector3(-0.1, float(i) * 1.1, (ang - PI * 0.5) * 0.6))
+
+	# Additional rugged coastal boulders flanking both outer mouth corners (leaving the centre boat channel wide open!)
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		_crag(cave, 0 if s < 0.0 else 3, Vector3(s * (half_w + 11.5), 4.2, 2.0), Vector3(8.0, 6.8, 7.6), Vector3(0.0, s * 0.9, 0.12))
+		_crag(cave, 2 if s < 0.0 else 1, Vector3(s * (half_w + 9.2), 12.0, -4.5), Vector3(7.6, 8.2, 10.0), Vector3(0.06, s * 1.6, -s * 0.18))
+		# Hidden solid colliders strictly inside the rocky side walls on Contact.LAYER
+		var side_col := BoxShape3D.new()
+		side_col.size = Vector3(6.5, height + 6.0, depth * 0.85)
+		Contact.solid(cave, side_col, Vector3(s * (half_w + 4.2), height * 0.45, -depth * 0.40), Contact.LAYER)
+		# Interior rustic timber boat-dock catwalks & glowing amber cove lanterns
+		world.box(cave, Vector3(2.4, 0.45, depth * 0.72), Vector3(s * (half_w - 1.6), 1.35, -depth * 0.44), Palette.TIMBER)
+		for lz in [-2.8, -depth * 0.42, -depth * 0.74]:
+			var zpos: float = float(lz)
+			world.barrel(cave, 0.12, 0.16, 2.8, Vector3(s * (half_w - 1.6), 2.8, zpos), IRON, 6)
+			world.box(cave, Vector3(0.55, 0.65, 0.55), Vector3(s * (half_w - 1.6), 4.4, zpos), Palette.LANTERN, true)
+
+	# Hidden solid roof brow collider on Contact.LAYER + dark curved cavern interior vault
+	var roof_col := BoxShape3D.new()
+	roof_col.size = Vector3(width + 12.0, 7.0, depth * 0.85)
+	Contact.solid(cave, roof_col, Vector3(0.0, height + 3.5, -depth * 0.40), Contact.LAYER)
+	var back_col := BoxShape3D.new()
+	back_col.size = Vector3(width + 6.0, height + 6.0, 5.0)
+	Contact.solid(cave, back_col, Vector3(0.0, height * 0.5, -depth * 0.90), Contact.LAYER)
+	var dark_mat: Material = world.mat(Color("#10191c"))
+	for i in 5:
+		var ang := lerpf(PI * 0.92, PI * 0.08, float(i) / 4.0)
+		var liner: MeshInstance3D = world.box(cave, Vector3(width * 0.46, 3.5, depth * 0.86),
+			Vector3(cos(ang) * (half_w + 1.2), sin(ang) * (height + 0.8), -depth * 0.46), Color("#10191c"))
+		liner.rotation.z = ang - PI * 0.5
+		liner.material_override = dark_mat
+	world.box(cave, Vector3(width + 6.0, height + 6.0, 4.5), Vector3(0.0, height * 0.45, -depth * 0.88), Color("#0d1518"))
+	var glow := OmniLight3D.new()
+	glow.light_color = Palette.LANTERN
+	glow.light_energy = 3.2
+	glow.omni_range = width * 1.55
+	glow.position = Vector3(0.0, height * 0.52, -depth * 0.44)
+	cave.add_child(glow)
+	# Overhead iron-caged grotto mouth lantern
+	world.barrel(cave, 0.12, 0.12, 2.2, Vector3(0.0, height + 0.5, 1.2), IRON, 6)
+	world.box(cave, Vector3(0.85, 0.95, 0.85), Vector3(0.0, height - 0.8, 1.2), Palette.LANTERN, true)
+	if not caption.is_empty():
+		var csign: Label3D = world.place_sign(where + Vector3(0.0, height + 9.5, 0.0), caption)
+		csign.pixel_size = 0.024
+
+func make_sea_caves() -> void:
+	# 1. North Caldera Sea-Cave Boat Grotto deeply embedded into Grand North Mesa behind The Lashings
+	_build_cave_portal(Vector3(1048.0, 0.0, -378.0), 0.0, 26.0, 17.5, 36.0, "CALDERA GROTTO CAVE")
+	# 2. East Harbour Fuel Vault Cavern embedded into East Highland Mesa behind Ada's Covered Slip
+	_build_cave_portal(Vector3(1284.0, 0.0, -292.0), -PI * 0.5, 22.0, 15.5, 32.0, "EAST FUEL CAVERN")
+	# Copper Brim-Naphtha storage tanks gleaming inside the East Fuel Cavern mouth
+	for z_off in [-4.5, 4.5]:
+		var zf: float = float(z_off)
+		var tk: MeshInstance3D = world.barrel(self, 1.8, 1.8, 9.0, Vector3(1296.0, 3.1, -292.0 + zf), BRICK, 12)
+		tk.rotation.z = PI * 0.5
+	# 3. Natural Volcanic Sea-Arch springing organically from Kiln South Arch Buttress (885, -148)
+	# across a sheltered turquoise cove channel to a craggy seaward basalt stack (888, -190) — angled so you
+	# see open blue water & the vermilion cove buoy gleaming right through its curved stone arch!
+	var arch_root := Node3D.new()
+	arch_root.position = Vector3(894.0, 0.0, -174.0)
+	arch_root.rotation.y = 0.18
+	add_child(arch_root)
+	# Sculpt 11 overlapping organic crag segments forming a genuine weathered stone sea-arch
+	var span_half := 20.0
+	var arch_h := 26.0
+	for i in 11:
+		var t := float(i) / 10.0
+		var ang := lerpf(PI, 0.0, t)
+		var pz := cos(ang) * span_half
+		var py := sin(ang) * arch_h
+		var thickness := lerpf(7.6, 4.4, sin(t * PI))
+		var width_x := lerpf(8.8, 6.0, sin(t * PI))
+		_crag(arch_root, i, Vector3(0.0, py, pz), Vector3(width_x, thickness * 1.08, thickness), Vector3(ang - PI * 0.5, float(i) * 0.85, 0.08 * sin(float(i))))
+	# Extra rugged outer sea-stack crag & boulders anchoring the seaward leg cleanly in the waves
+	_crag(arch_root, 2, Vector3(1.5, 6.0, -span_half - 2.5), Vector3(9.5, 11.5, 9.0), Vector3(0.0, 1.1, 0.1))
+	_crag(arch_root, 0, Vector3(-2.5, 2.2, -span_half - 6.8), Vector3(6.8, 5.5, 6.2), Vector3(0.1, 2.3, 0.0))
+	# Hidden solid colliders on Contact.LAYER strictly inside the natural rock piers & arch crown
+	for end_z in [-span_half, span_half]:
+		var pcol := BoxShape3D.new()
+		pcol.size = Vector3(10.0, 21.0, 9.5)
+		Contact.solid(arch_root, pcol, Vector3(0.0, 10.0, float(end_z)), Contact.LAYER)
+	var scol := BoxShape3D.new()
+	scol.size = Vector3(9.0, 6.5, span_half * 2.1)
+	Contact.solid(arch_root, scol, Vector3(0.0, arch_h + 1.0, 0.0), Contact.LAYER)
+	# Glowing vermilion cove buoy tucked beneath the curved basalt sea-arch
+	world.barrel(arch_root, 0.65, 0.85, 1.2, Vector3(0.0, 0.4, 0.0), Palette.VERMILION, 8)
+	world.box(arch_root, Vector3(0.52, 0.58, 0.52), Vector3(0.0, 1.8, 0.0), Palette.LANTERN, true)
+
+func make_crown_settlements() -> void:
+	# --- A. KILN CROWN TOWN on the massive flat Grand North Mesa plateau (y = 112.0 m) ---
+	# Every terrace, house, windmill, and runway corner sits 100% INSIDE the flat meadow footprint!
+	var y_top := 112.0
+	# Grounded stone retaining terrace & rim promenade (retaining apron descends 26 m into cliff earth!)
+	var apron_wall: MeshInstance3D = world.box(self, Vector3(144.0, 26.0, 20.0), Vector3(1120.0, y_top - 12.2, -468.0), SOOT)
+	apron_wall.material_override = _masonry_mat
+	world.box(self, Vector3(146.0, 1.6, 18.0), Vector3(1120.0, y_top + 0.6, -468.0), LIME.darkened(0.22))
+	for px in range(1056, 1188, 22):
+		world.barrel(self, 0.16, 0.22, 3.8, Vector3(float(px), y_top + 3.2, -460.2), IRON, 6)
+		world.box(self, Vector3(0.65, 0.72, 0.65), Vector3(float(px), y_top + 5.4, -460.2), Palette.LANTERN, true)
+
+	# Airship Terminal Hall anchoring the north arrival plaza of the Crown Viaduct
+	building(Vector3(1130.0, y_top + 0.8, -482.0), Vector3(24.0, 9.5, 16.0), LIME, BRICK)
+	world.box(self, Vector3(8.5, 3.8, 0.2), Vector3(1130.0, y_top + 5.0, -473.9), Palette.LANTERN, true)
+	var term_sign: Label3D = world.place_sign(Vector3(1130.0, y_top + 14.5, -474.0), "KILN CROWN TOWN · AIRSHIP TERMINAL")
+	term_sign.pixel_size = 0.036
+
+	# Clustered cliff-top town blocks (16 sunlit terracotta & cream houses deep inside the flat green plateau)
+	var town_specs := [
+		[Vector3(1042, y_top + 0.4, -488), Vector3(14, 6.8, 11), LIME, BRICK],
+		[Vector3(1062, y_top + 0.4, -486), Vector3(12, 8.2, 10), BRICK, SLATE],
+		[Vector3(1082, y_top + 0.4, -490), Vector3(15, 6.2, 12), LIME, COPPER],
+		[Vector3(1102, y_top + 0.4, -484), Vector3(12, 7.6, 10), LIME.darkened(0.08), BRICK],
+		[Vector3(1162, y_top + 0.4, -486), Vector3(14, 7.2, 11), LIME, BRICK],
+		[Vector3(1180, y_top + 0.4, -492), Vector3(13, 6.4, 10), BRICK, SLATE],
+		[Vector3(1036, y_top + 0.4, -514), Vector3(16, 7.5, 12), BRICK, SLATE],
+		[Vector3(1060, y_top + 0.4, -516), Vector3(14, 9.2, 11), LIME, BRICK],
+		[Vector3(1086, y_top + 0.4, -522), Vector3(15, 6.8, 12), LIME, COPPER],
+		[Vector3(1114, y_top + 0.4, -518), Vector3(18, 8.4, 13), LIME, BRICK],
+		[Vector3(1144, y_top + 0.4, -516), Vector3(15, 7.8, 11), BRICK, SLATE],
+		[Vector3(1170, y_top + 0.4, -520), Vector3(14, 6.5, 11), LIME, COPPER],
+		[Vector3(1054, y_top + 0.4, -548), Vector3(16, 8.0, 12), LIME, BRICK],
+		[Vector3(1082, y_top + 0.4, -552), Vector3(14, 10.5, 12), BRICK, COPPER],
+		[Vector3(1112, y_top + 0.4, -550), Vector3(16, 7.4, 11), LIME, SLATE],
+		[Vector3(1142, y_top + 0.4, -554), Vector3(15, 8.2, 12), LIME, BRICK],
+	]
+	for ts in town_specs:
+		var tpos: Vector3 = ts[0]
+		var tsize: Vector3 = ts[1]
+		building(tpos, tsize, ts[2], ts[3])
+		world.box(self, Vector3(tsize.x * 0.42, 1.7, 0.18), tpos + Vector3(0.0, tsize.y * 0.55, tsize.z * 0.52), Palette.LANTERN, true)
+
+	# Central Crown Clocktower & Bell-House anchoring the town skyline
+	var clk := Vector3(1098.0, y_top + 0.4, -504.0)
+	block(clk + Vector3(0, 11.0, 0), Vector3(7.6, 22.0, 7.6), LIME)
+	world.box(self, Vector3(8.6, 2.2, 8.6), clk + Vector3(0, 22.6, 0), COPPER)
+	world.box(self, Vector3(4.2, 4.2, 8.0), clk + Vector3(0, 17.5, 0), Palette.LANTERN, true)
+	world.box(self, Vector3(8.0, 4.2, 4.2), clk + Vector3(0, 17.5, 0), Palette.LANTERN, true)
+
+	# 3 Rotating Crown Windmills along the sunny upper meadow ridge
+	for wm_pos in [Vector3(1012, y_top + 0.4, -504), Vector3(1022, y_top + 0.4, -548), Vector3(1168, y_top + 0.4, -578)]:
+		var wp: Vector3 = wm_pos
+		world.barrel(self, 1.35, 2.4, 13.5, wp + Vector3(0, 6.8, 0), LIME, 10)
+		world.barrel(self, 1.6, 0.3, 2.6, wp + Vector3(0, 14.4, 0), BRICK, 10)
+		var rotor := Node3D.new()
+		rotor.position = wp + Vector3(0, 11.8, 2.0)
+		add_child(rotor)
+		for bi in 4:
+			var blade: MeshInstance3D = world.box(rotor, Vector3(1.1, 7.2, 0.14), Vector3.ZERO, Palette.SAIL)
+			blade.rotation.z = float(bi) * PI * 0.5
+			blade.position = Vector3(-sin(blade.rotation.z), cos(blade.rotation.z), 0.0) * 3.8
+		crown_rotors.append(rotor)
+
+	# --- B. KILN CROWN HILLTOP AIRFIELD tucked 100% inside the flat eastern meadow wing (y = 112.3 m) ---
+	var af := Vector3(1242.0, y_top + 0.35, -530.0)
+	var runway: MeshInstance3D = world.box(self, Vector3(96.0, 0.65, 18.0), af, SOOT.lightened(0.08))
+	Contact.mark_box(runway)
+	# Threshold stripes, centerline dashes & glowing amber edge lights
+	for end_x in [-42.0, 42.0]:
+		var ex: float = float(end_x)
+		for sz in [-5.4, -1.8, 1.8, 5.4]:
+			world.box(self, Vector3(7.0, 0.12, 1.4), af + Vector3(ex, 0.38, float(sz)), Palette.SAIL)
+	for cx in range(-30, 34, 12):
+		world.box(self, Vector3(5.8, 0.12, 0.75), af + Vector3(float(cx), 0.38, 0.0), Palette.SAIL)
+	for rx in range(-44, 48, 16):
+		for side in [-1.0, 1.0]:
+			world.box(self, Vector3(0.52, 0.58, 0.52), af + Vector3(float(rx), 0.78, float(side) * 9.8), Palette.LANTERN, true)
+	# Copper-roofed Airfield Hangar + Control Tower with rotating brass beacon
+	var hpos := af + Vector3(-14.0, 0.3, -24.0)
+	block(hpos + Vector3(0, 5.2, 0), Vector3(26.0, 10.4, 18.0), LIME.darkened(0.06))
+	world.box(self, Vector3(28.0, 1.1, 19.8), hpos + Vector3(0, 10.8, 0), COPPER)
+	world.box(self, Vector3(16.0, 7.2, 0.25), hpos + Vector3(0, 3.8, 9.1), Palette.LANTERN, true)
+	var twr := af + Vector3(16.0, 0.3, -22.0)
+	block(twr + Vector3(0, 8.5, 0), Vector3(6.2, 17.0, 6.2), LIME)
+	world.box(self, Vector3(7.4, 2.6, 7.4), twr + Vector3(0, 16.2, 0), Palette.LANTERN, true)
+	world.box(self, Vector3(8.4, 0.8, 8.4), twr + Vector3(0, 18.0, 0), BRICK)
+	airfield_beacon = Node3D.new()
+	airfield_beacon.position = twr + Vector3(0, 19.6, 0)
+	add_child(airfield_beacon)
+	world.box(airfield_beacon, Vector3(1.4, 1.1, 1.4), Vector3.ZERO, Palette.LANTERN, true)
+	world.box(airfield_beacon, Vector3(4.2, 0.24, 0.24), Vector3(0, 0.85, 0), BRICK)
+	var af_sign: Label3D = world.place_sign(af + Vector3(0.0, 16.0, -14.0), "KILN CROWN AIRFIELD")
+	af_sign.pixel_size = 0.032
+
+	# --- C. CLAIMABLE CLIFF-TOP BASE PAD on flat NW Harbor Headland Mesa (y = 96.2 m) ---
+	var bpad := Vector3(845.0, 96.2, -455.0)
+	var pad_mesh: MeshInstance3D = world.box(self, Vector3(44.0, 0.75, 34.0), bpad, Palette.TIMBER.darkened(0.08))
+	Contact.mark_box(pad_mesh)
+	world.box(self, Vector3(38.0, 0.16, 28.0), bpad + Vector3(0, 0.42, 0), LIME.darkened(0.28))
+	for sx in [-18.5, 18.5]:
+		for sz in [-13.5, 13.5]:
+			world.barrel(self, 0.18, 0.24, 3.6, bpad + Vector3(float(sx), 2.1, float(sz)), IRON, 6)
+			world.box(self, Vector3(0.68, 0.74, 0.68), bpad + Vector3(float(sx), 4.2, float(sz)), Palette.LANTERN, true)
+	building(bpad + Vector3(-12.0, 0.4, -8.0), Vector3(9.5, 4.8, 7.5), LIME, COPPER)
+	world.box(self, Vector3(2.8, 1.4, 0.16), bpad + Vector3(-12.0, 2.9, -4.15), Palette.LANTERN, true)
+	var pad_sign: Label3D = world.place_sign(bpad + Vector3(0.0, 9.5, 0.0), "NW MESA · OPEN BASE SITE")
+	pad_sign.pixel_size = 0.030
+
+	# --- D. CALDERA MOUTH LIGHTHOUSE on flat SW Mouth Headland Mesa (y = 100.2 m) ---
+	var lh := Vector3(818.0, 100.2, -72.0)
+	world.barrel(self, 2.6, 4.1, 24.0, lh + Vector3(0, 12.0, 0), Palette.SAIL, 12)
+	world.barrel(self, 3.2, 3.5, 4.5, lh + Vector3(0, 10.0, 0), Palette.VERMILION, 12)
+	world.barrel(self, 2.8, 3.0, 4.2, lh + Vector3(0, 18.0, 0), Palette.VERMILION, 12)
+	world.barrel(self, 3.4, 3.4, 1.2, lh + Vector3(0, 24.2, 0), IRON, 12)
+	world.barrel(self, 2.1, 0.4, 3.2, lh + Vector3(0, 29.2, 0), BRICK, 12)
+	mouth_beacon = Node3D.new()
+	mouth_beacon.position = lh + Vector3(0, 26.2, 0)
+	add_child(mouth_beacon)
+	world.box(mouth_beacon, Vector3(2.6, 2.4, 2.6), Vector3.ZERO, Palette.LANTERN, true)
+	building(lh + Vector3(-12.0, 0.2, -6.0), Vector3(11.0, 5.2, 8.5), LIME, BRICK)
+	world.box(self, Vector3(3.4, 1.5, 0.16), lh + Vector3(-12.0, 3.0, -1.65), Palette.LANTERN, true)
+	var lh_sign: Label3D = world.place_sign(lh + Vector3(0.0, 34.0, 0.0), "KILN MOUTH LIGHTHOUSE")
+	lh_sign.pixel_size = 0.032
+
+	# --- E. EAST HIGHLAND WEATHER STATION & SIGNAL OUTPOST (flat East Highland Mesa, y = 162.2 m) ---
+	var eh := Vector3(1445.0, 162.2, -295.0)
+	world.box(self, Vector3(34.0, 0.75, 28.0), eh, LIME.darkened(0.24))
+	building(eh + Vector3(4.0, 0.4, 0.0), Vector3(13.0, 6.2, 10.0), LIME, COPPER)
+	world.box(self, Vector3(0.2, 1.8, 4.6), eh + Vector3(-2.6, 3.6, 0.0), Palette.LANTERN, true)
+	world.barrel(self, 1.2, 2.2, 14.0, eh + Vector3(-11.0, 7.2, -8.0), LIME, 10)
+	world.barrel(self, 1.4, 0.3, 2.4, eh + Vector3(-11.0, 15.0, -8.0), BRICK, 10)
+	var eh_rotor := Node3D.new()
+	eh_rotor.position = eh + Vector3(-13.0, 12.2, -8.0)
+	eh_rotor.rotation.y = -PI * 0.5
+	add_child(eh_rotor)
+	for bi in 4:
+		var blade: MeshInstance3D = world.box(eh_rotor, Vector3(1.0, 6.8, 0.14), Vector3.ZERO, Palette.SAIL)
+		blade.rotation.z = float(bi) * PI * 0.5
+		blade.position = Vector3(-sin(blade.rotation.z), cos(blade.rotation.z), 0.0) * 3.5
+	crown_rotors.append(eh_rotor)
 
 func make_shift_dock() -> void:
 	add_child(shift_dock)
@@ -604,6 +979,12 @@ func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
 	lit_windows.visible = running
 	ready_sign.visible = running
 	wheel.rotation.z = clock * 1.14 if running else 0.0
+	for ri in crown_rotors.size():
+		crown_rotors[ri].rotation.z = clock * (0.48 + float(ri) * 0.07)
+	if airfield_beacon != null:
+		airfield_beacon.rotation.y = clock * 1.35
+	if mouth_beacon != null:
+		mouth_beacon.rotation.y = clock * 1.10
 	mechanic.position = Region.KILN_SLIP + Vector3(10 + 3.2 * sin(clock * 0.76), 1.2, -20.0)
 	mechanic.rotation.y = 1.50 if cos(clock * 0.76) > 0.0 else -1.50
 	tender_lamps.visible = running
