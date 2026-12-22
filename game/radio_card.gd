@@ -133,15 +133,16 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 
 	_card_style = StyleBoxFlat.new()
-	_card_style.bg_color = Color(Palette.INK, 0.93)
-	_card_style.border_color = Palette.LANTERN
+	_card_style.bg_color = Color(Palette.IRON_DARK, 0.95)
+	_card_style.border_color = Palette.BRASS
 	_card_style.set_border_width_all(1)
 	_card_style.border_width_left = 4
-	_card_style.set_corner_radius_all(11)
+	_card_style.border_width_top = 2
+	_card_style.set_corner_radius_all(2)
 	_card_style.content_margin_left = 12
 	_card_style.content_margin_right = 12
-	_card_style.content_margin_top = 10
-	_card_style.content_margin_bottom = 10
+	_card_style.content_margin_top = 9
+	_card_style.content_margin_bottom = 9
 	add_theme_stylebox_override("panel", _card_style)
 
 	var row := HBoxContainer.new()
@@ -188,8 +189,10 @@ func _ready() -> void:
 	dismiss_btn.add_theme_color_override("font_color", Color("#9ec6b9"))
 	dismiss_btn.add_theme_color_override("font_hover_color", Palette.LANTERN)
 	var btn_style := StyleBoxFlat.new()
-	btn_style.bg_color = Color("#1e4042", 0.7)
-	btn_style.set_corner_radius_all(5)
+	btn_style.bg_color = Color(Palette.IRON_PANEL, 0.85)
+	btn_style.border_color = Palette.BRASS_DIM
+	btn_style.set_border_width_all(1)
+	btn_style.set_corner_radius_all(2)
 	btn_style.content_margin_left = 6
 	btn_style.content_margin_right = 6
 	btn_style.content_margin_top = 0

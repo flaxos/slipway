@@ -39,6 +39,7 @@ Your logbook saves the track, cargo and chapter on actions, periodically, and on
     ./play.sh --headless --script tests/regatta_postcards_test.gd
     ./play.sh --headless --script tests/outpost_charter_test.gd
     ./play.sh --headless --script tests/crown_bases_test.gd
+    ./play.sh --headless --script tests/grand_biomes_test.gd
     godot --path . --script tests/render_smoke.gd
 
 The flight test covers unloaded/loaded takeoff, splashdown and steam. The career test flies a loaded Crown approach with the same flight model, then drives the other port interactions through exact approach fixtures. It cold-reloads several times and checks that a missed tide, pod custody, repairs and courier payment are preserved. Those fixtures do not substitute for a full hands-on flight or landing at each port.

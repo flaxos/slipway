@@ -1,18 +1,20 @@
 shader_type spatial;
-// Painterly Adriatic water: anisotropic multi-octave swell ribbons, sun glint path,
-// warm harbour reflections, reef shelf and aircraft shadow. Gameplay datum stays flat y=0.
+// Grand 4-Biome Ocean Shader: sparkling emerald-turquoise Sunbreak Shoals with warm
+// yellow-sand shoals & shoreline surf foam, glowing mineral-turquoise Caldera Hot Springs,
+// deep cobalt Red-Arch Pirate Reef, and storm-indigo Cloud-Deck Citadel waters.
+// Gameplay datum remains flat y=0.
 render_mode unshaded, fog_disabled;
 
-uniform float daylight : hint_range(0.0, 1.0) = 0.66;
+uniform float daylight : hint_range(0.0, 1.0) = 0.72;
 uniform float sea_mist : hint_range(0.0, 1.0) = 0.0;
-uniform vec4 shallows : source_color = vec4(0.31, 0.69, 0.61, 1.0);
-uniform vec4 deep_water : source_color = vec4(0.12, 0.37, 0.41, 1.0);
-uniform vec4 pearl : source_color = vec4(0.84, 0.92, 0.80, 1.0);
-uniform vec4 distance_haze : source_color = vec4(0.64, 0.74, 0.66, 1.0);
-uniform vec4 lamplight : source_color = vec4(0.98, 0.70, 0.38, 1.0);
+uniform vec4 shallows : source_color = vec4(0.12, 0.74, 0.61, 1.0);
+uniform vec4 deep_water : source_color = vec4(0.05, 0.37, 0.47, 1.0);
+uniform vec4 pearl : source_color = vec4(0.92, 0.97, 0.94, 1.0);
+uniform vec4 distance_haze : source_color = vec4(0.56, 0.80, 0.88, 1.0);
+uniform vec4 lamplight : source_color = vec4(1.0, 0.72, 0.36, 1.0);
 uniform vec2 aircraft_xz = vec2(0.0, 10.0);
-uniform vec4 basin_blue : source_color = vec4(0.15, 0.46, 0.65, 1.0);
-uniform vec4 basin_shelf : source_color = vec4(0.27, 0.66, 0.67, 1.0);
+uniform vec4 basin_blue : source_color = vec4(0.07, 0.24, 0.46, 1.0);
+uniform vec4 basin_shelf : source_color = vec4(0.16, 0.46, 0.60, 1.0);
 uniform float shadow_weight = 0.25;
 uniform vec2 reef_center;
 uniform vec2 reef_radii = vec2(1.0);
@@ -37,21 +39,28 @@ float vnoise(vec2 p) {
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Smooth organic wave slope (no repeating Cartesian dot grid)
 vec2 wave_slope(vec2 p, float t) {
 	float w1 = p.x * 0.137 + p.y * 0.089 - t * 1.18;
 	float w2 = p.x * -0.071 + p.y * 0.211 - t * 1.47;
 	float w3 = p.x * 0.263 - p.y * 0.173 + t * 1.83;
 	float w4 = p.x * -0.191 - p.y * 0.317 - t * 2.21;
-	// Domain-warped organic chop
 	vec2 warp = vec2(sin(w1) * 1.6 + cos(w2) * 1.1, cos(w1) * 1.3 - sin(w3) * 0.9);
 	float n1 = vnoise((p + warp) * 0.085 + vec2(t * 0.12, -t * 0.09));
 	float n2 = vnoise((p - warp * 0.6) * 0.195 + vec2(-t * 0.18, t * 0.14));
-	vec2 s = vec2(
+	return vec2(
 		cos(w1) * 0.14 + cos(w2) * -0.07 + cos(w3) * 0.08 + (n1 - 0.5) * 0.28,
 		cos(w1) * 0.09 + cos(w2) * 0.16 + cos(w4) * -0.09 + (n2 - 0.5) * 0.28
 	);
-	return s;
+}
+
+// Soft pulsing shoreline surf foam collar around sandy shoals and island lagoons
+float shoal_foam(vec2 p, vec2 center, float inner_r, float outer_r, float t) {
+	float d = length(p - center);
+	float wobble = sin(atan(p.y - center.y, p.x - center.x) * 6.0 + t * 0.9) * 4.5 + vnoise(p * 0.05) * 7.0;
+	float dd = d + wobble;
+	float ring = 1.0 - smoothstep(0.0, outer_r - inner_r, abs(dd - inner_r));
+	float surf = smoothstep(0.45, 0.82, sin((dd - t * 3.8) * 0.42) * 0.5 + 0.5);
+	return ring * (0.45 + 0.55 * surf);
 }
 
 void vertex() {
@@ -62,31 +71,64 @@ void fragment() {
 	vec2 p = world.xz;
 	float age = TIME;
 	float cam_dist = distance(CAMERA_POSITION_WORLD, world);
-	float basin = smoothstep(1070.0, 1690.0, -p.y);
-	float horizon = smoothstep(95.0, mix(680.0, 2480.0, basin), cam_dist);
 
-	// Flowing anisotropic wave bands & gentle organic ripples
+	// Per-pixel 4-Biome spatial weights (matches Biomes.weights in GDScript!)
+	float w_caldera = smoothstep(980.0, 2150.0, p.x);
+	float w_pirate = smoothstep(980.0, 2150.0, -p.x);
+	float w_citadel = smoothstep(1900.0, 3300.0, -p.y);
+	w_caldera *= (1.0 - w_citadel * 0.72);
+	w_pirate *= (1.0 - w_citadel * 0.72);
+	float w_sunbreak = clamp(1.0 - (w_caldera + w_pirate + w_citadel), 0.0, 1.0);
+	float w_sum = max(w_sunbreak + w_caldera + w_pirate + w_citadel, 0.0001);
+	w_sunbreak /= w_sum;
+	w_caldera /= w_sum;
+	w_pirate /= w_sum;
+	w_citadel /= w_sum;
+
+	float horizon = smoothstep(320.0, 9600.0, cam_dist);
+
+	// Organic flowing swell waves
 	vec2 slope = wave_slope(p, age);
-	float detail_fade = 1.0 - smoothstep(110.0, 720.0, cam_dist);
-	vec3 n = normalize(vec3(-slope.x * (0.28 + 0.42 * detail_fade), 1.0, -slope.y * (0.28 + 0.42 * detail_fade)));
+	float detail_fade = 1.0 - smoothstep(180.0, 1150.0, cam_dist);
+	vec3 n = normalize(vec3(-slope.x * (0.28 + 0.44 * detail_fade), 1.0, -slope.y * (0.28 + 0.44 * detail_fade)));
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - world);
-	float fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 3.4);
+	float fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 3.3);
 
-	// Painterly ribbon streaks (elongated along wave crests, never polka dots)
 	float ribbon_noise = vnoise(vec2(p.x * 0.042 + slope.x * 0.9 + age * 0.07, p.y * 0.145 + slope.y * 0.9 - age * 0.11));
 	float fine_ripple = vnoise(vec2(p.x * 0.12 - age * 0.13, p.y * 0.34 + age * 0.17));
-	float crest = smoothstep(0.62, 0.84, ribbon_noise * 0.68 + fine_ripple * 0.32 + slope.y * 0.22);
+	float crest = smoothstep(0.60, 0.84, ribbon_noise * 0.68 + fine_ripple * 0.32 + slope.y * 0.22);
 
-	// Base coastal & lagoon depth palette
-	float drift = (vnoise(p * 0.008) - 0.5) * 0.26;
-	float estuary = 1.0 - smoothstep(16.0, 140.0, abs(p.x - 12.0));
-	vec3 water = mix(deep_water.rgb, shallows.rgb, clamp(estuary * 0.76 + drift, 0.0, 1.0));
-	float basin_shallows = smoothstep(352.0, 485.0, abs(p.x + 12.0) + 14.0 * sin(p.y * 0.018));
-	water = mix(water, mix(basin_blue.rgb, basin_shelf.rgb, basin_shallows), basin);
+	// 4 distinct regional ocean palettes
+	float drift = (vnoise(p * 0.005) - 0.5) * 0.30;
+	float sunbreak_shelf = clamp((1.0 - smoothstep(40.0, 320.0, length(p - vec2(420.0, 520.0)))) * 0.92
+		+ (1.0 - smoothstep(20.0, 175.0, length(p - vec2(-46.0, 14.0)))) * 0.85
+		+ (1.0 - smoothstep(24.0, 210.0, abs(p.x - 12.0))) * 0.42 + drift, 0.0, 1.0);
+	vec3 col_sunbreak = mix(deep_water.rgb, shallows.rgb, sunbreak_shelf);
+	// Warm golden-sand refracted turquoise glow right around Sunbreak sandy atolls
+	float sand_glow = clamp((1.0 - smoothstep(18.0, 155.0, length(p - vec2(420.0, 520.0))))
+		+ (1.0 - smoothstep(14.0, 86.0, length(p - vec2(-64.0, 18.0)))) * 0.85, 0.0, 1.0);
+	col_sunbreak = mix(col_sunbreak, vec3(0.28, 0.84, 0.68), sand_glow * 0.55);
 
-	// Subtle sunlit wave face variation (Adriatic turquoise band shading)
+	vec3 col_caldera = mix(vec3(0.07, 0.30, 0.38), vec3(0.16, 0.58, 0.56), clamp(0.35 + drift, 0.0, 1.0));
+	vec3 col_pirate = mix(vec3(0.05, 0.20, 0.47), vec3(0.15, 0.52, 0.67), clamp(0.28 + drift, 0.0, 1.0));
+	vec3 col_citadel = mix(vec3(0.04, 0.13, 0.29), vec3(0.14, 0.36, 0.51), clamp(0.25 + drift, 0.0, 1.0));
+
+	vec3 water = col_sunbreak * w_sunbreak + col_caldera * w_caldera + col_pirate * w_pirate + col_citadel * w_citadel;
+
+	// Luminous steaming Turquoise-Mineral Geothermal Hot-Spring Pools (Caldera Hot Springs!)
+	float sp1 = 1.0 - smoothstep(60.0, 250.0, length(p - vec2(2950.0, -520.0)));
+	float sp2 = 1.0 - smoothstep(40.0, 165.0, length(p - vec2(2250.0, -1100.0)));
+	float sp3 = 1.0 - smoothstep(40.0, 165.0, length(p - vec2(3520.0, -180.0)));
+	float hot_spring = clamp(sp1 + sp2 + sp3, 0.0, 1.0);
+	float swirl = 0.5 + 0.5 * sin(length(p - vec2(2950.0, -520.0)) * 0.08 - age * 2.1 + vnoise(p * 0.03) * 5.0);
+	vec3 mineral_teal = mix(vec3(0.14, 0.82, 0.78), vec3(0.55, 0.98, 0.90), swirl * 0.65);
+	water = mix(water, mineral_teal, hot_spring * 0.82);
+	float spring_foam = hot_spring * smoothstep(0.52, 0.88, vnoise(p * 0.07 + vec2(age * 0.15, -age * 0.12)));
+	water = mix(water, vec3(0.95, 0.99, 0.96), spring_foam * 0.42);
+
+	// Sunlit wave-face shading
 	float band_shade = smoothstep(-0.18, 0.22, slope.y * 0.7 + slope.x * 0.3);
-	water *= mix(0.92, 1.07, band_shade * (0.35 + 0.65 * detail_fade));
+	water *= mix(0.91, 1.09, band_shade * (0.35 + 0.65 * detail_fade));
 
 	// Kettle reef shelf & broken ring foam
 	vec2 reef_local = (p - reef_center) / reef_radii;
@@ -96,23 +138,36 @@ void fragment() {
 	float broken_ring = smoothstep(reef_half_gap - 0.10, reef_half_gap + 0.16, angle_to_mouth);
 	float shelf = (1.0 - smoothstep(0.17, 0.37, abs(reef_shape - 1.0))) * broken_ring;
 	float reef_crest = (1.0 - smoothstep(0.02, 0.11, abs(reef_shape - 1.015))) * broken_ring;
-	water = mix(water, shallows.rgb * vec3(1.10, 1.06, 0.92), shelf * 0.78);
-	water = mix(water, pearl.rgb, reef_crest * (0.24 + 0.22 * crest));
+	water = mix(water, vec3(0.24, 0.80, 0.66), shelf * 0.76);
+	water = mix(water, pearl.rgb, reef_crest * (0.28 + 0.25 * crest));
 
-	// Crisp stepped painterly crest highlights
-	water = mix(water, pearl.rgb, crest * (0.14 * detail_fade + 0.04));
+	// Crisp animated shoreline surf foam collars around Sunbreak sandy beaches & Deadman's Arch
+	float foam = clamp(
+		shoal_foam(p, vec2(420.0, 520.0), 112.0, 146.0, age) * 0.75 +
+		shoal_foam(p, vec2(-66.0, 18.0), 42.0, 62.0, age) * 0.62 +
+		shoal_foam(p, vec2(-3100.0, -680.0), 185.0, 228.0, age) * 0.55,
+		0.0, 1.0
+	);
+	water = mix(water, pearl.rgb, foam * (0.48 + 0.32 * crest));
+
+	// Painterly whitecap highlights
+	water = mix(water, pearl.rgb, crest * (0.16 * detail_fade + 0.04 + w_citadel * 0.07));
 
 	// Sun / moonlight reflection shimmer path across waves
-	vec3 sun_dir = normalize(vec3(-0.42, mix(0.12, 0.34, daylight), -0.90));
+	vec3 sun_dir = normalize(vec3(-0.42, mix(0.12, 0.34, daylight), -0.88));
 	vec3 half_vec = normalize(sun_dir + view_dir);
-	float spec = pow(max(dot(n, half_vec), 0.0), mix(26.0, 42.0, daylight));
-	float painterly_glint = smoothstep(0.12, 0.64, spec + crest * 0.16 * spec * 3.5);
-	vec3 glint_tint = mix(vec3(0.55, 0.76, 0.90), vec3(1.0, 0.91, 0.72), smoothstep(0.10, 0.62, daylight));
-	water = mix(water, glint_tint, clamp(painterly_glint * mix(0.22, 0.38, daylight) * (1.0 - sea_mist * 0.55), 0.0, 0.42));
+	float spec = pow(max(dot(n, half_vec), 0.0), mix(26.0, 44.0, daylight));
+	float painterly_glint = smoothstep(0.12, 0.62, spec + crest * 0.16 * spec * 3.6);
+	vec3 glint_tint = mix(vec3(0.55, 0.76, 0.92), vec3(1.0, 0.93, 0.75), smoothstep(0.10, 0.62, daylight));
+	water = mix(water, glint_tint, clamp(painterly_glint * mix(0.22, 0.44, daylight) * (1.0 - sea_mist * 0.55), 0.0, 0.48));
 
-	// Sky reflection tint on grazing angles
-	vec3 sky_refl = mix(vec3(0.14, 0.24, 0.35), vec3(0.75, 0.87, 0.86), daylight);
-	water = mix(water, sky_refl, fresnel * 0.28 * (1.0 - sea_mist * 0.3));
+	// Regional sky reflection tint on grazing angles
+	vec3 sky_refl_day = vec3(0.52, 0.82, 0.96) * w_sunbreak
+		+ vec3(0.92, 0.78, 0.56) * w_caldera
+		+ vec3(0.84, 0.64, 0.50) * w_pirate
+		+ vec3(0.58, 0.76, 0.94) * w_citadel;
+	vec3 sky_refl = mix(vec3(0.12, 0.22, 0.34), sky_refl_day, daylight);
+	water = mix(water, sky_refl, fresnel * 0.32 * (1.0 - sea_mist * 0.3));
 
 	// Dock & aircraft soft water shadows
 	vec2 for_dock = abs((p - vec2(-11.4, 9.3)) * vec2(0.16, 0.10));
@@ -121,16 +176,21 @@ void fragment() {
 	float plane_shade = exp(-dot(for_plane, for_plane));
 	water *= 1.0 - (dock_shade * 0.27 + plane_shade * shadow_weight);
 
-	// Warm lantern shimmer on water near Jack's, Wren's and Kiln quays
-	float lamp_jack = exp(-pow((p.x + 13.0) * 0.24, 2.0) - pow((p.y - 8.0) * 0.13, 2.0));
+	// Warm lantern shimmer on water near Jack's, Wren's, Kiln & Deadman's Arch coves
+	float lamp_jack = exp(-pow((p.x + 18.0) * 0.11, 2.0) - pow((p.y - 10.0) * 0.09, 2.0));
 	float lamp_wren = exp(-pow((p.x - 106.0) * 0.045, 2.0) - pow((p.y + 343.0) * 0.045, 2.0));
 	float lamp_kiln = exp(-pow((p.x - 1152.0) * 0.032, 2.0) - pow((p.y + 275.0) * 0.032, 2.0));
-	float lamp_glow = clamp(lamp_jack + lamp_wren * 0.45 + lamp_kiln * 0.45, 0.0, 1.0);
-	float night_boost = mix(0.75, 0.28, daylight);
+	float lamp_arch = exp(-pow((p.x + 3100.0) * 0.018, 2.0) - pow((p.y + 680.0) * 0.018, 2.0));
+	float lamp_glow = clamp(lamp_jack * 0.85 + lamp_wren * 0.45 + lamp_kiln * 0.45 + lamp_arch * 0.55, 0.0, 1.0);
+	float night_boost = mix(0.78, 0.28, daylight);
 	water = mix(water, lamplight.rgb, lamp_glow * night_boost * (0.28 + 0.42 * crest));
 
-	// Day/night atmosphere & horizon haze
-	water *= mix(vec3(0.28, 0.42, 0.58), vec3(1.0), smoothstep(0.0, 0.65, daylight));
-	vec3 haze = mix(vec3(0.11, 0.18, 0.26), distance_haze.rgb, daylight);
-	ALBEDO = mix(water, haze, clamp(horizon * mix(0.66, 0.50, basin) + sea_mist * mix(0.28, 0.13, basin), 0.0, 0.92));
+	// Day/night atmosphere & regional multi-km horizon haze
+	water *= mix(vec3(0.26, 0.40, 0.58), vec3(1.0), smoothstep(0.0, 0.62, daylight));
+	vec3 haze_day = vec3(0.56, 0.80, 0.88) * w_sunbreak
+		+ vec3(0.84, 0.68, 0.48) * w_caldera
+		+ vec3(0.81, 0.61, 0.47) * w_pirate
+		+ vec3(0.54, 0.67, 0.80) * w_citadel;
+	vec3 haze = mix(vec3(0.10, 0.17, 0.26), mix(haze_day, distance_haze.rgb, 0.55), daylight);
+	ALBEDO = mix(water, haze, clamp(horizon * 0.86 + sea_mist * 0.22, 0.0, 0.98));
 }

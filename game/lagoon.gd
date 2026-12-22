@@ -38,6 +38,8 @@ var sky_env: Environment
 var sunlight: DirectionalLight3D
 var lamps: Array[OmniLight3D] = []
 var last_sky_sample := -100.0
+var _last_biome_pos := Vector3(99999.0, 0.0, 99999.0)
+var _current_biome: Dictionary = Biomes.PROFILES[Biomes.SUNBREAK]
 
 const Salvage = preload("res://game/lanterns.gd")
 const LagoonAudio = preload("res://game/lagoon_audio.gd")
@@ -51,6 +53,8 @@ const Clipper = preload("res://game/clipper_fleet.gd")
 const Regatta = preload("res://game/regatta.gd")
 const Outpost = preload("res://game/outpost_charter.gd")
 const CrownBases = preload("res://game/crown_bases.gd")
+const Biomes = preload("res://game/biomes.gd")
+const GrandRegions = preload("res://game/grand_regions.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -91,6 +95,7 @@ var bent_prop_view := preload("res://game/bent_prop_view.gd").new()
 var regatta_view := preload("res://game/regatta_view.gd").new()
 var outpost_view := preload("res://game/outpost_charter_view.gd").new()
 var bases_view := preload("res://game/crown_bases_view.gd").new()
+var grand_regions := GrandRegions.new()
 var rain_particles: CPUParticles3D
 var chart_pin_id := ""
 var chart_pin_pos := Vector3.ZERO
@@ -178,6 +183,9 @@ func _ready() -> void:
 	add_child(outpost_view)
 	bases_view.name = "CrownBasesAndCaves"
 	add_child(bases_view)
+	grand_regions.name = "GrandArchipelago"
+	add_child(grand_regions)
+	grand_regions.setup(cloud_mat)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -191,7 +199,8 @@ func _ready() -> void:
 	var preview_regatta := "--regatta-preview" in OS.get_cmdline_user_args()
 	var preview_outpost := "--outpost-preview" in OS.get_cmdline_user_args()
 	var preview_crown_bases := "--crown-bases-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases
+	var preview_grand_world := "--grand-world-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -300,6 +309,19 @@ func _ready() -> void:
 						sim.has_flown = true
 						sim.speed = 44.0
 						sim.throttle = 0.56
+					if preview_grand_world:
+						career.clock = 215.0  # golden sunlit approach to Solstice Thermal Balloon Sky-Hub over Caldera Hot Springs!
+						career.kiln.deliver(150.0)
+						career.scrip = 1200
+						career.fleet.owned_bases.assign([FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC])
+						career.orlov.visited = true
+						sim.pos = Vector3(2760.0, 304.0, -520.0)
+						sim.yaw = PI * 0.5
+						sim.wet = false
+						sim.on_deck = false
+						sim.has_flown = true
+						sim.speed = 38.0
+						sim.throttle = 0.48
 					if preview_return:
 						career.service.send_to_kiln(career.clock - Service.TRANSFER_SECONDS)
 						career.service.advance_transfer(career.clock)
@@ -367,8 +389,8 @@ func _ready() -> void:
 	_kiln_ferry_announced = career.night_shift.ferry_home(career.clock)
 	_kiln_visit_zone = career.horizontal_distance(sim.pos, Region.KILN_SLIP) < 320.0
 	cam = Camera3D.new()
-	cam.fov = 59
-	cam.far = 6400.0
+	cam.fov = 60
+	cam.far = 14000.0
 	add_child(cam)
 	cam.current = true
 	cam.position = sim.pos + Vector3(10, 7, 22)
@@ -435,8 +457,8 @@ func make_world() -> void:
 	sun.shadow_enabled = true
 	add_child(sun)
 	var water := PlaneMesh.new()
-	water.size = Vector2(9600, 9600)
-	var surface := mesh(self, water, Vector3.ZERO, Color("#377f86"))
+	water.size = Vector2(26000, 26000)
+	var surface := mesh(self, water, Vector3(0.0, 0.0, -2000.0), Color("#0d5c78"))
 	sea_mat = ShaderMaterial.new()
 	sea_mat.shader = preload("res://game/mint_water.gdshader")
 	surface.material_override = sea_mat
@@ -1024,6 +1046,16 @@ func _toggle_chart_pin(port_id: String) -> void:
 			audio_cues.sound("radio_click")
 			flash("Compass pinned to %s." % chart_pin_name)
 		return
+	if port_id.begins_with("grand:"):
+		var lspec := Biomes.landmark_spec(port_id.trim_prefix("grand:"))
+		if not lspec.is_empty():
+			chart_pin_id = port_id
+			chart_pin_pos = lspec["pos"]
+			chart_pin_name = str(lspec["name"])
+			carrier_chart = false
+			audio_cues.sound("radio_click")
+			flash("Compass pinned to %s." % chart_pin_name)
+		return
 	var spec := ChartTable.port_spec(port_id)
 	if spec.is_empty():
 		return
@@ -1138,6 +1170,9 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	drift += career.service.wind(sim.pos, career.clock) + Kiln.wind(sim.pos, career.clock) + Kiln.shoulder_wind(sim.pos, career.clock)
 	drift += career.night_shift.exposed_drift(sim.pos, career.clock)
 	drift += career.breach.thermal_wind(sim.pos, career.clock, breach_unlocked)
+	var hot_updraft: float = grand_regions.thermal_updraft_at(sim.pos)
+	if hot_updraft > 0.05 and not sim.wet and not sim.on_deck:
+		drift.y += hot_updraft
 	var outer_wind := 1.0 - smoothstep(65.0, 240.0, sim.pos.distance_to(Region.RAFT_REACH))
 	drift.z += 4.5 * outer_wind * (smoothstep(-545.0, -455.0, sim.pos.z))
 	drift *= float(tuning.get("wind_damp_scale", 1.0))
@@ -1148,7 +1183,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	cam_shake = maxf(0.0, cam_shake - dt * 1.8)
 	landing_badge_time = maxf(0.0, landing_badge_time - dt)
 	var was_on_deck: bool = sim.on_deck
-	var runway_y: float = career.bases.runway_height_at(sim.pos)
+	var runway_y: float = maxf(career.bases.runway_height_at(sim.pos), grand_regions.runway_height_at(sim.pos))
 	sim.tick(dt, power, nose, turn, boost, drift, tow_drag, shore.aircraft_motion, runway_y)
 	if not was_on_deck and sim.on_deck:
 		audio_cues.sound("wrench", 0.92)
@@ -1288,6 +1323,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		save_career()
 	outpost_view.sync(career.outpost, career.clock, dt)
 	bases_view.sync(career.bases, career.clock)
+	grand_regions.tick(career.clock, dt)
 	escort_view.sync(career.escort, sim.pos, career.clock)
 	cormorant.sync(career.passage, dt)
 	audio_cues.carrier_sound(sim.pos.distance_to(career.passage.pos) < 210.0 and not career.passage.moored(),
@@ -1390,7 +1426,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		cue.text = flash_text
 	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   Steam %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100,sim.steam*100, sky_clock.report_at(career.clock)]
 	var active_craft_label: String = Regatta.GANNET_NAME if racer_clipper else (Clipper.SOVEREIGN_NAME if heavy_clipper else career.service.craft_name(career.service.active))
-	cockpit_hud.update_header(active_craft_label, career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0)
+	cockpit_hud.update_header(active_craft_label, career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0, str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
 	cockpit_hud.update_flight_instruments(phase, sim.speed, sim.pos.y - Flight.WATERLINE, sim.vs, sim.throttle, sim.steam, firing, sim.on_step, false)
 	cockpit_hud.update_workshop_badges(career.workshop.hull, career.workshop.equipped_tags(), false)
 	cockpit_hud.update_landing_feedback(landing_badge_text, landing_badge_heavy, landing_badge_time > 0.0)
@@ -2034,6 +2070,15 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 				else:
 					audio_cues.sound("steam")
 					result = "%s strip service: Flash-Steam topped to 100%%." % str(afs["name"])
+			elif sim.on_deck and sim.speed <= 8.0 and not grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed).is_empty():
+				var shub: Dictionary = grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed)
+				sim.steam = 1.0
+				var patch_s := ""
+				if career.workshop.hull < 0.99:
+					career.workshop.hull = minf(1.0, career.workshop.hull + 0.25)
+					patch_s = " & hull patched to %d%%" % roundi(career.workshop.hull * 100.0)
+				audio_cues.sound("steam")
+				result = "%s deck crew topped Flash-Steam to 100%%%s. [Tab] Workshop open." % [str(shub["name"]), patch_s]
 			elif at_public_slip():
 				use_public_slip()
 				result = "__handled__"
@@ -2482,6 +2527,9 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 			var af_s: Dictionary = career.bases.airfield_at(sim.pos)
 			var af_v := "Load Crown Express · %s" % str(af_s["name"]) if not career.bases.express_active() else "Top up steam · %s" % str(af_s["name"])
 			primary = {"key": KEY_F, "key_label": "F", "verb": af_v}
+		elif sim.on_deck and sim.speed <= 8.0 and not grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed).is_empty():
+			var shub_p: Dictionary = grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed)
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Deck service & patch · %s" % str(shub_p["name"])}
 		elif at_public_slip():
 			var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Port Orlov" if at_orlov_slip() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven"))))
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor & top up steam · %s" % slip_name}
@@ -2723,9 +2771,12 @@ func make_lampwick() -> void:
 	place_sign(crane + Vector3.UP * 5, "LAMPWICK CRANE")
 
 func update_conditions() -> void:
-	if absf(career.clock - last_sky_sample) < 0.25:
+	if absf(career.clock - last_sky_sample) < 0.25 and sim.pos.distance_squared_to(_last_biome_pos) < 400.0:
 		return
 	last_sky_sample = career.clock
+	_last_biome_pos = sim.pos
+	var biome: Dictionary = Biomes.sample(sim.pos)
+	_current_biome = biome
 	var day: float = sky_clock.light_at(career.clock)
 	var mist: float = sky_clock.mist_at(career.clock)
 	var squall: float = sky_clock.squall_at(career.clock)
@@ -2740,21 +2791,28 @@ func update_conditions() -> void:
 	var sky_mat := sky_env.sky.sky_material as ShaderMaterial
 	sky_mat.set_shader_parameter("daylight", day)
 	sky_mat.set_shader_parameter("sea_mist", mist)
-	sky_env.ambient_light_energy = lerpf(0.34, 0.44, day)
-	sky_env.ambient_light_color = Color("#66889f").lerp(Color("#c0d9d8"), day)
-	var basin_air := maxf(smoothstep(960.0, 1630.0, -sim.pos.z), smoothstep(510.0, 1020.0, absf(sim.pos.x)))
-	sky_env.fog_density = lerpf(0.0018, 0.00048, basin_air) + 0.0056 * mist * lerpf(1.0, 0.19, basin_air)
-	sky_env.fog_light_color = Color("#29465a").lerp(Palette.MIST, day)
-	sunlight.light_energy = lerpf(0.14, 0.90, day) * (1.0 - 0.42 * mist) * (1.0 - 0.30 * squall)
-	sunlight.light_color = Color("#98bada").lerp(Color("#ffe4b8"), day)
-	sunlight.rotation_degrees.x = lerpf(-10.0, -41.0, day)
+	sky_mat.set_shader_parameter("upper", biome["sky_upper"])
+	sky_mat.set_shader_parameter("lower", biome["sky_lower"])
+	sky_mat.set_shader_parameter("sun_tint", biome["sun_tint"])
+	sky_mat.set_shader_parameter("haze_tint", biome["fog_color"])
+	sky_env.ambient_light_energy = lerpf(0.32, float(biome["ambient_energy"]), day)
+	sky_env.ambient_light_color = Color("#587696").lerp(biome["ambient_color"], day)
+	sky_env.fog_density = float(biome["fog_density"]) + 0.0028 * mist
+	sky_env.fog_light_color = Color("#1e344a").lerp(biome["fog_color"], day)
+	sunlight.light_energy = lerpf(0.16, float(biome["sun_energy"]), day) * (1.0 - 0.38 * mist) * (1.0 - 0.28 * squall)
+	sunlight.light_color = Color("#98bada").lerp(biome["sun_color"], day)
+	sunlight.rotation_degrees.x = lerpf(-12.0, -43.0, day)
 	sea_mat.set_shader_parameter("daylight", day)
 	sea_mat.set_shader_parameter("sea_mist", mist)
+	sea_mat.set_shader_parameter("distance_haze", biome["fog_color"])
 	if cloud_mat != null:
 		cloud_mat.set_shader_parameter("daylight", day)
 		cloud_mat.set_shader_parameter("sea_mist", mist)
+		cloud_mat.set_shader_parameter("lit_tint", biome["cloud_lit"])
+		cloud_mat.set_shader_parameter("shadow_tint", biome["cloud_shadow"])
+		cloud_mat.set_shader_parameter("haze_tint", biome["fog_color"])
 	for lamp in lamps:
-		lamp.light_energy = lerpf(1.43, 0.58, day)
+		lamp.light_energy = lerpf(1.48, 0.62, day)
 
 
 func can_berth() -> bool:
@@ -2985,6 +3043,9 @@ func workshop_port() -> String:
 		var wp_site: Dictionary = career.bases.at_workshop_plateau(sim.pos, sim.on_deck, sim.speed)
 		if not wp_site.is_empty():
 			return str(wp_site["name"])
+		var shub_w: Dictionary = grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed)
+		if not shub_w.is_empty():
+			return str(shub_w["name"])
 	if not sim.wet or sim.speed > 4.0:
 		return ""
 	if career.horizontal_distance(sim.pos, Career.GROTTO) <= 43.0:
@@ -4395,7 +4456,8 @@ func render_cormorant(dt: float, piloting: bool) -> void:
 			airship_secondary.append({"key": KEY_M, "key_label": "M", "verb": "Switch mast"})
 
 	cockpit_hud.set_board_open(false)
-	cockpit_hud.update_header("Cormorant", career.balance(), 1600.0 if bulk else 0.0, sky_clock.report_at(career.clock), flash_time > 0.0)
+	var ab_biome: Dictionary = Biomes.sample(career.passage.pos)
+	cockpit_hud.update_header("Cormorant", career.balance(), 1600.0 if bulk else 0.0, sky_clock.report_at(career.clock), flash_time > 0.0, str(ab_biome.get("name", "Sunbreak Shoals")), str(ab_biome.get("danger", "SAFE HAVEN")), bool(ab_biome.get("safe", true)))
 	cockpit_hud.update_compass(passage.yaw, compass_bearing, compass_name, compass_range, not passage.moored())
 	cockpit_hud.update_flight_instruments("Made fast" if passage.moored() else "Under way", passage.speed, passage.pos.y, passage.heave, passage.throttle, 1.0, false, false, true)
 	cockpit_hud.update_workshop_badges(career.workshop.hull, "", true)

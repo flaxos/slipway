@@ -1,16 +1,19 @@
 shader_type spatial;
 render_mode diffuse_burley;
 
-// Kiln Bay Earth-and-Basalt Mesa Cliffs:
-// Stratified warm volcanic earth, dark surf-washed basalt ledges, sunlit Ghibli
-// sage-meadow grass on flat plateau tops & mid-cliff terraces, and Poly Haven CC0
-// 1K `seaside_rock` normal + roughness detail on sheer rock faces.
+// Grand 4-Biome Earth, Sand & Stratified Cliff Shader:
+// Pairs Poly Haven CC0 1K `seaside_rock` triplanar normal + roughness maps with
+// real-time per-pixel regional biome geology across all 4 Grand Archipelago regions:
+//  - Sunbreak Shoals: warm golden-yellow sand beaches, sunlit limestone/basalt & lush emerald meadows
+//  - Caldera Hot Springs: volcanic obsidian-basalt, warm ochre geothermal tuff & sage-gold mesa caps
+//  - Red-Arch Pirate Reef: sun-baked terracotta & ochre horizontal canyon sandstone + warm sand coves
+//  - Cloud-Deck Citadel: alpine blue-slate fortress rock, tarnished brass mineral veins & frost-bright crowns
 
 uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform float primary_scale = 0.024;
-uniform float detail_scale = 0.086;
-uniform float normal_strength = 2.65;
+uniform float primary_scale = 0.022;
+uniform float detail_scale = 0.082;
+uniform float normal_strength = 2.60;
 uniform float grass_amount = 1.0;
 uniform vec3 masonry_tint = vec3(0.32, 0.33, 0.30);
 
@@ -46,61 +49,111 @@ void fragment() {
 	vec3 p = world_point;
 	vec3 wn = normalize(world_normal);
 	float cam_dist = distance(CAMERA_POSITION_WORLD, p);
-	float detail_fade = 1.0 - smoothstep(480.0, 1300.0, cam_dist);
+	float detail_fade = 1.0 - smoothstep(650.0, 2200.0, cam_dist);
+
+	// Per-pixel 4-Biome weights (matches Biomes.weights & mint_water.gdshader!)
+	float w_caldera = smoothstep(980.0, 2150.0, p.x);
+	float w_pirate = smoothstep(980.0, 2150.0, -p.x);
+	float w_citadel = smoothstep(1900.0, 3300.0, -p.z);
+	w_caldera *= (1.0 - w_citadel * 0.72);
+	w_pirate *= (1.0 - w_citadel * 0.72);
+	float w_sunbreak = clamp(1.0 - (w_caldera + w_pirate + w_citadel), 0.0, 1.0);
+	float w_sum = max(w_sunbreak + w_caldera + w_pirate + w_citadel, 0.0001);
+	w_sunbreak /= w_sum;
+	w_caldera /= w_sum;
+	w_pirate /= w_sum;
+	w_citadel /= w_sum;
 
 	// Seamless triplanar normal + contrast-normalized roughness from Poly Haven seaside_rock
 	vec3 w = pow(abs(wn), vec3(4.0));
 	w /= max(w.x + w.y + w.z, 1e-4);
 	vec3 n_macro = sample_triplanar_normal(p, wn, w, primary_scale, normal_strength);
-	vec3 n_micro = sample_triplanar_normal(p, wn, w, detail_scale, normal_strength * 0.62);
-	vec3 n_world = normalize(mix(n_macro, n_micro, 0.38));
+	vec3 n_micro = sample_triplanar_normal(p, wn, w, detail_scale, normal_strength * 0.60);
+	vec3 n_world = normalize(mix(n_macro, n_micro, 0.36));
 
-	// Flat plateau tops & gentle grassy terraces keep calmer micro-normals than sheer cliffs
-	float flatness = smoothstep(0.56, 0.86, wn.y) * grass_amount;
+	float flatness = smoothstep(0.55, 0.85, wn.y) * grass_amount;
 	float rock_mask = 1.0 - flatness;
-	vec3 final_wn = normalize(mix(wn, n_world, mix(0.26, 1.0, rock_mask)));
+	vec3 final_wn = normalize(mix(wn, n_world, mix(0.24, 1.0, rock_mask)));
 	vec3 n_view = normalize((VIEW_MATRIX * vec4(final_wn, 0.0)).xyz);
 	NORMAL = normalize(mix(NORMAL, n_view, detail_fade));
 
 	float r_raw = mix(sample_triplanar_rough(p, w, primary_scale), sample_triplanar_rough(p, w, detail_scale), 0.35);
 	float r_norm = clamp((r_raw - 0.785) / 0.065, 0.0, 1.0);
 
-	// Stratified volcanic earth & basalt rock layers (horizontal warped bedding, NO vertical stripes)
-	float warp = sin(p.x * 0.015 + p.z * 0.012) * 8.0 + cos(p.x * 0.036 - p.z * 0.027) * 3.2;
+	// Horizontal warped geological strata
+	float warp = sin(p.x * 0.011 + p.z * 0.009) * 10.0 + cos(p.x * 0.028 - p.z * 0.022) * 3.8;
 	float y_strata = p.y + warp;
-	float band_a = 0.5 + 0.5 * sin(y_strata * 0.15);
-	float band_b = 0.5 + 0.5 * cos(y_strata * 0.36 + sin(p.x * 0.024) * 1.9);
+	float band_a = 0.5 + 0.5 * sin(y_strata * 0.13);
+	float band_b = 0.5 + 0.5 * cos(y_strata * 0.32 + sin(p.x * 0.019) * 1.9);
+	float strata_mix = clamp(band_a * 0.62 + band_b * 0.32, 0.0, 1.0);
 
-	vec3 wet_basalt = vec3(0.062, 0.105, 0.125);
-	vec3 slate_rock = vec3(0.130, 0.180, 0.195);
-	vec3 warm_tuff = vec3(0.310, 0.245, 0.175);
-	vec3 cliff_earth = vec3(0.385, 0.285, 0.190);
-	vec3 meadow_deep = vec3(0.220, 0.335, 0.210);
-	vec3 meadow_sun = vec3(0.425, 0.495, 0.285);
+	// 1) Sunbreak Shoals: warm coastal limestone/basalt, golden-yellow sand beaches, lush emerald grass
+	vec3 sb_rock = mix(vec3(0.18, 0.24, 0.25), vec3(0.46, 0.39, 0.27), strata_mix);
+	vec3 sb_earth = vec3(0.49, 0.38, 0.23);
+	vec3 sb_grass_a = vec3(0.17, 0.42, 0.22);
+	vec3 sb_grass_b = vec3(0.44, 0.58, 0.27);
+	vec3 sb_sand = vec3(0.91, 0.78, 0.45);
 
-	// Build rich earth-and-stone cliff gradient (or dressed volcanic ashlar masonry when grass_amount == 0)
-	vec3 rock_col = mix(slate_rock, warm_tuff, clamp(band_a * 0.62 + band_b * 0.32, 0.0, 1.0));
-	float earth_shoulder = smoothstep(0.24, 0.60, wn.y) * smoothstep(14.0, 38.0, p.y) * grass_amount;
-	rock_col = mix(rock_col, cliff_earth, earth_shoulder * 0.68);
-	// When rendered on viaduct piers / retaining walls (grass_amount == 0), lean into dressed coastal stone
+	// 2) Caldera Hot Springs: dark volcanic basalt, glowing ochre sulfur tuff, sage-gold mesa caps
+	vec3 ca_rock = mix(vec3(0.11, 0.15, 0.17), vec3(0.38, 0.26, 0.16), strata_mix);
+	vec3 ca_earth = vec3(0.46, 0.31, 0.17);
+	vec3 ca_grass_a = vec3(0.24, 0.34, 0.20);
+	vec3 ca_grass_b = vec3(0.50, 0.48, 0.26);
+	vec3 ca_sand = vec3(0.68, 0.56, 0.36);
+
+	// 3) Red-Arch Pirate Reef: dramatic sun-baked terracotta & canyon-ochre sandstone!
+	vec3 pr_rock = mix(vec3(0.45, 0.20, 0.14), vec3(0.76, 0.42, 0.23), strata_mix);
+	vec3 pr_earth = vec3(0.68, 0.34, 0.18);
+	vec3 pr_grass_a = vec3(0.32, 0.38, 0.20);
+	vec3 pr_grass_b = vec3(0.58, 0.52, 0.26);
+	vec3 pr_sand = vec3(0.88, 0.68, 0.39);
+
+	// 4) Cloud-Deck Citadel: monumental alpine blue-slate, oxidized brass veins & snow-bright ledges
+	vec3 ci_rock = mix(vec3(0.14, 0.19, 0.27), vec3(0.34, 0.40, 0.49), strata_mix);
+	vec3 ci_earth = vec3(0.44, 0.39, 0.30);
+	vec3 ci_grass_a = vec3(0.24, 0.34, 0.32);
+	vec3 ci_grass_b = vec3(0.68, 0.75, 0.80);
+	vec3 ci_sand = vec3(0.42, 0.46, 0.50);
+
+	vec3 rock_col = sb_rock * w_sunbreak + ca_rock * w_caldera + pr_rock * w_pirate + ci_rock * w_citadel;
+	vec3 earth_col = sb_earth * w_sunbreak + ca_earth * w_caldera + pr_earth * w_pirate + ci_earth * w_citadel;
+	vec3 grass_deep = sb_grass_a * w_sunbreak + ca_grass_a * w_caldera + pr_grass_a * w_pirate + ci_grass_a * w_citadel;
+	vec3 grass_sun = sb_grass_b * w_sunbreak + ca_grass_b * w_caldera + pr_grass_b * w_pirate + ci_grass_b * w_citadel;
+	vec3 sand_col = sb_sand * w_sunbreak + ca_sand * w_caldera + pr_sand * w_pirate + ci_sand * w_citadel;
+
+	float earth_shoulder = smoothstep(0.24, 0.60, wn.y) * smoothstep(14.0, 42.0, p.y) * grass_amount;
+	rock_col = mix(rock_col, earth_col, earth_shoulder * 0.62);
+	// Dressed masonry override for viaducts/piers (grass_amount == 0)
 	rock_col = mix(masonry_tint * mix(0.84, 1.12, band_b), rock_col, clamp(grass_amount, 0.0, 1.0));
-	// Dark wet surf band at sea level
-	float surf_wet = 1.0 - smoothstep(-1.0, 14.5, p.y);
-	rock_col = mix(rock_col, wet_basalt, surf_wet * 0.78);
 
-	// Sculpted sky-catch & deep crevice relief from scanned normal map on cliff faces
+	// Warm yellow-gold sandy beach band on low coastal skirts in Sunbreak Shoals & Pirate Reef!
+	float beach_slope = smoothstep(0.26, 0.68, wn.y);
+	float beach_height = smoothstep(-0.8, 2.2, p.y) * (1.0 - smoothstep(6.5, 13.5, p.y));
+	float beach_mask = beach_slope * beach_height * grass_amount * (w_sunbreak * 0.96 + w_pirate * 0.85 + w_caldera * 0.35);
+	rock_col = mix(rock_col, sand_col, clamp(beach_mask, 0.0, 0.96));
+
+	// Dark wet surf rock on sheer sea-level rock (suppressed on sandy beaches)
+	float surf_wet = (1.0 - smoothstep(-1.0, 11.5, p.y)) * (1.0 - beach_mask * 0.85);
+	vec3 wet_rock = mix(vec3(0.06, 0.11, 0.14), vec3(0.22, 0.10, 0.08), w_pirate);
+	rock_col = mix(rock_col, wet_rock, surf_wet * 0.72);
+
+	// Sculpted sky-catch & deep crevice relief from scanned normal map
 	float up_catch = clamp((n_world.y - wn.y) * 1.15, -0.34, 0.36);
 	float crevice = clamp(1.0 - dot(n_world, wn), 0.0, 1.0);
 	rock_col *= 1.0 + up_catch * 0.42 * detail_fade;
-	rock_col *= 1.0 - crevice * 0.48 * detail_fade;
+	rock_col *= 1.0 - crevice * 0.46 * detail_fade;
 
-	// Lush Ghibli sage-and-gold meadow covering flat mesa plateaus & stepped cliff terraces
-	float grass_patch = 0.5 + 0.5 * sin(p.x * 0.032 + cos(p.z * 0.026) * 1.8);
-	vec3 grass_col = mix(meadow_deep, meadow_sun, clamp(grass_patch * 0.68 + (1.0 - r_norm) * 0.22, 0.0, 1.0));
-	vec3 color = mix(rock_col, grass_col, flatness * smoothstep(6.0, 18.0, p.y));
+	// Lush sunlit meadow on flat mesa plateaus & terraced ledges
+	float grass_patch = 0.5 + 0.5 * sin(p.x * 0.028 + cos(p.z * 0.023) * 1.8);
+	vec3 grass_col = mix(grass_deep, grass_sun, clamp(grass_patch * 0.68 + (1.0 - r_norm) * 0.22, 0.0, 1.0));
+	// High-altitude alpine frost above 380 m in Cloud-Deck Citadel
+	float high_frost = smoothstep(370.0, 480.0, p.y) * w_citadel;
+	grass_col = mix(grass_col, vec3(0.84, 0.89, 0.94), high_frost * 0.65);
 
-	float rough_rock = mix(mix(0.54, 0.97, r_norm), mix(0.28, 0.74, r_norm), surf_wet);
-	ROUGHNESS = mix(0.95, mix(rough_rock, 0.94, flatness), detail_fade);
-	SPECULAR = mix(0.36, 0.58, (1.0 - r_norm) * rock_mask * detail_fade);
+	vec3 color = mix(rock_col, grass_col, flatness * smoothstep(10.0, 22.0, p.y));
+
+	float rough_rock = mix(mix(0.54, 0.96, r_norm), mix(0.28, 0.72, r_norm), surf_wet);
+	ROUGHNESS = mix(0.94, mix(rough_rock, 0.93, flatness), detail_fade);
+	SPECULAR = mix(0.36, 0.56, (1.0 - r_norm) * rock_mask * detail_fade);
 	ALBEDO = color;
 }

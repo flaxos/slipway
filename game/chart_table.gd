@@ -14,17 +14,18 @@ const Kiln = preload("res://game/kiln_recovery.gd")
 const FleetDispatch = preload("res://game/fleet_dispatch.gd")
 const Outpost = preload("res://game/outpost_charter.gd")
 const CrownBases = preload("res://game/crown_bases.gd")
+const Biomes = preload("res://game/biomes.gd")
 
 const PORTS := [
-	{"id": "jacks", "name": "Barnacle Jack’s", "pos": Career.HOME, "kind": "home", "label_off": Vector2(10, 6)},
-	{"id": "wrens", "name": "Wren’s Grotto", "pos": Career.GROTTO, "kind": "hub", "label_off": Vector2(12, 4)},
-	{"id": "crown", "name": "Crown Relay", "pos": Career.CROWN, "kind": "spire", "label_off": Vector2(10, 2)},
-	{"id": "kettle", "name": "Boiling Kettle", "pos": Career.BLINK, "kind": "salvage", "label_off": Vector2(-94, 14)},
-	{"id": "needlehaven", "name": "Needlehaven", "pos": Region.NEEDLEHAVEN, "kind": "slip", "label_off": Vector2(-88, -8)},
-	{"id": "lampwick", "name": "Lampwick Inlet", "pos": Charter.HARBOR, "kind": "port", "label_off": Vector2(-100, -6)},
+	{"id": "jacks", "name": "Barnacle Jack’s", "pos": Career.HOME, "kind": "home", "label_off": Vector2(-94, 14)},
+	{"id": "wrens", "name": "Wren’s Grotto", "pos": Career.GROTTO, "kind": "hub", "label_off": Vector2(10, -8)},
+	{"id": "crown", "name": "Crown Relay", "pos": Career.CROWN, "kind": "spire", "label_off": Vector2(10, -2)},
+	{"id": "kettle", "name": "Boiling Kettle", "pos": Career.BLINK, "kind": "salvage", "label_off": Vector2(-92, 16)},
+	{"id": "needlehaven", "name": "Needlehaven", "pos": Region.NEEDLEHAVEN, "kind": "slip", "label_off": Vector2(-86, -8)},
+	{"id": "lampwick", "name": "Lampwick Inlet", "pos": Charter.HARBOR, "kind": "port", "label_off": Vector2(-98, -6)},
 	{"id": "bellwater", "name": "Bellwater Basin", "pos": Region.BELLWATER, "kind": "port", "label_off": Vector2(12, 4)},
-	{"id": "far_lantern", "name": "Far Lantern", "pos": Region.RAFT_DESK, "kind": "raft", "label_off": Vector2(-28, 22)},
-	{"id": "kiln_bay", "name": "Kiln Bay", "pos": Region.KILN_SLIP, "kind": "volcano", "label_off": Vector2(-58, 22)},
+	{"id": "far_lantern", "name": "Far Lantern", "pos": Region.RAFT_DESK, "kind": "raft", "label_off": Vector2(-34, 20)},
+	{"id": "kiln_bay", "name": "Kiln Bay", "pos": Region.KILN_SLIP, "kind": "volcano", "label_off": Vector2(-24, -14)},
 	{"id": "port_orlov", "name": "Port Orlov", "pos": Region.ORLOV_SLIP, "kind": "citadel", "label_off": Vector2(-28, 22)},
 ]
 
@@ -62,20 +63,20 @@ func _ready() -> void:
 	offset_bottom = 266
 
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color("#122a2d", 0.96)
-	bg.border_color = Palette.LANTERN.lerp(Color("#6b978c"), 0.30)
+	bg.bg_color = Color(Palette.IRON_DARK, 0.97)
+	bg.border_color = Palette.BRASS
 	bg.set_border_width_all(2)
-	bg.border_width_top = 3
-	bg.set_corner_radius_all(12)
+	bg.border_width_top = 4
+	bg.set_corner_radius_all(3)
 	bg.content_margin_left = 18
 	bg.content_margin_right = 18
 	bg.content_margin_top = 14
 	bg.content_margin_bottom = 14
 	add_theme_stylebox_override("panel", bg)
 
-	_btn_normal = _style(Color("#1d4244", 0.94), Color("#6a968b", 0.80), 1, 7, 9, 4)
-	_btn_hover = _style(Color("#2a5959", 0.99), Palette.LANTERN, 1, 7, 9, 4)
-	_btn_disabled = _style(Color("#153033", 0.72), Color("#3d5c57", 0.45), 1, 7, 9, 4)
+	_btn_normal = _style(Color(Palette.IRON_PANEL, 0.95), Palette.BRASS_DIM, 1, 2, 9, 4)
+	_btn_hover = _style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 1, 2, 9, 4)
+	_btn_disabled = _style(Color("#12151a", 0.75), Color(Palette.BRASS_DIM, 0.35), 1, 2, 9, 4)
 
 	var root_col := VBoxContainer.new()
 	root_col.add_theme_constant_override("separation", 10)
@@ -85,8 +86,8 @@ func _ready() -> void:
 	header.add_theme_constant_override("separation", 8)
 	root_col.add_child(header)
 
-	title_label = _make_label(header, 17, Palette.LANTERN, false)
-	title_label.text = "ARCHIPELAGO CHART"
+	title_label = _make_label(header, 17, Palette.BRASS_BRIGHT, false)
+	title_label.text = "GRAND ARCHIPELAGO CHART"
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	weather_label = _make_label(header, 12, Color("#b9d8cb"), false)
@@ -121,7 +122,7 @@ func _ready() -> void:
 	map_frame.custom_minimum_size = Vector2(582, 384)
 	map_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_frame.add_theme_stylebox_override("panel", _style(Color("#0f2528", 1.0), Color("#4e7870", 0.75), 1, 9, 4, 4))
+	map_frame.add_theme_stylebox_override("panel", _style(Color("#10171f", 1.0), Palette.BRASS, 2, 2, 4, 4))
 	body.add_child(map_frame)
 
 	canvas = _ChartCanvas.new()
@@ -179,12 +180,14 @@ func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y
 
 func _section_box(parent: Control, heading_text: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _style(Color("#17363a", 0.90), Color("#4f7870", 0.60), 1, 8, 9, 6))
+	var st := _style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 1, 2, 9, 6)
+	st.border_width_left = 3
+	panel.add_theme_stylebox_override("panel", st)
 	parent.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 3)
 	panel.add_child(col)
-	var lbl := _make_label(col, 11, Palette.LANTERN)
+	var lbl := _make_label(col, 11, Palette.BRASS_BRIGHT)
 	lbl.text = heading_text
 	return col
 
@@ -452,12 +455,12 @@ class _ChartCanvas extends Control:
 		var w := size.x
 		var h := size.y
 		var cx := w * 0.50
-		var cy := h * 0.50
+		var cy := h * 0.56
 		var dx := pos.x
-		var dz := pos.z - (-420.0)
-		var sx := cx + signf(dx) * pow(clampf(absf(dx) / 1320.0, 0.0, 1.15), 0.72) * (w * 0.41)
-		var sy := cy + signf(dz) * pow(clampf(absf(dz) / 1980.0, 0.0, 1.10), 0.62) * (h * 0.41)
-		return Vector2(clampf(sx, 26.0, w - 26.0), clampf(sy, 24.0, h - 24.0))
+		var dz := pos.z - (-650.0)
+		var sx := cx + signf(dx) * pow(clampf(absf(dx) / 3600.0, 0.0, 1.15), 0.64) * (w * 0.44)
+		var sy := cy + signf(dz) * pow(clampf(absf(dz) / 4200.0, 0.0, 1.15), 0.62) * (h * 0.45)
+		return Vector2(clampf(sx, 26.0, w - 26.0), clampf(sy, 22.0, h - 22.0))
 
 	func port_at_point(pt: Vector2) -> String:
 		if bool(state.get("sos_active", false)):
@@ -484,6 +487,10 @@ class _ChartCanvas extends Control:
 				best_d = d
 				best = str(spec["id"])
 		if best.is_empty():
+			for lm in ChartRef.Biomes.GRAND_LANDMARKS:
+				var lp := world_to_map(lm["pos"])
+				if lp.distance_to(pt) < 26.0:
+					return "grand:" + str(lm["id"])
 			for ms in state.get("mesa_sites", []):
 				var mp := world_to_map(ms["pos"]) + Vector2(-10, -10)
 				if mp.distance_to(pt) < 20.0:
@@ -506,21 +513,33 @@ class _ChartCanvas extends Control:
 		var w := size.x
 		var h := size.y
 		var font := ThemeDB.fallback_font
-		# Deep sea-chart graticule
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#10292c"), true)
-		var grid_col := Color("#2b5656", 0.35)
+		# Grand 4-Biome Brass & Maritime Nautical Chart canvas
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#111b24"), true)
+		# Shaded Regional Biome Zones across the 4 grand quadrants
+		draw_rect(Rect2(0, 0, w, h * 0.28), Color("#1c3252", 0.44), true)             # North: Cloud-Deck Citadel
+		draw_rect(Rect2(0, h * 0.28, w * 0.27, h * 0.72), Color("#4a251c", 0.32), true)  # West: Red-Arch Pirate Reef
+		draw_rect(Rect2(w * 0.73, h * 0.28, w * 0.27, h * 0.72), Color("#4a3a1e", 0.34), true) # East: Caldera Hot Springs
+		draw_rect(Rect2(w * 0.27, h * 0.28, w * 0.46, h * 0.72), Color("#154042", 0.32), true) # Center: Sunbreak Shoals
+		var grid_col := Color(PaletteRef.BRASS_DIM, 0.28)
 		for gx in range(1, 6):
 			var x := w * float(gx) / 6.0
 			draw_line(Vector2(x, 0), Vector2(x, h), grid_col, 1.0)
 		for gy in range(1, 5):
 			var y := h * float(gy) / 5.0
 			draw_line(Vector2(0, y), Vector2(w, y), grid_col, 1.0)
-		# Decorative nautical compass rose in lower-left corner
-		var rose := Vector2(48.0, h - 46.0)
-		draw_arc(rose, 22.0, 0.0, TAU, 28, Color("#5d8b81", 0.50), 1.2)
-		draw_line(rose + Vector2(0, -26), rose + Vector2(0, 26), Color("#7aa89c", 0.55), 1.2)
-		draw_line(rose + Vector2(-24, 0), rose + Vector2(24, 0), Color("#7aa89c", 0.45), 1.0)
-		draw_string(font, rose + Vector2(-4, -29), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PaletteRef.LANTERN)
+		# Regional Cartography Watermarks
+		draw_string(font, Vector2(w * 0.36, 16.0), "CLOUD-DECK CITADEL · HIGH CROWN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a6c8e8", 0.78))
+		draw_string(font, Vector2(10.0, h * 0.36), "RED-ARCH", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#e89a72", 0.78))
+		draw_string(font, Vector2(10.0, h * 0.36 + 12.0), "PIRATE REEF", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#e89a72", 0.65))
+		draw_string(font, Vector2(w - 118.0, h * 0.36), "CALDERA HOT", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#f2c878", 0.78))
+		draw_string(font, Vector2(w - 118.0, h * 0.36 + 12.0), "SPRINGS & HUBS", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#6de8d8", 0.72))
+		draw_string(font, Vector2(w * 0.38, h - 10.0), "SUNBREAK SHOALS · SAFE HAVEN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#7de0c4", 0.72))
+		# Decorative brass nautical compass rose in lower-left corner
+		var rose := Vector2(46.0, h - 46.0)
+		draw_arc(rose, 22.0, 0.0, TAU, 28, Color(PaletteRef.BRASS, 0.62), 1.4)
+		draw_line(rose + Vector2(0, -26), rose + Vector2(0, 26), Color(PaletteRef.BRASS_BRIGHT, 0.68), 1.2)
+		draw_line(rose + Vector2(-24, 0), rose + Vector2(24, 0), Color(PaletteRef.BRASS, 0.52), 1.0)
+		draw_string(font, rose + Vector2(-4, -29), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PaletteRef.BRASS_BRIGHT)
 
 		if state.is_empty():
 			return
@@ -630,7 +649,20 @@ class _ChartCanvas extends Control:
 			if mtiers > 0:
 				draw_string(font, mpt + Vector2(-24, -8), "MESA %d/4" % mtiers, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#a7f0e0"))
 
-		# Plot all 9 archipelago ports
+		# Grand 4-Biome Outer Landmarks (clickable to pin!)
+		for lm in ChartRef.Biomes.GRAND_LANDMARKS:
+			var lmid := "grand:" + str(lm["id"])
+			var lpt := world_to_map(lm["pos"])
+			var kind := str(lm["kind"])
+			var lcol := Color("#55ebd8") if kind == "balloon_hub" else (Color("#e87554") if kind == "pirate_reef" else (Color("#a4d2ff") if kind == "high_citadel" else PaletteRef.SAND_GOLD))
+			draw_arc(lpt, 13.5, 0.0, TAU, 20, Color(lcol, 0.72), 1.8)
+			draw_circle(lpt, 5.5, lcol)
+			if pin_id == lmid or _hovered_id == lmid:
+				draw_arc(lpt, 18.0, 0.0, TAU, 22, PaletteRef.BRASS_BRIGHT, 2.0)
+			var loff: Vector2 = lm["label_off"]
+			draw_string(font, lpt + loff, str(lm["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, lcol.lightened(0.18))
+
+		# Plot all 10 archipelago ports
 		for spec in ChartRef.PORTS:
 			var pid: String = spec["id"]
 			var pt := world_to_map(spec["pos"])
