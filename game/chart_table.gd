@@ -6,6 +6,7 @@ signal action_requested(key_code: int)
 signal pin_requested(port_id: String)
 
 const Palette = preload("res://game/palette.gd")
+const UiCraft = preload("res://game/ui_craft.gd")
 const Career = preload("res://game/career.gd")
 const Charter = preload("res://game/charter.gd")
 const Region = preload("res://game/region.gd")
@@ -64,21 +65,11 @@ func _ready() -> void:
 	offset_top = -224
 	offset_bottom = 266
 
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(Palette.IRON_DARK, 0.97)
-	bg.border_color = Palette.BRASS
-	bg.set_border_width_all(2)
-	bg.border_width_top = 4
-	bg.set_corner_radius_all(3)
-	bg.content_margin_left = 18
-	bg.content_margin_right = 18
-	bg.content_margin_top = 14
-	bg.content_margin_bottom = 14
-	add_theme_stylebox_override("panel", bg)
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 20, 16, true))
 
-	_btn_normal = _style(Color(Palette.IRON_PANEL, 0.95), Palette.BRASS_DIM, 1, 2, 9, 4)
-	_btn_hover = _style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 1, 2, 9, 4)
-	_btn_disabled = _style(Color("#12151a", 0.75), Color(Palette.BRASS_DIM, 0.35), 1, 2, 9, 4)
+	_btn_normal = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.95), Palette.BRASS_DIM, 9, 4, false, false)
+	_btn_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 9, 4, false, false)
+	_btn_disabled = UiCraft.make_recessed_style(9, 4, Color(Palette.BRASS_DIM, 0.35))
 
 	var root_col := VBoxContainer.new()
 	root_col.add_theme_constant_override("separation", 10)
@@ -190,9 +181,7 @@ func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y
 
 func _section_box(parent: Control, heading_text: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	var st := _style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 1, 2, 9, 6)
-	st.border_width_left = 3
-	panel.add_theme_stylebox_override("panel", st)
+	panel.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(9, 6, Palette.BRASS_DIM))
 	parent.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 3)

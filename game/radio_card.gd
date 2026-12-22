@@ -2,6 +2,7 @@ extends PanelContainer
 ## Styled character radio & quayside dialogue card with procedural vector portraits.
 
 const Palette = preload("res://game/palette.gd")
+const UiCraft = preload("res://game/ui_craft.gd")
 
 const CAST := {
 	"jack": {
@@ -122,12 +123,12 @@ var role_label: Label
 var channel_badge: Label
 var body_label: Label
 var dismiss_btn: Button
+var accent_bar: ColorRect
 
 var remaining := 0.0
 var total_duration := 8.5
 var current_speaker := ""
 var current_line := ""
-var _card_style: StyleBoxFlat
 var _fade := 0.0
 
 func _ready() -> void:
@@ -142,23 +143,18 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(376, 0)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 
-	_card_style = StyleBoxFlat.new()
-	_card_style.bg_color = Color(Palette.IRON_DARK, 0.95)
-	_card_style.border_color = Palette.BRASS
-	_card_style.set_border_width_all(1)
-	_card_style.border_width_left = 4
-	_card_style.border_width_top = 2
-	_card_style.set_corner_radius_all(2)
-	_card_style.content_margin_left = 12
-	_card_style.content_margin_right = 12
-	_card_style.content_margin_top = 9
-	_card_style.content_margin_bottom = 9
-	add_theme_stylebox_override("panel", _card_style)
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("brass_card", 14, 10, true))
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 11)
+	row.add_theme_constant_override("separation", 10)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(row)
+
+	accent_bar = ColorRect.new()
+	accent_bar.custom_minimum_size = Vector2(4, 0)
+	accent_bar.color = Palette.BRASS_BRIGHT
+	accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(accent_bar)
 
 	portrait = _PortraitBadge.new()
 	portrait.custom_minimum_size = Vector2(54, 54)
@@ -257,7 +253,8 @@ func show_beat(speaker_id: String, line: String, channel := "RADIO", duration :=
 	role_label.text = str(spec["role"])
 	channel_badge.text = channel.to_upper()
 	body_label.text = line
-	_card_style.border_color = spec["accent"]
+	if accent_bar != null:
+		accent_bar.color = spec["accent"]
 	modulate.a = 1.0
 	show()
 	call_deferred("_fit_height")

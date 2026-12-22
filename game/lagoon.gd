@@ -67,6 +67,8 @@ const LivingWorld = preload("res://game/living_world.gd")
 const WorldEconomy = preload("res://game/world_economy.gd")
 const SkyFortress = preload("res://game/sky_fortress.gd")
 const SkyFortressView = preload("res://game/sky_fortress_view.gd")
+const ControlSettings = preload("res://game/control_settings.gd")
+const SettingsPanel = preload("res://game/settings_panel.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -115,6 +117,12 @@ var pilot_walk := PilotWalk.new()
 var combat_view := CombatView.new()
 var living_world := LivingWorld.new()
 var sky_fortress_view := SkyFortressView.new()
+var control_settings := ControlSettings.new()
+var settings_panel := SettingsPanel.new()
+var settings_path := ControlSettings.DEFAULT_PATH
+var settings_open := false
+var _live_mouse_pitch := 0.0
+var _live_mouse_turn := 0.0
 var carrier_turret_mode := false
 var carrier_turret_yaw := 0.0
 var carrier_turret_pitch := 0.08
@@ -228,6 +236,9 @@ func _ready() -> void:
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
+	if not no_save:
+		control_settings.load_file(settings_path)
+	settings_panel.sync_from(control_settings)
 	var preview_kiln := "--kiln-preview" in OS.get_cmdline_user_args()
 	var preview_survey := "--survey-preview" in OS.get_cmdline_user_args()
 	var preview_return := "--return-ferry-preview" in OS.get_cmdline_user_args()
@@ -1111,18 +1122,21 @@ func make_hud() -> void:
 	layer.add_child(board_view)
 	layer.add_child(chart_view)
 	layer.add_child(rigging_hud)
+	layer.add_child(settings_panel)
 	cockpit_hud.action_requested.connect(_queue_ui_key)
 	board_view.action_requested.connect(_queue_ui_key)
 	chart_view.action_requested.connect(_queue_ui_key)
 	chart_view.pin_requested.connect(_toggle_chart_pin)
 	rigging_hud.module_selected.connect(func(k: String) -> void: rigging_kind = k)
 	rigging_hud.action_pressed.connect(_on_rigging_hud_action)
+	settings_panel.settings_changed.connect(_on_controls_changed)
+	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
 	hud_panel = cockpit_hud.hud_panel
 	cue = cockpit_hud.cue
 	hud = cockpit_hud.hud
 	notice = cockpit_hud.notice
 	control_hint = cockpit_hud.control_hint
-	control_hint.text = PLANE_KEYS
+	control_hint.text = control_settings.footer_summary()
 
 func _queue_ui_key(code: int) -> void:
 	if code != 0:
@@ -1221,15 +1235,42 @@ func key(code: int) -> float:
 
 func _physics_process(dt: float) -> void:
 	var actions := {}
-	for code in [KEY_C, KEY_R, KEY_F, KEY_E, KEY_G, KEY_T, KEY_B, KEY_H, KEY_I, KEY_N, KEY_V, KEY_J, KEY_K, KEY_X, KEY_Y, KEY_U, KEY_L, KEY_M, KEY_O, KEY_P, KEY_Q, KEY_TAB, KEY_ESCAPE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_Z, KEY_CTRL, KEY_SHIFT, KEY_COMMA]:
+	for code in [KEY_F1, KEY_C, KEY_R, KEY_F, KEY_E, KEY_G, KEY_T, KEY_B, KEY_H, KEY_I, KEY_N, KEY_V, KEY_J, KEY_K, KEY_X, KEY_Y, KEY_U, KEY_L, KEY_M, KEY_O, KEY_P, KEY_Q, KEY_TAB, KEY_ESCAPE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_Z, KEY_CTRL, KEY_SHIFT, KEY_COMMA]:
 		actions[code] = bool(key(code))
-	if board_mode.is_empty() and not rigging_mode and not pilot_walk.active:
+	# Route custom-rebound action keys cleanly onto canonical action codes
+	var remap := {
+		"interact": KEY_F,
+		"fire_guns": KEY_CTRL,
+		"harpoon": KEY_SHIFT,
+		"walk_deck": KEY_E,
+		"rigging_view": KEY_I,
+		"carrier_helm": KEY_H,
+		"chart_table": KEY_M,
+	}
+	for aid in remap:
+		var bound := control_settings.key_for(aid)
+		if bool(key(bound)):
+			actions[int(remap[aid])] = true
+	if board_mode.is_empty() and not rigging_mode and not pilot_walk.active and not settings_open:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			actions[KEY_CTRL] = true
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 			actions[KEY_SHIFT] = true
-	step_controls(dt, key(KEY_W) - key(KEY_S), key(KEY_UP) - key(KEY_DOWN),
-		key(KEY_D) - key(KEY_A), bool(key(KEY_SPACE)), actions)
+	_live_mouse_pitch = 0.0
+	_live_mouse_turn = 0.0
+	if control_settings.mouse_flight and board_mode.is_empty() and not rigging_mode and not settings_open and not pilot_walk.active:
+		var vp := get_viewport().get_visible_rect().size
+		if vp.x > 10.0 and vp.y > 10.0:
+			var mp := get_viewport().get_mouse_position()
+			var nx := clampf((mp.x / vp.x - 0.5) * 2.0, -1.0, 1.0)
+			var ny := clampf((0.5 - mp.y / vp.y) * 2.0, -1.0, 1.0)
+			_live_mouse_turn = nx if absf(nx) > 0.08 else 0.0
+			_live_mouse_pitch = ny if absf(ny) > 0.08 else 0.0
+	var raw_power := key(control_settings.key_for("throttle_up")) - key(control_settings.key_for("throttle_down"))
+	var raw_nose := key(control_settings.key_for("pitch_up")) - key(control_settings.key_for("pitch_down"))
+	var raw_turn := key(control_settings.key_for("turn_right")) - key(control_settings.key_for("turn_left"))
+	var raw_boost := bool(key(control_settings.key_for("boost")))
+	step_controls(dt, raw_power, raw_nose, raw_turn, raw_boost, actions)
 
 func step_controls(dt: float, power: float, nose: float, turn: float, boost: bool, actions: Dictionary) -> void:
 	var compact: bool = career.service.active == Service.MOTH
@@ -1248,13 +1289,28 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	for ui_code in pending_ui_keys:
 		pressed[ui_code] = true
 	pending_ui_keys.clear()
-	if not board_mode.is_empty() or rigging_mode:
+	if pressed.get(KEY_F1, false) and not settings_panel.is_listening():
+		_set_settings_open(not settings_open)
+	if settings_open:
+		if pressed.get(KEY_ESCAPE, false) and not settings_panel.is_listening():
+			_set_settings_open(false)
+		power = 0.0
+		nose = 0.0
+		turn = 0.0
+		boost = false
+		pressed.clear()
+	elif not board_mode.is_empty() or rigging_mode:
 		if rigging_mode:
 			_step_rigging_mode(dt, power, nose, turn, pressed)
 		power = 0.0
 		nose = 0.0
 		turn = 0.0
 		boost = false
+	else:
+		var mapped_axes: Dictionary = control_settings.apply_axes(power, nose, turn, _live_mouse_pitch, _live_mouse_turn)
+		power = float(mapped_axes["power"])
+		nose = float(mapped_axes["nose"])
+		turn = float(mapped_axes["turn"])
 	if pressed.get(KEY_C, false):
 		board_mode = ""
 		postcard = not postcard
@@ -1280,7 +1336,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		return
 	if pressed.get(KEY_O, false) and career.service.staffed():
 		carrier_chart = not carrier_chart
-	control_hint.text = PLANE_KEYS
+	control_hint.text = control_settings.footer_summary()
 	var airship_wind: Vector3 = sky_clock.wind_at(career.passage.pos, career.clock)
 	career.passage.tick(dt, 0.0, 0.0, 0.0, airship_wind, Career.BLINK, career.clock, shore.tender_motion, career.escort.engine_limit())
 	var was_on_leviathan: bool = sim.on_deck and career.leviathan.is_on_deck(sim.pos)
@@ -1679,7 +1735,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		# Keep the camera out over water when turning beside the cove wall.
 		goal.z = maxf(goal.z, Career.GROTTO.z - 4.0)
 	var camera_anchor: Vector3 = sim.pos + Vector3.UP * 1.25
-	var shake_mag := cam_shake + (0.045 if firing else 0.0)
+	var shake_mag := (cam_shake + (0.045 if firing else 0.0)) * control_settings.camera_shake
 	var shake_vec := Vector3(sin(career.clock * 53.0), cos(career.clock * 47.0), 0.0) * shake_mag * 0.35 if not postcard else Vector3.ZERO
 	if rigging_mode:
 		var snap_c: Vector3 = career.rigging.snap_position(rigging_kind, rigging_cursor)
@@ -4072,7 +4128,7 @@ func update_board() -> void:
 	var chart_open := board_mode == "chart" and not postcard
 	chart_view.visible = chart_open
 	board_view.visible = not board_mode.is_empty() and not chart_open and not postcard
-	cockpit_hud.set_board_open(chart_open or board_view.visible)
+	cockpit_hud.set_board_open(chart_open or board_view.visible or settings_open)
 	if chart_open:
 		chart_view.sync_chart(career, sim.pos, sim.yaw, sky_clock.report_at(career.clock), _last_active_target, chart_pin_id,
 			wingman_view.active(), wingman_view.mode_label(), wingman_view.pos, corsair_view.threat_live(), corsair_view.pos)
@@ -5261,3 +5317,24 @@ func _step_carrier_turret(dt: float, nose: float, turn: float, actions: Dictiona
 		carrier_turret_mode = false
 		audio_cues.sound("radio_click")
 		flash("Stepped off deck gun back onto CSS Sovereign Dawn’s flight deck.")
+
+# ==============================================================================
+# MILESTONE R7 · CONTROLS & AXIS CUSTOMISATION OVERLAY (F1)
+# ==============================================================================
+func _set_settings_open(opened: bool) -> void:
+	settings_open = opened
+	if settings_open:
+		board_mode = ""
+		rigging_mode = false
+		rigging_hud.hide()
+		sim.throttle = 0.0
+		settings_panel.sync_from(control_settings)
+	settings_panel.visible = settings_open
+	cockpit_hud.set_board_open(settings_open or board_view.visible or chart_view.visible)
+	audio_cues.sound("radio_click")
+
+func _on_controls_changed() -> void:
+	control_hint.text = control_settings.footer_summary()
+	if not no_save:
+		control_settings.save_file(settings_path)
+	audio_cues.sound("radio_click")
