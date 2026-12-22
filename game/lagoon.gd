@@ -49,6 +49,7 @@ const BlinkBreach = preload("res://game/blink_breach.gd")
 const Orlov = preload("res://game/orlov_chapter.gd")
 const Clipper = preload("res://game/clipper_fleet.gd")
 const Regatta = preload("res://game/regatta.gd")
+const Outpost = preload("res://game/outpost_charter.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -87,6 +88,7 @@ var port_orlov := preload("res://game/port_orlov.gd").new()
 var corsair_view := preload("res://game/corsair_view.gd").new()
 var bent_prop_view := preload("res://game/bent_prop_view.gd").new()
 var regatta_view := preload("res://game/regatta_view.gd").new()
+var outpost_view := preload("res://game/outpost_charter_view.gd").new()
 var rain_particles: CPUParticles3D
 var chart_pin_id := ""
 var chart_pin_pos := Vector3.ZERO
@@ -170,6 +172,8 @@ func _ready() -> void:
 	add_child(bent_prop_view)
 	regatta_view.name = "VerdigrisRegatta"
 	add_child(regatta_view)
+	outpost_view.name = "WayfarerAndCharter"
+	add_child(outpost_view)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -181,7 +185,8 @@ func _ready() -> void:
 	var preview_orlov := "--orlov-preview" in OS.get_cmdline_user_args()
 	var preview_clipper := "--clipper-preview" in OS.get_cmdline_user_args()
 	var preview_regatta := "--regatta-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta
+	var preview_outpost := "--outpost-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -261,6 +266,20 @@ func _ready() -> void:
 						sim.has_flown = true
 						sim.speed = 64.0
 						sim.throttle = 0.85
+					if preview_outpost:
+						career.clock = 212.0  # sunlit deep-water staging alongside Wayfarer Mobile Outpost + CSS Ironwake overhead!
+						career.kiln.deliver(150.0)
+						career.scrip = 850
+						career.fleet.owned_bases = [FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC]
+						career.orlov.visited = true
+						career.clipper.sovereign_owned = true
+						career.clipper.tomas_hired = true
+						career.regatta.gannet_owned = true
+						career.outpost.owned = true
+						career.outpost.derrick_built = true
+						career.outpost.anchor_id = "orlov_shelf"
+						sim.pos = Outpost.anchor_pos("orlov_shelf") + Vector3(14.0, 0.0, 8.0)
+						sim.yaw = -0.62
 					if preview_return:
 						career.service.send_to_kiln(career.clock - Service.TRANSFER_SECONDS)
 						career.service.advance_transfer(career.clock)
@@ -950,6 +969,31 @@ func _toggle_chart_pin(port_id: String) -> void:
 		audio_cues.sound("radio_click")
 		flash("Compass pinned to Blink-Island: %s." % chart_pin_name)
 		return
+	if port_id == "wayfarer" and career.outpost.owned:
+		chart_pin_id = "wayfarer"
+		chart_pin_pos = career.outpost.world_pos(career.clock)
+		chart_pin_name = "Wayfarer (%s)" % Outpost.anchor_name(career.outpost.anchor_id)
+		carrier_chart = false
+		audio_cues.sound("radio_click")
+		flash("Compass pinned to %s." % chart_pin_name)
+		return
+	if port_id == "convoy":
+		chart_pin_id = "convoy"
+		chart_pin_pos = Outpost.convoy_pose(career.clock)["pos"]
+		chart_pin_name = "CSS Ironwake (108 m)"
+		carrier_chart = false
+		audio_cues.sound("radio_click")
+		flash("Compass pinned to Brass Charter dirigible CSS Ironwake (108 m Crown layer).")
+		return
+	if port_id == "sos_flare" and career.outpost.sos_stage == Outpost.SosStage.SIGNAL:
+		var ssite: Dictionary = career.outpost.current_sos_site()
+		chart_pin_id = "sos_flare"
+		chart_pin_pos = ssite["pos"]
+		chart_pin_name = "SOS · " + str(ssite["name"])
+		carrier_chart = false
+		audio_cues.sound("radio_click")
+		flash("Compass pinned to %s." % chart_pin_name)
+		return
 	var spec := ChartTable.port_spec(port_id)
 	if spec.is_empty():
 		return
@@ -1152,7 +1196,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	var home_berth_pos: Vector3 = career.service.berth_position(wingman_view.origin_berth)
 	if home_berth_pos == Vector3.ZERO:
 		home_berth_pos = Service.STAFF_SLIP
-	var in_truce: bool = career.orlov.in_truce_zone(sim.pos, Career.GROTTO, Career.HOME)
+	var in_truce: bool = career.orlov.in_truce_zone(sim.pos, Career.GROTTO, Career.HOME) or career.outpost.in_wayfarer_truce(sim.pos, career.clock)
 	var wing_intercepting: bool = wingman_view.active() and wingman_view.mode == wingman_view.Mode.INTERCEPT
 	var corsair_ev: Dictionary = corsair_view.tick_corsair(dt, career.orlov.corsair_threat_active(), sim.pos, sim.wet, in_truce, wing_intercepting, wingman_view.pos)
 	match str(corsair_ev.get("event", "")):
@@ -1191,6 +1235,13 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 			flash(str(rev.get("message", "")))
 			save_career()
 	regatta_view.sync(career.regatta, career.clock, dt)
+	var wf_arrived: String = career.outpost.advance_transit(career.clock)
+	if not wf_arrived.is_empty():
+		audio_cues.sound("wayfarer_horn")
+		audio_cues.sound("lamp")
+		flash(wf_arrived)
+		save_career()
+	outpost_view.sync(career.outpost, career.clock, dt)
 	escort_view.sync(career.escort, sim.pos, career.clock)
 	cormorant.sync(career.passage, dt)
 	audio_cues.carrier_sound(sim.pos.distance_to(career.passage.pos) < 210.0 and not career.passage.moored(),
@@ -1469,6 +1520,7 @@ func recovery_point() -> Vector3:
 		Region.KILN_ID: return Region.KILN_SLIP
 		Region.KILN_COVERED_ID: return Region.KILN_COVERED
 		Region.ORLOV_ID: return Region.ORLOV_SLIP
+		Region.WAYFARER_ID: return career.outpost.world_pos(career.clock) + Vector3(14.0, 0.0, 8.0) if career.outpost.owned else Career.HOME
 	return Career.HOME
 
 func recovery_name() -> String:
@@ -1479,7 +1531,24 @@ func recovery_name() -> String:
 		Region.KILN_ID: return "Kiln Bay"
 		Region.KILN_COVERED_ID: return "Ada’s covered slip"
 		Region.ORLOV_ID: return "Port Orlov"
+		Region.WAYFARER_ID: return "Wayfarer (%s)" % Outpost.anchor_name(career.outpost.anchor_id)
 	return "Jack’s"
+
+func at_wayfarer() -> bool:
+	return career.outpost.at_wayfarer(sim.pos, sim.speed, sim.wet, career.clock)
+
+func use_wayfarer_slip() -> void:
+	sim.throttle = 0.0
+	sim.speed = 0.0
+	sim.steam = 1.0
+	career.recovery_mooring = Region.WAYFARER_ID
+	var patch_note := ""
+	if career.workshop.free_touch_up(0.20):
+		patch_note = " Field crew patched hull to %d%%." % roundi(career.workshop.hull * 100.0)
+	audio_cues.sound("wayfarer_horn")
+	audio_cues.sound("lamp")
+	flash("Iona: Secured at Wayfarer (%s). Steam 100%%, R now tows here.%s" % [Outpost.anchor_name(career.outpost.anchor_id), patch_note])
+	save_career()
 
 func at_far_lantern() -> bool:
 	return sim.wet and sim.speed <= 8.0 and career.horizontal_distance(sim.pos, Region.RAFT_DESK) <= 18.0
@@ -1695,21 +1764,70 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			else:
 				audio_cues.sound("strain", 0.85)
 			flash(str(pres.get("message", "")))
-		if pressed.get(KEY_X, false) and board_mode.is_empty() and career.regatta.racing():
-			var wmsg: String = career.regatta.withdraw_race()
-			if not wmsg.is_empty():
-				audio_cues.sound("radio_click")
-				flash(wmsg)
+		if pressed.get(KEY_X, false) and board_mode.is_empty():
+			if career.regatta.racing():
+				var wmsg: String = career.regatta.withdraw_race()
+				if not wmsg.is_empty():
+					audio_cues.sound("radio_click")
+					flash(wmsg)
+			elif career.outpost.sos_active():
+				var smsg: String = career.outpost.stand_down_sos()
+				if not smsg.is_empty():
+					sim.cargo_kg = career.cargo_mass()
+					audio_cues.sound("radio_click")
+					flash(smsg)
+					save_career()
+			elif career.outpost.mail_aboard:
+				var mmsg: String = career.outpost.drop_mail()
+				if not mmsg.is_empty():
+					sim.cargo_kg = career.cargo_mass()
+					audio_cues.sound("radio_click")
+					flash(mmsg)
+					save_career()
 		if pressed.get(KEY_H, false) and at_public_slip():
 			use_public_slip()
 	if pressed.get(KEY_F, false) and not demo:
 		var result := ""
 		var settled_handoff := false
 		var breach_ready: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
-		if career.breach.can_deliver(sim.pos, sim.speed, sim.wet, Career.GROTTO):
-			var bpay: Dictionary = career.breach.deliver(sim.pos, sim.speed, sim.wet, Career.GROTTO)
+		var vault_dock: Vector3 = career.outpost.world_pos(career.clock) if (career.outpost.derrick_built and at_wayfarer()) else Career.GROTTO
+		if career.breach.can_deliver(sim.pos, sim.speed, sim.wet, vault_dock):
+			var bpay: Dictionary = career.breach.deliver(sim.pos, sim.speed, sim.wet, vault_dock)
 			result = str(bpay.get("message", ""))
 			audio_cues.sound("coin")
+			audio_cues.sound("lamp")
+			settled_handoff = true
+		elif career.outpost.can_deliver_sos(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
+			var spay: Dictionary = career.outpost.deliver_sos(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock)
+			result = str(spay.get("message", ""))
+			audio_cues.sound("coin")
+			audio_cues.sound("lamp")
+			settled_handoff = true
+		elif career.outpost.can_deliver_mail(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
+			var mpay: Dictionary = career.outpost.deliver_mail(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock)
+			result = str(mpay.get("message", ""))
+			audio_cues.sound("coin")
+			audio_cues.sound("lamp")
+			settled_handoff = true
+		elif career.outpost.can_pickup_sos(sim.pos, sim.speed, sim.wet):
+			var sos_cov: bool = wingman_view.active() and wingman_view.mode == wingman_view.Mode.COVER
+			var spick: Dictionary = career.outpost.pickup_sos(sim.pos, sim.speed, sim.wet, sos_cov)
+			result = str(spick.get("message", ""))
+			if chart_pin_id == "sos_flare":
+				chart_pin_id = ""
+				chart_pin_pos = Vector3.ZERO
+				chart_pin_name = ""
+			audio_cues.sound("hook")
+			audio_cues.sound("harbour_wake")
+			settled_handoff = true
+		elif career.outpost.can_snag_mail(sim.pos, sim.wet, career.clock):
+			var smail: Dictionary = career.outpost.snag_mail(sim.pos, sim.wet, career.clock)
+			result = str(smail.get("message", ""))
+			if chart_pin_id == "convoy":
+				chart_pin_id = ""
+				chart_pin_pos = Vector3.ZERO
+				chart_pin_name = ""
+			audio_cues.sound("hook")
 			audio_cues.sound("lamp")
 			settled_handoff = true
 		elif career.clipper.can_deliver_heavy(sim.pos, sim.speed, sim.wet):
@@ -1823,6 +1941,9 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			elif at_gannet_slip():
 				toggle_gannet_helm()
 				result = "__handled__"
+			elif at_wayfarer():
+				use_wayfarer_slip()
+				result = "__handled__"
 			elif at_public_slip():
 				use_public_slip()
 				result = "__handled__"
@@ -1854,19 +1975,44 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	var orlov_aboard: bool = career.orlov.plane_active()
 	var heavy_aboard: bool = career.clipper.heavy_active()
 	var racing_cup: bool = career.regatta.racing()
+	var sos_live: bool = career.outpost.sos_active()
+	var mail_live: bool = career.outpost.mail_aboard
 	var active: bool = career.charter.accepted != Charter.NONE
 	var charting_kiln: bool = chart_kiln and not active and not career.carrying_packet() \
-		and not kiln_job and not surveying and not rescue_active and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and not racing_cup
-	var viewing_carrier: bool = not active and not career.carrying_packet() and not charting_kiln and not kiln_job and not surveying and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and not racing_cup and career.service.staffed() \
+		and not kiln_job and not surveying and not rescue_active and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and not racing_cup and not sos_live and not mail_live
+	var viewing_carrier: bool = not active and not career.carrying_packet() and not charting_kiln and not kiln_job and not surveying and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and not racing_cup and not sos_live and not mail_live and career.service.staffed() \
 		and (carrier_chart or (chart_pin_id.is_empty() and sim.pos.distance_to(career.passage.hook_position()) < 135.0)) and not rescue_active
 	var to_basin: bool = career.carrying_packet() or (chart_basin and career.leg == Career.Leg.COMPLETE and not active)
 	var target: Vector3 = career.charter.target() if active else career.target()
+	var sos_dest_wayfarer := false
+	var mail_dest_name := "Wren’s Grotto"
 	if racing_cup:
 		target = career.regatta.current_gate_pos()
 	elif heavy_aboard:
 		target = career.clipper.heavy_target()
+	elif sos_live:
+		if career.outpost.sos_stage == Outpost.SosStage.SIGNAL:
+			target = career.outpost.current_sos_site()["pos"]
+		else:
+			target = Career.GROTTO
+			if career.outpost.anchored(career.clock) and career.horizontal_distance(sim.pos, career.outpost.world_pos(career.clock)) < career.horizontal_distance(sim.pos, Career.GROTTO):
+				target = career.outpost.world_pos(career.clock)
+				sos_dest_wayfarer = true
+	elif mail_live:
+		target = Career.GROTTO
+		mail_dest_name = "Wren’s Grotto"
+		var best_md: float = career.horizontal_distance(sim.pos, Career.GROTTO)
+		if career.horizontal_distance(sim.pos, Region.ORLOV_SLIP) < best_md:
+			best_md = career.horizontal_distance(sim.pos, Region.ORLOV_SLIP)
+			target = Region.ORLOV_SLIP
+			mail_dest_name = "Port Orlov"
+		if career.outpost.anchored(career.clock) and career.horizontal_distance(sim.pos, career.outpost.world_pos(career.clock)) < best_md:
+			target = career.outpost.world_pos(career.clock)
+			mail_dest_name = "Wayfarer Outpost"
 	elif vault_aboard or orlov_aboard:
 		target = Career.GROTTO
+		if vault_aboard and career.outpost.derrick_built and career.outpost.anchored(career.clock) and career.horizontal_distance(sim.pos, career.outpost.world_pos(career.clock)) < career.horizontal_distance(sim.pos, Career.GROTTO):
+			target = career.outpost.world_pos(career.clock)
 	elif escort_active:
 		target = Service.STAFF_SLIP if career.escort.return_pending() else career.passage.hook_position()
 	elif shift_active:
@@ -1884,10 +2030,14 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	elif to_basin:
 		target = Region.basin_waypoint(sim.pos, career.packet == Career.Packet.REPLY, Charter.HARBOR)
 	var pin_active: bool = not chart_pin_id.is_empty() and career.leg == Career.Leg.COMPLETE \
-		and not racing_cup and not vault_aboard and not orlov_aboard and not heavy_aboard and not active and not rescue_active and not escort_active and not surveying and not kiln_job \
+		and not racing_cup and not sos_live and not mail_live and not vault_aboard and not orlov_aboard and not heavy_aboard and not active and not rescue_active and not escort_active and not surveying and not kiln_job \
 		and not charting_kiln and not viewing_carrier and not to_basin
 	if pin_active:
-		if career.horizontal_distance(sim.pos, chart_pin_pos) <= 48.0:
+		if chart_pin_id == "wayfarer" and career.outpost.owned:
+			chart_pin_pos = career.outpost.world_pos(career.clock)
+		elif chart_pin_id == "convoy":
+			chart_pin_pos = Outpost.convoy_pose(career.clock)["pos"]
+		if career.horizontal_distance(sim.pos, chart_pin_pos) <= (62.0 if chart_pin_id == "convoy" else 48.0):
 			var arrived := chart_pin_name
 			chart_pin_id = ""
 			chart_pin_pos = Vector3.ZERO
@@ -1934,8 +2084,18 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	elif heavy_aboard:
 		place_name = career.clipper.heavy_place_name()
 		approach = "F  Deliver Heavy Consortium load afloat below 43 km/h"
+	elif sos_live:
+		if career.outpost.sos_stage == Outpost.SosStage.SIGNAL:
+			place_name = "SOS · " + str(career.outpost.current_sos_site()["name"])
+			approach = "F  Rescue downed crew afloat below 29 km/h"
+		else:
+			place_name = "Wayfarer · SOS Return" if sos_dest_wayfarer else "Wren’s · SOS Return"
+			approach = "F  Bring rescued crew ashore afloat below 43 km/h"
+	elif mail_live:
+		place_name = mail_dest_name + " · Sky-Mail"
+		approach = "F  Deliver CSS Ironwake Sky-Mail afloat below 43 km/h"
 	elif vault_aboard:
-		place_name = "Wren’s Grotto · Vault"
+		place_name = "Wayfarer · Derrick Vault" if target != Career.GROTTO else "Wren’s Grotto · Vault"
 		approach = "F  Crack Pre-Surge Vault afloat below 43 km/h"
 	elif orlov_aboard:
 		place_name = "Wren’s Grotto · Orlov Run"
@@ -2027,13 +2187,14 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		notice.text = survey_offer + ("    ·    H  Steam and tow service" if at_far_lantern() else "")
 	if career.kiln.delivered() and not career.kiln.working(career.clock) and sim.pos.distance_to(Region.KILN_SLIP) < 85.0:
 		notice.text = "Ada is fitting the engine · Steam slip opens in %ds" % ceili(career.kiln.ready_at - career.clock)
-	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or racing_cup or vault_aboard or orlov_aboard or heavy_aboard or active or rescue_active \
+	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or racing_cup or sos_live or mail_live or vault_aboard or orlov_aboard or heavy_aboard or active or rescue_active \
 		or escort_active or surveying or kiln_job or charting_kiln or viewing_carrier or to_basin or pin_active
 	cockpit_hud.update_compass(sim.yaw, bearing, place_name, range_m, has_objective)
 	var prompts := collect_plane_prompts(target, place_name, range_m, active, rescue_active, escort_active, surveying, kiln_job, charting_kiln, viewing_carrier, to_basin)
 	cockpit_hud.update_prompts(prompts["primary"], prompts["secondary"], prompts["coach"], dt)
 	var ring_airborne: bool = (career.leg == Career.Leg.CROWN_RUN and not active and not kiln_job and not surveying and not rescue_active and not escort_active) \
 		or (active and career.charter.accepted == Charter.PUMPS) or viewing_carrier \
+		or (pin_active and chart_pin_id == "convoy") \
 		or (south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT])
 	var ring_radius := 14.0 if ring_airborne else (9.0 if (target == career.lanterns.pod or target == career.kiln.tow.pod or target == career.night_shift.tow.pod or target == Service.PUNT or target == Region.RAFT_FLOAT) else 12.0)
 	var ring_ready: bool = not prompts["primary"].is_empty() and range_m <= (88.0 if ring_airborne else 45.0)
@@ -2055,6 +2216,10 @@ func build_approach_coach(target: Vector3, place_name: String, range_m: float) -
 			return ("Ease down toward Gate %d (%dm)" if alt_err > 0.0 else "Climb toward Gate %d (%dm)") % [
 				career.regatta.gate_index + 1, roundi(gate_alt)]
 		return ""
+	if chart_pin_id == "convoy" and career.outpost.mail_available(career.clock):
+		var hpos: Vector3 = career.outpost.mail_hook_pos(career.clock)
+		if sim.pos.distance_to(hpos) < 260.0 and not career.outpost.can_snag_mail(sim.pos, sim.wet, career.clock):
+			return "Climb astern of CSS Ironwake (~100 m altitude) and press F within 58 m to snag Sky-Mail"
 	var active: bool = career.charter.accepted != Charter.NONE
 	var alt_m := maxf(0.0, sim.pos.y - Flight.WATERLINE)
 	var kph := roundi(sim.speed * 3.6)
@@ -2113,8 +2278,17 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 	var tether = career.current_tether()
 	var towing: bool = tether.custody == Salvage.Custody.TOWED
 	var breach_ready: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
-	if career.breach.can_deliver(sim.pos, sim.speed, sim.wet, Career.GROTTO):
-		primary = {"key": KEY_F, "key_label": "F", "verb": "Crack Pre-Surge Vault at Wren’s"}
+	var vault_dock: Vector3 = career.outpost.world_pos(career.clock) if (career.outpost.derrick_built and at_wayfarer()) else Career.GROTTO
+	if career.breach.can_deliver(sim.pos, sim.speed, sim.wet, vault_dock):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Crack Pre-Surge Vault at Wayfarer" if vault_dock != Career.GROTTO else "Crack Pre-Surge Vault at Wren’s"}
+	elif career.outpost.can_deliver_sos(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Bring rescued crew ashore"}
+	elif career.outpost.can_deliver_mail(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Deliver Crown Sky-Mail (+155)"}
+	elif career.outpost.can_pickup_sos(sim.pos, sim.speed, sim.wet):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Rescue downed freelancer (+175)"}
+	elif career.outpost.can_snag_mail(sim.pos, sim.wet, career.clock):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Snag CSS Ironwake Sky-Mail"}
 	elif career.clipper.can_deliver_heavy(sim.pos, sim.speed, sim.wet):
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Deliver Heavy Consortium load"}
 	elif career.orlov.can_deliver_plane(sim.pos, sim.speed, sim.wet, Career.GROTTO):
@@ -2188,6 +2362,8 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 		elif at_gannet_slip():
 			var g_verb := ("Moor Gannet Mk.II & board %s" % career.service.craft_name(career.service.active)) if career.regatta.gannet_active else "Board Gannet Mk.II at Racing Slip"
 			primary = {"key": KEY_F, "key_label": "F", "verb": g_verb}
+		elif at_wayfarer():
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor, patch & top up · Wayfarer"}
 		elif at_public_slip():
 			var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Port Orlov" if at_orlov_slip() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven"))))
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor & top up steam · %s" % slip_name}
@@ -2228,6 +2404,8 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 		secondary.append({"key": KEY_U, "key_label": "U", "verb": "Launch Nell · Intercept"})
 	if career.regatta.racing():
 		secondary.append({"key": KEY_X, "key_label": "X", "verb": "Withdraw race"})
+	elif career.outpost.sos_active():
+		secondary.append({"key": KEY_X, "key_label": "X", "verb": "Stand down SOS"})
 	elif career.leg != Career.Leg.LOAD:
 		var near_lm: Dictionary = career.regatta.nearest_landmark(sim.pos, 280.0)
 		if not near_lm.is_empty() and not (str(near_lm["id"]) in career.regatta.postcards):
@@ -2305,6 +2483,12 @@ func active_instruction() -> String:
 			str(cspec.get("name", "Race")), career.regatta.gate_index + 1, career.regatta.current_gates().size(), Regatta.format_time(career.regatta.elapsed)]
 	if career.clipper.heavy_active():
 		return "Heavy Consortium · Deliver %s (%d kg) afloat with F." % [career.clipper.heavy_place_name(), roundi(career.clipper.cargo_mass())]
+	if career.outpost.sos_active():
+		if career.outpost.sos_stage == Outpost.SosStage.SIGNAL:
+			return "Guild SOS · Splash down at %s below 29 km/h and press F to rescue downed crew." % str(career.outpost.current_sos_site()["name"])
+		return "Guild SOS · Downed freelancer aboard (180 kg). Bring them ashore at Wren’s or Wayfarer with F."
+	if career.outpost.mail_aboard:
+		return "Crown Sky-Mail · 120 kg pouch from CSS Ironwake aboard. Deliver afloat at Wren’s, Port Orlov, or Wayfarer with F."
 	if career.breach.custody == BlinkBreach.Custody.ABOARD:
 		return "Wren · Pre-Surge Vault aboard (260 kg). Return to Wren’s slip and press F to crack it."
 	if career.orlov.plane_active():
@@ -2686,6 +2870,8 @@ func workshop_port() -> String:
 		return "Kiln Bay"
 	if career.horizontal_distance(sim.pos, Region.ORLOV_SLIP) <= 45.0:
 		return "Port Orlov"
+	if at_wayfarer():
+		return "Wayfarer Outpost"
 	return ""
 
 func workshop_pill_label() -> String:
@@ -2778,7 +2964,8 @@ func can_exchange_craft() -> bool:
 	return career.charter.accepted == Charter.NONE and not career.carrying_packet() and not career.escort.underway() \
 		and not career.kiln.active() and not career.survey.active() and not career.night_shift.active() \
 		and not career.orlov.plane_active() and career.breach.custody != BlinkBreach.Custody.ABOARD \
-		and not career.clipper.heavy_active() and not career.regatta.racing()
+		and not career.clipper.heavy_active() and not career.regatta.racing() \
+		and not career.outpost.sos_active() and not career.outpost.mail_aboard
 
 func handle_wingman_key() -> void:
 	if wingman_view.active():
@@ -3051,12 +3238,32 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 		if pressed.get(KEY_TAB, false) and not workshop_port().is_empty():
 			board_mode = "workshop"
 			return true
+		if pressed.get(KEY_5, false):
+			var wres: Dictionary = career.outpost.start_relocate("", career.clock)
+			if bool(wres.get("ok", false)):
+				audio_cues.sound("wayfarer_horn")
+				save_career()
+			else:
+				audio_cues.sound("strain", 0.85)
+			flash(str(wres.get("message", "")))
+			return true
+		if pressed.get(KEY_6, false):
+			var sres: Dictionary = career.outpost.accept_sos(career.service.staffed())
+			if bool(sres.get("ok", false)):
+				board_mode = ""
+				audio_cues.sound("flare_whoosh")
+				save_career()
+			else:
+				audio_cues.sound("strain", 0.85)
+			flash(str(sres.get("message", "")))
+			return true
 		var route_idx := 0 if pressed.get(KEY_1, false) else (1 if pressed.get(KEY_2, false) else (2 if pressed.get(KEY_3, false) else (3 if pressed.get(KEY_4, false) else -1)))
 		if route_idx >= 0 and route_idx < FleetDispatch.ROUTES.size():
 			var rid: String = str(FleetDispatch.ROUTES[route_idx]["id"])
+			var dscale: float = career.outpost.dispatch_speed_scale()
 			var nell_free: bool = career.service.staffed() and not career.fleet.active() and not career.service.transferring() and not wingman_view.active() and not career.service.parked.is_empty()
 			if nell_free:
-				var dres: Dictionary = career.fleet.start_dispatch(rid, career.service, career.clock, career.kiln.working(career.clock), career.orlov.visited)
+				var dres: Dictionary = career.fleet.start_dispatch(rid, career.service, career.clock, career.kiln.working(career.clock), career.orlov.visited, dscale)
 				if bool(dres.get("ok", false)):
 					audio_cues.sound("prop")
 					save_career()
@@ -3066,7 +3273,7 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 				return true
 			if career.clipper.tomas_hired and not career.clipper.tomas_active() \
 				and not career.clipper.free_craft_for_tomas(career.service, career.fleet, wingman_view.active()).is_empty():
-				var tdres: Dictionary = career.clipper.start_tomas_dispatch(rid, career.service, career.fleet, wingman_view.active(), career.clock, career.kiln.working(career.clock), career.orlov.visited)
+				var tdres: Dictionary = career.clipper.start_tomas_dispatch(rid, career.service, career.fleet, wingman_view.active(), career.clock, career.kiln.working(career.clock), career.orlov.visited, dscale)
 				if bool(tdres.get("ok", false)):
 					audio_cues.sound("prop", 0.80)
 					save_career()
@@ -3078,7 +3285,7 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 				audio_cues.sound("strain", 0.85)
 				flash("Nell is flying wingman in %s. Press U to send her RTB first." % career.service.craft_name(wingman_view.craft_id))
 				return true
-			var dres2: Dictionary = career.fleet.start_dispatch(rid, career.service, career.clock, career.kiln.working(career.clock), career.orlov.visited)
+			var dres2: Dictionary = career.fleet.start_dispatch(rid, career.service, career.clock, career.kiln.working(career.clock), career.orlov.visited, dscale)
 			audio_cues.sound("strain", 0.85)
 			flash(str(dres2.get("message", "")))
 		return true
@@ -3101,11 +3308,15 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 			bres = career.fleet.buy_base_upgrade(FleetDispatch.SEISMIC, bavail)
 		elif pressed.get(KEY_4, false):
 			bres = career.workshop.buy_or_toggle_relic(Workshop.GYRO, bavail)
+		elif pressed.get(KEY_5, false):
+			bres = career.outpost.buy_wayfarer(bavail, career.service.staffed())
+		elif pressed.get(KEY_6, false):
+			bres = career.outpost.buy_derrick(bavail)
 		if not bres.is_empty():
 			if bool(bres.get("ok", false)):
 				if bool(bres.get("bought", false)):
 					audio_cues.sound("coin")
-				audio_cues.sound("wrench")
+				audio_cues.sound("wayfarer_horn" if pressed.get(KEY_5, false) else "wrench")
 				sim.apply_tuning(career.workshop.flight_tuning())
 				sync_workshop_visuals()
 				save_career()
@@ -3378,21 +3589,29 @@ func update_board() -> void:
 			var spec: Dictionary = FleetDispatch.BASE_UPGRADES[i]
 			var bid: String = spec["id"]
 			var st := "BUILT" if flt.has_base(bid) else ("%d scrip" % int(spec["cost"]) if avail_b >= int(spec["cost"]) else "%d scrip · need %d more" % [int(spec["cost"]), int(spec["cost"]) - avail_b])
-			rows.append("%d  %s  ·  %s\n%s" % [i + 1, spec["name"], st, spec["summary"]])
+			rows.append("%d  %s · %s — %s" % [i + 1, spec["name"], st, spec["summary"]])
 			b_actions.append(int(spec["key"]))
 		var gspec: Dictionary = Workshop.ADVANCED_RELIC
 		var gst := "%d scrip" % int(gspec["cost"])
 		if w_b.is_equipped(Workshop.GYRO):
-			gst = "FITTED · click to stow"
+			gst = "FITTED · stow"
 		elif w_b.has_relic(Workshop.GYRO):
-			gst = "STOWED · click to fit"
+			gst = "STOWED · fit"
 		elif avail_b < int(gspec["cost"]):
 			gst = "%d scrip · need %d more" % [int(gspec["cost"]), int(gspec["cost"]) - avail_b]
-		rows.append("4  %s  ·  %s\n%s" % [gspec["name"], gst, gspec["summary"]])
+		rows.append("4  %s · %s — %s" % [gspec["name"], gst, gspec["summary"]])
 		b_actions.append(KEY_4)
+		var outp = career.outpost
+		var wst := "COMMISSIONED (%s)" % Outpost.anchor_name(outp.anchor_id) if outp.owned else ("%d scrip" % Outpost.WAYFARER_COST if avail_b >= Outpost.WAYFARER_COST else "%d scrip · need %d more" % [Outpost.WAYFARER_COST, Outpost.WAYFARER_COST - avail_b])
+		rows.append("5  Wayfarer Mobile Outpost · %s — Deep-water slip, Workshop & truce zone (move M → 5)" % wst)
+		b_actions.append(KEY_5)
+		var dst := "MOUNTED (-20% dispatch & Vault derrick)" if outp.derrick_built else ("Needs Wayfarer" if not outp.owned else ("%d scrip" % Outpost.DERRICK_COST if avail_b >= Outpost.DERRICK_COST else "%d scrip · need %d more" % [Outpost.DERRICK_COST, Outpost.DERRICK_COST - avail_b]))
+		rows.append("6  Wayfarer Salvage Derrick · %s — Crack Vaults at Wayfarer & -20%% crew transit" % dst)
+		b_actions.append(KEY_6)
 		quick.append({"label": "Tab · Back to Workshop", "key": KEY_TAB})
 		quick.append({"label": "M · Chart Table", "key": KEY_M})
-		board_view.present("Wren’s Grotto · Base Upgrades & Gyro", "Balance: %d scrip   ·   Built: %d/3 base structures" % [avail_b, flt.owned_bases.size()], rows, "Click an upgrade or press 1–4  ·  Tab  Workshop  ·  Esc  Close", b_actions, quick)
+		board_view.present("Wren’s Base, Gyro & Mobile Outpost", "Balance: %d scrip   ·   Wren’s: %d/3   ·   Outpost: %s" % [
+			avail_b, flt.owned_bases.size(), Outpost.anchor_name(outp.anchor_id) if outp.owned else "None"], rows, "Click an upgrade or press 1–6  ·  Tab  Workshop  ·  Esc  Close", b_actions, quick)
 		return
 	if board_mode == "workshop":
 		var wport := workshop_port()

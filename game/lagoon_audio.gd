@@ -30,6 +30,8 @@ func _ready() -> void:
 	make_chime("seismic_ping", 0.95, [220.0, 329.63, 440.0], 0.22)
 	make_gate_chime("gate_chime")
 	make_shutter("shutter")
+	make_cue("flare_whoosh", 0.65, 220.0, 880.0, 0.78, 0.24)
+	make_ferry_horn("wayfarer_horn")
 	# Layered continuous aviation & coastal beds
 	make_radial_engine("engine_bed")
 	make_filtered_bed("water_bed", 1.6, 0.24, 0.12, 0.22)

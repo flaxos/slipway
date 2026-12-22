@@ -12,6 +12,7 @@ const Region = preload("res://game/region.gd")
 const Service = preload("res://game/grotto_service.gd")
 const Kiln = preload("res://game/kiln_recovery.gd")
 const FleetDispatch = preload("res://game/fleet_dispatch.gd")
+const Outpost = preload("res://game/outpost_charter.gd")
 
 const PORTS := [
 	{"id": "jacks", "name": "Barnacle Jack’s", "pos": Career.HOME, "kind": "home", "label_off": Vector2(10, 6)},
@@ -35,6 +36,8 @@ var base_label: Label
 var dispatch_status: Label
 var dispatch_buttons: Array[Button] = []
 var wingman_btn: Button
+var wayfarer_btn: Button
+var sos_btn: Button
 var pin_btn: Button
 
 var _btn_normal: StyleBoxFlat
@@ -96,6 +99,14 @@ func _ready() -> void:
 	wingman_btn.visible = false
 	header.add_child(wingman_btn)
 
+	wayfarer_btn = _make_pill("5 · Move Wayfarer", KEY_5)
+	wayfarer_btn.visible = false
+	header.add_child(wayfarer_btn)
+
+	sos_btn = _make_pill("6 · SOS Flare", KEY_6)
+	sos_btn.visible = false
+	header.add_child(sos_btn)
+
 	var close_btn := _make_pill("M / Esc", KEY_ESCAPE)
 	header.add_child(close_btn)
 
@@ -150,7 +161,7 @@ func _ready() -> void:
 		dispatch_buttons.append(btn)
 
 	var foot := _make_label(root_col, 12, Color("#95bbb0"), false)
-	foot.text = "Click any port on the chart to pin a compass bearing  ·  Press 1–4 to dispatch Nell  ·  U Wingman  ·  M or Esc closes"
+	foot.text = "Click any port, Wayfarer, Ironwake or SOS to pin  ·  1–4 Dispatch  ·  5 Move Wayfarer  ·  6 SOS  ·  U Wingman"
 	hide()
 
 func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
@@ -203,7 +214,14 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	pin_btn.visible = not pin_id.is_empty()
 	wingman_btn.visible = career.service.staffed() and not career.fleet.active() and not career.service.transferring()
 	if wingman_btn.visible:
-		wingman_btn.text = ("U · Wingman: " + wingman_mode) if wingman_active else "U · Launch Wingman"
+		wingman_btn.text = ("U · Wingman: " + wingman_mode) if wingman_active else "U · Wingman"
+	var outp = career.outpost
+	wayfarer_btn.visible = outp.owned
+	if wayfarer_btn.visible:
+		wayfarer_btn.text = "5 · Wayfarer %ds" % ceili(outp.transit_remaining(career.clock)) if outp.in_transit(career.clock) else "5 · Move Wayfarer"
+	sos_btn.visible = career.service.staffed()
+	if sos_btn.visible:
+		sos_btn.text = "6 · SOS Active" if outp.sos_active() else "6 · Answer SOS"
 
 	var has_seismic: bool = career.fleet.has_base(FleetDispatch.SEISMIC)
 	var breach_unlocked: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
@@ -286,7 +304,9 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		btags.append("Railway")
 	if has_seismic:
 		btags.append("Seismic")
-	base_label.text = "Wren’s Base: " + (" · ".join(btags) if not btags.is_empty() else "Stock (upgrade via Tab)")
+	if outp.owned:
+		btags.append("Wayfarer+Derrick" if outp.derrick_built else "Wayfarer")
+	base_label.text = "Base: " + (" · ".join(btags) if not btags.is_empty() else "Stock (upgrade via Tab)")
 
 	# Crew Dispatch panel (Nell primary, or Tomas independent slot when hired & spare boat free!)
 	var kiln_ready: bool = career.kiln.working(career.clock)
@@ -333,7 +353,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 			pay = flt.route_payout(rid)
 		var lock_note := " (visit NW)" if (bool(route.get("needs_orlov", false)) and not career.orlov.visited) else ""
 		var crew_tag := " [Tomas]" if use_tomas else ""
-		btn.text = "%d  %s · +%d · %ds%s%s" % [i + 1, str(route["name"]), pay, roundi(float(route["duration"])), lock_note, crew_tag]
+		var dur_s := roundi(float(route["duration"]) * outp.dispatch_speed_scale())
+		btn.text = "%d  %s · +%d · %ds%s%s" % [i + 1, str(route["name"]), pay, dur_s, lock_note, crew_tag]
 		btn.disabled = not ok
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if ok else Control.CURSOR_ARROW
 		btn.add_theme_stylebox_override("normal", _btn_normal if ok else _btn_disabled)
@@ -388,6 +409,17 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"corsair_active": corsair_active,
 		"corsair_pos": corsair_pos,
 		"base_count": flt.owned_bases.size(),
+		"wayfarer_owned": outp.owned,
+		"wayfarer_pos": outp.world_pos(career.clock) if outp.owned else Vector3.ZERO,
+		"wayfarer_transit": outp.in_transit(career.clock),
+		"wayfarer_from": Outpost.anchor_pos(outp.from_anchor) if outp.in_transit(career.clock) else Vector3.ZERO,
+		"wayfarer_dest": Outpost.anchor_pos(outp.anchor_id) if outp.owned else Vector3.ZERO,
+		"wayfarer_anchor": Outpost.anchor_name(outp.anchor_id),
+		"convoy_pos": Outpost.convoy_pose(career.clock)["pos"],
+		"convoy_mail": outp.mail_available(career.clock),
+		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
+		"sos_pos": outp.current_sos_site()["pos"] if outp.sos_stage == Outpost.SosStage.SIGNAL else Vector3.ZERO,
+		"sos_name": str(outp.current_sos_site()["name"]) if outp.sos_stage == Outpost.SosStage.SIGNAL else "",
 	})
 
 class _ChartCanvas extends Control:
@@ -415,6 +447,17 @@ class _ChartCanvas extends Control:
 		return Vector2(clampf(sx, 26.0, w - 26.0), clampf(sy, 24.0, h - 24.0))
 
 	func port_at_point(pt: Vector2) -> String:
+		if bool(state.get("sos_active", false)):
+			var sp := world_to_map(state["sos_pos"])
+			if sp.distance_to(pt) < 26.0:
+				return "sos_flare"
+		if bool(state.get("wayfarer_owned", false)):
+			var wp := world_to_map(state["wayfarer_pos"])
+			if wp.distance_to(pt) < 24.0:
+				return "wayfarer"
+		var cv_pos: Vector3 = state.get("convoy_pos", Vector3.ZERO)
+		if cv_pos != Vector3.ZERO and world_to_map(cv_pos).distance_to(pt) < 22.0:
+			return "convoy"
 		if bool(state.get("breach_visible", false)):
 			var bp := world_to_map(state["breach_pos"])
 			if bp.distance_to(pt) < 26.0:
@@ -513,6 +556,37 @@ class _ChartCanvas extends Control:
 			draw_arc(csp, 10.5, 0.0, TAU, 16, Color(ccol, 0.72), 1.6)
 			draw_circle(csp, 4.5, ccol)
 			draw_string(font, csp + Vector2(10, -4), "CORSAIR · SERA", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ffb2a6"))
+
+		# Wayfarer Mobile Outpost Barge & live sea-transit track!
+		if bool(state.get("wayfarer_owned", false)):
+			var wpos := world_to_map(state["wayfarer_pos"])
+			if bool(state.get("wayfarer_transit", false)):
+				var wf := world_to_map(state["wayfarer_from"])
+				var wd := world_to_map(state["wayfarer_dest"])
+				draw_dashed_line(wf, wd, Color("#73d8c6", 0.85), 2.2, 6.0)
+				draw_arc(wd, 8.5, 0.0, TAU, 14, Color("#73d8c6", 0.75), 1.6)
+			draw_rect(Rect2(wpos - Vector2(6, 6), Vector2(12, 12)), Color("#4fb8a6"), true)
+			draw_rect(Rect2(wpos - Vector2(6, 6), Vector2(12, 12)), PaletteRef.LANTERN, false, 1.8)
+			var wtag := "WAYFARER" + (" (TRANSIT)" if bool(state.get("wayfarer_transit", false)) else "")
+			draw_string(font, wpos + Vector2(10, 14), wtag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a7f0e0"))
+
+		# CSS Ironwake Brass Charter Twin-Hull Dirigible (Crown Layer patrol)
+		var cv_p: Vector3 = state.get("convoy_pos", Vector3.ZERO)
+		if cv_p != Vector3.ZERO:
+			var cv := world_to_map(cv_p)
+			draw_rect(Rect2(cv - Vector2(7, 4), Vector2(14, 3)), Color("#dba648"), true)
+			draw_rect(Rect2(cv - Vector2(7, -1), Vector2(14, 3)), Color("#dba648"), true)
+			var cv_tag := "IRONWAKE · MAIL" if bool(state.get("convoy_mail", false)) else "IRONWAKE"
+			draw_string(font, cv + Vector2(10, -8), cv_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#f7d586"))
+
+		# Opt-In Guild Acoustic Distress Flare beacon!
+		if bool(state.get("sos_active", false)):
+			var spt := world_to_map(state["sos_pos"])
+			var scol := Color("#ff6c4a")
+			draw_arc(spt, 16.0, 0.0, TAU, 22, Color(scol, 0.55), 1.6)
+			draw_arc(spt, 10.0, 0.0, TAU, 18, scol, 2.2)
+			draw_circle(spt, 4.5, Color("#ffd278"))
+			draw_string(font, spt + Vector2(12, -10), "SOS · " + str(state.get("sos_name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ffb094"))
 
 		# Active objective dashed course line
 		var pl_pt := world_to_map(state["player_pos"])

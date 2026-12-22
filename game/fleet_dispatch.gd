@@ -172,7 +172,7 @@ func can_dispatch(route_id: String, service: Service, kiln_working: bool, orlov_
 		return {"ok": false, "reason": "No second aircraft available at berth."}
 	return {"ok": true, "reason": ""}
 
-func start_dispatch(route_id: String, service: Service, clock: float, kiln_working: bool, orlov_visited := false) -> Dictionary:
+func start_dispatch(route_id: String, service: Service, clock: float, kiln_working: bool, orlov_visited := false, speed_scale := 1.0) -> Dictionary:
 	var gate := can_dispatch(route_id, service, kiln_working, orlov_visited)
 	if not bool(gate["ok"]):
 		return {"ok": false, "message": str(gate["reason"])}
@@ -181,7 +181,7 @@ func start_dispatch(route_id: String, service: Service, clock: float, kiln_worki
 	craft_id = str(service.parked["id"])
 	origin_berth = str(service.parked["berth"])
 	departed = clock
-	duration = float(spec["duration"])
+	duration = maxf(10.0, float(spec["duration"]) * speed_scale)
 	pending_pay = route_payout(route_id)
 	return {
 		"ok": true,
