@@ -479,6 +479,130 @@ def make_moth(mats: dict):
     return root
 
 
+def make_sovereign(mats: dict):
+    """Sovereign-6 Heavy Sea Clipper: grand 4-engine twin-deck flying boat with stabilizing sea-wing sponsons."""
+    root = bpy.data.objects.new("SovereignRoot", None)
+    bpy.context.scene.collection.objects.link(root)
+
+    # 1. Grand twin-deck V-step boat hull (nose z = -5.65, stern z = +5.55, beam 3.1 m)
+    hull_specs = [
+        (-5.65, 0.08,  0.14,  0.24, 0.42, 0.08),   # sweeping clipper prow
+        (-4.85, 0.84, -0.52, -0.04, 0.72, 0.18),
+        (-3.55, 1.38, -0.98, -0.26, 0.96, 0.24),
+        (-1.85, 1.56, -1.12, -0.30, 1.18, 0.28),   # broad twin-deck saloon beam
+        (-0.20, 1.56, -1.14, -0.30, 1.18, 0.28),   # forward of main step
+        (0.08,  1.46, -0.82, -0.22, 1.14, 0.26),   # heavy hydrodynamic V-step
+        (1.65,  1.16, -0.62, -0.06, 1.06, 0.22),
+        (3.25,  0.74, -0.26,  0.16, 0.98, 0.18),
+        (4.65,  0.34,  0.20,  0.44, 0.96, 0.12),
+        (5.55,  0.10,  0.64,  0.76, 0.98, 0.08),   # stern post
+    ]
+    rings = [hull_ring(z, w, yk, yc, yd, cr) for z, w, yk, yc, yd, cr in hull_specs]
+    loft_rings("Sovereign_Hull", rings, mats["cream"], root)
+
+    # Bold livery chine stripe, mahogany rub-rail & warm illuminated saloon portholes down both flanks
+    for side in (-1.0, 1.0):
+        add_tube(f"Sov_TrimFwd_{side}", (side * 1.35, -0.20, -3.50), (side * 1.54, -0.22, -0.15), 0.085, 0.090, mats["vermilion"], root, 8)
+        add_tube(f"Sov_TrimAft_{side}", (side * 1.44, -0.14, 0.08), (side * 0.56, 0.34, 3.85), 0.082, 0.058, mats["vermilion"], root, 8)
+        add_tube(f"Sov_RubRail_{side}", (side * 0.80, 0.04, -4.80), (side * 1.38, -0.20, -3.50), 0.072, 0.085, mats["mahogany"], root, 8)
+        for pz in (-2.75, -1.95, -1.15, -0.35, 0.55):
+            add_ellipsoid(f"Sov_PortRing_{side}_{pz}", (side * 1.44, 0.44, pz), (0.09, 0.18, 0.18), mats["brass"], root, 8, 6)
+            add_ellipsoid(f"Sov_Porthole_{side}_{pz}", (side * 1.47, 0.44, pz), (0.07, 0.13, 0.13), mats["lantern"], root, 8, 6)
+
+    # Bow brass anchor bitt & dual heavy salvage winch gantry on stern deck
+    add_beveled_box("CloseDetail_SovCleat", (0.0, 0.68, -4.65), (0.48, 0.18, 0.24), mats["brass"], root, bevel=0.03)
+    for wx in (-0.42, 0.42):
+        add_beveled_box(f"CloseDetail_SovWinch_{wx}", (wx, 1.04, 3.65), (0.34, 0.32, 0.56), mats["brass"], root, bevel=0.03)
+    add_tube("CloseDetail_SovGantry", (-0.52, 1.42, 3.65), (0.52, 1.42, 3.65), 0.06, 0.06, mats["iron"], root, 8)
+
+    # 2. Panoramic upper deckhouse bridge + dorsal wing pylon
+    add_beveled_box("Sov_Deckhouse", (0.0, 1.42, -1.25), (1.42, 0.72, 3.25), mats["cream"], root, bevel=0.18)
+    add_ellipsoid("Sov_BridgeGlass", (0.0, 1.48, -2.62), (0.88, 0.48, 1.15), mats["glass"], root, 14, 10)
+    add_beveled_box("Sov_BridgeRoof", (0.0, 1.84, -1.75), (0.96, 0.12, 1.85), mats["vermilion"], root, bevel=0.04)
+    add_beveled_box("CloseDetail_SovHelmGlow", (0.0, 1.42, -3.15), (0.76, 0.16, 0.18), mats["lantern"], root, bevel=0.02)
+
+    # 3. Iconic Dornier-style stabilizing lower sea-wing sponsons (replacing narrow floats!)
+    for side in (-1.0, 1.0):
+        sponson_in = [
+            (1.15, -0.30, -1.40, 2.35, 0.46),
+            (2.55, -0.26, -1.30, 2.10, 0.38),
+            (3.65, -0.22, -1.16, 1.75, 0.28),
+        ]
+        build_wing_half(f"Sov_SponsonIn_{side}", sponson_in, mats["cream"], root, side)
+        sponson_tip = [
+            (3.62, -0.22, -1.16, 1.75, 0.28),
+            (4.35, -0.18, -0.95, 1.10, 0.16),
+        ]
+        build_wing_half(f"Sov_SponsonTip_{side}", sponson_tip, mats["vermilion"], root, side)
+
+    # 4. Towering broad high wing (18.4 m wingspan) + FOUR overhead radial nacelles + 4 spinning props!
+    for side in (-1.0, 1.0):
+        inner = [
+            (0.0,  1.78, -1.75, 2.95, 0.40),
+            (2.5,  1.83, -1.72, 2.86, 0.38),
+            (5.2,  1.90, -1.64, 2.62, 0.34),
+            (6.95, 1.96, -1.55, 2.36, 0.29),
+        ]
+        build_wing_half(f"Sov_WingInner_{side}", inner, mats["cream"], root, side)
+        outer = [
+            (6.92, 1.96, -1.55, 2.36, 0.29),
+            (8.15, 2.00, -1.42, 1.95, 0.22),
+            (8.92, 2.02, -1.24, 1.38, 0.15),
+            (9.25, 2.04, -1.04, 0.72, 0.08),
+        ]
+        build_wing_half(f"Sov_WingTip_{side}", outer, mats["vermilion"], root, side)
+        nav_mat = mats["nav_red"] if side < 0 else mats["nav_green"]
+        add_ellipsoid(f"CloseDetail_SovNav_{side}", (side * 9.25, 2.04, -0.80), (0.11, 0.09, 0.15), nav_mat, root, 8, 6)
+
+        # Heavy twin wing-to-sponson lift struts
+        add_tube(f"Sov_StrutFwd_{side}", (side * 3.15, -0.05, -1.05), (side * 4.65, 1.88, -1.20), 0.085, 0.078, mats["iron"], root, 8)
+        add_tube(f"Sov_StrutAft_{side}", (side * 3.15, -0.05, 0.28), (side * 4.65, 1.88, 0.35), 0.082, 0.075, mats["iron"], root, 8)
+        add_tube(f"Sov_StrutInner_{side}", (side * 1.48, 0.55, -0.55), (side * 3.15, 1.85, -0.45), 0.068, 0.064, mats["iron"], root, 6)
+
+        # Twin engine nacelles per wing (4 radial diesels total!) + 4 three-blade props
+        for slot, ex in [("Inner", 2.95), ("Outer", 5.80)]:
+            ey = 2.18 if slot == "Inner" else 2.26
+            ez = -1.25 if slot == "Inner" else -1.12
+            build_radial_nacelle(f"Sov_Eng_{slot}_{side}", (side * ex, ey, ez), 0.96, mats["vermilion"], mats, root)
+            pname = f"Prop{slot}{'Left' if side < 0 else 'Right'}"
+            build_propeller(pname, (side * ex, ey, ez - 1.18), 1.18, 3, mats, root)
+
+    # 5. Towering cruciform clipper empennage
+    fin_specs = [
+        (0.75, 3.10, 2.35, 0.26),
+        (1.65, 3.50, 1.98, 0.21),
+        (2.55, 3.92, 1.56, 0.16),
+        (3.32, 4.30, 0.96, 0.09),
+    ]
+    fin_rings = []
+    for y, z_le, chord, thick in fin_specs:
+        ring = []
+        n = 10
+        for i in range(n):
+            ang = 2.0 * math.pi * i / n
+            u = 0.5 * (1.0 - math.cos(ang))
+            half_t = thick * 0.5 * math.sin(max(0.0, min(math.pi, u * math.pi)))
+            ring.append((half_t if math.sin(ang) >= 0 else -half_t, y, z_le + u * chord))
+        fin_rings.append(ring)
+    loft_rings("Sov_TailFin", fin_rings, mats["vermilion"], root)
+    add_beveled_box("Sov_FinStripe", (0.0, 2.25, 4.60), (0.20, 0.42, 1.05), mats["brass"], root, bevel=0.03)
+
+    for side in (-1.0, 1.0):
+        tail_st = [
+            (0.0,  1.95, 3.68, 1.55, 0.17),
+            (1.85, 1.98, 3.85, 1.32, 0.14),
+            (3.35, 2.00, 4.08, 0.85, 0.09),
+        ]
+        build_wing_half(f"Sov_Stab_{side}", tail_st, mats["cream"], root, side)
+        tip_st = [
+            (3.32, 2.00, 4.08, 0.85, 0.09),
+            (3.95, 2.01, 4.22, 0.52, 0.05),
+        ]
+        build_wing_half(f"Sov_StabTip_{side}", tip_st, mats["vermilion"], root, side)
+
+    return root
+
+
 def merge_static_by_material(root_obj):
     """Batch static mesh children by (close_detail, material) to cut draw calls while preserving prop hubs."""
     buckets = {}
@@ -543,10 +667,14 @@ def main():
     albatross = make_albatross(mats)
     export_hierarchy(albatross, OUT / "albatross.glb")
 
-    # Move Moth aside in the .blend file so both are inspectable side-by-side, export at origin
+    # Move Moth & Sovereign aside in the .blend file so all three are inspectable side-by-side, export at origin
     moth = make_moth(mats)
     export_hierarchy(moth, OUT / "moth.glb")
     moth.location = (18.0, 0.0, 0.0)
+
+    sovereign = make_sovereign(mats)
+    export_hierarchy(sovereign, OUT / "sovereign.glb")
+    sovereign.location = (-24.0, 0.0, 0.0)
 
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE))
@@ -561,7 +689,7 @@ def main():
             stack.extend(o.children)
         return total
 
-    print(f"Exported albatross.glb ({count_tris(albatross)} tris) and moth.glb ({count_tris(moth)} tris)")
+    print(f"Exported albatross.glb ({count_tris(albatross)} tris), moth.glb ({count_tris(moth)} tris), and sovereign.glb ({count_tris(sovereign)} tris)")
 
 
 if __name__ == "__main__":
