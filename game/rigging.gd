@@ -54,9 +54,16 @@ const MODULES := [
 		"cost": 120,
 		"summary": "Cantilevered airship spar · draws in a moored trader airship (+35 scrip/cycle)",
 	},
+	{
+		"kind": "turret",
+		"key": KEY_7,
+		"name": "Brass Flak Defense Turret",
+		"cost": 145,
+		"summary": "Auto-tracking twin flak casemate · defends rigs from raids (+25 scrip/cycle security bonus)",
+	},
 ]
 
-const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring"]
+const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret"]
 
 var nodes: Array[Dictionary] = []
 var links: Array[Dictionary] = []
@@ -115,6 +122,8 @@ func snap_position(kind: String, raw_pos: Vector3) -> Vector3:
 			if not near.is_empty():
 				return node_world_pos(near) + Vector3(0.0, 0.0, -20.0)
 			return Vector3(raw_pos.x, maxf(10.0, raw_pos.y), raw_pos.z)
+		"turret":
+			return Vector3(raw_pos.x, maxf(1.2, raw_pos.y), raw_pos.z)
 		_:
 			return Vector3(raw_pos.x, maxf(2.0, raw_pos.y), raw_pos.z)
 
@@ -278,12 +287,46 @@ func active_lift_count() -> int:
 			c += 1
 	return c
 
+func active_turret_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "turret":
+			c += 1
+	return c
+
 func cycle_payout() -> int:
 	if links.is_empty():
 		return 0
-	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35
+	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25
 	var mult := 1.0 + float(active_pulley_count()) * 0.35
 	return int(round(float(base) * mult))
+
+## Auto-firing Brass Flak Defense Turrets defend your rigging hubs from hostile pirates & raids!
+func tick_turrets(dt: float, combat) -> int:
+	var shots := 0
+	for n in nodes:
+		if str(n["kind"]) != "turret":
+			continue
+		var cd := maxf(0.0, float(n.get("fire_cd", 0.0)) - dt)
+		n["fire_cd"] = cd
+		if cd > 0.0:
+			continue
+		var wp := node_world_pos(n) + Vector3.UP * 5.2
+		var target: Dictionary = combat.nearest_hostile(wp, 420.0)
+		if not target.is_empty():
+			n["fire_cd"] = 0.55
+			var dir := ((target["pos"] as Vector3) - wp).normalized()
+			n["aim_yaw"] = atan2(dir.x, -dir.z)
+			combat.projectiles.append({
+				"kind": "gunner_shell",
+				"pos": wp + dir * 4.5,
+				"vel": dir * 245.0,
+				"dmg": 22.0,
+				"ttl": 1.85,
+			})
+			combat.effects.append({"kind": "flak", "pos": wp + dir * 5.0, "ttl": 0.25})
+			shots += 1
+	return shots
 
 func collect_earnings() -> Dictionary:
 	if pending_scrip <= 0:

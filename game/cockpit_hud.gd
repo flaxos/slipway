@@ -80,9 +80,9 @@ func _build_styles() -> void:
 	_primary_normal.border_width_left = 4
 	_primary_hover = _panel_style(Color("#3a2b1d", 0.99), Color("#ffe4a3"), 2, 2, 16, 8)
 	_primary_hover.border_width_left = 4
-	_secondary_normal = _panel_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS, 1, 2, 13, 7)
+	_secondary_normal = _panel_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS, 1, 2, 10, 6)
 	_secondary_normal.border_width_top = 2
-	_secondary_hover = _panel_style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS_BRIGHT, 1, 2, 13, 7)
+	_secondary_hover = _panel_style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS_BRIGHT, 1, 2, 10, 6)
 	_secondary_hover.border_width_top = 2
 	_coach_style = _panel_style(Color(Palette.IRON_DARK, 0.90), Palette.BRASS_DIM, 1, 2, 14, 6)
 	_coach_style.border_width_left = 3
@@ -209,14 +209,14 @@ func _build_compass() -> void:
 
 func _build_action_tray() -> void:
 	action_tray = VBoxContainer.new()
-	action_tray.anchor_left = 0.5
-	action_tray.anchor_right = 0.5
+	action_tray.anchor_left = 0.0
+	action_tray.anchor_right = 1.0
 	action_tray.anchor_top = 1.0
 	action_tray.anchor_bottom = 1.0
 	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	action_tray.offset_left = -360
-	action_tray.offset_right = 360
+	action_tray.offset_left = 20
+	action_tray.offset_right = -302
 	action_tray.offset_top = -132
 	action_tray.offset_bottom = -50
 	action_tray.alignment = BoxContainer.ALIGNMENT_END
@@ -258,7 +258,7 @@ func _build_action_tray() -> void:
 
 	pills_row = HBoxContainer.new()
 	pills_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	pills_row.add_theme_constant_override("separation", 10)
+	pills_row.add_theme_constant_override("separation", 6)
 	pills_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	action_tray.add_child(pills_row)
 
@@ -513,7 +513,7 @@ func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: fl
 			btn.text = "[%s]  %s" % [item["key_label"], item["verb"]]
 			btn.focus_mode = Control.FOCUS_NONE
 			btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			btn.add_theme_font_size_override("font_size", 15 if item["primary"] else 13)
+			btn.add_theme_font_size_override("font_size", 15 if item["primary"] else 12)
 			btn.add_theme_color_override("font_color", Palette.LANTERN if item["primary"] else Palette.SAIL)
 			btn.add_theme_color_override("font_hover_color", Color("#fff2d4"))
 			btn.add_theme_color_override("font_pressed_color", Palette.LANTERN)

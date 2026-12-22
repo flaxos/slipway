@@ -40,6 +40,7 @@ var dispatch_buttons: Array[Button] = []
 var wingman_btn: Button
 var wayfarer_btn: Button
 var sos_btn: Button
+var raid_btn: Button
 var pin_btn: Button
 
 var _btn_normal: StyleBoxFlat
@@ -109,6 +110,10 @@ func _ready() -> void:
 	sos_btn.visible = false
 	header.add_child(sos_btn)
 
+	raid_btn = _make_pill("7 · Rig Raid", KEY_7)
+	raid_btn.visible = false
+	header.add_child(raid_btn)
+
 	var close_btn := _make_pill("M / Esc", KEY_ESCAPE)
 	header.add_child(close_btn)
 
@@ -163,7 +168,7 @@ func _ready() -> void:
 		dispatch_buttons.append(btn)
 
 	var foot := _make_label(root_col, 12, Color("#95bbb0"), false)
-	foot.text = "Click any port, Wayfarer, Ironwake or SOS to pin  ·  1–4 Dispatch  ·  5 Move Wayfarer  ·  6 SOS  ·  U Wingman"
+	foot.text = "Click port/Carrier/SOS to pin  ·  1–4 Dispatch  ·  5 Wayfarer  ·  6 SOS  ·  7 Rig Raid  ·  U Wingman"
 	hide()
 
 func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
@@ -226,6 +231,9 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	sos_btn.visible = career.service.staffed()
 	if sos_btn.visible:
 		sos_btn.text = "6 · SOS Active" if outp.sos_active() else "6 · Answer SOS"
+	raid_btn.visible = not career.rigging.nodes.is_empty()
+	if raid_btn.visible:
+		raid_btn.text = "7 · Raid Active!" if career.economy.raid_active else "7 · Rig Raid"
 
 	var has_seismic: bool = career.fleet.has_base(FleetDispatch.SEISMIC)
 	var breach_unlocked: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
@@ -434,6 +442,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"convoy_mail": outp.mail_available(career.clock),
 		"leviathan_pos": career.leviathan.pos,
 		"pirate_actors": career.combat.actors,
+		"raid_active": career.economy.raid_active,
+		"raid_pos": career.economy.active_raid_pos,
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
 		"sos_pos": outp.current_sos_site()["pos"] if outp.sos_stage == Outpost.SosStage.SIGNAL else Vector3.ZERO,
 		"sos_name": str(outp.current_sos_site()["name"]) if outp.sos_stage == Outpost.SosStage.SIGNAL else "",
@@ -611,6 +621,14 @@ class _ChartCanvas extends Control:
 			draw_rect(Rect2(wpos - Vector2(6, 6), Vector2(12, 12)), PaletteRef.LANTERN, false, 1.8)
 			var wtag := "WAYFARER" + (" (TRANSIT)" if bool(state.get("wayfarer_transit", false)) else "")
 			draw_string(font, wpos + Vector2(10, 14), wtag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#a7f0e0"))
+
+		# Active Pirate Raid on Player Rigging Network!
+		if bool(state.get("raid_active", false)):
+			var rpt := world_to_map(state["raid_pos"])
+			var rcol := Color("#ff4c38")
+			draw_arc(rpt, 17.0, 0.0, TAU, 20, Color(rcol, 0.65), 1.8)
+			draw_arc(rpt, 11.0, 0.0, TAU, 16, rcol, 2.2)
+			draw_string(font, rpt + Vector2(14, -8), "RIG RAID!", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ff9885"))
 
 		# Live outer-region Red-Pennant Pirate Fleet & Charter Convoy markers!
 		for pa in state.get("pirate_actors", []):

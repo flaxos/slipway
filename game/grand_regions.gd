@@ -5,6 +5,7 @@ extends "res://game/terrain/archipelago.gd"
 ## Sits cleanly as a sibling node to VerdigrisCoast so every existing route & test stays clear.
 
 const Biomes = preload("res://game/biomes.gd")
+const LivingWorld = preload("res://game/living_world.gd")
 
 const SKY_HUBS := [
 	{
@@ -160,8 +161,8 @@ func _add_wooden_home(parent: Node3D, pos: Vector3, yaw: float, scale_v := 1.0, 
 	h.rotation.y = yaw
 	h.scale = Vector3.ONE * scale_v
 	parent.add_child(h)
-	var wood_deck := _mat("wood_deck", Color("#7c593c"), 0.88)
-	var wood_wall := _mat("wood_wall", Color("#c29368"), 0.84)
+	var wood_deck: Material = LivingWorld.make_timber_material(Color("#7c593c"), 0.76)
+	var wood_wall: Material = LivingWorld.make_timber_material(Color("#c4966a"), 1.05)
 	var timber_dark := _mat("timber_dark", Color("#523a29"), 0.90)
 	var roof_mat := _mat(roof_key, Color("#a34734") if roof_key == "roof_terra" else Color("#3c6469"), 0.82)
 	var glow_win := _mat("glow_win", Color("#ffb756"), 0.4, 0.0, 1.35)
@@ -392,14 +393,14 @@ void fragment() {
 	root.add_child(hub)
 	_solstice_float_root = hub
 
-	var wood_deck := _mat("wood_deck", Color("#7c593c"), 0.88)
-	var deck_plank := _mat("runway_plank", Color("#5e4736"), 0.86)
+	var wood_deck: Material = LivingWorld.make_timber_material(Color("#7c593c"), 0.62)
+	var deck_plank: Material = LivingWorld.make_timber_material(Color("#5e4635"), 0.56)
 	var rope_mat := _mat("rope_hemp", Color("#c29f66"), 0.92)
-	var silk_ivory := _mat("balloon_ivory", Color("#f5e8cc"), 0.78)
-	var silk_saffron := _mat("balloon_saffron", Color("#e39d3b"), 0.78)
-	var silk_crimson := _mat("balloon_crimson", Color("#b84333"), 0.78)
+	var silk_ivory: Material = LivingWorld.make_silk_material(Color("#f5e8cc"), Color("#b84333"), Color("#e39d3b"), 0.0, 0.42)
+	var silk_saffron: Material = LivingWorld.make_silk_material(Color("#e8aa46"), Color("#b84333"), Color("#f5d182"), 0.0, 0.36)
+	var silk_crimson: Material = LivingWorld.make_silk_material(Color("#f5e8cc"), Color("#bd4231"), Color("#e39d3b"), 1.0, 0.32)
 	var lantern_mat := _mat("glow_win", Color("#ffb756"), 0.4, 0.0, 1.55)
-	var thermal_glow := _mat("thermal_burner", Color("#52f0df"), 0.4, 0.0, 1.8)
+	var thermal_glow := _mat("thermal_burner", Color("#52f0df"), 0.4, 0.0, 1.95)
 
 	# 1) Colossal 180m x 125m Stitched Thermal-Silk Balloon Dome centered 102 m above the flight deck
 	var dome_center := Vector3(0, 108.0, 0)
@@ -436,12 +437,14 @@ void fragment() {
 	_cyl(hub, 26.0, 38.0, 4.5, Vector3(0, 21.0, 0), brass_mat, 16)
 	_cyl(hub, 22.0, 22.0, 1.8, Vector3(0, 24.0, 0), thermal_glow, 16)
 
-	# Heavy criss-crossing suspension cables from balloon girdle to wooden sky-platform!
+	# Heavy criss-crossing suspension cables + glowing hanging lantern garlands from balloon girdle to sky-platform!
 	for k in 12:
 		var ang := float(k) * (TAU / 12.0)
 		var top_pt := dome_center + Vector3(cos(ang) * 90.0, -12.0, sin(ang) * 78.0)
 		var bot_pt := Vector3(cos(ang) * 62.0, 2.0, sin(ang) * 34.0)
 		_rope_span(hub, top_pt, bot_pt, 1.4, 0.36, rope_mat, 5)
+		if k % 2 == 0:
+			_box(hub, Vector3(1.4, 1.8, 1.4), top_pt.lerp(bot_pt, 0.68), lantern_mat)
 
 	# 8 colossal braided anchor tether cables down 290 m to the stone hot-spring rim capstans!
 	for k in 6:
@@ -497,9 +500,9 @@ void fragment() {
 
 func _build_npc_airship(length: float, bag_col: Color, stripe_col: Color) -> Node3D:
 	var ship := Node3D.new()
-	var bag_mat := _mat("npc_bag_" + bag_col.to_html(false), bag_col, 0.78)
-	var stripe_mat := _mat("npc_stripe_" + stripe_col.to_html(false), stripe_col, 0.80)
-	var timber := _mat("wood_deck", Color("#7c593c"), 0.88)
+	var bag_mat: Material = LivingWorld.make_silk_material(bag_col, stripe_col, Palette.BRASS_BRIGHT, 0.0, 0.24)
+	var stripe_mat: Material = LivingWorld.make_silk_material(bag_col, stripe_col, Palette.BRASS_BRIGHT, 1.0, 0.14)
+	var timber: Material = LivingWorld.make_timber_material(Color("#7c593c"), 0.78)
 	var brass := _mat("brass_trim", Palette.BRASS, 0.42, 0.55)
 	var glow := _mat("glow_win", Color("#ffb756"), 0.4, 0.0, 1.4)
 

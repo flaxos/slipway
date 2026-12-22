@@ -4,6 +4,7 @@ extends Node3D
 ## golden/crimson tracer shells, live Brass Harpoon Tether cable, flak & explosion bursts.
 
 const Combat = preload("res://game/combat_harpoon.gd")
+const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
 
 var _mats: Dictionary = {}
@@ -114,7 +115,7 @@ func _build_actor(a: Dictionary) -> Dictionary:
 			env.rings = 10
 			var bm := MeshInstance3D.new()
 			bm.mesh = env
-			bm.material_override = dark_hull if is_pirate else ochre
+			bm.material_override = LivingWorld.make_silk_material(Color("#2a2628"), Color("#c43628"), Color("#523232"), 0.0, 0.14) if is_pirate else LivingWorld.make_silk_material(Color("#d9a44c"), Color("#b88232"), Color("#f2cf7c"), 0.0, 0.22)
 			bm.position = Vector3(0, 14.0, 0)
 			bm.scale = Vector3(0.92, 0.90, 2.9)
 			root.add_child(bm)
@@ -174,10 +175,10 @@ func sync(combat: Combat, player_pos: Vector3, dt: float) -> void:
 		else:
 			mi.visible = false
 
-	# Render explosion sparks & Slipway Truce flak puffs
+	# Render explosion sparks & crisp fiery amber brass flak muzzle bursts
 	var spark_m := _mat("fx_spark", Color("#ffbe54"), 0.4, 0.0, 2.5)
 	var exp_m := _mat("fx_exp", Color("#ff6430"), 0.4, 0.0, 2.8)
-	var flak_m := _mat("fx_flak", Color("#d8d4c8"), 0.9, 0.0, 0.6)
+	var flak_m := _mat("fx_flak", Color("#ffc052"), 0.4, 0.0, 2.6)
 	for i in _fx_pool.size():
 		var fi := _fx_pool[i]
 		if i < combat.effects.size():
@@ -186,8 +187,8 @@ func sync(combat: Combat, player_pos: Vector3, dt: float) -> void:
 			fi.visible = true
 			fi.position = fx["pos"]
 			fi.material_override = exp_m if fkind == "explosion" else (flak_m if fkind == "flak" else spark_m)
-			var base_s := 14.0 if fkind == "explosion" else (9.0 if fkind == "flak" else 4.2)
-			fi.scale = Vector3.ONE * (base_s * clampf(float(fx["ttl"]) * 1.4, 0.35, 1.4))
+			var base_s := 8.5 if fkind == "explosion" else (1.85 if fkind == "flak" else 2.8)
+			fi.scale = Vector3.ONE * (base_s * clampf(float(fx["ttl"]) * 1.4, 0.35, 1.25))
 		else:
 			fi.visible = false
 

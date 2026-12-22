@@ -6,6 +6,7 @@ extends Node3D
 ## moving pulley cargo carriages, live fly-the-line tow cable, and holographic build cursor.
 
 const Rigging = preload("res://game/rigging.gd")
+const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
 
 var _mats: Dictionary = {}
@@ -98,23 +99,24 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 	root.name = str(rec["id"])
 	add_child(root)
 	var kind := str(rec["kind"])
-	var wood := _mat("rig_wood", Color("#7c593c"), 0.88)
-	var plank := _mat("rig_plank", Color("#5e4635"), 0.86)
-	var wall := _mat("rig_wall", Color("#c6976c"), 0.84)
+	var wood: Material = LivingWorld.make_timber_material(Color("#7c593c"), 0.78)
+	var plank: Material = LivingWorld.make_timber_material(Color("#5e4635"), 0.62)
+	var wall: Material = LivingWorld.make_timber_material(Color("#c6976c"), 1.05)
 	var roof := _mat("rig_roof", Color("#ab4935"), 0.82)
 	var brass := _mat("rig_brass", Palette.BRASS, 0.38, 0.62)
 	var iron := _mat("rig_iron", Color("#282e36"), 0.62, 0.50)
 	var rope := _mat("rig_rope", Color("#c9a568"), 0.90)
 	var glow := _mat("rig_glow", Palette.AMBER_GLOW, 0.35, 0.0, 1.55)
-	var silk_ivory := _mat("rig_silk_ivory", Color("#f5e8cc"), 0.78)
-	var silk_crimson := _mat("rig_silk_crimson", Color("#bf4634"), 0.78)
-	var silk_saffron := _mat("rig_silk_saffron", Color("#e5a13c"), 0.78)
+	var silk_ivory: Material = LivingWorld.make_silk_material(Color("#f5e8cc"), Color("#bf4634"), Color("#e5a13c"), 0.0, 0.36)
+	var silk_crimson: Material = LivingWorld.make_silk_material(Color("#f5e8cc"), Color("#bf4634"), Color("#e5a13c"), 1.0, 0.25)
+	var silk_saffron: Material = LivingWorld.make_silk_material(Color("#e8a840"), Color("#bf4634"), Color("#f5d68a"), 0.0, 0.32)
 
 	var wheels: Array[Node3D] = []
 	var counterweight: Node3D = null
 	var lift_cage: Node3D = null
 	var cottage: Node3D = null
 	var docked_ship: Node3D = null
+	var turret_head: Node3D = null
 
 	match kind:
 		"pontoon":
@@ -242,6 +244,22 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 			_box(docked_ship, Vector3(4.2, 3.2, 16.0), Vector3(0, -1.5, 0), wood)
 			_box(docked_ship, Vector3(4.4, 1.1, 11.0), Vector3(0, -1.2, 0), glow)
 
+		"turret":
+			# Riveted Brass Octagon Flak Defense Casemate anchored atop a sturdy weathered-timber gun-raft!
+			_box(root, Vector3(12.6, 1.4, 12.6), Vector3(0, 0.0, 0), plank)
+			for sx in [-5.4, 5.4]:
+				for sz in [-5.4, 5.4]:
+					_cyl(root, 0.45, 0.52, 2.2, Vector3(sx, 0.9, sz), brass, 8)
+			_cyl(root, 4.4, 5.2, 3.6, Vector3(0, 2.4, 0), iron, 8)
+			_cyl(root, 3.8, 4.2, 1.2, Vector3(0, 4.6, 0), brass, 8)
+			turret_head = Node3D.new()
+			turret_head.position = Vector3(0, 5.6, 0)
+			root.add_child(turret_head)
+			_box(turret_head, Vector3(3.6, 2.4, 4.6), Vector3.ZERO, iron)
+			_cyl(turret_head, 0.34, 0.44, 7.8, Vector3(-0.85, 0.3, -4.4), brass, 8, Vector3(PI * 0.5, 0, 0))
+			_cyl(turret_head, 0.34, 0.44, 7.8, Vector3(0.85, 0.3, -4.4), brass, 8, Vector3(PI * 0.5, 0, 0))
+			_box(turret_head, Vector3(1.1, 0.9, 1.1), Vector3(0, 1.5, 0.6), glow)
+
 	return {
 		"root": root,
 		"kind": kind,
@@ -250,6 +268,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 		"lift_cage": lift_cage,
 		"cottage": cottage,
 		"docked_ship": docked_ship,
+		"turret_head": turret_head,
 	}
 
 func _build_link_mesh(lk: Dictionary) -> Dictionary:
@@ -316,6 +335,9 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 			if linked:
 				ds.position.y = 5.0 + sin(clock * 0.8 + float(nid.hash() % 9)) * 1.15
 				ds.rotation.z = sin(clock * 0.6) * 0.03
+		if v.get("turret_head") != null:
+			var th: Node3D = v["turret_head"]
+			th.rotation.y = -float(n.get("aim_yaw", clock * 0.45))
 
 	for old_id in _node_views.keys():
 		if not seen_nodes.has(old_id):

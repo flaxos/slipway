@@ -22,7 +22,7 @@ var _btn_selected: StyleBoxFlat
 var _btn_hover: StyleBoxFlat
 
 func _ready() -> void:
-	position = Vector2(20, 192)
+	position = Vector2(20, 186)
 	custom_minimum_size = Vector2(368, 0)
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(Palette.IRON_DARK, 0.95)
@@ -42,7 +42,7 @@ func _ready() -> void:
 	_btn_hover = _style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS, 1)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 5)
+	col.add_theme_constant_override("separation", 3)
 	add_child(col)
 
 	var head := HBoxContainer.new()
@@ -94,8 +94,8 @@ func _style(bg: Color, bd: Color, w: int) -> StyleBoxFlat:
 	s.set_corner_radius_all(2)
 	s.content_margin_left = 9
 	s.content_margin_right = 9
-	s.content_margin_top = 5
-	s.content_margin_bottom = 5
+	s.content_margin_top = 3
+	s.content_margin_bottom = 3
 	return s
 
 func _lbl(parent: Control, txt: String, sz: int, col: Color) -> Label:

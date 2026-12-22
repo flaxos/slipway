@@ -4,11 +4,14 @@ extends Node3D
 ## 4 spinning turbo-propulsors, armored gun sponsons, glowing saloon portholes, and 2 slung escort skiffs.
 
 const Leviathan = preload("res://game/leviathan_carrier.gd")
+const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
 
 var _mats: Dictionary = {}
 var _propulsors: Array[Node3D] = []
 var _radar: Node3D
+var _searchlight: Node3D
+var _pennants: Array[Node3D] = []
 var _stern_lamps: Array[StandardMaterial3D] = []
 var _gun_turrets: Array[Node3D] = []
 
@@ -55,15 +58,17 @@ func _cyl(parent: Node3D, top_r: float, bot_r: float, h: float, pos: Vector3, ma
 	return mi
 
 func _build_carrier() -> void:
-	var hull_iron := _mat("lev_iron", Color("#2a323c"), 0.55, 0.55)
-	var hull_slate := _mat("lev_slate", Color("#3f4b56"), 0.65, 0.35)
-	var deck_wood := _mat("lev_deck", Color("#5c4432"), 0.84)
-	var brass := _mat("lev_brass", Palette.BRASS, 0.36, 0.68)
-	var bag_ivory := _mat("lev_bag", Color("#e8dcc0"), 0.76)
-	var bag_crimson := _mat("lev_crimson", Color("#a63c2d"), 0.78)
+	var hull_iron := _mat("lev_iron", Color("#2a323c"), 0.52, 0.58)
+	var hull_slate := _mat("lev_slate", Color("#3b4754"), 0.62, 0.38)
+	var deck_wood: Material = LivingWorld.make_timber_material(Color("#694a34"), 0.58)
+	var brass := _mat("lev_brass", Palette.BRASS, 0.34, 0.72)
+	var bag_ivory: Material = LivingWorld.make_silk_material(Color("#f0e4ca"), Color("#a63c2d"), Color("#d99c42"), 0.0, 0.24)
+	var bag_crimson: Material = LivingWorld.make_silk_material(Color("#f0e4ca"), Color("#a63c2d"), Color("#d99c42"), 1.0, 0.14)
 	var cream := _mat("lev_paint", Palette.PARCHMENT, 0.86)
 	var glow_amber := _mat("lev_amber", Palette.AMBER_GLOW, 0.35, 0.0, 1.65)
 	var glow_green := _mat("lev_green", Color("#54f0b0"), 0.35, 0.0, 1.55)
+	var flag_mat := _mat("lev_flag", Color("#c94332"), 0.82)
+	flag_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	# 1) Twin Colossal 310 m Catamaran Lift Envelopes flanking the central Flight Deck (zero overhead obstruction!)
 	var env_mesh := SphereMesh.new()
@@ -130,19 +135,45 @@ func _build_carrier() -> void:
 		_stern_lamps.append(sm)
 		_box(self, Vector3(1.4, 1.4, 0.8), Vector3(x_s, dy - 0.4, 91.5), sm)
 
-	# 4) Offset Starboard Brass Bridge Island Tower (completely clear of the 33 m flight deck!)
+	# 4) Offset Starboard Brass Bridge Island Tower with Arched Multi-Pane Wheelhouse, Searchlight & Flapping Pennants!
 	var island := Node3D.new()
 	island.position = Vector3(24.5, dy, -12.0)
 	add_child(island)
 	_box(island, Vector3(11.0, 16.0, 32.0), Vector3(0, 8.0, 0), hull_slate)
-	_box(island, Vector3(13.0, 6.0, 18.0), Vector3(-0.5, 18.0, -4.0), brass)
-	_box(island, Vector3(13.4, 2.6, 14.0), Vector3(-0.5, 18.2, -5.0), glow_amber)  # glowing bridge windows
-	_cyl(island, 0.8, 1.8, 18.0, Vector3(0, 29.0, 2.0), brass, 8)
+	_box(island, Vector3(12.4, 1.6, 33.6), Vector3(0, 15.6, 0), brass)
+	# Riveted iron deck-bridge side pilasters & portholes
+	for z_pil in [-12.0, -4.0, 4.0, 12.0]:
+		_box(island, Vector3(11.6, 15.6, 1.2), Vector3(0, 7.8, z_pil), brass)
+	_box(island, Vector3(13.0, 6.4, 19.0), Vector3(-0.5, 19.2, -4.0), hull_iron)
+	_box(island, Vector3(13.8, 1.0, 20.0), Vector3(-0.5, 22.8, -4.0), brass)
+	_box(island, Vector3(13.4, 2.8, 15.2), Vector3(-0.5, 19.4, -5.0), glow_amber)  # glowing wheelhouse glass
+	for z_mul in [-10.0, -5.0, 0.0]:
+		_box(island, Vector3(13.7, 3.0, 0.55), Vector3(-0.5, 19.4, z_mul), hull_iron)
+	# Twin steam exhaust funnels aft of bridge island
+	for z_fun in [5.5, 11.5]:
+		_cyl(island, 1.6, 2.1, 11.0, Vector3(0, 21.0, z_fun), hull_iron, 10)
+		_cyl(island, 1.9, 1.9, 1.4, Vector3(0, 25.8, z_fun), brass, 10)
+	# Rotating brass deck searchlight housing
+	_searchlight = Node3D.new()
+	_searchlight.position = Vector3(-5.8, 23.6, -11.0)
+	island.add_child(_searchlight)
+	_cyl(_searchlight, 1.1, 1.3, 2.2, Vector3.ZERO, brass, 10, Vector3(PI * 0.5, 0, 0))
+	_box(_searchlight, Vector3(1.8, 1.8, 0.4), Vector3(0, 0, -1.2), glow_amber)
+	_cyl(island, 0.8, 1.8, 18.0, Vector3(0, 31.0, 2.0), brass, 8)
+	# Flapping crimson flagship battle pennant streaming off the masthead!
+	var pen := Node3D.new()
+	pen.position = Vector3(0, 36.5, 2.5)
+	island.add_child(pen)
+	_box(pen, Vector3(0.25, 2.8, 16.0), Vector3(0, 0, 8.0), flag_mat)
+	_pennants.append(pen)
 	_radar = Node3D.new()
-	_radar.position = Vector3(0, 38.5, 2.0)
+	_radar.position = Vector3(0, 40.5, 2.0)
 	island.add_child(_radar)
 	_box(_radar, Vector3(12.0, 1.6, 0.6), Vector3.ZERO, brass)
 	_box(_radar, Vector3(1.2, 1.4, 1.2), Vector3(0, 1.6, 0), glow_amber)
+	# Deck Hangar Elevator Outline + Crane Boom on Port Midship
+	_box(self, Vector3(16.0, 0.16, 22.0), Vector3(-6.0, dy + 0.08, -22.0), hull_iron)
+	_box(self, Vector3(14.6, 0.18, 20.6), Vector3(-6.0, dy + 0.09, -22.0), brass)
 
 	# 5) 4 Giant Spinning Brass Turbo-Propulsor Nacelles + 4 Armored Deck Gun Sponsons
 	for side in [-1.0, 1.0]:
@@ -189,6 +220,10 @@ func sync(carrier: Leviathan, clock: float, dt: float) -> void:
 		p.rotation.z += spin
 	if _radar != null:
 		_radar.rotation.y += dt * 1.6
+	if _searchlight != null:
+		_searchlight.rotation.y = sin(clock * 0.75) * 0.65
+	for pen in _pennants:
+		pen.rotation.y = sin(clock * 4.8) * 0.18
 	for idx in _stern_lamps.size():
 		var pulse := 0.85 + 0.75 * sin(clock * 4.2 - float(idx) * 0.7)
 		_stern_lamps[idx].emission_energy_multiplier = pulse
