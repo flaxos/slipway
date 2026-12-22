@@ -25,12 +25,11 @@ func _ready() -> void:
 	position = Vector2(24, 136)
 	custom_minimum_size = Vector2(588, 0)
 	var border := StyleBoxFlat.new()
-	border.bg_color = Color(Palette.INK, 0.96)
-	border.border_color = Color("#7fa89b")
-	border.set_border_width_all(1)
-	border.border_width_top = 3
-	border.border_color = Palette.LANTERN.lerp(Color("#7fa89b"), 0.35)
-	border.set_corner_radius_all(12)
+	border.bg_color = Color(Palette.IRON_DARK, 0.96)
+	border.border_color = Palette.BRASS
+	border.set_border_width_all(2)
+	border.border_width_top = 4
+	border.set_corner_radius_all(3)
 	border.content_margin_left = 20
 	border.content_margin_right = 20
 	border.content_margin_top = 14
@@ -66,16 +65,16 @@ func _ready() -> void:
 	hide()
 
 func _build_styles() -> void:
-	_row_normal = _style(Color("#1f4445", 0.92), Color("#5e877e", 0.72), 1, 8, 12, 7)
-	_row_hover = _style(Color("#2a5757", 0.98), Palette.LANTERN, 1, 8, 12, 7)
+	_row_normal = _style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 1, 2, 12, 7)
+	_row_hover = _style(Color(Palette.WALNUT, 0.98), Palette.BRASS_BRIGHT, 1, 2, 12, 7)
 	_row_hover.border_width_left = 4
-	_row_pressed = _style(Color("#346966", 1.0), Palette.LANTERN, 2, 8, 12, 7)
-	_row_selected = _style(Color("#275354", 0.96), Palette.LANTERN, 1, 8, 12, 7)
+	_row_pressed = _style(Color("#3a2b1d", 1.0), Palette.AMBER_GLOW, 2, 2, 12, 7)
+	_row_selected = _style(Color(Palette.WALNUT, 0.96), Palette.BRASS_BRIGHT, 1, 2, 12, 7)
 	_row_selected.border_width_left = 4
-	_row_info = _style(Color(Palette.INK, 0.35), Color("#466963", 0.35), 0, 6, 8, 4)
-	_pill_normal = _style(Color("#204748", 0.95), Color("#7ca599", 0.85), 1, 7, 11, 5)
-	_pill_hover = _style(Color("#2f605f", 1.0), Palette.LANTERN, 1, 7, 11, 5)
-	_pill_pressed = _style(Color("#3a726d", 1.0), Palette.LANTERN, 2, 7, 11, 5)
+	_row_info = _style(Color(Palette.IRON_DARK, 0.50), Color(Palette.BRASS_DIM, 0.35), 0, 2, 8, 4)
+	_pill_normal = _style(Color(Palette.IRON_PANEL, 0.96), Palette.BRASS, 1, 2, 11, 5)
+	_pill_hover = _style(Color(Palette.WALNUT, 1.0), Palette.BRASS_BRIGHT, 1, 2, 11, 5)
+	_pill_pressed = _style(Color("#3a2b1d", 1.0), Palette.AMBER_GLOW, 2, 2, 11, 5)
 
 func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()

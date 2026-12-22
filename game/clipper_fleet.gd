@@ -218,11 +218,11 @@ func free_craft_for_tomas(service: Service, fleet: FleetDispatch, wingman_active
 			return service.active
 	return ""
 
-func tomas_route_payout(route_id: String, craft: String, has_seismic: bool) -> int:
+func tomas_route_payout(route_id: String, craft: String, has_seismic: bool, mast_bonus := 1.0) -> int:
 	var spec := FleetDispatch.route_spec(route_id)
 	if spec.is_empty():
 		return 0
-	var mult := (1.25 if has_seismic else 1.0) * (1.30 if craft == SOVEREIGN_ID else 1.0)
+	var mult := (1.25 if has_seismic else 1.0) * (1.30 if craft == SOVEREIGN_ID else 1.0) * mast_bonus
 	return roundi(float(spec["pay"]) * mult)
 
 func can_tomas_dispatch(route_id: String, service: Service, fleet: FleetDispatch, wingman_active: bool, kiln_working: bool, orlov_visited: bool) -> Dictionary:
@@ -242,7 +242,7 @@ func can_tomas_dispatch(route_id: String, service: Service, fleet: FleetDispatch
 		return {"ok": false, "reason": "No spare boat available for Tomas."}
 	return {"ok": true, "craft": craft, "reason": ""}
 
-func start_tomas_dispatch(route_id: String, service: Service, fleet: FleetDispatch, wingman_active: bool, clock: float, kiln_working: bool, orlov_visited: bool, speed_scale := 1.0) -> Dictionary:
+func start_tomas_dispatch(route_id: String, service: Service, fleet: FleetDispatch, wingman_active: bool, clock: float, kiln_working: bool, orlov_visited: bool, speed_scale := 1.0, mast_bonus := 1.0) -> Dictionary:
 	var gate := can_tomas_dispatch(route_id, service, fleet, wingman_active, kiln_working, orlov_visited)
 	if not bool(gate["ok"]):
 		return {"ok": false, "message": str(gate["reason"])}
@@ -252,7 +252,7 @@ func start_tomas_dispatch(route_id: String, service: Service, fleet: FleetDispat
 	tomas_craft = craft
 	tomas_departed = clock
 	tomas_duration = maxf(10.0, float(spec["duration"]) * speed_scale)
-	tomas_pay = tomas_route_payout(route_id, craft, fleet.has_base(FleetDispatch.SEISMIC))
+	tomas_pay = tomas_route_payout(route_id, craft, fleet.has_base(FleetDispatch.SEISMIC), mast_bonus)
 	var bonus_txt := " (+30% Sovereign heavy hold!)" if craft == SOVEREIGN_ID else ""
 	return {
 		"ok": true,

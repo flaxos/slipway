@@ -15,34 +15,49 @@ const COPPER := Color("#9c6848")
 const SOOT := Color("#3e4849")
 
 var world
+var _rock_mat: ShaderMaterial
+var _masonry_mat: ShaderMaterial
+var _crags: Array[ArrayMesh] = []
 var car_a := Node3D.new()
 var car_b := Node3D.new()
 var funicular_wheel := Node3D.new()
 var mast_hawsers := Node3D.new()
 var high_beacon: MeshInstance3D
+var orlov_rotors: Array[Node3D] = []
+var orlov_af_beacon: Node3D
 var refinery_steam: Array[Sprite3D] = []
 var funicular_start := Vector3.ZERO
 var funicular_top := Vector3.ZERO
 
+func _crag(parent: Node3D, idx: int, pos: Vector3, scale_v: Vector3, rot_v := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _crags[posmod(idx, _crags.size())]
+	mi.position = pos
+	mi.scale = scale_v
+	mi.rotation = rot_v
+	mi.material_override = _rock_mat
+	parent.add_child(mi)
+	return mi
+
 func _ready() -> void:
 	world = get_parent()
+	_rock_mat = shared_rock_material()
+	_masonry_mat = shared_masonry_material()
+	_crags = shared_crag_meshes()
 	var slip := Region.ORLOV_SLIP
-	# Monumental basalt crescent framing the NW sea cave, leaving the entire SE basin open.
+	# Monumental interlocking earth-and-basalt mesas framing Port Orlov's sea cave,
+	# terraced Crown citadel, and flat NW hilltop airfield (y = 126.0 m), leaving SE basin open.
 	for spec in [
-		[slip + Vector3(-12, -10, -115), Vector2(78, 66), 118.0, 1.4],
-		[slip + Vector3(-115, -10, -75), Vector2(72, 68), 146.0, 3.1],
-		[slip + Vector3(-145, -8, 35), Vector2(60, 56), 96.0, 5.2],
-		[slip + Vector3(85, -9, -108), Vector2(64, 58), 132.0, 2.3],
-		[slip + Vector3(135, -7, -60), Vector2(48, 46), 88.0, 4.4],
-		[slip + Vector3(-75, -12, -175), Vector2(88, 76), 178.0, 0.9],
-		[slip + Vector3(45, -11, -175), Vector2(84, 74), 166.0, 3.8],
+		# [name, center, radii, height, phase, sides, layers, plateau_ratio, shelf_t, nook_angle, nook_depth]
+		["Orlov Citadel Mesa", slip + Vector3(-12, -10, -118), Vector2(88, 66), 98.0, 1.4, 48, 22, 0.78, 0.36, PI * 0.50, 0.22],
+		["Orlov NW Airfield Mesa", slip + Vector3(-115, -10, -75), Vector2(92, 74), 136.0, 3.1, 52, 22, 0.80, 0.34, -999.0, 0.0],
+		["Orlov West Promontory", slip + Vector3(-152, -8, 35), Vector2(64, 54), 96.0, 5.2, 40, 18, 0.68, 0.36, -999.0, 0.0],
+		["Orlov East Bastion Mesa", slip + Vector3(88, -9, -110), Vector2(72, 60), 132.0, 2.3, 44, 20, 0.72, 0.36, -999.0, 0.0],
+		["Orlov East Headland", slip + Vector3(138, -7, -62), Vector2(52, 44), 86.0, 4.4, 36, 16, 0.64, 0.38, -999.0, 0.0],
+		["Orlov North Highland", slip + Vector3(-75, -12, -182), Vector2(98, 80), 174.0, 0.9, 44, 20, 0.70, 0.38, -999.0, 0.0],
+		["Orlov NE Highland", slip + Vector3(48, -11, -182), Vector2(94, 78), 164.0, 3.8, 44, 20, 0.70, 0.38, -999.0, 0.0],
 	]:
-		landform("Port Orlov basalt wall", spec[0], spec[1], spec[2], spec[3], 40, 20)
-	var rock := ShaderMaterial.new()
-	rock.shader = preload("res://game/terrain/bellwater_stone.gdshader")
-	for child in get_children():
-		if child is MeshInstance3D:
-			child.material_override = rock
+		mesa_landform(spec[0], spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], spec[7], spec[8], spec[9], spec[10]).material_override = _rock_mat
 
 	make_sea_cave_slip()
 	make_funicular()
@@ -63,9 +78,23 @@ func block(at: Vector3, size: Vector3, tint: Color) -> void:
 
 func make_sea_cave_slip() -> void:
 	var slip := Region.ORLOV_SLIP
-	# Twin basalt & iron cave portal piers framing the sheltered northern sea-cave dock
-	block(slip + Vector3(-26, 7.5, -38), Vector3(16, 19.0, 18), SOOT)
-	block(slip + Vector3(6, 7.5, -38), Vector3(16, 19.0, 18), SOOT)
+	# Twin masonry & iron cave portal piers embedded into sculpted volcanic crag shoulders
+	var lp: MeshInstance3D = world.box(self, Vector3(16, 19.0, 18), slip + Vector3(-26, 7.5, -38), SOOT)
+	lp.material_override = _masonry_mat
+	var rp: MeshInstance3D = world.box(self, Vector3(16, 19.0, 18), slip + Vector3(6, 7.5, -38), SOOT)
+	rp.material_override = _masonry_mat
+	for px in [-26.0, 6.0]:
+		var sbox := BoxShape3D.new()
+		sbox.size = Vector3(16, 19.0, 18)
+		Contact.solid(self, sbox, slip + Vector3(float(px), 7.5, -38))
+	# Sculpted volcanic rock crag shoulders blending the fortified sea-cave portal into the cliff mass
+	for c_spec in [
+		[0, slip + Vector3(-39, 9.0, -40), Vector3(13.0, 15.0, 14.0), Vector3(0.0, 0.4, 0.1)],
+		[1, slip + Vector3(19, 9.5, -40), Vector3(13.5, 16.0, 14.0), Vector3(0.0, 2.2, -0.1)],
+		[2, slip + Vector3(-28, 25.0, -46), Vector3(14.0, 11.0, 15.0), Vector3(0.1, 1.1, 0.0)],
+		[3, slip + Vector3(8, 25.5, -46), Vector3(14.5, 11.5, 15.0), Vector3(-0.08, 3.0, 0.0)],
+	]:
+		_crag(self, c_spec[0], c_spec[1], c_spec[2], c_spec[3])
 	# Heavy riveted iron arch lintel, stepped Brass Charter cornice & warm terracotta gatehouse
 	world.box(self, Vector3(48, 4.6, 16), slip + Vector3(-10, 18.8, -38), IRON)
 	world.box(self, Vector3(50, 1.4, 17.6), slip + Vector3(-10, 21.6, -38), OCHRE)
@@ -155,25 +184,71 @@ func make_funicular() -> void:
 func make_crown_citadel_and_mast() -> void:
 	var slip := Region.ORLOV_SLIP
 	var crown_base := slip + Vector3(-12.0, 88.0, -76.0)
-	# Terraced Brass Charter Crown citadel halls & twin cracking refinery stacks on the sunlit cliff lip
-	world.box(self, Vector3(54, 4.5, 34), crown_base + Vector3(0, -1.8, 0), SOOT)
+	# Terraced Brass Charter Crown citadel halls, grounded retaining wall & hilltop town (y = 88.0 m)
+	var retainer: MeshInstance3D = world.box(self, Vector3(72, 24.0, 42), crown_base + Vector3(0, -11.5, -14), SOOT)
+	retainer.material_override = _masonry_mat
+	world.box(self, Vector3(74, 2.4, 44), crown_base + Vector3(0, -0.4, -14), CREAM.darkened(0.22))
 	for spec in [
 		[Vector3(-16, 4.8, 2), Vector3(16, 9.6, 13), CREAM, BRICK],
 		[Vector3(6, 5.4, -2), Vector3(18, 10.8, 14), OCHRE, SLATE],
 		[Vector3(-4, 8.2, -10), Vector3(14, 16.4, 12), CREAM, BRICK],
+		[Vector3(-28, 4.2, -18), Vector3(14, 8.4, 11), OCHRE, BRICK],
+		[Vector3(24, 4.6, -18), Vector3(15, 9.2, 11), CREAM, SLATE],
+		[Vector3(-8, 4.4, -26), Vector3(16, 8.8, 12), CREAM, BRICK],
+		[Vector3(14, 4.0, -28), Vector3(13, 8.0, 10), BRICK, SLATE],
 	]:
 		world.box(self, spec[1], crown_base + spec[0], spec[2])
 		world.box(self, Vector3(spec[1].x + 1.4, 1.8, spec[1].z + 1.4), crown_base + spec[0] + Vector3(0, spec[1].y * 0.5 + 0.8, 0), spec[3])
 		world.box(self, Vector3(spec[1].x * 0.65, 2.0, 0.5), crown_base + spec[0] + Vector3(0, 1.4, spec[1].z * 0.5 + 0.2), Palette.LANTERN, true)
-	# Twin copper Brim-Naphtha cracking towers
+	# Twin copper Brim-Naphtha cracking towers & turning ridge windmill
 	for sx in [-22.0, 22.0]:
 		world.barrel(self, 2.0, 2.9, 24.0, crown_base + Vector3(sx, 12.0, -4.0), COPPER, 10)
 		world.barrel(self, 2.5, 2.5, 1.4, crown_base + Vector3(sx, 22.0, -4.0), IRON, 10)
+	var wm := crown_base + Vector3(-34.0, 0.6, -24.0)
+	world.barrel(self, 1.3, 2.3, 13.5, wm + Vector3(0, 6.8, 0), CREAM, 10)
+	world.barrel(self, 1.5, 0.3, 2.4, wm + Vector3(0, 14.2, 0), BRICK, 10)
+	var r_node := Node3D.new()
+	r_node.position = wm + Vector3(0, 11.6, 2.0)
+	add_child(r_node)
+	for bi in 4:
+		var bl: MeshInstance3D = world.box(r_node, Vector3(1.0, 7.0, 0.14), Vector3.ZERO, Palette.SAIL)
+		bl.rotation.z = float(bi) * PI * 0.5
+		bl.position = Vector3(-sin(bl.rotation.z), cos(bl.rotation.z), 0.0) * 3.6
+	orlov_rotors.append(r_node)
 
-	# Cantilevered Cormorant High Dirigible Mast at Region.ORLOV_MAST (-1192, 118, -1434)
+	# --- ORLOV CROWN HILLTOP AIRFIELD on flat NW Mesa plateau (y = 126.2 m, 100% inside grass!) ---
+	var af := Vector3(-1295.0, 126.2, -1455.0)
+	world.box(self, Vector3(86.0, 0.55, 18.0), af, SOOT.lightened(0.08))
+	for end_x in [-37.0, 37.0]:
+		var ex: float = float(end_x)
+		for sz in [-5.4, -1.8, 1.8, 5.4]:
+			world.box(self, Vector3(6.5, 0.12, 1.3), af + Vector3(ex, 0.32, float(sz)), Palette.SAIL)
+	for cx in range(-26, 30, 12):
+		world.box(self, Vector3(5.6, 0.12, 0.72), af + Vector3(float(cx), 0.32, 0.0), Palette.SAIL)
+	for rx in range(-38, 42, 15):
+		for side in [-1.0, 1.0]:
+			world.box(self, Vector3(0.50, 0.56, 0.50), af + Vector3(float(rx), 0.68, float(side) * 9.8), Palette.LANTERN, true)
+	var hp := af + Vector3(-12.0, 0.2, -20.0)
+	world.box(self, Vector3(22.0, 9.2, 15.0), hp + Vector3(0, 4.6, 0), CREAM)
+	world.box(self, Vector3(23.8, 1.1, 16.6), hp + Vector3(0, 9.6, 0), BRICK)
+	world.box(self, Vector3(13.0, 6.2, 0.25), hp + Vector3(0, 3.4, 7.6), Palette.LANTERN, true)
+	var tw := af + Vector3(14.0, 0.2, -18.0)
+	world.box(self, Vector3(5.8, 15.0, 5.8), tw + Vector3(0, 7.5, 0), OCHRE)
+	world.box(self, Vector3(6.8, 2.4, 6.8), tw + Vector3(0, 14.4, 0), Palette.LANTERN, true)
+	world.box(self, Vector3(7.6, 0.8, 7.6), tw + Vector3(0, 16.0, 0), BRICK)
+	orlov_af_beacon = Node3D.new()
+	orlov_af_beacon.position = tw + Vector3(0, 17.5, 0)
+	add_child(orlov_af_beacon)
+	world.box(orlov_af_beacon, Vector3(1.3, 1.0, 1.3), Vector3.ZERO, Palette.LANTERN, true)
+	world.box(orlov_af_beacon, Vector3(3.8, 0.22, 0.22), Vector3(0, 0.78, 0), BRICK)
+	var oaf_sign: Label3D = world.place_sign(af + Vector3(0.0, 15.0, -12.0), "ORLOV CROWN AIRFIELD")
+	oaf_sign.pixel_size = 0.032
+
+	# Grounded Stone Masonry Pier & Cantilevered Cormorant High Dirigible Mast at Region.ORLOV_MAST
 	var mast := Region.ORLOV_MAST
-	world.barrel(self, 1.5, 3.4, 34.0, mast + Vector3(0, -15.5, -14.0), IRON, 10)
-	world.box(self, Vector3(4.2, 3.2, 24.0), mast + Vector3(0, -1.5, -7.0), OCHRE)
+	var mpier: MeshInstance3D = world.barrel(self, 3.6, 5.2, 42.0, mast + Vector3(0, -19.5, -16.0), SOOT, 10)
+	mpier.material_override = _masonry_mat
+	world.box(self, Vector3(5.4, 3.4, 26.0), mast + Vector3(0, -1.5, -8.0), OCHRE)
 	world.barrel(self, 2.8, 2.4, 3.6, mast + Vector3(0, 0.0, 0.0), IRON, 12)
 	high_beacon = world.box(self, Vector3(1.8, 1.8, 1.8), mast + Vector3(0, 3.6, 0.0), Palette.LANTERN, true)
 	var mast_light := OmniLight3D.new()
@@ -231,6 +306,10 @@ func sync(clock: float, cormorant_moored_here: bool) -> void:
 	car_a.position = funicular_start.lerp(funicular_top, cycle) + Vector3(-2.6, 0.4, 0.0)
 	car_b.position = funicular_start.lerp(funicular_top, 1.0 - cycle) + Vector3(2.6, 0.4, 0.0)
 	funicular_wheel.rotation.z = clock * 1.15
+	for r_node in orlov_rotors:
+		r_node.rotation.z = clock * 0.52
+	if orlov_af_beacon != null:
+		orlov_af_beacon.rotation.y = clock * 1.25
 	mast_hawsers.visible = cormorant_moored_here
 	if high_beacon != null:
 		high_beacon.scale = Vector3.ONE * (0.92 + 0.18 * sin(clock * 3.6))

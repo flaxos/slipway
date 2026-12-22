@@ -13,6 +13,7 @@ var hud: Label
 var control_hint: Label
 
 var craft_badge: Label
+var region_badge: Label
 var weather_badge: Label
 var scrip_badge: Label
 var cargo_badge: Label
@@ -38,6 +39,8 @@ var step_gauge: _StepGauge
 var throttle_bar: _MetricBar
 var steam_bar: _MetricBar
 var outfit_badge: Label
+var weapons_badge: Label
+var reticle: _BrassReticle
 
 var controls_panel: PanelContainer
 var radio_card: RadioCard
@@ -61,17 +64,28 @@ func _ready() -> void:
 	_build_action_tray()
 	_build_instruments()
 	_build_controls_footer()
+	reticle = _BrassReticle.new()
+	reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	reticle.visible = false
+	add_child(reticle)
 	radio_card = RadioCard.new()
 	add_child(radio_card)
 	hud_panel.visibility_changed.connect(_sync_visibility)
 	_sync_visibility()
 
 func _build_styles() -> void:
-	_primary_normal = _panel_style(Color("#1d4445", 0.96), Palette.LANTERN, 2, 10, 16, 9)
-	_primary_hover = _panel_style(Color("#2a5d5b", 0.99), Color("#ffe0a6"), 2, 10, 16, 9)
-	_secondary_normal = _panel_style(Color(Palette.INK, 0.92), Color("#739c90", 0.88), 1, 9, 13, 8)
-	_secondary_hover = _panel_style(Color("#255051", 0.97), Palette.LANTERN, 1, 9, 13, 8)
-	_coach_style = _panel_style(Color(Palette.INK, 0.86), Color("#6c958a", 0.78), 1, 9, 14, 6)
+	# Forged dark-iron & burnished brass hardware frames (zero soft pastel rounded pills!)
+	_primary_normal = _panel_style(Color(Palette.WALNUT, 0.96), Palette.BRASS_BRIGHT, 2, 2, 16, 8)
+	_primary_normal.border_width_left = 4
+	_primary_hover = _panel_style(Color("#3a2b1d", 0.99), Color("#ffe4a3"), 2, 2, 16, 8)
+	_primary_hover.border_width_left = 4
+	_secondary_normal = _panel_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS, 1, 2, 10, 6)
+	_secondary_normal.border_width_top = 2
+	_secondary_hover = _panel_style(Color(Palette.IRON_HOVER, 0.98), Palette.BRASS_BRIGHT, 1, 2, 10, 6)
+	_secondary_hover.border_width_top = 2
+	_coach_style = _panel_style(Color(Palette.IRON_DARK, 0.90), Palette.BRASS_DIM, 1, 2, 14, 6)
+	_coach_style.border_width_left = 3
 
 func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -87,17 +101,17 @@ func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: i
 
 func _build_top_left() -> void:
 	hud_panel = PanelContainer.new()
-	hud_panel.position = Vector2(20, 16)
-	hud_panel.custom_minimum_size = Vector2(412, 0)
+	hud_panel.position = Vector2(20, 14)
+	hud_panel.custom_minimum_size = Vector2(416, 0)
 	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := _panel_style(Color(Palette.INK, 0.88), Color("#678f85", 0.85), 1, 11, 14, 9)
+	var style := _panel_style(Color(Palette.IRON_DARK, 0.92), Palette.BRASS, 1, 2, 14, 8)
 	style.border_width_top = 3
-	style.border_color = Palette.LANTERN.lerp(Color("#678f85"), 0.40)
+	style.border_width_left = 3
 	hud_panel.add_theme_stylebox_override("panel", style)
 	add_child(hud_panel)
 
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 4)
+	stack.add_theme_constant_override("separation", 3)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_panel.add_child(stack)
 
@@ -108,34 +122,40 @@ func _build_top_left() -> void:
 
 	var title := Label.new()
 	title.text = "SLIPWAY & SPIRE"
-	title.add_theme_color_override("font_color", Palette.LANTERN)
-	title.add_theme_font_size_override("font_size", 14)
+	title.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	title.add_theme_font_size_override("font_size", 13)
 	top_row.add_child(title)
 
 	craft_badge = Label.new()
 	craft_badge.text = "ALBATROSS"
-	craft_badge.add_theme_color_override("font_color", Color("#9ec6b9"))
+	craft_badge.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	craft_badge.add_theme_font_size_override("font_size", 12)
 	craft_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(craft_badge)
 
 	cargo_badge = Label.new()
-	cargo_badge.add_theme_color_override("font_color", Palette.SAIL)
+	cargo_badge.add_theme_color_override("font_color", Palette.PARCHMENT)
 	cargo_badge.add_theme_font_size_override("font_size", 12)
 	cargo_badge.visible = false
 	top_row.add_child(cargo_badge)
 
 	scrip_badge = Label.new()
 	scrip_badge.text = "0 scrip"
-	scrip_badge.add_theme_color_override("font_color", Palette.LANTERN)
+	scrip_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	scrip_badge.add_theme_font_size_override("font_size", 13)
 	top_row.add_child(scrip_badge)
 
+	region_badge = Label.new()
+	region_badge.text = "SUNBREAK SHOALS  ·  SAFE HAVEN"
+	region_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
+	region_badge.add_theme_font_size_override("font_size", 11)
+	stack.add_child(region_badge)
+
 	cue = Label.new()
-	cue.custom_minimum_size.x = 384
+	cue.custom_minimum_size.x = 388
 	cue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cue.add_theme_color_override("font_color", Palette.SAIL)
-	cue.add_theme_font_size_override("font_size", 15)
+	cue.add_theme_color_override("font_color", Palette.PARCHMENT)
+	cue.add_theme_font_size_override("font_size", 14)
 	stack.add_child(cue)
 
 	var meta_row := HBoxContainer.new()
@@ -147,13 +167,13 @@ func _build_top_left() -> void:
 	notice.custom_minimum_size.x = 270
 	notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	notice.add_theme_color_override("font_color", Color("#b9d8cb"))
-	notice.add_theme_font_size_override("font_size", 13)
+	notice.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	notice.add_theme_font_size_override("font_size", 12)
 	meta_row.add_child(notice)
 
 	weather_badge = Label.new()
-	weather_badge.add_theme_color_override("font_color", Color("#90b8ad"))
-	weather_badge.add_theme_font_size_override("font_size", 12)
+	weather_badge.add_theme_color_override("font_color", Palette.BRASS)
+	weather_badge.add_theme_font_size_override("font_size", 11)
 	weather_badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	meta_row.add_child(weather_badge)
 
@@ -161,12 +181,14 @@ func _build_compass() -> void:
 	compass_panel = PanelContainer.new()
 	compass_panel.anchor_left = 0.5
 	compass_panel.anchor_right = 0.5
-	compass_panel.offset_left = -156
-	compass_panel.offset_right = 156
-	compass_panel.offset_top = 16
+	compass_panel.offset_left = -164
+	compass_panel.offset_right = 164
+	compass_panel.offset_top = 14
 	compass_panel.offset_bottom = 72
 	compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	compass_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.84), Color("#638a81", 0.78), 1, 10, 12, 6))
+	var cstyle := _panel_style(Color(Palette.IRON_DARK, 0.90), Palette.BRASS, 1, 2, 12, 6)
+	cstyle.border_width_top = 3
+	compass_panel.add_theme_stylebox_override("panel", cstyle)
 	add_child(compass_panel)
 
 	var stack := VBoxContainer.new()
@@ -175,26 +197,26 @@ func _build_compass() -> void:
 	compass_panel.add_child(stack)
 
 	compass_tape = _CompassTape.new()
-	compass_tape.custom_minimum_size = Vector2(288, 24)
+	compass_tape.custom_minimum_size = Vector2(302, 24)
 	compass_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(compass_tape)
 
 	compass_target = Label.new()
 	compass_target.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	compass_target.add_theme_color_override("font_color", Palette.LANTERN)
-	compass_target.add_theme_font_size_override("font_size", 13)
+	compass_target.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	compass_target.add_theme_font_size_override("font_size", 12)
 	stack.add_child(compass_target)
 
 func _build_action_tray() -> void:
 	action_tray = VBoxContainer.new()
-	action_tray.anchor_left = 0.5
-	action_tray.anchor_right = 0.5
+	action_tray.anchor_left = 0.0
+	action_tray.anchor_right = 1.0
 	action_tray.anchor_top = 1.0
 	action_tray.anchor_bottom = 1.0
 	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	action_tray.offset_left = -360
-	action_tray.offset_right = 360
+	action_tray.offset_left = 20
+	action_tray.offset_right = -302
 	action_tray.offset_top = -132
 	action_tray.offset_bottom = -50
 	action_tray.alignment = BoxContainer.ALIGNMENT_END
@@ -209,7 +231,7 @@ func _build_action_tray() -> void:
 
 	landing_panel = PanelContainer.new()
 	landing_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	landing_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.90), SEA_GLASS, 1, 8, 12, 5))
+	landing_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.IRON_DARK, 0.94), Palette.VERDIGRIS, 1, 2, 12, 5))
 	landing_panel.hide()
 	landing_center.add_child(landing_panel)
 
@@ -236,7 +258,7 @@ func _build_action_tray() -> void:
 
 	pills_row = HBoxContainer.new()
 	pills_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	pills_row.add_theme_constant_override("separation", 10)
+	pills_row.add_theme_constant_override("separation", 6)
 	pills_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	action_tray.add_child(pills_row)
 
@@ -246,12 +268,14 @@ func _build_instruments() -> void:
 	instruments_panel.anchor_right = 1.0
 	instruments_panel.anchor_top = 1.0
 	instruments_panel.anchor_bottom = 1.0
-	instruments_panel.offset_left = -284
+	instruments_panel.offset_left = -286
 	instruments_panel.offset_right = -20
-	instruments_panel.offset_top = -168
-	instruments_panel.offset_bottom = -18
+	instruments_panel.offset_top = -172
+	instruments_panel.offset_bottom = -16
 	instruments_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	instruments_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.88), Color("#678f85", 0.84), 1, 11, 14, 10))
+	var istyle := _panel_style(Color(Palette.IRON_DARK, 0.93), Palette.BRASS, 2, 2, 14, 10)
+	istyle.border_width_top = 3
+	instruments_panel.add_theme_stylebox_override("panel", istyle)
 	add_child(instruments_panel)
 
 	var stack := VBoxContainer.new()
@@ -325,6 +349,12 @@ func _build_instruments() -> void:
 	outfit_badge.add_theme_font_size_override("font_size", 11)
 	stack.add_child(outfit_badge)
 
+	weapons_badge = Label.new()
+	weapons_badge.visible = false
+	weapons_badge.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	weapons_badge.add_theme_font_size_override("font_size", 11)
+	stack.add_child(weapons_badge)
+
 	hud = Label.new()
 	hud.visible = false
 	stack.add_child(hud)
@@ -335,15 +365,17 @@ func _build_controls_footer() -> void:
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
 	controls_panel.offset_left = 20
-	controls_panel.offset_right = 900
+	controls_panel.offset_right = 910
 	controls_panel.offset_top = -42
 	controls_panel.offset_bottom = -16
 	controls_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	controls_panel.add_theme_stylebox_override("panel", _panel_style(Color(Palette.INK, 0.72), Color("#547870", 0.55), 1, 8, 12, 4))
+	var fstyle := _panel_style(Color(Palette.IRON_DARK, 0.86), Palette.BRASS_DIM, 1, 2, 12, 4)
+	fstyle.border_width_left = 3
+	controls_panel.add_theme_stylebox_override("panel", fstyle)
 	add_child(controls_panel)
 
 	control_hint = Label.new()
-	control_hint.add_theme_color_override("font_color", Color("#b8d2c6"))
+	control_hint.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	control_hint.add_theme_font_size_override("font_size", 12)
 	controls_panel.add_child(control_hint)
 
@@ -355,6 +387,8 @@ func _sync_visibility() -> void:
 	action_tray.visible = shown and not _board_open
 	if not shown and radio_card != null:
 		radio_card.visible = false
+	if not shown and reticle != null:
+		reticle.visible = false
 
 func show_radio(speaker_id: String, line: String, channel := "RADIO", duration := 8.5) -> void:
 	if radio_card != null:
@@ -370,14 +404,17 @@ func set_board_open(opened: bool) -> void:
 	_board_open = opened
 	action_tray.visible = hud_panel.visible and not _board_open
 
-func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weather_report: String, flashing: bool) -> void:
+func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weather_report: String, flashing: bool, region_name := "", region_danger := "", region_safe := true) -> void:
 	craft_badge.text = craft_name.to_upper()
 	scrip_badge.text = "%d scrip" % scrip_total
 	cargo_badge.visible = cargo_kg > 0.5
 	if cargo_badge.visible:
 		cargo_badge.text = "%d kg" % roundi(cargo_kg)
 	weather_badge.text = weather_report
-	cue.add_theme_color_override("font_color", Palette.LANTERN if flashing else Palette.SAIL)
+	if not region_name.is_empty():
+		region_badge.text = "%s  ·  %s" % [region_name.to_upper(), region_danger]
+		region_badge.add_theme_color_override("font_color", Palette.VERDIGRIS if region_safe else Palette.CRIMSON.lightened(0.22))
+	cue.add_theme_color_override("font_color", Palette.BRASS_BRIGHT if flashing else Palette.PARCHMENT)
 
 func update_compass(heading_yaw: float, bearing_rad: float, target_name: String, range_m: float, has_target: bool) -> void:
 	compass_tape.set_state(heading_yaw, bearing_rad, has_target and range_m >= 6.0)
@@ -425,6 +462,19 @@ func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := 
 	if outfit_badge.visible:
 		outfit_badge.text = "FITTED  ·  " + outfit_tags
 
+func update_combat_hud(show_reticle: bool, target_name: String, target_hp_frac: float, gunner_label: String, harpoon_tethered: bool, safe_haven: bool) -> void:
+	if reticle != null:
+		reticle.visible = show_reticle and hud_panel.visible and not _board_open
+		if reticle.visible:
+			reticle.set_target(target_name, target_hp_frac, harpoon_tethered)
+	if weapons_badge != null:
+		weapons_badge.visible = show_reticle or harpoon_tethered or gunner_label != "UNSTAFFED"
+		if weapons_badge.visible:
+			var h_tag := "HARPOON LOCKED" if harpoon_tethered else "HARPOON [Shift]"
+			var s_tag := "TRUCE LOCK" if safe_haven else "GUNS [Ctrl]"
+			weapons_badge.text = "%s · %s · %s" % [s_tag, h_tag, gunner_label]
+			weapons_badge.add_theme_color_override("font_color", Palette.VERDIGRIS if safe_haven else (Palette.AMBER_GLOW if harpoon_tethered else Palette.BRASS_BRIGHT))
+
 func update_landing_feedback(text: String, heavy: bool, shown: bool) -> void:
 	landing_panel.visible = shown and not text.is_empty()
 	if not landing_panel.visible:
@@ -463,7 +513,7 @@ func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: fl
 			btn.text = "[%s]  %s" % [item["key_label"], item["verb"]]
 			btn.focus_mode = Control.FOCUS_NONE
 			btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			btn.add_theme_font_size_override("font_size", 15 if item["primary"] else 13)
+			btn.add_theme_font_size_override("font_size", 15 if item["primary"] else 12)
 			btn.add_theme_color_override("font_color", Palette.LANTERN if item["primary"] else Palette.SAIL)
 			btn.add_theme_color_override("font_hover_color", Color("#fff2d4"))
 			btn.add_theme_color_override("font_pressed_color", Palette.LANTERN)
@@ -503,7 +553,7 @@ class _CompassTape extends Control:
 		var cx := w * 0.5
 		var half_fov := 68.0
 		var font := ThemeDB.fallback_font
-		draw_line(Vector2(0, h - 2), Vector2(w, h - 2), Color("#587e76", 0.55), 1.0)
+		draw_line(Vector2(0, h - 2), Vector2(w, h - 2), PaletteRef.BRASS_DIM, 1.5)
 		for step in range(-75, 76, 5):
 			var deg := fposmod(roundf(heading / 5.0) * 5.0 + float(step), 360.0)
 			var delta := wrapf(deg - heading, -180.0, 180.0)
@@ -513,14 +563,14 @@ class _CompassTape extends Control:
 			var ideg := int(roundf(deg)) % 360
 			var major := ideg % 45 == 0
 			var mid := ideg % 15 == 0
-			var tick_h := 8.0 if major else (5.0 if mid else 3.0)
-			draw_line(Vector2(x, h - 2), Vector2(x, h - 2 - tick_h), Color("#9bc1b4", 0.85 if major else 0.45), 1.5 if major else 1.0)
+			var tick_h := 8.5 if major else (5.0 if mid else 3.0)
+			draw_line(Vector2(x, h - 2), Vector2(x, h - 2 - tick_h), PaletteRef.BRASS if major else Color(PaletteRef.BRASS_DIM, 0.72), 1.6 if major else 1.0)
 			if CARDINALS.has(ideg):
 				var txt: String = CARDINALS[ideg]
 				var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-				draw_string(font, Vector2(x - tw * 0.5, 11.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PaletteRef.SAIL if ideg % 90 == 0 else Color("#8eb4a8"))
-		# Center lubber triangle
-		draw_colored_polygon(PackedVector2Array([Vector2(cx, h - 1), Vector2(cx - 4, h - 7), Vector2(cx + 4, h - 7)]), PaletteRef.SAIL)
+				draw_string(font, Vector2(x - tw * 0.5, 11.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PaletteRef.PARCHMENT if ideg % 90 == 0 else PaletteRef.BRASS)
+		# Center riveted brass lubber triangle
+		draw_colored_polygon(PackedVector2Array([Vector2(cx, h - 1), Vector2(cx - 4.5, h - 7.5), Vector2(cx + 4.5, h - 7.5)]), PaletteRef.BRASS_BRIGHT)
 		if show_target:
 			var rel_deg := rad_to_deg(target_bearing)
 			var clamped := clampf(rel_deg, -half_fov, half_fov)
@@ -555,18 +605,22 @@ class _StepGauge extends Control:
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
-		var bar_y := 5.0
-		var bar_h := 6.0
-		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#0f2526", 0.9), true)
+		var bar_y := 4.0
+		var bar_h := 7.0
+		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#0d1014", 0.96), true)
 		var max_spd := 30.0 if airship else 62.0
 		if not airship:
 			var step_x0 := (16.0 / max_spd) * w
 			var step_x1 := (28.0 / max_spd) * w
-			draw_rect(Rect2(step_x0, bar_y, step_x1 - step_x0, bar_h), Color("#4fad9c", 0.45), true)
+			draw_rect(Rect2(step_x0, bar_y, step_x1 - step_x0, bar_h), Color(PaletteRef.VERDIGRIS, 0.42), true)
 		var fill := clampf(absf(speed) / max_spd, 0.0, 1.0)
-		var fill_col := PaletteRef.LANTERN if stepping else (Color("#9fd4d9") if airship else PaletteRef.SAIL)
+		var fill_col := PaletteRef.AMBER_GLOW if stepping else (Color("#8cc4d8") if airship else PaletteRef.BRASS_BRIGHT)
 		draw_rect(Rect2(0, bar_y, fill * w, bar_h), fill_col, true)
-		draw_rect(Rect2(0, bar_y, w, bar_h), Color("#587e76", 0.6), false, 1.0)
+		# Engraved brass instrument ticks
+		for t in range(1, 6):
+			var tx := w * float(t) / 6.0
+			draw_line(Vector2(tx, bar_y), Vector2(tx, bar_y + bar_h), Color(PaletteRef.IRON_DARK, 0.72), 1.0)
+		draw_rect(Rect2(0, bar_y, w, bar_h), PaletteRef.BRASS, false, 1.2)
 
 class _MetricBar extends VBoxContainer:
 	var caption: Label
@@ -597,7 +651,37 @@ class _FillBar extends Control:
 	var fill_color := Color.WHITE
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#0f2526", 0.92), true)
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#0d1014", 0.95), true)
 		if ratio > 0.005:
 			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * ratio, size.y)), fill_color, true)
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#587e76", 0.55), false, 1.0)
+		draw_rect(Rect2(Vector2.ZERO, size), Palette.BRASS_DIM, false, 1.0)
+
+class _BrassReticle extends Control:
+	const PaletteRef = preload("res://game/palette.gd")
+	var t_name := ""
+	var t_hp := 1.0
+	var tethered := false
+
+	func set_target(nm: String, hp_f: float, is_tether: bool) -> void:
+		t_name = nm
+		t_hp = clampf(hp_f, 0.0, 1.0)
+		tethered = is_tether
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var col := PaletteRef.AMBER_GLOW if tethered else PaletteRef.BRASS_BRIGHT
+		draw_arc(c, 22.0, 0.0, TAU, 32, Color(col, 0.85), 1.6)
+		draw_line(c + Vector2(-32, 0), c + Vector2(-12, 0), col, 1.6)
+		draw_line(c + Vector2(12, 0), c + Vector2(32, 0), col, 1.6)
+		draw_line(c + Vector2(0, -32), c + Vector2(0, -12), col, 1.6)
+		draw_line(c + Vector2(0, 12), c + Vector2(0, 32), col, 1.6)
+		draw_circle(c, 2.2, PaletteRef.CRIMSON.lightened(0.2))
+		if not t_name.is_empty():
+			var font := ThemeDB.fallback_font
+			var txt := t_name + (" [HARPOONED]" if tethered else "")
+			var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+			draw_string(font, c + Vector2(-tw * 0.5, 42.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+			draw_rect(Rect2(c + Vector2(-42, 48), Vector2(84, 5)), Color(PaletteRef.IRON_DARK, 0.9), true)
+			draw_rect(Rect2(c + Vector2(-42, 48), Vector2(84.0 * t_hp, 5)), PaletteRef.CRIMSON.lightened(0.18), true)
+			draw_rect(Rect2(c + Vector2(-42, 48), Vector2(84, 5)), PaletteRef.BRASS_DIM, false, 1.0)
