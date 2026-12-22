@@ -14,6 +14,8 @@ var _searchlight: Node3D
 var _pennants: Array[Node3D] = []
 var _stern_lamps: Array[StandardMaterial3D] = []
 var _gun_turrets: Array[Node3D] = []
+var _hangar_crane: Node3D
+var _broadside_coils: Node3D
 
 func _ready() -> void:
 	_build_carrier()
@@ -171,9 +173,27 @@ func _build_carrier() -> void:
 	island.add_child(_radar)
 	_box(_radar, Vector3(12.0, 1.6, 0.6), Vector3.ZERO, brass)
 	_box(_radar, Vector3(1.2, 1.4, 1.2), Vector3(0, 1.6, 0), glow_amber)
-	# Deck Hangar Elevator Outline + Crane Boom on Port Midship
+	# Deck Hangar Elevator Outline + Toggleable Brass Gantry Crane Upgrade (Milestone R6!)
 	_box(self, Vector3(16.0, 0.16, 22.0), Vector3(-6.0, dy + 0.08, -22.0), hull_iron)
 	_box(self, Vector3(14.6, 0.18, 20.6), Vector3(-6.0, dy + 0.09, -22.0), brass)
+	_hangar_crane = Node3D.new()
+	_hangar_crane.position = Vector3(-14.5, dy, -22.0)
+	_hangar_crane.visible = false
+	add_child(_hangar_crane)
+	_box(_hangar_crane, Vector3(1.6, 14.0, 1.6), Vector3(0.0, 7.0, -9.0), brass)
+	_box(_hangar_crane, Vector3(1.6, 14.0, 1.6), Vector3(0.0, 7.0, 9.0), brass)
+	_box(_hangar_crane, Vector3(12.0, 1.8, 19.6), Vector3(5.0, 14.2, 0.0), hull_iron)
+	_box(_hangar_crane, Vector3(11.6, 1.0, 19.0), Vector3(5.0, 15.2, 0.0), brass)
+	_box(_hangar_crane, Vector3(2.2, 1.6, 2.2), Vector3(7.5, 13.0, 0.0), glow_amber)
+
+	# Toggleable Broadside Brass Capacitor Coils flanking all 4 deck gun sponsons (Milestone R6!)
+	_broadside_coils = Node3D.new()
+	_broadside_coils.visible = false
+	add_child(_broadside_coils)
+	for side_c in [-1.0, 1.0]:
+		for z_c in [-68.0, 66.0]:
+			_cyl(_broadside_coils, 1.4, 1.6, 4.6, Vector3(side_c * 24.5, dy + 2.8, z_c), glow_amber, 10)
+			_cyl(_broadside_coils, 1.8, 1.8, 0.7, Vector3(side_c * 24.5, dy + 5.2, z_c), brass, 10)
 
 	# 5) 4 Giant Spinning Brass Turbo-Propulsor Nacelles + 4 Armored Deck Gun Sponsons
 	for side in [-1.0, 1.0]:
@@ -212,9 +232,14 @@ func _build_carrier() -> void:
 		_box(skiff, Vector3(15.0, 0.32, 2.4), Vector3(0, 0.9, -0.5), cream)
 		_box(skiff, Vector3(4.8, 0.26, 1.2), Vector3(0, 0.8, 5.2), bag_crimson)
 
-func sync(carrier: Leviathan, clock: float, dt: float) -> void:
+func sync(carrier: Leviathan, clock: float, dt: float, fortress = null) -> void:
 	position = carrier.pos
 	rotation = Vector3(0.0, -carrier.yaw, 0.0)
+	if fortress != null:
+		if _hangar_crane != null:
+			_hangar_crane.visible = bool(fortress.upgrade_hangar_crane)
+		if _broadside_coils != null:
+			_broadside_coils.visible = bool(fortress.upgrade_broadsides)
 	var spin := dt * (4.5 + absf(carrier.speed) * 0.65)
 	for p in _propulsors:
 		p.rotation.z += spin

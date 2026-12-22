@@ -98,8 +98,9 @@ func sell_price(gid: String, current_region: String) -> int:
 		return int(spec["sell_boom"])
 	return int(spec["sell_std"])
 
-func buy_local_crate(region_id: String, available_scrip: int, on_carrier := false) -> Dictionary:
-	var cap := CARRIER_CRATE_CAP if on_carrier else PLANE_CRATE_CAP
+func buy_local_crate(region_id: String, available_scrip: int, on_carrier := false, carrier_cap_override := 0) -> Dictionary:
+	var c_cap := carrier_cap_override if carrier_cap_override > 0 else CARRIER_CRATE_CAP
+	var cap := c_cap if on_carrier else PLANE_CRATE_CAP
 	if total_crates() >= cap:
 		return {"ok": false, "message": "Trade hold full (%d/%d crates%s). Deliver to another region for 2.2× boom profit!" % [total_crates(), cap, " · 310 m Carrier" if on_carrier else ""]}
 	var spec := regional_good(region_id)
@@ -236,7 +237,7 @@ func record() -> Dictionary:
 		"raids_repelled": raids_repelled,
 	}
 
-func restore(data: Dictionary) -> bool:
+func restore(data: Dictionary, max_crates := CARRIER_CRATE_CAP) -> bool:
 	hold.clear()
 	spent_trade = 0
 	total_earned = 0
@@ -253,12 +254,12 @@ func restore(data: Dictionary) -> bool:
 	for k in h:
 		var gid := str(k)
 		var qty := int(h[k])
-		if not (gid in VALID_GOODS) or qty < 0 or qty > CARRIER_CRATE_CAP:
+		if not (gid in VALID_GOODS) or qty < 0 or qty > max_crates:
 			return false
 		if qty > 0:
 			hold[gid] = qty
 			count += qty
-	if count > CARRIER_CRATE_CAP:
+	if count > max_crates:
 		return false
 	spent_trade = int(data.get("spent_trade", 0))
 	total_earned = int(data.get("total_earned", 0))

@@ -61,9 +61,16 @@ const MODULES := [
 		"cost": 145,
 		"summary": "Auto-tracking twin flak casemate · defends rigs from raids (+25 scrip/cycle security bonus)",
 	},
+	{
+		"kind": "beacon_mast",
+		"key": KEY_8,
+		"name": "Steam Beacon Mast",
+		"cost": 160,
+		"summary": "Thermal updraft ring spire (+14 m/s climb boost) · launches Zip-Skiffs along cables (+40/cycle)",
+	},
 ]
 
-const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret"]
+const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret", "beacon_mast"]
 
 var nodes: Array[Dictionary] = []
 var links: Array[Dictionary] = []
@@ -124,6 +131,8 @@ func snap_position(kind: String, raw_pos: Vector3) -> Vector3:
 			return Vector3(raw_pos.x, maxf(10.0, raw_pos.y), raw_pos.z)
 		"turret":
 			return Vector3(raw_pos.x, maxf(1.2, raw_pos.y), raw_pos.z)
+		"beacon_mast":
+			return Vector3(raw_pos.x, maxf(2.0, raw_pos.y), raw_pos.z)
 		_:
 			return Vector3(raw_pos.x, maxf(2.0, raw_pos.y), raw_pos.z)
 
@@ -294,10 +303,28 @@ func active_turret_count() -> int:
 			c += 1
 	return c
 
+func active_beacon_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "beacon_mast":
+			c += 1
+	return c
+
+func beacon_updraft_at(pos: Vector3) -> float:
+	var best := 0.0
+	for n in nodes:
+		if str(n["kind"]) != "beacon_mast":
+			continue
+		var wp := node_world_pos(n)
+		var hd := Vector2(pos.x - wp.x, pos.z - wp.z).length()
+		if hd <= 58.0 and pos.y >= wp.y - 4.0 and pos.y <= wp.y + 185.0:
+			best = maxf(best, 14.0 * (1.0 - hd / 58.0))
+	return best
+
 func cycle_payout() -> int:
 	if links.is_empty():
 		return 0
-	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25
+	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25 + active_beacon_count() * 40
 	var mult := 1.0 + float(active_pulley_count()) * 0.35
 	return int(round(float(base) * mult))
 

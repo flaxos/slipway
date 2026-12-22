@@ -41,6 +41,7 @@ var wingman_btn: Button
 var wayfarer_btn: Button
 var sos_btn: Button
 var raid_btn: Button
+var boss_btn: Button
 var pin_btn: Button
 
 var _btn_normal: StyleBoxFlat
@@ -114,6 +115,10 @@ func _ready() -> void:
 	raid_btn.visible = false
 	header.add_child(raid_btn)
 
+	boss_btn = _make_pill("8 · Ironhook", KEY_8)
+	boss_btn.visible = true
+	header.add_child(boss_btn)
+
 	var close_btn := _make_pill("M / Esc", KEY_ESCAPE)
 	header.add_child(close_btn)
 
@@ -168,7 +173,7 @@ func _ready() -> void:
 		dispatch_buttons.append(btn)
 
 	var foot := _make_label(root_col, 12, Color("#95bbb0"), false)
-	foot.text = "Click port/Carrier/SOS to pin  ·  1–4 Dispatch  ·  5 Wayfarer  ·  6 SOS  ·  7 Rig Raid  ·  U Wingman"
+	foot.text = "Click port/Carrier/Ironhook to pin · 1–4 Dispatch · 5 Wayfarer · 6 SOS · 7 Raid · 8 Ironhook · U Wingman"
 	hide()
 
 func _style(bg: Color, border: Color, width: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
@@ -234,6 +239,9 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	raid_btn.visible = not career.rigging.nodes.is_empty()
 	if raid_btn.visible:
 		raid_btn.text = "7 · Raid Active!" if career.economy.raid_active else "7 · Rig Raid"
+	boss_btn.visible = career.service.staffed() or career.fortress.boss_alive
+	if boss_btn.visible:
+		boss_btn.text = "8 · Ironhook" if career.fortress.boss_alive else "8 · Hunt Ironhook"
 
 	var has_seismic: bool = career.fleet.has_base(FleetDispatch.SEISMIC)
 	var breach_unlocked: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
@@ -444,6 +452,9 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"pirate_actors": career.combat.actors,
 		"raid_active": career.economy.raid_active,
 		"raid_pos": career.economy.active_raid_pos,
+		"boss_alive": career.fortress.boss_alive,
+		"boss_pos": career.fortress.boss_pos,
+		"boss_hp": career.fortress.boss_hp_fraction(),
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
 		"sos_pos": outp.current_sos_site()["pos"] if outp.sos_stage == Outpost.SosStage.SIGNAL else Vector3.ZERO,
 		"sos_name": str(outp.current_sos_site()["name"]) if outp.sos_stage == Outpost.SosStage.SIGNAL else "",
@@ -483,6 +494,10 @@ class _ChartCanvas extends Control:
 			var wp := world_to_map(state["wayfarer_pos"])
 			if wp.distance_to(pt) < 24.0:
 				return "wayfarer"
+		if bool(state.get("boss_alive", false)):
+			var ibp := world_to_map(state["boss_pos"])
+			if ibp.distance_to(pt) < 26.0:
+				return "ironhook"
 		var lev_pos: Vector3 = state.get("leviathan_pos", Vector3.ZERO)
 		if lev_pos != Vector3.ZERO and world_to_map(lev_pos).distance_to(pt) < 26.0:
 			return "leviathan"
@@ -642,6 +657,15 @@ class _ChartCanvas extends Control:
 			if str(pa.get("kind", "")) in ["gunboat", "convoy"]:
 				draw_arc(pap, 9.5, 0.0, TAU, 14, Color(pcol, 0.72), 1.5)
 				draw_string(font, pap + Vector2(10, 4), "CHARTER CONVOY" if is_ch else "RED BRIGAND", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, pcol)
+
+		# Colossal 195 m Pirate Sky-Dreadnought (The Ironhook) live boss marker!
+		if bool(state.get("boss_alive", false)):
+			var bpt := world_to_map(state["boss_pos"])
+			var bcol := Color("#ff4733")
+			var bdia := PackedVector2Array([bpt + Vector2(0, -8), bpt + Vector2(8, 0), bpt + Vector2(0, 8), bpt + Vector2(-8, 0)])
+			draw_colored_polygon(bdia, bcol)
+			draw_arc(bpt, 13.5, 0.0, TAU, 18, PaletteRef.BRASS_BRIGHT, 1.8)
+			draw_string(font, bpt + Vector2(14, -6), "IRONHOOK · 195m BOSS (%d%%)" % roundi(float(state.get("boss_hp", 1.0)) * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#ff9885"))
 
 		# Colossal 310 m Carrier Airship (CSS Sovereign Dawn) live flagship marker!
 		var lv_p: Vector3 = state.get("leviathan_pos", Vector3.ZERO)
