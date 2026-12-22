@@ -12,11 +12,14 @@ const Rigging = preload("res://game/rigging.gd")
 
 var title_label: Label
 var stats_label: Label
+var objective_label: Label
+var ground_label: Label
 var status_label: Label
 var mod_buttons: Dictionary = {}
 var place_btn: Button
 var link_btn: Button
 var collect_btn: Button
+var spool_btn: Button
 
 var _btn_normal: StyleBoxFlat
 var _btn_selected: StyleBoxFlat
@@ -43,6 +46,8 @@ func _ready() -> void:
 	head.add_child(close_b)
 
 	stats_label = _lbl(col, "0 nodes · 0 cables · 0 scrip/cycle", 11, Palette.VERDIGRIS)
+	objective_label = _lbl(col, "", 11, Palette.AMBER_GLOW)
+	ground_label = _lbl(col, "", 11, Color("#6dffb0"))
 	status_label = _lbl(col, "WASD/↑↓ Pan Cursor · Enter Place · L Link Nearest · N Fly Cable", 11, Palette.PARCHMENT_DIM)
 	col.add_child(HSeparator.new())
 
@@ -81,6 +86,9 @@ func _ready() -> void:
 	collect_btn = _btn("C · Collect +0", "collect")
 	collect_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	act_row.add_child(collect_btn)
+	spool_btn = _btn("B · Load Spool", "spool")
+	spool_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(spool_btn)
 	hide()
 
 func _style(bg: Color, bd: Color, w: int) -> StyleBoxFlat:
@@ -117,15 +125,28 @@ func _btn(txt: String, act: String) -> Button:
 	b.pressed.connect(func() -> void: action_pressed.emit(act))
 	return b
 
-func sync_rigging(rig: Rigging, selected_kind: String, available_scrip: int, cursor_pos: Vector3) -> void:
-	stats_label.text = "%d Anchors · %d Live Cables · %d Balloons · +%d scrip/35s · Purse: %d" % [
-		rig.nodes.size(), rig.links.size(), rig.active_balloon_count(), rig.cycle_payout(), rig.pending_scrip
+func sync_rigging(rig: Rigging, selected_kind: String, available_scrip: int, cursor_pos: Vector3, ground: Dictionary = {}, spools := 0, spool_cap := 4, objective := "", yard_name := "") -> void:
+	stats_label.text = "%d Anchors · %d Cables · Cable %d/%d spools · +%d scrip/35s · Purse %d" % [
+		rig.nodes.size(), rig.links.size(), spools, spool_cap, rig.cycle_payout(), rig.pending_scrip
 	]
+	objective_label.text = objective
+	objective_label.visible = not objective.is_empty()
+	if ground.is_empty():
+		ground_label.visible = false
+	else:
+		ground_label.visible = true
+		if bool(ground.get("ok", false)):
+			var p: Vector3 = ground.get("pos", cursor_pos)
+			ground_label.text = "✔ Seats on %s at %.0f m" % [str(ground.get("surface", "ground")), p.y]
+			ground_label.add_theme_color_override("font_color", Color("#6dffb0"))
+		else:
+			ground_label.text = "✖ " + str(ground.get("reason", "Can't anchor here."))
+			ground_label.add_theme_color_override("font_color", Color("#ff8a70"))
 	var spec := Rigging.module_spec(selected_kind)
 	var spring_tag := "  [HOT SPRING THERMAL!]" if rig.is_over_hot_spring(cursor_pos) else ""
-	status_label.text = "%s%s\nCursor: (%.0f, %.0f m alt, %.0f)" % [
-		str(spec.get("summary", "")), spring_tag, cursor_pos.x, cursor_pos.y, cursor_pos.z
-	]
+	status_label.text = "%s%s" % [str(spec.get("summary", "")), spring_tag]
+	spool_btn.text = ("B · Load Spool (%s)" % yard_name) if not yard_name.is_empty() else "B · Spools at a yard"
+	spool_btn.disabled = yard_name.is_empty() or spools >= spool_cap
 	for kind in mod_buttons:
 		var b: Button = mod_buttons[kind]
 		var st := _btn_selected if kind == selected_kind else _btn_normal

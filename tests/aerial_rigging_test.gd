@@ -79,6 +79,7 @@ func run() -> void:
 	scene.career.lanterns.custody = Career.Lanterns.Custody.DELIVERED
 	scene.career.clock = 214.0
 	scene.career.scrip = 1500
+	scene.career.lifelines.spools = 4  # cable carried in from Jack's yard
 	var sp := Biomes.SULFUR_SPRING  # (2250, 0.9, -1100)
 	scene.sim.pos = sp + Vector3(-125.0, 42.0, 95.0)
 	scene.sim.yaw = 0.85
@@ -101,7 +102,7 @@ func run() -> void:
 
 	# Place Pulley Sheave Tower (3)
 	tap(KEY_3)
-	scene.rigging_cursor = sp + Vector3(58.0, 14.0, 32.0)
+	scene.rigging_cursor = Vector3(2282.0, 60.0, -993.0)  # drops onto the basin rock face
 	tap(KEY_ENTER)
 	check(scene.career.rigging.nodes.size() == 2, "Placed Pulley Sheave Tower")
 	var id_pulley := str(scene.career.rigging.nodes[1]["id"])
@@ -113,7 +114,7 @@ func run() -> void:
 
 	# Place Counterweight Cliff-Lift (4) & link it to Pulley
 	tap(KEY_4)
-	scene.rigging_cursor = sp + Vector3(88.0, 18.0, -30.0)
+	scene.rigging_cursor = Vector3(2320.0, 400.0, -909.0)  # lift tower needs the rim ledge
 	tap(KEY_ENTER)
 	tap(KEY_L)
 	check(scene.career.rigging.nodes.size() == 3 and scene.career.rigging.links.size() == 2, "Counterweight Cliff-Lift placed and linked")
@@ -146,6 +147,7 @@ func run() -> void:
 	scene.sim.yaw = -0.75
 	scene.sim.speed = 32.0
 	tick()
+	scene.career.lifelines.spools = 2
 	tap(KEY_N)
 	check(scene.career.rigging.towing_from_id == id_pulley, "KEY_N hooked live rigging cable from Pulley Tower onto aircraft")
 	# Fly mid-span toward the Hot-Spring Balloon while taut glowing cable trails from tower to tail!

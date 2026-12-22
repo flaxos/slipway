@@ -80,6 +80,7 @@ func run() -> void:
 	scene.career.lanterns.custody = Career.Lanterns.Custody.DELIVERED
 	scene.career.clock = 205.0
 	scene.career.scrip = 1800
+	scene.career.lifelines.spools = 4
 
 	check(scene.living_world._gulls.size() >= 15, "LivingWorld populated circling coastal seagulls (%d)" % scene.living_world._gulls.size())
 	check(scene.living_world._smoke_puffs.size() >= 16, "LivingWorld populated hearth chimney smoke puffs (%d)" % scene.living_world._smoke_puffs.size())
@@ -110,7 +111,7 @@ func run() -> void:
 	tap(KEY_V)
 	tap(KEY_V)
 	check(scene.career.economy.total_crates() == 2 and scene.career.balance() == bal0 - 120, "KEY_V loaded 2 crates of Sun-Cured Timber & Hemp (-120 scrip)")
-	check(absf(scene.career.cargo_mass() - 180.0) < 0.1, "Regional trade crates add real weight to cockpit cargo mass (%.1f kg)" % scene.career.cargo_mass())
+	check(absf(scene.career.cargo_mass() - scene.career.lifelines.spool_mass() - 180.0) < 0.1, "Regional trade crates add real weight to cockpit cargo mass (%.1f kg)" % scene.career.cargo_mass())
 	tap(KEY_V)
 	check(scene.career.economy.total_crates() == WorldEconomy.PLANE_CRATE_CAP, "Aircraft hold caps cleanly at 2 crates before boarding 310 m Carrier")
 

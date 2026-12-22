@@ -16,6 +16,7 @@ const FleetDispatch = preload("res://game/fleet_dispatch.gd")
 const Outpost = preload("res://game/outpost_charter.gd")
 const CrownBases = preload("res://game/crown_bases.gd")
 const Biomes = preload("res://game/biomes.gd")
+const Lifelines = preload("res://game/lifelines.gd")
 
 const PORTS := [
 	{"id": "jacks", "name": "Barnacle Jack’s", "pos": Career.HOME, "kind": "home", "label_off": Vector2(-94, 14)},
@@ -54,6 +55,13 @@ static func port_spec(id: String) -> Dictionary:
 		if p["id"] == id:
 			return p
 	return {}
+
+static func _lifeline_markers(career) -> Array:
+	var out: Array = []
+	for s in Lifelines.SITES:
+		var anchor_pos: Vector3 = s["b"]["pos"] if str(s["mode"]) == "connect" else s["a"]["pos"]
+		out.append({"pos": anchor_pos, "name": str(s["island"]), "restored": career.lifelines.is_restored(str(s["id"]))})
+	return out
 
 func _ready() -> void:
 	anchor_left = 0.5
@@ -259,7 +267,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	var bases = career.bases
 	var exp_txt := " · Postcards %d/6" % reg.postcards.size() if (reg.postcards.size() > 0 or reg.gannet_owned or reg.races_finished > 0) else ""
 	var mesa_txt := " · Mesas %d/12 · Caves %d/3" % [bases.total_built_tiers(), bases.charted_caves.size()] if (bases.total_built_tiers() > 0 or bases.charted_caves.size() > 0) else ""
-	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt, mesa_txt]
+	var life_txt := "\nLifelines restored %d/%d · Cable aboard %d spool%s" % [career.lifelines.restored_count(), Lifelines.SITES.size(), career.lifelines.spools, "" if career.lifelines.spools == 1 else "s"]
+	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s%s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt, mesa_txt, life_txt]
 
 	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6 & Gannet Mk.II, Cormorant)
 	var svc = career.service
@@ -442,6 +451,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"raid_active": career.economy.raid_active,
 		"raid_pos": career.economy.active_raid_pos,
 		"boss_alive": career.fortress.boss_alive,
+		"lifeline_sites": _lifeline_markers(career),
 		"boss_pos": career.fortress.boss_pos,
 		"boss_hp": career.fortress.boss_hp_fraction(),
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
@@ -647,6 +657,24 @@ class _ChartCanvas extends Control:
 				draw_arc(pap, 9.5, 0.0, TAU, 14, Color(pcol, 0.72), 1.5)
 				draw_string(font, pap + Vector2(10, 4), "CHARTER CONVOY" if is_ch else "RED BRIGAND", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, pcol)
 
+		# Lifeline island communities: red STRANDED until reconnected, then warm gold.
+		for ls in state.get("lifeline_sites", []):
+			var lsp := world_to_map(ls["pos"]) + Vector2(0, -18)
+			var done := bool(ls["restored"])
+			var lcol2 := PaletteRef.LANTERN if done else Color("#ff5a3c")
+			draw_arc(lsp, 6.5, 0.0, TAU, 16, lcol2, 1.8)
+			if done:
+				draw_circle(lsp, 3.4, lcol2)
+			else:
+				draw_line(lsp + Vector2(-3.0, -3.0), lsp + Vector2(3.0, 3.0), lcol2, 1.8)
+				draw_line(lsp + Vector2(3.0, -3.0), lsp + Vector2(-3.0, 3.0), lcol2, 1.8)
+			var tag := "LIVE" if done else "SOS"
+			var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
+			var tag_pos := lsp + Vector2(-tw * 0.5, -10)
+			draw_rect(Rect2(tag_pos + Vector2(-3, -8), Vector2(tw + 6, 10)), Color(PaletteRef.IRON_DARK, 0.88), true)
+			draw_rect(Rect2(tag_pos + Vector2(-3, -8), Vector2(tw + 6, 10)), Color(lcol2, 0.72), false, 1.0)
+			draw_string(font, tag_pos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, lcol2)
+
 		# Colossal 195 m Pirate Sky-Dreadnought (The Ironhook) live boss marker!
 		if bool(state.get("boss_alive", false)):
 			var bpt := world_to_map(state["boss_pos"])
@@ -654,7 +682,7 @@ class _ChartCanvas extends Control:
 			var bdia := PackedVector2Array([bpt + Vector2(0, -8), bpt + Vector2(8, 0), bpt + Vector2(0, 8), bpt + Vector2(-8, 0)])
 			draw_colored_polygon(bdia, bcol)
 			draw_arc(bpt, 13.5, 0.0, TAU, 18, PaletteRef.BRASS_BRIGHT, 1.8)
-			draw_string(font, bpt + Vector2(14, -6), "IRONHOOK · 195m BOSS (%d%%)" % roundi(float(state.get("boss_hp", 1.0)) * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#ff9885"))
+			draw_string(font, bpt + Vector2(-52, -16), "IRONHOOK · 195m BOSS (%d%%)" % roundi(float(state.get("boss_hp", 1.0)) * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#ff9885"))
 
 		# Colossal 310 m Carrier Airship (CSS Sovereign Dawn) live flagship marker!
 		var lv_p: Vector3 = state.get("leviathan_pos", Vector3.ZERO)

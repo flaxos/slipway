@@ -284,8 +284,8 @@ func run() -> void:
 	scene.sim.yaw = -PI * 0.5
 	scene.sim.speed = 0.0
 	var lifted := false
-	for _t in 420:
-		tick(1.0, 0.90 if scene.sim.speed > 32.0 else 0.0, 0.0, {}, true)
+	for _t in 600:
+		tick(1.0, 0.90 if scene.sim.speed > 32.0 else 0.0, 0.0, {}, false)
 		if not scene.sim.on_deck and scene.sim.pos.y > 116.5:
 			lifted = true
 			break

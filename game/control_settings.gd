@@ -12,7 +12,7 @@ const ACTION_DEFS := [
 	{"id": "pitch_down", "label": "Pitch Down / Dive", "default": KEY_DOWN, "group": "flight"},
 	{"id": "turn_left", "label": "Turn / Bank Left", "default": KEY_A, "group": "flight"},
 	{"id": "turn_right", "label": "Turn / Bank Right", "default": KEY_D, "group": "flight"},
-	{"id": "boost", "label": "Steam Boost / Broadside", "default": KEY_SPACE, "group": "flight"},
+	{"id": "boost", "label": "Hop / Broadside / Deck Fire", "default": KEY_SPACE, "group": "flight"},
 	{"id": "interact", "label": "Context Action / Dock", "default": KEY_F, "group": "actions"},
 	{"id": "fire_guns", "label": "Nose / Deck Cannons", "default": KEY_CTRL, "group": "actions"},
 	{"id": "harpoon", "label": "Multi-Purpose Harpoon", "default": KEY_SHIFT, "group": "actions"},
@@ -133,9 +133,8 @@ func footer_summary() -> String:
 	var tr_k := "%s/%s" % [key_label(key_for("turn_left")), key_label(key_for("turn_right"))]
 	var inv_tag := " [INV]" if invert_pitch else ""
 	var my_tag := " · Mouse Yoke" if mouse_flight else ""
-	return "%s Thr · %s Pitch%s · %s Turn · %s Steam · %s Interact · J Board · %s Rig · %s Chart%s" % [
+	return "%s Thr · %s Pitch%s · %s Turn · %s Interact · J Board · %s Rig · N Cable · %s Chart%s" % [
 		th_k, pt_k, inv_tag, tr_k,
-		key_label(key_for("boost")),
 		key_label(key_for("interact")),
 		key_label(key_for("rigging_view")),
 		key_label(key_for("chart_table")),

@@ -29,9 +29,6 @@ var impact_speed := 0.0
 var hard_strike := false
 var thrust_scale := 1.0
 var water_drag_scale := 1.0
-var steam_burn_rate := 0.26
-var steam_recharge_rate := 0.075
-var steam_thrust := 2.8
 var step_enter_speed := 19.0
 var step_exit_speed := 16.0
 var max_speed := 72.0
@@ -43,9 +40,6 @@ var turn_scale := 1.0
 func apply_tuning(t: Dictionary) -> void:
 	thrust_scale = float(t.get("thrust_scale", 1.0))
 	water_drag_scale = float(t.get("water_drag_scale", 1.0))
-	steam_burn_rate = float(t.get("steam_burn_rate", 0.26))
-	steam_recharge_rate = float(t.get("steam_recharge_rate", 0.075))
-	steam_thrust = float(t.get("steam_thrust", 2.8))
 	step_enter_speed = float(t.get("step_enter_speed", 19.0))
 	step_exit_speed = float(t.get("step_exit_speed", 16.0))
 	max_speed = float(t.get("max_speed", 72.0))
@@ -65,8 +59,10 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 		on_deck = false
 	var grounded := wet or on_deck
 	throttle = clampf(throttle + power * dt * 0.65, 0.0, 1.0)
-	var firing := boost and steam > 0.02 and throttle > 0.45
-	steam = clampf(steam + dt * (-steam_burn_rate if firing else steam_recharge_rate), 0.0, 1.0)
+	# Boost meter removed (Lifelines UAT): the only extra push is Green-Throttle's
+	# emerald overdrive, which burns while the throttle is held wide open.
+	var overdrive := green_boost_scale > 1.01 and throttle >= 0.97
+	steam = 1.0  # legacy save field; no longer a gameplay resource
 	var target_pitch := nose * (0.31 if (not grounded or (on_deck and speed > 22.0)) else 0.22)
 	pitch = move_toward(pitch, target_pitch, dt * 0.75)
 	var previous_yaw := yaw
@@ -87,9 +83,9 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	elif on_deck:
 		# Smooth STOL runway roll + firm wheel/skid braking when throttle is cut
 		drag += (0.62 * speed + 3.2) if throttle < 0.08 else (0.014 * speed)
-	var boost_mult := green_boost_scale if firing else 1.0
-	var runway_accel := 1.45 if (on_deck and throttle > 0.45) else 1.0
-	speed = clampf(speed + ((6.2 * thrust_scale * runway_accel * throttle + (steam_thrust if firing else 0.0)) * boost_mult * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed * (1.08 if (firing and green_boost_scale > 1.01) else 1.0))
+	var boost_mult := green_boost_scale if overdrive else 1.0
+	var runway_accel := 1.75 if (on_deck and throttle > 0.45) else (1.26 if (wet and throttle > 0.85) else 1.0)
+	speed = clampf(speed + ((6.2 * thrust_scale * runway_accel * throttle) * boost_mult * weight_factor - drag - tow_drag - sin(pitch) * 3.0) * dt, 0.0, max_speed * (1.08 if overdrive else 1.0))
 	on_step = wet and (speed > (step_exit_speed if on_step else step_enter_speed))
 	if on_step and not was_on_step and wet:
 		just_stepped = true

@@ -87,6 +87,7 @@ func run() -> void:
 	scene.career.lanterns.custody = Career.Lanterns.Custody.DELIVERED
 	scene.career.clock = 216.0
 	scene.career.scrip = 2400
+	scene.career.lifelines.spools = 4
 
 	# 3. 8th R2 Module: Steam Beacon Mast (KEY_8), 8-row Blueprint HUD clearance, Thermal Updraft Ring & Winged Zip-Skiffs!
 	var sp := Biomes.SULFUR_SPRING
@@ -112,7 +113,7 @@ func run() -> void:
 	tap(KEY_ENTER)
 	tap(KEY_8)
 	var bal_pre_mast: int = scene.career.balance()
-	scene.rigging_cursor = sp + Vector3(34.0, 2.0, 16.0)
+	scene.rigging_cursor = Vector3(2320.0, 400.0, -909.0)  # beacon tower seats on the rim ledge
 	tap(KEY_ENTER)
 	check(scene.career.rigging.nodes.size() == 2 and str(scene.career.rigging.nodes[1]["kind"]) == "beacon_mast", "Placed 8th R2 module: Steam Beacon Mast via KEY_8")
 	check(scene.career.balance() == bal_pre_mast - 160, "Steam Beacon Mast deducted exact 160 scrip")

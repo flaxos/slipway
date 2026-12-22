@@ -18,7 +18,7 @@ const RELICS := [
 		"name": "Piezothermal Boiler Core",
 		"short": "PIEZO",
 		"cost": 120,
-		"summary": "2.2× steam recharge & longer boost (+110 kg nose mass)",
+		"summary": "+8% engine thrust from a piezothermal core (+110 kg nose mass)",
 	},
 	{
 		"id": FOILS,
@@ -215,7 +215,7 @@ func buy_green_throttle(available_scrip: int) -> Dictionary:
 	return {
 		"ok": true,
 		"cost": GREEN_THROTTLE_COST,
-		"message": "Vance: Doped your manifolds with Spark-Spiked Green-Throttle (-%d scrip). +18%% emerald boost on Space!" % GREEN_THROTTLE_COST,
+		"message": "Vance: Doped your manifolds with Spark-Spiked Green-Throttle (-%d scrip). +18%% emerald overdrive at full throttle!" % GREEN_THROTTLE_COST,
 	}
 
 func has_green_throttle() -> bool:
@@ -267,7 +267,7 @@ func record_landing(grade: String) -> Dictionary:
 
 func flight_tuning() -> Dictionary:
 	var wear := maxf(0.0, 0.80 - hull) / 0.55  # 0.0 above 80% hull, up to 1.0 at 25%
-	var thrust := (1.16 if is_equipped(BLOWER) else 1.0) * (1.0 - 0.14 * wear)
+	var thrust := (1.16 if is_equipped(BLOWER) else 1.0) * (1.08 if is_equipped(PIEZO) else 1.0) * (1.0 - 0.14 * wear)
 	var water_drag := (0.62 if is_equipped(FOILS) else 1.0) * (1.0 + 0.28 * wear)
 	var max_spd := 72.0
 	if is_equipped(BLOWER):
@@ -277,9 +277,6 @@ func flight_tuning() -> Dictionary:
 	return {
 		"thrust_scale": thrust,
 		"water_drag_scale": water_drag,
-		"steam_burn_rate": 0.195 if is_equipped(PIEZO) else 0.26,
-		"steam_recharge_rate": 0.165 if is_equipped(PIEZO) else 0.075,
-		"steam_thrust": 3.5 if is_equipped(PIEZO) else 2.8,
 		"step_enter_speed": 14.5 if is_equipped(FOILS) else 19.0,
 		"step_exit_speed": 12.5 if is_equipped(FOILS) else 16.0,
 		"max_speed": max_spd,

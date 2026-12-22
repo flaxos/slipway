@@ -192,10 +192,10 @@ func run() -> void:
 		f.speed = 32.0
 		f.throttle = 1.0
 	for _i in 60:
-		f_stock.tick(DT, 0.0, 0.0, 0.0, true)
-		f_green.tick(DT, 0.0, 0.0, 0.0, true)
+		f_stock.tick(DT, 0.0, 0.0, 0.0, false)
+		f_green.tick(DT, 0.0, 0.0, 0.0, false)
 	check(f_green.speed > f_stock.speed + 0.8,
-		"Green-Throttle measurably outperforms stock Flash-Steam boost (%.2f vs %.2f m/s)" % [f_green.speed, f_stock.speed])
+		"Green-Throttle overdrive at full throttle outperforms stock (%.2f vs %.2f m/s)" % [f_green.speed, f_stock.speed])
 
 	# Peaceful Contract (`1`): ZERO Red-Pennant Corsairs!
 	press_once(KEY_1)
@@ -239,7 +239,7 @@ func run() -> void:
 	scene.sim.yaw = atan2(Career.GROTTO.x - open_air.x, -(Career.GROTTO.z - open_air.z))
 	scene.sim.wet = false
 	scene.sim.speed = 36.0
-	scene.sim.throttle = 0.85
+	scene.sim.throttle = 1.0
 	scene.sim.steam = 0.95
 	scene.corsair_view.pos = open_air + Vector3(32.0, 7.0, 24.0)
 	for _i in 6:

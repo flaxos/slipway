@@ -151,11 +151,12 @@ func run() -> void:
 	scene.career.combat.harpoon_cd = 0.0
 	var nodes_before: int = scene.career.rigging.nodes.size()
 	var spent_before: int = scene.career.rigging.spent_rigging
-	scene.sim.pos = Biomes.DEADMANS_ARCH + Vector3(450.0, 48.0, 420.0)
-	scene.sim.yaw = PI  # aiming south into open space clear of hostiles
+	scene.sim.pos = Vector3(1000.0, 60.0, -460.0)
+	scene.sim.yaw = 0.0  # aiming north into the Kiln caldera's south wall, clear of hostiles
+	scene.sim.pitch = 0.0
 	tick()
 	tap(KEY_SHIFT)
-	check(scene.career.combat.anchors_bolted == 1 and scene.career.rigging.nodes.size() == nodes_before + 1, "Harpoon fired free Brass Cliff Anchor Bolt straight into R2 Aerial Rigging network!")
+	check(scene.career.combat.anchors_bolted == 1 and scene.career.rigging.nodes.size() == nodes_before + 1, "Harpoon bolted a free Brass Cliff Anchor into real rock for R2 rigging")
 	check(scene.career.rigging.spent_rigging == spent_before, "Harpoon anchor bolt cost 0 scrip")
 
 	# 7. Grand 4-Biome Brass Chart Table showing Carrier, Pirates & Charter Convoy live!
