@@ -26,6 +26,8 @@ const WorldEconomy = preload("res://game/world_economy.gd")
 var economy := WorldEconomy.new()
 const SkyFortress = preload("res://game/sky_fortress.gd")
 var fortress := SkyFortress.new()
+const Lifelines = preload("res://game/lifelines.gd")
+var lifelines := Lifelines.new()
 const Escort = preload("res://game/kettle_escort.gd")
 var escort = Escort.new()
 const Survey = preload("res://game/outer_survey.gd")
@@ -75,7 +77,7 @@ var recovery_mooring := ""
 const VISITOR_TRAVEL := 26.0
 
 func balance() -> int:
-	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned + clipper.total_earned + regatta.total_earned + outpost.total_earned + bases.total_earned + rigging.total_earned + leviathan.total_earned + combat.total_earned + economy.total_earned + fortress.total_earned - workshop.spent - fleet.spent_base - clipper.spent_fleet - regatta.spent_regatta - outpost.spent_outpost - bases.spent_bases - rigging.spent_rigging - combat.spent_combat - economy.spent_trade - fortress.spent_fortress
+	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned + clipper.total_earned + regatta.total_earned + outpost.total_earned + bases.total_earned + rigging.total_earned + leviathan.total_earned + combat.total_earned + economy.total_earned + fortress.total_earned + lifelines.total_earned - workshop.spent - fleet.spent_base - clipper.spent_fleet - regatta.spent_regatta - outpost.spent_outpost - bases.spent_bases - rigging.spent_rigging - combat.spent_combat - economy.spent_trade - fortress.spent_fortress - lifelines.spent_spools
 
 func advance_dispatch() -> Dictionary:
 	return fleet.advance(clock)
@@ -101,7 +103,7 @@ func cargo_mass() -> float:
 		match packet:
 			Packet.OUTBOUND: return 105.0
 			Packet.REPLY: return 45.0
-		return charter.mass() + economy.cargo_mass()
+		return charter.mass() + economy.cargo_mass() + lifelines.spool_mass()
 	match leg:
 		Leg.CROWN_RUN: return 480.0
 		Leg.GROTTO_RUN: return 190.0
@@ -462,7 +464,7 @@ func escort_debrief() -> String:
 
 func record() -> Dictionary:
 	return {
-		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "clipper_fleet": clipper.record(), "regatta": regatta.record(), "outpost_charter": outpost.record(), "crown_bases": bases.record(), "rigging": rigging.record(), "leviathan": leviathan.record(), "combat": combat.record(), "economy": economy.record(), "fortress": fortress.record(), "leg": leg, "clock": clock, "scrip": scrip,
+		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "clipper_fleet": clipper.record(), "regatta": regatta.record(), "outpost_charter": outpost.record(), "crown_bases": bases.record(), "rigging": rigging.record(), "leviathan": leviathan.record(), "combat": combat.record(), "economy": economy.record(), "fortress": fortress.record(), "lifelines": lifelines.record(), "leg": leg, "clock": clock, "scrip": scrip,
 		"lift": lift_working, "missed": missed_windows, "last_missed": last_missed,
 		"routes_flown": routes_flown, "dispatch_remaining": dispatch_remaining,
 		"dispatch_sent": dispatch_sent, "dispatch_paid": dispatch_paid, "charter": charter.record(), Lanterns.ID: lanterns.record(),
@@ -637,8 +639,12 @@ func restore(data: Dictionary) -> bool:
 	var eco_data: Variant = data.get("economy", {}) if version == 2 else {}
 	if not eco_data is Dictionary or not next_economy.restore(eco_data, next_fortress.carrier_crate_cap()):
 		return false
-	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned + next_clipper.total_earned + next_regatta.total_earned + next_outpost.total_earned + next_bases.total_earned + next_rigging.total_earned + next_leviathan.total_earned + next_combat.total_earned + next_economy.total_earned + next_fortress.total_earned
-	if next_workshop.spent + next_fleet.spent_base + next_clipper.spent_fleet + next_regatta.spent_regatta + next_outpost.spent_outpost + next_bases.spent_bases + next_rigging.spent_rigging + next_combat.spent_combat + next_economy.spent_trade + next_fortress.spent_fortress > gross_income:
+	var next_lifelines := Lifelines.new()
+	var life_data: Variant = data.get("lifelines", {}) if version == 2 else {}
+	if not life_data is Dictionary or not next_lifelines.restore(life_data):
+		return false
+	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned + next_clipper.total_earned + next_regatta.total_earned + next_outpost.total_earned + next_bases.total_earned + next_rigging.total_earned + next_leviathan.total_earned + next_combat.total_earned + next_economy.total_earned + next_fortress.total_earned + next_lifelines.total_earned
+	if next_workshop.spent + next_fleet.spent_base + next_clipper.spent_fleet + next_regatta.spent_regatta + next_outpost.spent_outpost + next_bases.spent_bases + next_rigging.spent_rigging + next_combat.spent_combat + next_economy.spent_trade + next_fortress.spent_fortress + next_lifelines.spent_spools > gross_income:
 		return false
 	workshop = next_workshop
 	fleet = next_fleet
@@ -653,6 +659,7 @@ func restore(data: Dictionary) -> bool:
 	combat = next_combat
 	economy = next_economy
 	fortress = next_fortress
+	lifelines = next_lifelines
 	night_shift = next_shift
 	kiln = next_kiln
 	survey = next_survey

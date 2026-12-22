@@ -207,7 +207,7 @@ func build_tier(site_id: String, tier: String, available_scrip: int, staffed: bo
 	var speaker_line := ""
 	match tier:
 		"pad":
-			speaker_line = "Ada: Graded and lit the hilltop airstrip atop %s (-%d scrip)! Land up top anytime for 100%% steam & free hull patch." % [spec["name"], cost]
+			speaker_line = "Ada: Graded and lit the hilltop airstrip atop %s (-%d scrip)! Land up top anytime for a free hull patch." % [spec["name"], cost]
 		"hangar":
 			speaker_line = "Wren: Cliff-top hangar & workshop raised on %s (-%d scrip)! Open [Tab] Workshop right from the plateau." % [spec["name"], cost]
 		"mast":

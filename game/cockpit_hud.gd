@@ -48,6 +48,8 @@ var reticle: _BrassReticle
 var controls_panel: PanelContainer
 var controls_btn: Button
 var radio_card: RadioCard
+var cable_spools := 0
+var cable_cap := 4
 
 var _primary_normal: StyleBoxFlat
 var _primary_hover: StyleBoxFlat
@@ -344,7 +346,7 @@ func _build_instruments() -> void:
 	throttle_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bars.add_child(throttle_bar)
 
-	steam_bar = _MetricBar.new("STM", Palette.LANTERN)
+	steam_bar = _MetricBar.new("CABLE", Palette.BRASS_BRIGHT)
 	steam_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bars.add_child(steam_bar)
 
@@ -473,7 +475,12 @@ func update_flight_instruments(phase: String, speed_mps: float, altitude_m: floa
 		steam_bar.set_value("TRIM", clampf((vs_mps + 6.0) / 12.0, 0.0, 1.0), "%+.1f" % vs_mps, Color("#9fd4d9"))
 	else:
 		throttle_bar.set_value("THR", clampf(throttle, 0.0, 1.0), "%d%%" % roundi(throttle * 100.0), Color("#a9ccb7"))
-		steam_bar.set_value("STM", clampf(steam, 0.0, 1.0), "BOOST" if firing else "%d%%" % roundi(steam * 100.0), Color("#ff8f5c") if firing else Palette.LANTERN)
+		var cable_ratio := float(cable_spools) / float(maxi(1, cable_cap))
+		steam_bar.set_value("CABLE", cable_ratio, "%d/%d spools" % [cable_spools, cable_cap], Palette.BRASS_BRIGHT if cable_spools > 0 else Color("#7d6a4a"))
+
+func set_cable_gauge(spools: int, cap: int) -> void:
+	cable_spools = spools
+	cable_cap = maxi(1, cap)
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship

@@ -202,7 +202,7 @@ func fire_nose_guns(origin: Vector3, fwd: Vector3) -> Dictionary:
 ## 1) Pirate Skiff -> Tether & Yank (cripples speed + 30 dmg)
 ## 2) Pirate Gunboat / Charter Convoy -> Snatches slung Cargo Crate (+140 scrip) & Severs Rigging Cable!
 ## 3) Open Cliff / Terrain / Hot Spring (no hostile ahead) -> Fires a Brass Cliff Anchor Bolt straight into R2 Rigging!
-func fire_harpoon(origin: Vector3, fwd: Vector3, rigging = null) -> Dictionary:
+func fire_harpoon(origin: Vector3, fwd: Vector3, rigging = null, bolt_target: Variant = null) -> Dictionary:
 	if harpoon_cd > 0.0:
 		return {"ok": false}
 	harpoon_cd = HARPOON_COOLDOWN
@@ -250,10 +250,11 @@ func fire_harpoon(origin: Vector3, fwd: Vector3, rigging = null) -> Dictionary:
 				"target_id": tid,
 				"message": "Harpoon tethered %s! Dragging speed down — finish with guns [Ctrl]!" % str(target["name"]),
 			}
-	# No hostile target in front -> Fire a Brass Cliff Anchor Bolt into the world for R2 Aerial Rigging!
+	# No hostile target in front -> the harpoon is a Cliff Anchor Bolt, but only if it bites real rock.
 	if rigging != null:
-		var bolt_pos := origin + dir * 44.0
-		bolt_pos.y = maxf(4.0, bolt_pos.y)
+		if not (bolt_target is Vector3):
+			return {"ok": false, "message": "Harpoon flew clear — no rock within 120 m to bolt into. Aim at a cliff face."}
+		var bolt_pos: Vector3 = bolt_target
 		var res: Dictionary = rigging.place_module("pylon", bolt_pos, 0, true)
 		if bool(res.get("ok", false)):
 			anchors_bolted += 1

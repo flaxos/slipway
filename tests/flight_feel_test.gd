@@ -94,14 +94,14 @@ func run() -> void:
 	check(scene.audio_cues.cues["engine_bed"].playing and scene.audio_cues.cues["water_bed"].playing, "Radial engine and planing water audio beds active")
 	await capture("albatross-on-step")
 
-	# 4. Lift off with Flash-Steam boost -> verify dynamic FOV kick, steam plume, wind bed, and banking
-	for i in 60 * 7:
-		tick(1.0, 0.85, 0.0, {}, true)
+	# 4. Lift off at full power -> verify dynamic FOV kick, exhaust plume, wind bed, and banking
+	for i in 60 * 12:
+		tick(1.0, 0.85, 0.0, {}, false)
 		if not scene.sim.wet and scene.sim.pos.y > 16.0:
 			break
 	check(not scene.sim.wet and scene.sim.has_flown, "Albatross lifts cleanly into flight")
-	check(scene.cam.fov > 62.5, "Flash-Steam boost widens chase camera FOV (%.1f)" % scene.cam.fov)
-	check(scene.exhaust.emitting, "Flash-Steam boost fires twin exhaust plumes")
+	check(scene.cam.fov > 62.5, "Full power widens chase camera FOV (%.1f)" % scene.cam.fov)
+	check(scene.exhaust.emitting, "Full power shows twin exhaust plumes")
 	check(scene.audio_cues.cues["wind_bed"].playing, "Airspeed wind-in-struts audio bed active aloft")
 
 	# Bank into a sustained right turn -> verify expressive roll & wingtip vapor trails

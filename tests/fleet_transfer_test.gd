@@ -197,9 +197,9 @@ func local_pickup() -> void:
 	var outgoing_steam: float = scene.sim.steam
 	tap(KEY_1)
 	check(scene.career.service.active == Service.MOTH and scene.career.service.parked["id"] == Service.ALBATROSS
-		and scene.career.service.parked_at_kiln() and absf(scene.sim.steam - 0.48) < 0.004
+		and scene.career.service.parked_at_kiln() and absf(scene.sim.steam - 1.0) < 0.005
 		and absf(float(scene.career.service.parked["steam"]) - outgoing_steam) < 0.005,
-		"Local handoff launches Moth and parks Albatross while preserving both boilers")
+		"Local handoff launches Moth and parks Albatross while preserving both craft")
 	await reload()
 	check(scene.moth_model.visible and not scene.albatross_model.visible
 		and scene.rescue_view.stored_boats[Service.ALBATROSS].visible and not scene.rescue_view.stored_boats[Service.MOTH].visible

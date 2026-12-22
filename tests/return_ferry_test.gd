@@ -183,7 +183,7 @@ func water_return() -> void:
 	tap(KEY_K)
 	tap(KEY_2)
 	check(scene.career.service.active == Service.MOTH and scene.career.service.parked["id"] == Service.ALBATROSS
-		and scene.career.service.parked["berth"] == Service.HANGAR and absf(scene.sim.steam - 0.57) < 0.005,
+		and scene.career.service.parked["berth"] == Service.HANGAR and absf(scene.sim.steam - 1.0) < 0.005,
 		"Local pickup launches Moth and places Albatross in the selected hangar")
 	await reload()
 	check(scene.career.service.active == Service.MOTH and scene.career.service.parked_at_wrens()

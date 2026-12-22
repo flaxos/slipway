@@ -15,7 +15,7 @@ const BASE_UPGRADES := [
 		"key": KEY_1,
 		"name": "Geothermal Boiler Tap",
 		"cost": 140,
-		"summary": "Vents cliff steam: auto-pressurizes boiler to 100% at Wren’s & +25% local recharge",
+		"summary": "Geothermal riser heats Wren’s slip & lights the cliff-side works",
 	},
 	{
 		"id": RAILWAY,

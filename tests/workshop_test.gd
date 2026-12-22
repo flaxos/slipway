@@ -108,26 +108,25 @@ func test_save_compatibility_and_validation() -> void:
 		"Broke pilot gets free emergency harbour patch to 85% hull")
 
 func test_mechanical_tuning_effects() -> void:
-	# 1. Piezothermal Boiler Core: longer steam boost & 2.2x faster recharge
+	# 1. Piezothermal Core: +8% engine thrust (the boost meter it used to feed has been removed)
 	var stock_w := Workshop.new()
 	var piezo_w := Workshop.new()
 	piezo_w.buy_or_toggle_relic(Workshop.PIEZO, 500)
+	check(is_equal_approx(float(piezo_w.flight_tuning()["thrust_scale"]), 1.08), "Piezo core tunes +8% engine thrust")
 	var s_stock := Flight.new()
 	var s_piezo := Flight.new()
 	s_stock.apply_tuning(stock_w.flight_tuning())
 	s_piezo.apply_tuning(piezo_w.flight_tuning())
+	for s in [s_stock, s_piezo]:
+		s.wet = false
+		s.pos = Vector3(0, 80, 0)
+		s.speed = 30.0
+		s.throttle = 1.0
 	for _i in 60 * 3:
-		s_stock.tick(DT, 1.0, 0.0, 0.0, true)
-		s_piezo.tick(DT, 1.0, 0.0, 0.0, true)
-	var stock_after_burn: float = s_stock.steam
-	var piezo_after_burn: float = s_piezo.steam
-	check(piezo_after_burn > stock_after_burn + 0.14,
-		"Piezo core burns steam slower (%.2f vs %.2f)" % [piezo_after_burn, stock_after_burn])
-	for _i in 60 * 3:
-		s_stock.tick(DT, 0.5, 0.0, 0.0, false)
-		s_piezo.tick(DT, 0.5, 0.0, 0.0, false)
-	check(s_piezo.steam - piezo_after_burn > (s_stock.steam - stock_after_burn) * 1.7,
-		"Piezo core recharges steam far faster (+%.2f vs +%.2f)" % [s_piezo.steam - piezo_after_burn, s_stock.steam - stock_after_burn])
+		s_stock.tick(DT, 1.0, 0.0, 0.0, false)
+		s_piezo.tick(DT, 1.0, 0.0, 0.0, false)
+	check(s_piezo.speed > s_stock.speed + 0.3,
+		"Piezo core out-accelerates stock (%.2f vs %.2f m/s)" % [s_piezo.speed, s_stock.speed])
 
 	# 2. Cavitating Step-Foils: earlier ON STEP and faster heavy-cargo takeoff
 	var foils_w := Workshop.new()

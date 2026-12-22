@@ -17,6 +17,8 @@ var _tow_line_inst: MeshInstance3D
 var _ghost_root: Node3D
 var _ghost_ring: MeshInstance3D
 var _ghost_pillar: MeshInstance3D
+var _ghost_mat: StandardMaterial3D
+var _ghost_drop: MeshInstance3D
 
 func _ready() -> void:
 	_tow_line_mesh = ImmediateMesh.new()
@@ -54,6 +56,28 @@ func _ready() -> void:
 	_ghost_pillar.position = Vector3.UP * 12.0
 	_ghost_pillar.material_override = ghost_mat
 	_ghost_root.add_child(_ghost_pillar)
+	_ghost_mat = ghost_mat
+	# Plumb-line from the cursor height down to where the anchor will actually seat.
+	var drop := CylinderMesh.new()
+	drop.top_radius = 0.18
+	drop.bottom_radius = 0.18
+	drop.height = 1.0
+	_ghost_drop = MeshInstance3D.new()
+	_ghost_drop.mesh = drop
+	_ghost_drop.material_override = ghost_mat
+	_ghost_drop.visible = false
+	add_child(_ghost_drop)
+
+func set_ghost_state(valid: bool, cursor_pos: Vector3, seat_pos: Vector3, build_mode: bool) -> void:
+	if _ghost_mat != null:
+		_ghost_mat.albedo_color = Color("#6dffb0", 0.6) if valid else Color("#ff5a3c", 0.6)
+	if _ghost_drop == null:
+		return
+	var gap := cursor_pos.y - seat_pos.y
+	_ghost_drop.visible = build_mode and gap > 2.0
+	if _ghost_drop.visible:
+		_ghost_drop.position = Vector3(seat_pos.x, seat_pos.y + gap * 0.5, seat_pos.z)
+		_ghost_drop.scale = Vector3(1.0, gap, 1.0)
 
 func _mat(key: String, col: Color, rough := 0.84, metal := 0.0, glow := 0.0) -> StandardMaterial3D:
 	if _mats.has(key):

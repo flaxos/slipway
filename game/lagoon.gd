@@ -69,6 +69,9 @@ const SkyFortress = preload("res://game/sky_fortress.gd")
 const SkyFortressView = preload("res://game/sky_fortress_view.gd")
 const ControlSettings = preload("res://game/control_settings.gd")
 const SettingsPanel = preload("res://game/settings_panel.gd")
+const RigGround = preload("res://game/rig_ground.gd")
+const Lifelines = preload("res://game/lifelines.gd")
+const LifelinesView = preload("res://game/lifelines_view.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -123,6 +126,8 @@ var settings_path := ControlSettings.DEFAULT_PATH
 var settings_open := false
 var _live_mouse_pitch := 0.0
 var _live_mouse_turn := 0.0
+var lifelines_view := LifelinesView.new()
+var rig_ground: Dictionary = {}
 var carrier_turret_mode := false
 var carrier_turret_yaw := 0.0
 var carrier_turret_pitch := 0.08
@@ -169,7 +174,7 @@ var cam: Camera3D
 var hud: Label
 var control_hint: Label
 var _visual_outfit_token := ""
-const PLANE_KEYS := "W/S Throttle  ↑/↓ Pitch  A/D Turn  Space Steam  F Interact  I Rigging  N Cable  J Board  M Chart  Tab Workshop  R Tow  C Postcard"
+const PLANE_KEYS := "W/S Throttle  ↑/↓ Pitch  A/D Turn  F Interact  I Rigging  N Cable  J Board  M Chart  Tab Workshop  R Tow  C Postcard"
 const AIRSHIP_KEYS := "W/S Ahead/Astern   ↑/↓ Ballast   A/D Rudder   U Moor/Cast off   L Launch   M Mast   C Postcard"
 var cue: Label
 var marker: Node3D
@@ -233,6 +238,8 @@ func _ready() -> void:
 	add_child(living_world)
 	sky_fortress_view.name = "SkyFortressIronhook"
 	add_child(sky_fortress_view)
+	lifelines_view.name = "Lifelines"
+	add_child(lifelines_view)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -255,7 +262,8 @@ func _ready() -> void:
 	var preview_pirates := "--pirate-preview" in OS.get_cmdline_user_args()
 	var preview_living := "--living-world-preview" in OS.get_cmdline_user_args()
 	var preview_siege := "--siege-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege
+	var preview_lifelines := "--lifelines-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege or preview_lifelines
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -381,9 +389,10 @@ func _ready() -> void:
 						career.clock = 214.0  # Sulfur Basin Hot Spring ready for hands-on Aerial Rigging & Balloon Building!
 						career.kiln.deliver(150.0)
 						career.scrip = 1400
+						career.lifelines.spools = 4
 						career.fleet.owned_bases.assign([FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC])
 						var r1: Dictionary = career.rigging.place_module("pontoon", Biomes.SULFUR_SPRING + Vector3(-55.0, 0.9, 45.0), career.balance())
-						var r2: Dictionary = career.rigging.place_module("pulley", Biomes.SULFUR_SPRING + Vector3(55.0, 14.0, 20.0), career.balance())
+						var r2: Dictionary = career.rigging.place_module("pulley", Vector3(2282.0, 14.83, -993.0), career.balance())  # seated on the basin rock face
 						var r3: Dictionary = career.rigging.place_module("balloon", Biomes.SULFUR_SPRING + Vector3(0.0, 32.0, 0.0), career.balance())
 						career.rigging.link_nodes(str(r1.get("id", "")), str(r2.get("id", "")))
 						career.rigging.link_nodes(str(r2.get("id", "")), str(r3.get("id", "")))
@@ -427,6 +436,7 @@ func _ready() -> void:
 						career.clock = 214.0  # Living Archipelago showcase: weathered 310 m Carrier, Flak Turret Rigging & Trade!
 						career.kiln.deliver(150.0)
 						career.scrip = 1600
+						career.lifelines.spools = 4
 						career.fleet.owned_bases.assign([FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC])
 						career.combat.hire_gunner(career.balance())
 						var p1: Dictionary = career.rigging.place_module("pontoon", Biomes.SULFUR_SPRING + Vector3(-55.0, 0.9, 45.0), career.balance())
@@ -445,14 +455,27 @@ func _ready() -> void:
 						sim.has_flown = true
 						sim.speed = 0.0
 						sim.throttle = 0.0
+					if preview_lifelines:
+						career.clock = 214.0  # Lifelines showcase: Kiln Bay stranded, rings glowing, two spools aboard
+						career.kiln.deliver(150.0)
+						career.scrip = 600
+						career.lifelines.spools = 2
+						sim.pos = Vector3(890.0, 70.0, -300.0)
+						sim.yaw = 2.2
+						sim.wet = false
+						sim.on_deck = false
+						sim.has_flown = true
+						sim.speed = 34.0
+						sim.throttle = 0.5
 					if preview_siege:
 						career.clock = 216.0  # R6 Sky-Dreadnought Boss Siege showcase over terracotta Red-Arch Pirate Reef!
 						career.kiln.deliver(150.0)
 						career.scrip = 2000
+						career.lifelines.spools = 4
 						career.fleet.owned_bases.assign([FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC])
 						career.combat.hire_gunner(career.balance())
 						var sp_p1: Dictionary = career.rigging.place_module("pontoon", Biomes.SULFUR_SPRING + Vector3(-55.0, 0.9, 45.0), career.balance())
-						var sp_p2: Dictionary = career.rigging.place_module("beacon_mast", Biomes.SULFUR_SPRING + Vector3(38.0, 2.0, 18.0), career.balance())
+						var sp_p2: Dictionary = career.rigging.place_module("beacon_mast", Vector3(2320.0, 329.62, -909.0), career.balance())  # basin rim ledge
 						career.rigging.link_nodes(str(sp_p1.get("id", "")), str(sp_p2.get("id", "")))
 						career.fortress.reset_boss()
 						career.leviathan.pos = career.fortress.boss_pos + Vector3(235.0, -18.0, 150.0)
@@ -1385,7 +1408,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		nose = 1.0 if demo_time < 18.0 else -0.45
 		turn = 0.32 if demo_time > 21.0 else 0.0
 	var was_wet: bool = sim.wet
-	var firing: bool = boost and sim.steam > 0.02 and sim.throttle > 0.45
+	var firing: bool = sim.throttle >= 0.95  # full-power visual plume (boost meter removed)
 	var starting: bool = sim.throttle < 0.03 and power > 0.0
 	var tether = career.current_tether()
 	var towing: bool = tether.custody == Salvage.Custody.TOWED
@@ -1469,9 +1492,6 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 			elif heavy:
 				landing_badge_text += " · Ease throttle before touchdown"
 			landing_badge_time = 3.8
-	if boost and sim.steam > 0.02 and sim.throttle > 0.45 and not audio_cues.cues["steam"].playing:
-		audio_cues.sound("steam")
-		cam_shake = maxf(cam_shake, 0.16)
 	var green_firing: bool = firing and career.workshop.has_green_throttle()
 	if green_firing and career.workshop.burn_green_throttle(dt):
 		flash("Green-Throttle tank spent (-3% cylinder fouling).")
@@ -1525,7 +1545,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 			career.workshop.hull = maxf(0.55, career.workshop.hull - 0.04)
 			cam_shake = maxf(cam_shake, 0.35)
 			audio_cues.sound("strain")
-			speak("sera", "Warning graze across your wing! Fire Steam Boost [Space] or launch Nell [U] to shake me!", "RADIO", 8.0)
+			speak("sera", "Warning graze across your wing! Climb away hard or launch Nell [U] to shake me!", "RADIO", 8.0)
 			save_career()
 		"intercepted":
 			career.orlov.intercepted_by_nell = true
@@ -1560,6 +1580,9 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	bases_view.sync(career.bases, career.clock)
 	grand_regions.tick(career.clock, dt)
 	var rig_ev: Dictionary = career.rigging.tick(dt)
+	if int(rig_ev.get("banked", 0)) > 0 and career.lifelines.restored_count() > 0:
+		# Goods flowing along live lifelines pay a dividend into the rigging purse.
+		career.rigging.pending_scrip += Lifelines.DIVIDEND_PER_LIFELINE * career.lifelines.restored_count()
 	if not str(rig_ev.get("inflated", "")).is_empty():
 		audio_cues.sound("steam")
 		audio_cues.sound("lamp")
@@ -1568,7 +1591,12 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	elif int(rig_ev.get("banked", 0)) > 0 and career.rigging.cycles_completed == 1:
 		audio_cues.sound("coin")
 		flash("Wren: Your pulley contraption network completed its first haul (+%d scrip waiting in purse — press I or F near any rig to collect)!" % career.rigging.pending_scrip)
-	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, career.rigging.snap_position(rigging_kind, rigging_cursor))
+	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, rig_ground.get("pos", rigging_cursor) if rigging_mode else rigging_cursor)
+	if rigging_mode:
+		rigging_view.set_ghost_state(bool(rig_ground.get("ok", true)), rigging_cursor, rig_ground.get("pos", rigging_cursor), true)
+	else:
+		rigging_view.set_ghost_state(true, rigging_cursor, rigging_cursor, false)
+	lifelines_view.sync(career.lifelines, career.rigging, career.clock, rigging_mode)
 	leviathan_view.sync(career.leviathan, career.clock, dt, career.fortress)
 	var player_safe_sky: bool = career.combat.in_safe_haven(sim.pos)
 	var aim_fwd := Vector3(sin(sim.yaw) * cos(sim.pitch), sin(sim.pitch), -cos(sim.yaw) * cos(sim.pitch)).normalized()
@@ -1593,7 +1621,11 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 					save_career()
 				flash(str(boss_h.get("message", "")))
 			else:
-				var hres: Dictionary = career.combat.fire_harpoon(sim.pos, aim_fwd, career.rigging)
+				var bolt_target: Variant = null
+				var bolt_hit: Dictionary = shore.trace(sim.pos + aim_fwd * 6.0, sim.pos + aim_fwd * 120.0)
+				if not bolt_hit.is_empty() and (bolt_hit["position"] as Vector3).y >= RigGround.TIDE_LINE:
+					bolt_target = (bolt_hit["position"] as Vector3) + (bolt_hit["normal"] as Vector3) * 0.6
+				var hres: Dictionary = career.combat.fire_harpoon(sim.pos, aim_fwd, career.rigging, bolt_target)
 				if bool(hres.get("ok", false)):
 					audio_cues.sound("hook")
 					audio_cues.sound("coin" if str(hres.get("mode", "")) == "snatch_cut" else "wrench")
@@ -1652,7 +1684,8 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	var h_frac: float = career.fortress.boss_hp_fraction() if boss_in_range else ((float(near_hostile["hp"]) / maxf(1.0, float(near_hostile["max_hp"]))) if not near_hostile.is_empty() else 1.0)
 	cockpit_hud.update_combat_hud(show_ret, ret_name, h_frac, career.combat.gunner_mode_label(), not career.combat.harpoon_target_id.is_empty(), player_safe_sky)
 	if rigging_mode:
-		rigging_hud.sync_rigging(career.rigging, rigging_kind, career.balance(), career.rigging.snap_position(rigging_kind, rigging_cursor))
+		var yard_short := _spool_yard_short()
+		rigging_hud.sync_rigging(career.rigging, rigging_kind, career.balance(), rigging_cursor, rig_ground, career.lifelines.spools, career.lifelines.spool_cap(_on_carrier_deck()), career.lifelines.objective_text(career.rigging), yard_short)
 	escort_view.sync(career.escort, sim.pos, career.clock)
 	cormorant.sync(career.passage, dt)
 	audio_cues.carrier_sound(sim.pos.distance_to(career.passage.pos) < 210.0 and not career.passage.moored(),
@@ -1738,7 +1771,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	var shake_mag := (cam_shake + (0.045 if firing else 0.0)) * control_settings.camera_shake
 	var shake_vec := Vector3(sin(career.clock * 53.0), cos(career.clock * 47.0), 0.0) * shake_mag * 0.35 if not postcard else Vector3.ZERO
 	if rigging_mode:
-		var snap_c: Vector3 = career.rigging.snap_position(rigging_kind, rigging_cursor)
+		var snap_c: Vector3 = rig_ground.get("pos", rigging_cursor)
 		var rig_cam_goal := snap_c + Vector3(-46.0, 38.0, 54.0)
 		cam.position = cam.position.lerp(rig_cam_goal, 1.0 - exp(-dt * 4.5))
 		cam.look_at(snap_c + Vector3.UP * 6.0)
@@ -1759,9 +1792,10 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	cue.text = active_instruction()
 	if flash_time > 0.0:
 		cue.text = flash_text
-	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   Steam %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100,sim.steam*100, sky_clock.report_at(career.clock)]
+	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100, sky_clock.report_at(career.clock)]
 	var active_craft_label: String = Regatta.GANNET_NAME if racer_clipper else (Clipper.SOVEREIGN_NAME if heavy_clipper else career.service.craft_name(career.service.active))
 	cockpit_hud.update_header(active_craft_label, career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0, str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
+	cockpit_hud.set_cable_gauge(career.lifelines.spools, career.lifelines.spool_cap(_on_carrier_deck()))
 	cockpit_hud.update_flight_instruments(phase, sim.speed, sim.pos.y - Flight.WATERLINE, sim.vs, sim.throttle, sim.steam, firing, sim.on_step, false)
 	cockpit_hud.update_workshop_badges(career.workshop.hull, career.workshop.equipped_tags(), false)
 	cockpit_hud.update_landing_feedback(landing_badge_text, landing_badge_heavy, landing_badge_time > 0.0)
@@ -1964,7 +1998,7 @@ func use_wayfarer_slip() -> void:
 		patch_note = " Field crew patched hull to %d%%." % roundi(career.workshop.hull * 100.0)
 	audio_cues.sound("wayfarer_horn")
 	audio_cues.sound("lamp")
-	flash("Iona: Secured at Wayfarer (%s). Steam 100%%, R now tows here.%s" % [Outpost.anchor_name(career.outpost.anchor_id), patch_note])
+	flash("Iona: Secured at Wayfarer (%s). Hull serviced, R now tows here.%s" % [Outpost.anchor_name(career.outpost.anchor_id), patch_note])
 	save_career()
 
 func at_far_lantern() -> bool:
@@ -2001,7 +2035,7 @@ func use_public_slip() -> void:
 		career.recovery_mooring = Region.RAFT_ID
 	else:
 		career.recovery_mooring = Region.BELLWATER_ID if sim.pos.z < -1800.0 else Region.NEEDLEHAVEN_ID
-	flash("%s slip. Steam topped up. R now calls a tow here." % recovery_name())
+	flash("%s slip. Serviced. R now calls a tow here." % recovery_name())
 	save_career()
 
 func report_ferry_arrival() -> void:
@@ -2124,11 +2158,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			_toggle_rigging_mode()
 		if pressed.get(KEY_N, false) and board_mode.is_empty():
 			if not career.rigging.towing_from_id.is_empty() or not career.rigging.nearest_node(sim.pos, 68.0).is_empty():
-				var nres: Dictionary = career.rigging.toggle_fly_cable(sim.pos)
-				if bool(nres.get("ok", false)):
-					audio_cues.sound("hook" if str(nres.get("action", "")) == "hooked" else "lamp")
-					save_career()
-				flash(str(nres.get("message", "")))
+				_fly_cable_verb()
 			else:
 				chart_basin = not chart_basin
 				if chart_basin:
@@ -2415,12 +2445,12 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 						settled_handoff = true
 				else:
 					audio_cues.sound("steam")
-					result = "%s strip service: Flash-Steam topped to 100%%." % str(afs["name"])
+					result = "%s strip service: ground crew checked you over." % str(afs["name"])
 			elif sim.on_deck and sim.speed <= 10.0 and career.leviathan.is_on_deck(sim.pos):
 				sim.steam = 1.0
 				career.workshop.hull = minf(1.0, career.workshop.hull + 0.30)
 				audio_cues.sound("steam")
-				result = "CSS Sovereign Dawn flight-deck crew refueled steam to 100%% & patched hull. Press [H] for Carrier Helm or [E] to walk deck."
+				result = "CSS Sovereign Dawn flight-deck crew patched your hull. Press [H] for Carrier Helm or [E] to walk deck."
 			elif sim.on_deck and sim.speed <= 8.0 and not grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed).is_empty():
 				var shub: Dictionary = grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed)
 				sim.steam = 1.0
@@ -2429,7 +2459,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 					career.workshop.hull = minf(1.0, career.workshop.hull + 0.25)
 					patch_s = " & hull patched to %d%%" % roundi(career.workshop.hull * 100.0)
 				audio_cues.sound("steam")
-				result = "%s deck crew topped Flash-Steam to 100%%%s. [Tab] Workshop open." % [str(shub["name"]), patch_s]
+				result = "%s deck crew serviced the aircraft%s. [Tab] Workshop open." % [str(shub["name"]), patch_s]
 			elif career.rigging.pending_scrip > 0 and not career.rigging.nearest_node(sim.pos, 85.0).is_empty():
 				var cres: Dictionary = career.rigging.collect_earnings()
 				if bool(cres.get("ok", false)):
@@ -2677,7 +2707,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		notice.text = packet_action
 	if at_public_slip():
 		var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Port Orlov" if at_orlov_slip() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven"))))
-		var service := "F/H  %s slip · Steam and tow service" % slip_name
+		var service := "F/H  %s slip · Service and tow" % slip_name
 		notice.text = service if packet_action.is_empty() else packet_action + "    ·    " + service
 		if kiln_service_available() and not fleet_port().is_empty():
 			notice.text += "   ·   K  Fleet"
@@ -2685,7 +2715,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		notice.text += "    ·    Needlehaven public slip by the channel lights"
 	var survey_offer: String = career.survey_action(sim.pos, sim.speed, sim.wet)
 	if not survey_offer.is_empty():
-		notice.text = survey_offer + ("    ·    H  Steam and tow service" if at_far_lantern() else "")
+		notice.text = survey_offer + ("    ·    H  Service and tow" if at_far_lantern() else "")
 	if career.kiln.delivered() and not career.kiln.working(career.clock) and sim.pos.distance_to(Region.KILN_SLIP) < 85.0:
 		notice.text = "Ada is fitting the engine · Steam slip opens in %ds" % ceili(career.kiln.ready_at - career.clock)
 	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or racing_cup or sos_live or mail_live or vault_aboard or orlov_aboard or heavy_aboard or active or rescue_active \
@@ -2885,7 +2915,7 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Build / Expand %s Base" % str(ms_s["name"])}
 		elif sim.on_deck and sim.speed <= 8.0 and not career.bases.airfield_at(sim.pos).is_empty():
 			var af_s: Dictionary = career.bases.airfield_at(sim.pos)
-			var af_v := "Load Crown Express · %s" % str(af_s["name"]) if not career.bases.express_active() else "Top up steam · %s" % str(af_s["name"])
+			var af_v := "Load Crown Express · %s" % str(af_s["name"]) if not career.bases.express_active() else "Service · %s" % str(af_s["name"])
 			primary = {"key": KEY_F, "key_label": "F", "verb": af_v}
 		elif sim.on_deck and sim.speed <= 10.0 and career.leviathan.is_on_deck(sim.pos):
 			primary = {"key": KEY_H, "key_label": "H", "verb": "Take Helm · CSS Sovereign Dawn (310 m)"}
@@ -2896,9 +2926,9 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Collect +%d Rigging Haul Earnings" % career.rigging.pending_scrip}
 		elif at_public_slip():
 			var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Port Orlov" if at_orlov_slip() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven"))))
-			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor & top up steam · %s" % slip_name}
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor & service · %s" % slip_name}
 		elif career.service.staffed() and career.service.at_staff_slip(sim.pos, sim.speed, sim.wet):
-			primary = {"key": KEY_F, "key_label": "F", "verb": "Secure boat & top up steam"}
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Secure boat & service"}
 		elif can_berth():
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Assisted slip berth"}
 
@@ -2938,6 +2968,8 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 		secondary.append({"key": KEY_V, "key_label": "V", "verb": "Sell Cargo (2.2×)" if has_sell else "Buy %s (-%d)" % [str(tr_spec["name"]).split(" ")[0], int(tr_spec["buy"])]})
 	if _can_walk_here() and career.lanterns.custody != Salvage.Custody.TOWED:
 		secondary.append({"key": KEY_E, "key_label": "E", "verb": "Walk On Foot"})
+	if not rigging_mode and not career.lifelines.yard_at(sim.pos, _on_carrier_deck()).is_empty() and career.lifelines.spools < career.lifelines.spool_cap(_on_carrier_deck()) and sim.speed < 8.0:
+		secondary.append({"key": KEY_I, "key_label": "I", "verb": "Load Cable Spools"})
 	if not career.rigging.towing_from_id.is_empty():
 		var dst_rig: Dictionary = career.rigging.nearest_node(sim.pos, 72.0, "", career.rigging.towing_from_id)
 		secondary.append({"key": KEY_N, "key_label": "N", "verb": ("Splice Cable → %s" % str(dst_rig["label"])) if not dst_rig.is_empty() else "Release Rigging Cable"})
@@ -3124,6 +3156,8 @@ func active_instruction() -> String:
 		if not career.dispatch_sent:
 			return "Grotto office: 1 / 2 pick freight, or F dispatch the courier."
 		return "Grotto office: sheltered mail or a heavier crane delivery?"
+	if career.leg == Career.Leg.COMPLETE and not (career.dispatch_sent and not career.dispatch_paid):
+		return career.lifelines.objective_text(career.rigging)
 	return career.instruction()
 
 func make_lampwick() -> void:
@@ -4372,7 +4406,7 @@ func update_board() -> void:
 		var hint := "Click a row or press its key  ·  K or Esc  Close"
 		if career.kiln.working(career.clock):
 			hint += "  ·  I  Crossing chart"
-		board_view.present(port + " · Fleet", "Each boat keeps its name, berth and steam.", rows, hint, [], quick)
+		board_view.present(port + " · Fleet", "Each boat keeps its name and berth.", rows, hint, [], quick)
 		return
 	if board_mode == "kiln" and career.kiln.working(career.clock):
 		var stage: int = career.night_shift.stage
@@ -4404,7 +4438,7 @@ func update_board() -> void:
 			rows.append("1  From Wren’s: Albatross boiler parts · 480 kg · west lights")
 			rows.append("2  From Wren’s: Moth gauge dispatch · 85 kg · Q charts the south shoulder")
 			rows.append("3  At Kiln: Albatross workshop tow · 85 scrip · sheltered water")
-			rows.append("Covered slip & lit walkway open · F/H steam and tow · Cormorant loads bulk at Wren’s mast")
+			rows.append("Covered slip & lit walkway open · F/H service and tow · Cormorant loads bulk at Wren’s mast")
 			k_actions.append(KEY_1)
 			k_actions.append(KEY_2)
 			k_actions.append(KEY_3)
@@ -4431,7 +4465,7 @@ func update_board() -> void:
 			quick.append({"label": "8 · Accept Brindle salvage (+155 scrip)", "key": KEY_8})
 			quick.append({"label": "X · Decline", "key": KEY_X})
 		elif career.kiln.delivered():
-			status = "Steam and tow service is open" if career.kiln.working(career.clock) else "Ada is fitting the recovered engine"
+			status = "Service and tow is open" if career.kiln.working(career.clock) else "Ada is fitting the recovered engine"
 		elif career.kiln.active():
 			status = "Salvage in progress    ·    X  Stand down once the line is off"
 			quick.append({"label": "X · Stand down", "key": KEY_X})
@@ -4442,7 +4476,7 @@ func update_board() -> void:
 		rows.append("Peaceful round trip · Exchange a folio at Far Lantern and log the return at Wren’s.")
 		rows.append("3  Assign Iona to the lee lamps · Longer sheltered approach, ready in 32 seconds.")
 		rows.append("4  Assign Plover’s launch to the open reach · Shorter approach, crosswind, ready in 19 seconds.")
-		rows.append("F or Z  Handoff below 29 km/h from marked water. F or H at the guest berth tops up steam.")
+		rows.append("F or Z  Handoff below 29 km/h from marked water. F or H at the guest berth for service.")
 		if career.survey.finished():
 			rows.append("8  Drift gauge salvage · Iona marks the floating load in the lee. +75 scrip.")
 		var available := "Survey +90 scrip" if career.survey.finished() else "First chart +180 scrip"
@@ -4517,11 +4551,11 @@ X  Stand down and retry later" % [
 		if career.survey.finished():
 			rows.append("8  Kiln Bay   ·   " + ("Workshop restored" if career.kiln.delivered() else "Peaceful engine recovery"))
 	elif port == "Kiln Bay":
-		rows.append("Ada’s workshop   ·   " + ("F or H for steam and tow service" if career.kiln.working(career.clock) else "Boiler service offline"))
+		rows.append("Ada’s workshop   ·   " + ("F or H for service and tow" if career.kiln.working(career.clock) else "Boiler service offline"))
 		if career.survey.finished():
 			rows.append("8  Kiln Bay operations   ·   Read briefing")
 	elif port == "Far Lantern":
-		rows.append("Guest berth   ·   F or H for steam and tow service")
+		rows.append("Guest berth   ·   F or H for service and tow")
 		rows.append("Chart quay   ·   F or Z for signed survey handoffs")
 		rows.append("Drift gauge salvage is offered from Wren’s.")
 	elif port == "Port Orlov":
@@ -4923,7 +4957,7 @@ func _toggle_rigging_mode() -> void:
 		var fwd := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
 		rigging_cursor = sim.pos + fwd * 36.0
 		audio_cues.sound("radio_click")
-		flash("Aerial Rigging Mode open — 1–6 Module · WASD/↑↓ Pan · Enter Place · L Link · I/Esc Exit.")
+		flash("Aerial Rigging — 1–8 Module · WASD/↑↓ Pan · Enter Place (drops to ground) · L Link · B Load Spool · I/Esc Exit.")
 	else:
 		audio_cues.sound("radio_click")
 
@@ -4942,9 +4976,107 @@ func _on_rigging_hud_action(act: String) -> void:
 				audio_cues.sound("coin")
 				save_career()
 			flash(str(res.get("message", "")))
+		"spool":
+			_load_spool()
+
+func _on_carrier_deck() -> bool:
+	return sim.on_deck and career.leviathan.is_on_deck(sim.pos)
+
+func _spool_yard_short() -> String:
+	var y: Dictionary = career.lifelines.yard_at(sim.pos, _on_carrier_deck())
+	if y.is_empty():
+		return ""
+	var nm := str(y["name"])
+	var short := nm.split(" ")[0] if not nm.begins_with("CSS") else "Carrier"
+	return "%s · %s" % [short, "free" if int(y["cost"]) == 0 else "%d scrip" % int(y["cost"])]
+
+func _load_spool() -> void:
+	var res: Dictionary = career.lifelines.load_spool(sim.pos, _on_carrier_deck(), career.balance())
+	if bool(res.get("ok", false)):
+		audio_cues.sound("wrench")
+		sim.cargo_kg = career.cargo_mass()
+		save_career()
+	else:
+		audio_cues.sound("strain", 0.85)
+	flash(str(res.get("message", "")))
+
+func _update_rig_ground() -> void:
+	rig_ground = RigGround.resolve(shore, rigging_kind, rigging_cursor)
+	if bool(rig_ground.get("ok", false)):
+		rig_ground["pos"] = career.rigging.snap_position(rigging_kind, rig_ground["pos"])
+
+static func _cable_attach(n: Dictionary, wp: Vector3) -> Vector3:
+	var k := str(n["kind"])
+	return wp + Vector3.UP * (14.5 if k in ["pylon", "pulley"] else (26.0 if k == "lift" else 3.5))
+
+## Every cable goes through here: span, terrain clearance and carried spools all have to agree.
+func _try_link(id_a: String, id_b: String) -> Dictionary:
+	var na: Dictionary = career.rigging.node_by_id(id_a)
+	var nb: Dictionary = career.rigging.node_by_id(id_b)
+	if na.is_empty() or nb.is_empty() or id_a == id_b:
+		return {"ok": false, "message": "Select two distinct anchors to link."}
+	if career.rigging.has_link(id_a, id_b):
+		return {"ok": false, "message": "Those anchors are already linked."}
+	var pa: Vector3 = _cable_attach(na, career.rigging.node_world_pos(na))
+	var pb: Vector3 = _cable_attach(nb, career.rigging.node_world_pos(nb))
+	var span := pa.distance_to(pb)
+	if span > Rigging.MAX_LINK_SPAN:
+		return {"ok": false, "message": "Cable span %.0f m is over the %.0f m limit — add an anchor in between." % [span, Rigging.MAX_LINK_SPAN]}
+	var clear: Dictionary = RigGround.cable_clear(shore, pa, pb)
+	if not bool(clear["ok"]):
+		var bp: Vector3 = clear["block"]
+		return {"ok": false, "message": "Cable would foul the rock at %.0f m altitude — move an anchor so the line runs clear." % bp.y}
+	var need: int = career.lifelines.spools_for_span(span)
+	if career.lifelines.spools < need:
+		return {"ok": false, "message": "A %.0f m cable needs %d spool%s — you have %d. Load more at Jack's Rigging Yard (I → B)." % [span, need, "" if need == 1 else "s", career.lifelines.spools]}
+	var lres: Dictionary = career.rigging.link_nodes(id_a, id_b)
+	if not bool(lres.get("ok", false)):
+		return lres
+	career.lifelines.consume_for_span(span)
+	sim.cargo_kg = career.cargo_mass()
+	lres["message"] = "%s  (used %d spool%s · %d left)" % [str(lres["message"]), need, "" if need == 1 else "s", career.lifelines.spools]
+	_check_lifelines()
+	return lres
+
+func _check_lifelines() -> void:
+	var fresh: Array[Dictionary] = career.lifelines.check_restorations(career.rigging)
+	for s in fresh:
+		audio_cues.sound("wayfarer_horn")
+		audio_cues.sound("lamp")
+		audio_cues.sound("coin")
+		cam_shake = maxf(cam_shake, 0.22)
+		var line := "%s  (+%d scrip · %s)" % [str(s["live_line"]), int(s["pay"]), str(s["gift_text"])]
+		speak(str(s["speaker"]), line, "LIFELINE LIVE", 10.0)
+		flash("LIFELINE LIVE · %s reconnected (%d/%d) — %s" % [str(s["island"]), career.lifelines.restored_count(), Lifelines.SITES.size(), str(s["gift_text"])])
+		save_career()
+
+func _fly_cable_verb() -> void:
+	var towing_id: String = career.rigging.towing_from_id
+	if not towing_id.is_empty():
+		var dst: Dictionary = career.rigging.nearest_node(sim.pos, 72.0, "", towing_id)
+		if not dst.is_empty():
+			var lres: Dictionary = _try_link(towing_id, str(dst["id"]))
+			if bool(lres.get("ok", false)):
+				career.rigging.towing_from_id = ""
+				audio_cues.sound("lamp")
+				save_career()
+			else:
+				audio_cues.sound("strain", 0.85)
+			flash(str(lres.get("message", "")))
+			return
+	var nres: Dictionary = career.rigging.toggle_fly_cable(sim.pos)
+	if bool(nres.get("ok", false)):
+		audio_cues.sound("hook" if str(nres.get("action", "")) == "hooked" else "lamp")
+		save_career()
+	flash(str(nres.get("message", "")))
 
 func _rigging_place_current() -> void:
-	var res: Dictionary = career.rigging.place_module(rigging_kind, rigging_cursor, career.balance())
+	_update_rig_ground()
+	if not bool(rig_ground.get("ok", false)):
+		audio_cues.sound("strain", 0.85)
+		flash("Can't anchor here — " + str(rig_ground.get("reason", "no solid ground.")))
+		return
+	var res: Dictionary = career.rigging.place_module(rigging_kind, rig_ground["pos"], career.balance())
 	if bool(res.get("ok", false)):
 		_last_placed_rig_id = str(res["id"])
 		audio_cues.sound("wrench")
@@ -4953,7 +5085,7 @@ func _rigging_place_current() -> void:
 	flash(str(res.get("message", "")))
 
 func _rigging_link_nearest() -> void:
-	var snap_c: Vector3 = career.rigging.snap_position(rigging_kind, rigging_cursor)
+	var snap_c: Vector3 = rig_ground.get("pos", rigging_cursor)
 	var first: Dictionary = career.rigging.nearest_node(snap_c, 260.0)
 	if first.is_empty():
 		flash("Move cursor near a placed anchor to link a pulley cable.")
@@ -4967,11 +5099,13 @@ func _rigging_link_nearest() -> void:
 	if second.is_empty():
 		flash("Place a second anchor within 460 m to string a pulley cableway or balloon tether.")
 		return
-	var lres: Dictionary = career.rigging.link_nodes(first_id, str(second["id"]))
+	var lres: Dictionary = _try_link(first_id, str(second["id"]))
 	if bool(lres.get("ok", false)):
 		audio_cues.sound("hook")
 		audio_cues.sound("lamp")
 		save_career()
+	else:
+		audio_cues.sound("strain", 0.85)
 	flash(str(lres.get("message", "")))
 
 func _step_rigging_mode(dt: float, power: float, nose: float, turn: float, pressed: Dictionary) -> void:
@@ -4986,10 +5120,13 @@ func _step_rigging_mode(dt: float, power: float, nose: float, turn: float, press
 	for m in Rigging.MODULES:
 		if pressed.get(int(m["key"]), false):
 			rigging_kind = str(m["kind"])
+	_update_rig_ground()
 	if pressed.get(KEY_ENTER, false):
 		_rigging_place_current()
 	elif pressed.get(KEY_L, false):
 		_rigging_link_nearest()
+	elif pressed.get(KEY_B, false):
+		_load_spool()
 	elif pressed.get(KEY_C, false):
 		pressed[KEY_C] = false
 		_on_rigging_hud_action("collect")
@@ -5245,7 +5382,7 @@ func _handle_carrier_hangar_refit() -> void:
 		return
 	audio_cues.sound("wrench")
 	audio_cues.sound("steam")
-	flash("Port Hangar Crew: Aircraft repaired to 100% hull & Flash-Steam topped up aboard CSS Sovereign Dawn!")
+	flash("Port Hangar Crew: Aircraft repaired to 100% hull aboard CSS Sovereign Dawn!")
 
 func _step_carrier_turret(dt: float, nose: float, turn: float, actions: Dictionary, pressed: Dictionary) -> void:
 	career.tick(dt)
