@@ -21,16 +21,17 @@ static func shelter_factor(xz: Vector2) -> float:
 			factor = minf(factor, lerpf(0.28, 1.0, smoothstep(26.0, 155.0, d)))
 	return factor
 
-static func sample(xz: Vector2, t: float) -> Dictionary:
+static func sample(xz: Vector2, t: float, storm_scale := 1.0) -> Dictionary:
 	var calm := shelter_factor(xz)
+	var amp := calm * lerpf(1.0, storm_scale, smoothstep(0.30, 0.95, calm))
 	# Four non-orthogonal wave components with irrational ratios to avoid grid repetition.
 	var p1 := xz.x * 0.137 + xz.y * 0.089 - t * 1.18
 	var p2 := xz.x * -0.071 + xz.y * 0.211 - t * 1.47
 	var p3 := xz.x * 0.263 - xz.y * 0.173 + t * 1.83
 	var p4 := xz.x * -0.191 - xz.y * 0.317 - t * 2.21
-	var h := (sin(p1) * 0.095 + sin(p2) * 0.055 + sin(p3) * 0.028 + sin(p4) * 0.014) * calm
-	var dhdx := (cos(p1) * 0.095 * 0.137 + cos(p2) * 0.055 * -0.071 + cos(p3) * 0.028 * 0.263 + cos(p4) * 0.014 * -0.191) * calm
-	var dhdz := (cos(p1) * 0.095 * 0.089 + cos(p2) * 0.055 * 0.211 + cos(p3) * 0.028 * -0.173 + cos(p4) * 0.014 * -0.317) * calm
+	var h := (sin(p1) * 0.095 + sin(p2) * 0.055 + sin(p3) * 0.028 + sin(p4) * 0.014) * amp
+	var dhdx := (cos(p1) * 0.095 * 0.137 + cos(p2) * 0.055 * -0.071 + cos(p3) * 0.028 * 0.263 + cos(p4) * 0.014 * -0.191) * amp
+	var dhdz := (cos(p1) * 0.095 * 0.089 + cos(p2) * 0.055 * 0.211 + cos(p3) * 0.028 * -0.173 + cos(p4) * 0.014 * -0.317) * amp
 	return {"height": h, "slope": Vector2(dhdx, dhdz), "calm": calm}
 
 static func height_at(xz: Vector2, t: float) -> float:

@@ -26,10 +26,13 @@ func _ready() -> void:
 	make_ferry_horn("ferry_horn")
 	make_radio_click("radio_click")
 	make_harbour_wake("harbour_wake")
+	make_cue("flare_pop", 0.36, 480.0, 190.0, 0.72, 0.22)
+	make_chime("seismic_ping", 0.95, [220.0, 329.63, 440.0], 0.22)
 	# Layered continuous aviation & coastal beds
 	make_radial_engine("engine_bed")
 	make_filtered_bed("water_bed", 1.6, 0.24, 0.12, 0.22)
 	make_filtered_bed("wind_bed", 1.8, 0.16, 0.08, 0.19)
+	make_filtered_bed("rain_bed", 1.9, 0.42, 0.20, 0.20)
 	make_sea_ambience("sea_ambience")
 	make_cue("carrier", 1.12, 57.0, 57.0, 0.09, 0.20, true)
 	make_cue("kiln_boiler", 1.6, 63.0, 63.0, 0.56, 0.19, true)
@@ -312,3 +315,6 @@ func bed_level(id: String, gain: float, pitch: float, enabled: bool) -> void:
 	bed.pitch_scale = lerpf(bed.pitch_scale, pitch, 0.11)
 	if not enabled and bed.volume_db < -69.0:
 		bed.stop()
+
+func squall_sound(intensity: float) -> void:
+	bed_level("rain_bed", lerpf(-34.0, -14.0, clampf(intensity, 0.0, 1.0)), 0.96 + 0.10 * intensity, intensity > 0.12)
