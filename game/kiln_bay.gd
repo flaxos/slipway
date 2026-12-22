@@ -46,8 +46,55 @@ var vent_audio: AudioStreamPlayer3D
 var crane_audio: AudioStreamPlayer3D
 var crane_block: Node3D
 var crane_cable: MeshInstance3D
+const ROCK_NORMAL_PATH := "res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg"
+const ROCK_ROUGH_PATH := "res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg"
+const STEEL_NORMAL_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
+const STEEL_ROUGH_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
+var _steel_normal_tex: ImageTexture
+var _steel_rough_tex: ImageTexture
 var last_vent := -1
 var last_crane := -1
+
+static func _load_surface_tex(res_path: String) -> ImageTexture:
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
+		return null
+	var img := Image.new()
+	if img.load(abs_path) != OK:
+		return null
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _steel_material(tint: Color, metallic_val := 0.42, normal_val := 6.5, uv_val := 0.42) -> Material:
+	if _steel_normal_tex != null and _steel_rough_tex != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = preload("res://game/terrain/kiln_steel.gdshader")
+		sm.set_shader_parameter("steel_normal", _steel_normal_tex)
+		sm.set_shader_parameter("steel_roughness", _steel_rough_tex)
+		sm.set_shader_parameter("base_tint", tint)
+		sm.set_shader_parameter("patina_tint", tint.lerp(BRICK.darkened(0.22), 0.55))
+		sm.set_shader_parameter("base_metallic", metallic_val)
+		sm.set_shader_parameter("normal_strength", normal_val)
+		sm.set_shader_parameter("uv_scale", uv_val)
+		return sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	m.metallic = metallic_val
+	m.roughness = 0.88
+	return m
+
+func _apply_steel_to_model(root: Node) -> void:
+	if root == null or _steel_normal_tex == null or _steel_rough_tex == null:
+		return
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var base := mi.get_active_material(s) as StandardMaterial3D
+			if base == null or base.emission_enabled:
+				continue
+			mi.set_surface_override_material(s, _steel_material(base.albedo_color, maxf(base.metallic, 0.36), 6.0, 0.65))
 
 func _ready() -> void:
 	world = get_parent()
@@ -67,7 +114,16 @@ func _ready() -> void:
 	]:
 		landform("Kiln caldera wall", spec[0], spec[1], spec[2], spec[3], 48, 24)
 	var rock := ShaderMaterial.new()
-	rock.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+	var rock_nor := _load_surface_tex(ROCK_NORMAL_PATH)
+	var rock_rough := _load_surface_tex(ROCK_ROUGH_PATH)
+	if rock_nor != null and rock_rough != null:
+		rock.shader = preload("res://game/terrain/kiln_rock.gdshader")
+		rock.set_shader_parameter("rock_normal", rock_nor)
+		rock.set_shader_parameter("rock_roughness", rock_rough)
+	else:
+		rock.shader = preload("res://game/terrain/bellwater_stone.gdshader")
+	_steel_normal_tex = _load_surface_tex(STEEL_NORMAL_PATH)
+	_steel_rough_tex = _load_surface_tex(STEEL_ROUGH_PATH)
 	for child in get_children():
 		if child is MeshInstance3D:
 			child.material_override = rock
@@ -82,7 +138,9 @@ func _ready() -> void:
 	make_ferry_homecoming()
 	var hoist := Region.KILN_SLIP + Vector3(-7, 8.1, -7.4)
 	crane_block = fit_model("crane-block", hoist)
+	_apply_steel_to_model(crane_block)
 	crane_cable = world.box(self, Vector3(0.095, 1, 0.095), hoist + Vector3.UP * 4.0, IRON)
+	crane_cable.material_override = _steel_material(IRON, 0.45, 5.5, 0.55)
 	fit_model("rail-cradle", Region.KILN_COVERED + Vector3(5.5, -0.52, -10))
 	for i in 6:
 		vent_steam.append(puff())
@@ -92,11 +150,12 @@ func _ready() -> void:
 		ferry_smoke.append(puff())
 	sync(Kiln.new(), 0.0)
 
-func block(at: Vector3, size: Vector3, tint: Color) -> void:
-	world.box(self, size, at, tint)
+func block(at: Vector3, size: Vector3, tint: Color) -> MeshInstance3D:
+	var mesh_node: MeshInstance3D = world.box(self, size, at, tint)
 	var shape := BoxShape3D.new()
 	shape.size = size
 	Contact.solid(self, shape, at)
+	return mesh_node
 
 func make_quays() -> void:
 	var slip := Region.KILN_SLIP
@@ -163,13 +222,19 @@ func make_quays() -> void:
 			Vector3(-sin(angle), cos(angle), 0) * 2.27, COPPER)
 		rim.rotation.z = angle
 	var crane := slip + Vector3(-7, 0.95, -22)
+	var crane_iron_mat := _steel_material(IRON, 0.46, 6.8, 0.42)
+	var crane_brick_mat := _steel_material(BRICK, 0.24, 5.8, 0.36)
 	for x in [-2.0, 2.0]:
-		block(crane + Vector3(x, 8.1, 0), Vector3(0.75, 16.6, 1.3), IRON)
-	world.box(self, Vector3(4.9, 0.62, 21), crane + Vector3(0, 16.2, 5), BRICK)
+		var leg := block(crane + Vector3(x, 8.1, 0), Vector3(0.75, 16.6, 1.3), IRON)
+		leg.material_override = crane_iron_mat
+	var boom: MeshInstance3D = world.box(self, Vector3(4.9, 0.62, 21), crane + Vector3(0, 16.2, 5), BRICK)
+	boom.material_override = crane_brick_mat
 	for d in [-1, 1]:
 		var brace: MeshInstance3D = world.box(self, Vector3(0.38, 5.9, 0.44), crane + Vector3(0, 11.3, 0), IRON)
 		brace.rotation.z = d * 0.66
-	world.box(self, Vector3(0.22, 7.6, 0.22), crane + Vector3(0, 12.1, 14.6), IRON)
+		brace.material_override = crane_iron_mat
+	var drop_arm: MeshInstance3D = world.box(self, Vector3(0.22, 7.6, 0.22), crane + Vector3(0, 12.1, 14.6), IRON)
+	drop_arm.material_override = crane_iron_mat
 	world.box(self, Vector3(0.55, 0.65, 0.65), crane + Vector3(0, 8.1, 14.6), Palette.LANTERN, true)
 	var sign: Label3D = world.place_sign(slip + Vector3(13, 8.0, -18.5), "KILN BAY · ENGINE QUAY")
 	sign.pixel_size = 0.037

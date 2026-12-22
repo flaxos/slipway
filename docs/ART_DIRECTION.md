@@ -33,3 +33,12 @@ Author terrain as reusable scene children with metres, water at local Y=0 and a 
 ### Wren’s built architecture
 
 Use the [Blender kit](../art/wrens-grotto/README.md) for the working harbour baseline. Steel uprights and peened rivets carry the cage, timber knee braces support the cliff walks, and a narrow gabled workshop gives the shore a large amber cue from the seaplane. Put small hardware, seams and bleached board detail in the close model. Hang onto the roofline, rail silhouette and lit windows when that detail drops away.
+
+### Scanned normal & roughness surface pass (Kiln Bay pilot)
+
+To add tactile stone and weathered-metal grain without adding heavy geometry or replacing the locked stylised colour palette, Kiln Bay’s caldera cliffs and Ada’s gantry crane pair our existing code-driven colours with CC0 1K scanned normal (`nor_gl`) and roughness (`rough`) maps from Poly Haven via seamless world-space triplanar projection ([kiln_rock.gdshader](../game/terrain/kiln_rock.gdshader), [kiln_steel.gdshader](../game/terrain/kiln_steel.gdshader)). No photorealistic diffuse/albedo textures are imported.
+
+| Asset ID | Source | Author | Licence | Resolution & Maps | Import Path | Status |
+|---|---|---|---|---|---|---|
+| `seaside_rock` | https://polyhaven.com/a/seaside_rock | Dimitrios Savva | CC0 1.0 | 1K JPG `nor_gl`, `rough` | `game/assets/textures/polyhaven/seaside_rock_{nor_gl,rough}_1k.jpg` | Active on Kiln Bay caldera cliffs |
+| `rusty_metal_sheet` | https://polyhaven.com/a/rusty_metal_sheet | Amal Kumar | CC0 1.0 | 1K JPG `nor_gl`, `rough` | `game/assets/textures/polyhaven/rusty_metal_sheet_{nor_gl,rough}_1k.jpg` | Active on Kiln Bay gantry crane & hoist block |
