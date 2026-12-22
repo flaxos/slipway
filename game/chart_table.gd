@@ -228,16 +228,19 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 			breach_name = str(site["name"])
 			breach_txt = "TREMOR %s (%ds)" % [breach_name, ceili(career.breach.warn_remaining(career.clock))]
 	var seis_tag := " [SEISMIC]" if has_seismic else ""
-	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s" % [seis_tag, tide_txt, shoulder_txt, breach_txt]
+	var reg = career.regatta
+	var exp_txt := " · Postcards %d/6" % reg.postcards.size() if (reg.postcards.size() > 0 or reg.gannet_owned or reg.races_finished > 0) else ""
+	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt]
 
-	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6, Cormorant)
+	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6 & Gannet Mk.II, Cormorant)
 	var svc = career.service
 	var flt = career.fleet
 	var clip = career.clipper
-	var alb_loc := "Piloted by you" if (svc.active == Service.ALBATROSS and not clip.sovereign_active) else "Not yet acquired"
-	var moth_loc := "Piloted by you" if (svc.active == Service.MOTH and not clip.sovereign_active) else "Locked (Night Watch)"
-	if clip.sovereign_active:
-		var disp_loc := "Deep Lagoon Buoy"
+	var other_craft_active: bool = clip.sovereign_active or reg.gannet_active
+	var alb_loc := "Piloted by you" if (svc.active == Service.ALBATROSS and not other_craft_active) else "Not yet acquired"
+	var moth_loc := "Piloted by you" if (svc.active == Service.MOTH and not other_craft_active) else "Locked (Night Watch)"
+	if other_craft_active:
+		var disp_loc := "Deep Lagoon Buoy" if clip.sovereign_active else "Jack’s Slip"
 		if clip.tomas_active() and clip.tomas_craft == svc.active:
 			var tr := FleetDispatch.route_spec(clip.tomas_route)
 			disp_loc = "Tomas · %s (%ds)" % [str(tr.get("dest_name", "")), ceili(clip.tomas_remaining(career.clock))]
@@ -261,12 +264,18 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	if career.passage.owned:
 		corm_loc = "Underway" if not career.passage.moored() else ("Moored at " + career.passage.port_name(career.passage.berth))
 	var flines := ["Albatross: %s" % alb_loc, "Moth: %s" % moth_loc]
-	if clip.sovereign_owned:
+	if clip.sovereign_owned and reg.gannet_owned:
+		var sov_s := "Piloted" if clip.sovereign_active else ("Tomas" if (clip.tomas_active() and clip.tomas_craft == clip.SOVEREIGN_ID) else "Buoy")
+		var gan_s := "Piloted" if reg.gannet_active else "Jack’s Slip"
+		flines.append("Sovereign-6: %s · Gannet Mk.II: %s" % [sov_s, gan_s])
+	elif clip.sovereign_owned:
 		var sov_loc := "Piloted by you" if clip.sovereign_active else "Deep Lagoon Buoy"
 		if clip.tomas_active() and clip.tomas_craft == clip.SOVEREIGN_ID:
 			var trs := FleetDispatch.route_spec(clip.tomas_route)
 			sov_loc = "Tomas · %s (%ds)" % [str(trs.get("dest_name", "")), ceili(clip.tomas_remaining(career.clock))]
 		flines.append("Sovereign-6: %s" % sov_loc)
+	elif reg.gannet_owned:
+		flines.append("Gannet Mk.II: %s" % ("Piloted by you" if reg.gannet_active else "Jack’s Racing Slip"))
 	flines.append("Cormorant: %s" % corm_loc)
 	fleet_label.text = "\n".join(flines)
 

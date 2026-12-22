@@ -18,6 +18,7 @@ var board_mode := ""
 var albatross_model: Node3D
 var moth_model: Node3D
 var sovereign_model: Node3D
+var gannet_model: Node3D
 const Region = preload("res://game/region.gd")
 var basin := preload("res://game/bellwater.gd").new()
 var chart_basin := false
@@ -47,6 +48,7 @@ const FleetDispatch = preload("res://game/fleet_dispatch.gd")
 const BlinkBreach = preload("res://game/blink_breach.gd")
 const Orlov = preload("res://game/orlov_chapter.gd")
 const Clipper = preload("res://game/clipper_fleet.gd")
+const Regatta = preload("res://game/regatta.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -84,6 +86,7 @@ var wingman_view := preload("res://game/wingman_view.gd").new()
 var port_orlov := preload("res://game/port_orlov.gd").new()
 var corsair_view := preload("res://game/corsair_view.gd").new()
 var bent_prop_view := preload("res://game/bent_prop_view.gd").new()
+var regatta_view := preload("res://game/regatta_view.gd").new()
 var rain_particles: CPUParticles3D
 var chart_pin_id := ""
 var chart_pin_pos := Vector3.ZERO
@@ -117,6 +120,7 @@ var guide: Label3D
 var plane: Node3D
 var propellers: Array[Node3D] = []
 var sovereign_propellers: Array[Node3D] = []
+var gannet_propellers: Array[Node3D] = []
 var cam: Camera3D
 var hud: Label
 var control_hint: Label
@@ -164,6 +168,8 @@ func _ready() -> void:
 	add_child(corsair_view)
 	bent_prop_view.name = "BentPropAndBuoy"
 	add_child(bent_prop_view)
+	regatta_view.name = "VerdigrisRegatta"
+	add_child(regatta_view)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -174,7 +180,8 @@ func _ready() -> void:
 	var preview_breach := "--breach-preview" in OS.get_cmdline_user_args()
 	var preview_orlov := "--orlov-preview" in OS.get_cmdline_user_args()
 	var preview_clipper := "--clipper-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper
+	var preview_regatta := "--regatta-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -237,6 +244,23 @@ func _ready() -> void:
 						career.clipper.tomas_hired = true
 						sim.pos = Region.LAGOON_BUOY + Vector3(-24.0, 0.0, 18.0)
 						sim.yaw = -0.52
+					if preview_regatta:
+						career.clock = 218.0  # sunlit Verdigris Cup flight in Gannet Mk.II Skimmer!
+						career.kiln.deliver(150.0)
+						career.scrip = 720
+						career.fleet.owned_bases = [FleetDispatch.GEOTHERMAL, FleetDispatch.RAILWAY, FleetDispatch.SEISMIC]
+						career.orlov.visited = true
+						career.clipper.sovereign_owned = true
+						career.clipper.tomas_hired = true
+						career.regatta.gannet_owned = true
+						career.regatta.gannet_active = true
+						career.regatta.start_race("lagoon_sprint")
+						sim.pos = Vector3(0.0, 24.0, -145.0)
+						sim.yaw = 0.0
+						sim.wet = false
+						sim.has_flown = true
+						sim.speed = 64.0
+						sim.throttle = 0.85
 					if preview_return:
 						career.service.send_to_kiln(career.clock - Service.TRANSFER_SECONDS)
 						career.service.advance_transfer(career.clock)
@@ -614,14 +638,48 @@ func make_plane() -> void:
 	albatross_model = Node3D.new()
 	moth_model = Node3D.new()
 	sovereign_model = Node3D.new()
+	gannet_model = Node3D.new()
 	plane.add_child(albatross_model)
 	plane.add_child(moth_model)
 	plane.add_child(sovereign_model)
+	plane.add_child(gannet_model)
 	make_airframe(albatross_model, false, true)
 	make_airframe(moth_model, true, true)
 	make_sovereign_airframe(sovereign_model, true)
+	make_gannet_airframe(gannet_model, true)
 	moth_model.hide()
 	sovereign_model.hide()
+	gannet_model.hide()
+
+func make_gannet_airframe(model: Node3D, spinning: bool) -> Array[Node3D]:
+	var airscrews: Array[Node3D] = []
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file("res://game/assets/aircraft/gannet.glb", state) == OK:
+		var craft := document.generate_scene(state) as Node3D
+		if craft != null:
+			model.add_child(craft)
+			for detail in craft.find_children("CloseDetail*", "MeshInstance3D", true, false):
+				detail.visibility_range_end = 90.0
+				detail.visibility_range_end_margin = 12.0
+			for candidate in craft.find_children("Prop*", "Node3D", true, false):
+				if not candidate.name.contains("_"):
+					airscrews.append(candidate)
+					if spinning:
+						gannet_propellers.append(candidate)
+			if not airscrews.is_empty():
+				_attach_step_foils(model, true)
+				_attach_gyro_dome(model, true)
+				var gd := model.get_node_or_null("GyroDomeFit") as Node3D
+				if gd != null:
+					gd.position = Vector3(0.0, 0.25, -0.35)
+					gd.scale = Vector3.ONE * 0.80
+				var sf := model.get_node_or_null("StepFoilsFit") as Node3D
+				if sf != null:
+					sf.position = Vector3(0.0, -0.58, 0.0)
+					sf.scale = Vector3(1.18, 0.90, 0.95)
+				return airscrews
+	return make_airframe(model, true, spinning)
 
 func make_sovereign_airframe(model: Node3D, spinning: bool) -> Array[Node3D]:
 	var airscrews: Array[Node3D] = []
@@ -764,6 +822,8 @@ func sync_workshop_visuals() -> void:
 	_tint_airframe(albatross_model, false, alb_col, piezo, foils, blower, gyro)
 	_tint_airframe(moth_model, true, moth_col, piezo, foils, blower, gyro)
 	_tint_airframe(sovereign_model, false, alb_col, piezo, foils, blower, gyro)
+	_tint_airframe(gannet_model, false, alb_col, piezo, foils, blower, gyro)
+	_tint_airframe(regatta_view.gannet_parked, false, alb_col, piezo, foils, blower, gyro)
 	if rescue_view.stored_boats.has(Service.ALBATROSS):
 		_tint_airframe(rescue_view.stored_boats[Service.ALBATROSS], false, alb_col, piezo, foils, blower, gyro)
 	if rescue_view.stored_boats.has(Service.MOTH):
@@ -912,7 +972,8 @@ func _physics_process(dt: float) -> void:
 
 func step_controls(dt: float, power: float, nose: float, turn: float, boost: bool, actions: Dictionary) -> void:
 	var compact: bool = career.service.active == Service.MOTH
-	shore.set_airframe_scale(0.81 if compact else 1.0)
+	var racer_clipper: bool = career.regatta.gannet_active
+	shore.set_airframe_scale(0.81 if (compact or racer_clipper) else 1.0)
 	if check_restored_position:
 		check_restored_position = false
 		if not career.passage.occupied():
@@ -952,6 +1013,8 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	career.passage.tick(dt, 0.0, 0.0, 0.0, airship_wind, Career.BLINK, career.clock, shore.tender_motion, career.escort.engine_limit())
 	if pressed.get(KEY_R, false):
 		board_mode = ""
+		if career.regatta.racing():
+			career.regatta.withdraw_race()
 		var dropped: bool = career.current_tether().release()
 		var called_escort_tow: bool = career.escort.underway()
 		if called_escort_tow:
@@ -963,10 +1026,17 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		save_career()
 	sim.cargo_kg = career.cargo_mass()
 	var heavy_clipper: bool = career.clipper.sovereign_active
-	sim.hull_mass = 8600.0 if heavy_clipper else (4690.0 if compact else 5400.0)
-	sim.wing_area = 68.0 if heavy_clipper else (40.0 if compact else 44.0)
+	racer_clipper = career.regatta.gannet_active
+	sim.hull_mass = 2450.0 if racer_clipper else (8600.0 if heavy_clipper else (4690.0 if compact else 5400.0))
+	sim.wing_area = 34.0 if racer_clipper else (68.0 if heavy_clipper else (40.0 if compact else 44.0))
 	var tuning: Dictionary = career.workshop.flight_tuning()
-	if heavy_clipper:
+	if racer_clipper:
+		tuning["thrust_scale"] = float(tuning.get("thrust_scale", 1.0)) * 1.26
+		tuning["turn_scale"] = 1.24
+		tuning["step_enter_speed"] = minf(float(tuning.get("step_enter_speed", 18.0)), 14.5)
+		tuning["step_exit_speed"] = minf(float(tuning.get("step_exit_speed", 14.5)), 12.0)
+		tuning["max_speed"] = float(tuning.get("max_speed", 72.0)) + 10.0
+	elif heavy_clipper:
 		tuning["thrust_scale"] = float(tuning.get("thrust_scale", 1.0)) * 1.28
 		tuning["turn_scale"] = 0.78
 		tuning["max_speed"] = float(tuning.get("max_speed", 72.0)) - 4.0
@@ -1009,9 +1079,9 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		pressed.clear()
 		report_contact()
 	if starting and sim.throttle >= 0.03:
-		audio_cues.sound("prop", 1.15 if compact else 1.0)
+		audio_cues.sound("prop", 1.28 if racer_clipper else (1.15 if compact else 1.0))
 	if sim.just_stepped:
-		audio_cues.sound("step_pop", 1.12 if compact else 0.98)
+		audio_cues.sound("step_pop", 1.20 if racer_clipper else (1.12 if compact else 0.98))
 		cam_shake = maxf(cam_shake, 0.14)
 	if not was_wet and sim.wet:
 		var heavy: bool = sim.landing_grade == "Heavy splashdown"
@@ -1109,14 +1179,27 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		flash("Nell: %s secured back in the berth." % career.service.craft_name(str(career.service.parked.get("id", ""))))
 	rescue_view.sync(career)
 	bent_prop_view.sync(career, dt)
+	if career.regatta.racing():
+		var rev: Dictionary = career.regatta.tick_race(dt, sim.pos)
+		var ev_kind: String = str(rev.get("event", ""))
+		if ev_kind == "gate":
+			audio_cues.sound("gate_chime", 1.0 + float(int(rev["passed"])) * 0.06)
+			flash("Gate %d / %d cleared! (%s)" % [int(rev["passed"]), int(rev["total"]), Regatta.format_time(float(rev["elapsed"]))])
+		elif ev_kind == "finish":
+			audio_cues.sound("gate_chime", 1.28)
+			audio_cues.sound("coin")
+			flash(str(rev.get("message", "")))
+			save_career()
+	regatta_view.sync(career.regatta, career.clock, dt)
 	escort_view.sync(career.escort, sim.pos, career.clock)
 	cormorant.sync(career.passage, dt)
 	audio_cues.carrier_sound(sim.pos.distance_to(career.passage.pos) < 210.0 and not career.passage.moored(),
 		absf(career.passage.throttle), sim.pos.distance_to(career.passage.pos))
 	audio_cues.squall_sound(squall)
-	albatross_model.visible = not heavy_clipper and career.service.active == Service.ALBATROSS
-	moth_model.visible = not heavy_clipper and career.service.active == Service.MOTH
-	sovereign_model.visible = heavy_clipper
+	albatross_model.visible = not heavy_clipper and not racer_clipper and career.service.active == Service.ALBATROSS
+	moth_model.visible = not heavy_clipper and not racer_clipper and career.service.active == Service.MOTH
+	sovereign_model.visible = heavy_clipper and not racer_clipper
+	gannet_model.visible = racer_clipper
 	sea_mat.set_shader_parameter("aircraft_xz", Vector2(sim.pos.x, sim.pos.z))
 	sea_mat.set_shader_parameter("shadow_weight", 0.29 * (1.0 - smoothstep(1.0, 24.0, sim.pos.y)))
 	var forward := Vector3(sin(sim.yaw), 0, -cos(sim.yaw))
@@ -1135,34 +1218,38 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	spray.position = Vector3(sim.pos.x, 0.24, sim.pos.z)
 	spray.rotation.y = -sim.yaw
 	spray.emitting = sim.wet and sim.on_step
-	var spray_span := 3.15 if heavy_clipper else (1.45 if compact else 2.05)
+	var spray_span := 1.50 if racer_clipper else (3.15 if heavy_clipper else (1.45 if compact else 2.05))
 	step_spray_left.position = Vector3(sim.pos.x, 0.22, sim.pos.z) - side * spray_span - forward * 0.4
 	step_spray_left.rotation.y = -sim.yaw
 	step_spray_left.emitting = sim.wet and (sim.on_step or sim.speed > 13.5)
 	step_spray_right.position = Vector3(sim.pos.x, 0.22, sim.pos.z) + side * spray_span - forward * 0.4
 	step_spray_right.rotation.y = -sim.yaw
 	step_spray_right.emitting = sim.wet and (sim.on_step or sim.speed > 13.5)
-	exhaust.position = Vector3(0.0, 2.15, 0.35) if heavy_clipper else (Vector3(0.0, 1.72, 0.45) if compact else Vector3(0.0, 1.56, 0.35))
-	exhaust.emission_box_extents = Vector3(5.6, 0.14, 0.4) if heavy_clipper else (Vector3(0.45, 0.08, 0.35) if compact else Vector3(3.15, 0.08, 0.35))
+	exhaust.position = Vector3(0.0, 0.82, 0.25) if racer_clipper else (Vector3(0.0, 2.15, 0.35) if heavy_clipper else (Vector3(0.0, 1.72, 0.45) if compact else Vector3(0.0, 1.56, 0.35)))
+	exhaust.emission_box_extents = Vector3(0.42, 0.08, 0.30) if racer_clipper else (Vector3(5.6, 0.14, 0.4) if heavy_clipper else (Vector3(0.45, 0.08, 0.35) if compact else Vector3(3.15, 0.08, 0.35)))
 	exhaust.emitting = firing
 	if exhaust.mesh != null and exhaust.mesh.material is StandardMaterial3D:
 		(exhaust.mesh.material as StandardMaterial3D).albedo_color = Color("#4be89c", 0.92) if green_firing else Color("#eef3ec", 0.85)
-	var tip_x := 9.20 if heavy_clipper else (5.32 if compact else 6.76)
-	var tip_y := 2.04 if heavy_clipper else (1.08 if compact else 1.33)
+	var tip_x := 5.15 if racer_clipper else (9.20 if heavy_clipper else (5.32 if compact else 6.76))
+	var tip_y := 0.58 if racer_clipper else (2.04 if heavy_clipper else (1.08 if compact else 1.33))
 	wing_vapor_left.position = Vector3(-tip_x, tip_y, -0.35)
 	wing_vapor_right.position = Vector3(tip_x, tip_y, -0.35)
 	var vapor_on: bool = not sim.wet and (absf(sim.roll) > 0.27 or firing or sim.pitch > 0.23)
 	wing_vapor_left.emitting = vapor_on
 	wing_vapor_right.emitting = vapor_on
-	audio_cues.boat_sound(sim.throttle, sim.speed, sim.wet, sim.on_step, firing, compact, absf(sim.roll) / 0.58, dt, heavy_clipper)
+	audio_cues.boat_sound(sim.throttle, sim.speed, sim.wet, sim.on_step, firing, compact, absf(sim.roll) / 0.58, dt, heavy_clipper, racer_clipper)
 	plane.position = sim.pos + Vector3(0.0, bob_y, 0.0)
 	plane.rotation = Vector3(sim.pitch + sim.plow_pitch + wave_pitch, -sim.yaw, sim.roll + wave_roll)
 	for prop in propellers:
 		prop.rotation.z += dt * (2.2 + sim.throttle * 48.0 + (12.0 if firing else 0.0))
 	for sprop in sovereign_propellers:
 		sprop.rotation.z += dt * (2.2 + sim.throttle * 44.0 + (12.0 if firing else 0.0))
-	var bank_side: float = (6.6 if heavy_clipper else 5.3) - float(sim.roll) * 4.2
-	var goal: Vector3 = sim.pos - forward * (24.5 if heavy_clipper else 18.2) + side * bank_side + Vector3.UP * ((8.2 if heavy_clipper else 6.2) + (0.6 if sim.on_step else 0.0))
+	for gprop in gannet_propellers:
+		gprop.rotation.z += dt * (3.0 + sim.throttle * 64.0 + (16.0 if firing else 0.0))
+	var bank_side: float = (4.5 if racer_clipper else (6.6 if heavy_clipper else 5.3)) - float(sim.roll) * 4.2
+	var cam_back: float = 15.8 if racer_clipper else (24.5 if heavy_clipper else 18.2)
+	var cam_up: float = (5.2 if racer_clipper else (8.2 if heavy_clipper else 6.2)) + (0.6 if sim.on_step else 0.0)
+	var goal: Vector3 = sim.pos - forward * cam_back + side * bank_side + Vector3.UP * cam_up
 	var look_target: Vector3 = sim.pos + forward * 9.0 + Vector3.UP * (0.75 + float(sim.pitch) * 3.5)
 	if towing:
 		var span: Vector3 = sim.pos.lerp(tether.pod, 0.47)
@@ -1205,7 +1292,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	if flash_time > 0.0:
 		cue.text = flash_text
 	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   Steam %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100,sim.steam*100, sky_clock.report_at(career.clock)]
-	var active_craft_label: String = Clipper.SOVEREIGN_NAME if heavy_clipper else career.service.craft_name(career.service.active)
+	var active_craft_label: String = Regatta.GANNET_NAME if racer_clipper else (Clipper.SOVEREIGN_NAME if heavy_clipper else career.service.craft_name(career.service.active))
 	cockpit_hud.update_header(active_craft_label, career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0)
 	cockpit_hud.update_flight_instruments(phase, sim.speed, sim.pos.y - Flight.WATERLINE, sim.vs, sim.throttle, sim.steam, firing, sim.on_step, false)
 	cockpit_hud.update_workshop_badges(career.workshop.hull, career.workshop.equipped_tags(), false)
@@ -1599,6 +1686,20 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		salvage_controls(pressed)
 		if pressed.get(KEY_U, false):
 			handle_wingman_key()
+		if pressed.get(KEY_P, false) and board_mode.is_empty():
+			var pres: Dictionary = career.regatta.snap_postcard(sim.pos)
+			if bool(pres.get("ok", false)):
+				audio_cues.sound("shutter")
+				audio_cues.sound("coin")
+				save_career()
+			else:
+				audio_cues.sound("strain", 0.85)
+			flash(str(pres.get("message", "")))
+		if pressed.get(KEY_X, false) and board_mode.is_empty() and career.regatta.racing():
+			var wmsg: String = career.regatta.withdraw_race()
+			if not wmsg.is_empty():
+				audio_cues.sound("radio_click")
+				flash(wmsg)
 		if pressed.get(KEY_H, false) and at_public_slip():
 			use_public_slip()
 	if pressed.get(KEY_F, false) and not demo:
@@ -1719,6 +1820,9 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			elif at_lagoon_buoy():
 				toggle_sovereign_helm()
 				result = "__handled__"
+			elif at_gannet_slip():
+				toggle_gannet_helm()
+				result = "__handled__"
 			elif at_public_slip():
 				use_public_slip()
 				result = "__handled__"
@@ -1749,14 +1853,17 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	var vault_aboard: bool = career.breach.custody == BlinkBreach.Custody.ABOARD
 	var orlov_aboard: bool = career.orlov.plane_active()
 	var heavy_aboard: bool = career.clipper.heavy_active()
+	var racing_cup: bool = career.regatta.racing()
 	var active: bool = career.charter.accepted != Charter.NONE
 	var charting_kiln: bool = chart_kiln and not active and not career.carrying_packet() \
-		and not kiln_job and not surveying and not rescue_active and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard
-	var viewing_carrier: bool = not active and not career.carrying_packet() and not charting_kiln and not kiln_job and not surveying and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and career.service.staffed() \
+		and not kiln_job and not surveying and not rescue_active and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and not racing_cup
+	var viewing_carrier: bool = not active and not career.carrying_packet() and not charting_kiln and not kiln_job and not surveying and not escort_active and not vault_aboard and not orlov_aboard and not heavy_aboard and not racing_cup and career.service.staffed() \
 		and (carrier_chart or (chart_pin_id.is_empty() and sim.pos.distance_to(career.passage.hook_position()) < 135.0)) and not rescue_active
 	var to_basin: bool = career.carrying_packet() or (chart_basin and career.leg == Career.Leg.COMPLETE and not active)
 	var target: Vector3 = career.charter.target() if active else career.target()
-	if heavy_aboard:
+	if racing_cup:
+		target = career.regatta.current_gate_pos()
+	elif heavy_aboard:
 		target = career.clipper.heavy_target()
 	elif vault_aboard or orlov_aboard:
 		target = Career.GROTTO
@@ -1777,7 +1884,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	elif to_basin:
 		target = Region.basin_waypoint(sim.pos, career.packet == Career.Packet.REPLY, Charter.HARBOR)
 	var pin_active: bool = not chart_pin_id.is_empty() and career.leg == Career.Leg.COMPLETE \
-		and not vault_aboard and not orlov_aboard and not heavy_aboard and not active and not rescue_active and not escort_active and not surveying and not kiln_job \
+		and not racing_cup and not vault_aboard and not orlov_aboard and not heavy_aboard and not active and not rescue_active and not escort_active and not surveying and not kiln_job \
 		and not charting_kiln and not viewing_carrier and not to_basin
 	if pin_active:
 		if career.horizontal_distance(sim.pos, chart_pin_pos) <= 48.0:
@@ -1821,7 +1928,10 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	if active and career.charter.accepted == Charter.PUMPS:
 		approach = "Air: 5–47 m"
 	var place_name: String = career.charter.title() if active else career.place()
-	if heavy_aboard:
+	if racing_cup:
+		place_name = "Gate %d/%d · %s" % [career.regatta.gate_index + 1, career.regatta.current_gates().size(), Regatta.format_time(career.regatta.elapsed)]
+		approach = "Slice through the golden pylon hoop"
+	elif heavy_aboard:
 		place_name = career.clipper.heavy_place_name()
 		approach = "F  Deliver Heavy Consortium load afloat below 43 km/h"
 	elif vault_aboard:
@@ -1917,7 +2027,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		notice.text = survey_offer + ("    ·    H  Steam and tow service" if at_far_lantern() else "")
 	if career.kiln.delivered() and not career.kiln.working(career.clock) and sim.pos.distance_to(Region.KILN_SLIP) < 85.0:
 		notice.text = "Ada is fitting the engine · Steam slip opens in %ds" % ceili(career.kiln.ready_at - career.clock)
-	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or vault_aboard or orlov_aboard or heavy_aboard or active or rescue_active \
+	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or racing_cup or vault_aboard or orlov_aboard or heavy_aboard or active or rescue_active \
 		or escort_active or surveying or kiln_job or charting_kiln or viewing_carrier or to_basin or pin_active
 	cockpit_hud.update_compass(sim.yaw, bearing, place_name, range_m, has_objective)
 	var prompts := collect_plane_prompts(target, place_name, range_m, active, rescue_active, escort_active, surveying, kiln_job, charting_kiln, viewing_carrier, to_basin)
@@ -1927,7 +2037,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		or (south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT])
 	var ring_radius := 14.0 if ring_airborne else (9.0 if (target == career.lanterns.pod or target == career.kiln.tow.pod or target == career.night_shift.tow.pod or target == Service.PUNT or target == Region.RAFT_FLOAT) else 12.0)
 	var ring_ready: bool = not prompts["primary"].is_empty() and range_m <= (88.0 if ring_airborne else 45.0)
-	var show_ring: bool = has_objective or not prompts["primary"].is_empty()
+	var show_ring: bool = not racing_cup and (has_objective or not prompts["primary"].is_empty())
 	update_target_ring(target, ring_airborne, ring_radius, ring_ready, show_ring)
 	update_board()
 	dirty_clock += dt
@@ -1935,6 +2045,16 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		save_career()
 
 func build_approach_coach(target: Vector3, place_name: String, range_m: float) -> String:
+	if career.regatta.racing():
+		var gate_alt: float = career.regatta.current_gate_pos().y
+		var alt_err: float = sim.pos.y - gate_alt
+		if sim.wet:
+			return "Throttle up (W) and lift off for Gate %d/%d (%dm altitude)" % [
+				career.regatta.gate_index + 1, career.regatta.current_gates().size(), roundi(gate_alt)]
+		if absf(alt_err) > 14.0:
+			return ("Ease down toward Gate %d (%dm)" if alt_err > 0.0 else "Climb toward Gate %d (%dm)") % [
+				career.regatta.gate_index + 1, roundi(gate_alt)]
+		return ""
 	var active: bool = career.charter.accepted != Charter.NONE
 	var alt_m := maxf(0.0, sim.pos.y - Flight.WATERLINE)
 	var kph := roundi(sim.speed * 3.6)
@@ -2065,6 +2185,9 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 			var b_id: String = bent_prop_view.moored_craft_id(career)
 			if not b_id.is_empty():
 				primary = {"key": KEY_F, "key_label": "F", "verb": "Board %s at Buoy" % career.clipper.craft_display_name(b_id)}
+		elif at_gannet_slip():
+			var g_verb := ("Moor Gannet Mk.II & board %s" % career.service.craft_name(career.service.active)) if career.regatta.gannet_active else "Board Gannet Mk.II at Racing Slip"
+			primary = {"key": KEY_F, "key_label": "F", "verb": g_verb}
 		elif at_public_slip():
 			var slip_name := "Ada’s covered" if covered_service_available() else ("Kiln Bay" if kiln_service_available() else ("Port Orlov" if at_orlov_slip() else ("Far Lantern" if at_far_lantern() else ("Bellwater" if sim.pos.z < -1800.0 else "Needlehaven"))))
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Moor & top up steam · %s" % slip_name}
@@ -2103,6 +2226,12 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 		secondary.append({"key": KEY_U, "key_label": "U", "verb": "Wingman · " + wingman_view.mode_label()})
 	elif corsair_view.threat_live() and career.service.staffed() and not career.fleet.active() and not career.service.transferring():
 		secondary.append({"key": KEY_U, "key_label": "U", "verb": "Launch Nell · Intercept"})
+	if career.regatta.racing():
+		secondary.append({"key": KEY_X, "key_label": "X", "verb": "Withdraw race"})
+	elif career.leg != Career.Leg.LOAD:
+		var near_lm: Dictionary = career.regatta.nearest_landmark(sim.pos, 280.0)
+		if not near_lm.is_empty() and not (str(near_lm["id"]) in career.regatta.postcards):
+			secondary.append({"key": KEY_P, "key_label": "P", "verb": "Snap Postcard (+45)"})
 
 	var coach := ""
 	if primary.is_empty():
@@ -2170,6 +2299,10 @@ func survey_target_name(target: Vector3) -> String:
 	return "Iona’s sheltered slip"
 
 func active_instruction() -> String:
+	if career.regatta.racing():
+		var cspec: Dictionary = Regatta.course_spec(career.regatta.active_course)
+		return "Verdigris Cup · %s · Gate %d/%d (%s) — slice through the golden pylon hoop!" % [
+			str(cspec.get("name", "Race")), career.regatta.gate_index + 1, career.regatta.current_gates().size(), Regatta.format_time(career.regatta.elapsed)]
 	if career.clipper.heavy_active():
 		return "Heavy Consortium · Deliver %s (%d kg) afloat with F." % [career.clipper.heavy_place_name(), roundi(career.clipper.cargo_mass())]
 	if career.breach.custody == BlinkBreach.Custody.ABOARD:
@@ -2584,14 +2717,40 @@ func at_lagoon_buoy() -> bool:
 	return career.clipper.sovereign_owned and sim.wet and sim.speed <= 8.0 \
 		and career.horizontal_distance(sim.pos, Region.LAGOON_BUOY) <= 34.0
 
+func at_gannet_slip() -> bool:
+	return career.regatta.gannet_owned and sim.wet and sim.speed <= 8.0 \
+		and career.horizontal_distance(sim.pos, Region.GANNET_SLIP) <= 26.0
+
 func tavern_port() -> String:
 	if not sim.wet or sim.speed > 4.0:
 		return ""
-	if career.horizontal_distance(sim.pos, Career.HOME) <= 34.0:
+	if career.horizontal_distance(sim.pos, Career.HOME) <= 34.0 or at_gannet_slip():
 		return "The Bent Prop"
 	if career.leg == Career.Leg.COMPLETE and (career.horizontal_distance(sim.pos, Career.GROTTO) <= 46.0 or at_lagoon_buoy()):
 		return "Wren’s Aviators’ Mess"
 	return ""
+
+func toggle_gannet_helm() -> void:
+	if not can_exchange_craft():
+		flash("Finish your active job or race before changing boats.")
+		return
+	var res := {}
+	if career.regatta.gannet_active:
+		res = career.regatta.return_from_gannet(career.service.craft_name(career.service.active))
+	else:
+		if career.clipper.sovereign_active:
+			career.clipper.sovereign_active = false
+		res = career.regatta.board_gannet()
+	if bool(res.get("ok", false)):
+		sim = Flight.new()
+		sim.pos = Region.GANNET_SLIP + Vector3(8.5, 0.0, 4.0) if career.regatta.gannet_active else Career.HOME
+		sim.yaw = 0.0
+		audio_cues.sound("prop", 1.32 if career.regatta.gannet_active else 1.0)
+		board_mode = ""
+		save_career()
+	else:
+		audio_cues.sound("strain", 0.85)
+	flash(str(res.get("message", "")))
 
 func toggle_sovereign_helm() -> void:
 	if not can_exchange_craft():
@@ -2601,6 +2760,8 @@ func toggle_sovereign_helm() -> void:
 	if career.clipper.sovereign_active:
 		res = career.clipper.return_to_small_boat(career.service.craft_name(career.service.active))
 	else:
+		if career.regatta.gannet_active:
+			career.regatta.gannet_active = false
 		res = career.clipper.board_sovereign()
 	if bool(res.get("ok", false)):
 		sim = Flight.new()
@@ -2617,7 +2778,7 @@ func can_exchange_craft() -> bool:
 	return career.charter.accepted == Charter.NONE and not career.carrying_packet() and not career.escort.underway() \
 		and not career.kiln.active() and not career.survey.active() and not career.night_shift.active() \
 		and not career.orlov.plane_active() and career.breach.custody != BlinkBreach.Custody.ABOARD \
-		and not career.clipper.heavy_active()
+		and not career.clipper.heavy_active() and not career.regatta.racing()
 
 func handle_wingman_key() -> void:
 	if wingman_view.active():
@@ -2653,6 +2814,9 @@ func handle_wingman_key() -> void:
 func exchange_at_fleet_berth(slot: String) -> void:
 	if career.clipper.sovereign_active:
 		flash("Step down from Sovereign-6 at the Deep Lagoon Buoy (K → 5) before exchanging small craft.")
+		return
+	if career.regatta.gannet_active:
+		flash("Step down from Gannet Mk.II at Jack’s Racing Slip (T → 6) before exchanging small craft.")
 		return
 	if wingman_view.active():
 		flash("Nell is flying wingman in %s. Press U to send her RTB first." % career.service.craft_name(wingman_view.craft_id))
@@ -2785,6 +2949,47 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 		board_mode = "" if board_mode == "fleet" else "fleet"
 		sim.throttle = 0.0
 		return true
+	if board_mode == "regatta":
+		if tavern_port().is_empty():
+			board_mode = ""
+			return false
+		if pressed.get(KEY_T, false):
+			board_mode = "tavern"
+			return true
+		if pressed.get(KEY_M, false):
+			board_mode = "chart"
+			return true
+		if pressed.get(KEY_X, false) and career.regatta.racing():
+			var wmsg: String = career.regatta.withdraw_race()
+			if not wmsg.is_empty():
+				audio_cues.sound("radio_click")
+				flash(wmsg)
+			return true
+		if pressed.get(KEY_1, false) or pressed.get(KEY_2, false):
+			var cid := "lagoon_sprint" if pressed.get(KEY_1, false) else "caldera_ridge"
+			var rres: Dictionary = career.regatta.start_race(cid)
+			if bool(rres.get("ok", false)):
+				board_mode = ""
+				audio_cues.sound("gate_chime")
+				save_career()
+			else:
+				audio_cues.sound("strain", 0.85)
+			flash(str(rres.get("message", "")))
+			return true
+		if pressed.get(KEY_3, false):
+			if not career.regatta.gannet_owned:
+				var gbuy: Dictionary = career.regatta.buy_gannet(career.balance())
+				if bool(gbuy.get("ok", false)):
+					audio_cues.sound("coin")
+					sync_workshop_visuals()
+					save_career()
+				else:
+					audio_cues.sound("strain", 0.85)
+				flash(str(gbuy.get("message", "")))
+			else:
+				toggle_gannet_helm()
+			return true
+		return true
 	if pressed.get(KEY_T, false) and not tavern_port().is_empty() and not rescue_wait_allowed() and career.leg != Career.Leg.BLINK_RUN and board_mode != "jobs":
 		board_mode = "" if board_mode == "tavern" else "tavern"
 		if board_mode == "tavern":
@@ -2794,6 +2999,9 @@ func apply_board_keys(pressed: Dictionary) -> bool:
 		if tavern_port().is_empty():
 			board_mode = ""
 			return false
+		if pressed.get(KEY_6, false):
+			board_mode = "regatta"
+			return true
 		var tres := {}
 		var tavail: int = career.balance()
 		if pressed.get(KEY_1, false):
@@ -3088,6 +3296,47 @@ func update_board() -> void:
 	var service = career.service
 	var rows: Array[String] = []
 	var quick: Array = []
+	if board_mode == "regatta":
+		var rport := tavern_port()
+		if rport.is_empty():
+			board_mode = ""
+			board_view.hide()
+			cockpit_hud.set_board_open(false)
+			return
+		var reg = career.regatta
+		var ravail: int = career.balance()
+		var r_actions: Array = [KEY_1, KEY_2, KEY_3, 0]
+		for i in Regatta.COURSES.size():
+			var cspec: Dictionary = Regatta.COURSES[i]
+			var cid: String = str(cspec["id"])
+			var medal_str := str(reg.medals.get(cid, "")).to_upper()
+			var c_st := "No medal yet"
+			if reg.active_course == cid:
+				c_st = "RACING NOW (%s)" % Regatta.format_time(reg.elapsed)
+			elif not medal_str.is_empty():
+				c_st = "%s · Best %s" % [medal_str, Regatta.format_time(float(reg.best_times.get(cid, 0.0)))]
+			rows.append("%d  %s · %s\n%s (+%d scrip)" % [i + 1, str(cspec["name"]), c_st, str(cspec["summary"]), int(cspec["gold_pay"])])
+		var g_title := "Commission Gannet Mk.II Skimmer"
+		var g_st := "%d scrip" % Regatta.GANNET_COST if ravail >= Regatta.GANNET_COST else "%d scrip · need %d more" % [Regatta.GANNET_COST, Regatta.GANNET_COST - ravail]
+		if reg.gannet_owned:
+			g_title = "Moor Gannet Mk.II & board %s" % service.craft_name(service.active) if reg.gannet_active else "Board Gannet Mk.II Skimmer"
+			g_st = "ACTIVE HELM" if reg.gannet_active else "OWNED (Jack’s Racing Slip)"
+		rows.append("3  %s · %s\nCrimson-brass Schneider float-racer · High-rev 4-blade nose prop · %s" % [g_title, g_st, "Jack’s Racing Slip"])
+		var lm_tags: PackedStringArray = []
+		var short_names := {"jacks": "Jack’s", "wrens": "Wren’s", "crown": "Crown", "far_lantern": "Far Lantern", "kiln_bay": "Kiln Bay", "port_orlov": "Port Orlov"}
+		for lm in Regatta.LANDMARKS:
+			var lid: String = str(lm["id"])
+			var mark := "[✓]" if lid in reg.postcards else "[ ]"
+			lm_tags.append("%s %s" % [mark, str(short_names.get(lid, lid))])
+		rows.append("Postcard Expedition Logbook · %d / %d stamped · Press P within 280 m (+45 scrip · +150 mastery)\n%s" % [
+			reg.postcards.size(), Regatta.LANDMARKS.size(), "  ·  ".join(lm_tags)])
+		if reg.racing():
+			quick.append({"label": "X · Withdraw Active Race", "key": KEY_X})
+		quick.append({"label": "T · Back to Tavern", "key": KEY_T})
+		quick.append({"label": "M · Chart Table", "key": KEY_M})
+		board_view.present("The Verdigris Cup & Postcard Logbook", "Balance: %d scrip   ·   Races: %d   ·   Postcards: %d/%d" % [
+			ravail, reg.races_finished, reg.postcards.size(), Regatta.LANDMARKS.size()], rows, "Click a course or Gannet, or press 1–3  ·  T  Tavern  ·  Esc  Close", r_actions, quick)
+		return
 	if board_mode == "tavern":
 		var tport := tavern_port()
 		if tport.is_empty():
@@ -3109,9 +3358,10 @@ func update_board() -> void:
 		rows.append("5  Buy a Round of Spiced Rum · %d scrip · Hear neutral-truce rumors & next Blink-Island site" % Clipper.ROUND_COST)
 		if clip.heavy_active():
 			quick.append({"label": "X · Unload Heavy Consortium cargo", "key": KEY_X})
+		quick.append({"label": "6 · Verdigris Cup & Postcards", "key": KEY_6})
 		quick.append({"label": "M · Chart Table", "key": KEY_M})
 		quick.append({"label": "J · Job Board", "key": KEY_J})
-		board_view.present(tport + " · Squadron & Heavy Contracts", "Balance: %d scrip   ·   Crew: %s" % [tavail, "Nell & Tomas" if clip.tomas_hired else ("Nell" if service.staffed() else "Solo")], rows, "Click an option or press 1–5  ·  T or Esc  Close", t_actions, quick)
+		board_view.present(tport + " · Squadron & Heavy Contracts", "Balance: %d scrip   ·   Crew: %s" % [tavail, "Nell & Tomas" if clip.tomas_hired else ("Nell" if service.staffed() else "Solo")], rows, "Click an option or press 1–6  ·  T or Esc  Close", t_actions, quick)
 		return
 	if board_mode == "base":
 		var bport := workshop_port()
@@ -3205,7 +3455,7 @@ func update_board() -> void:
 		var parked: Dictionary = service.parked
 		var stored: String = service.craft_name(parked["id"])
 		var port := fleet_port()
-		var active_name: String = Clipper.SOVEREIGN_NAME if career.clipper.sovereign_active else service.craft_name(service.active)
+		var active_name: String = Regatta.GANNET_NAME if career.regatta.gannet_active else (Clipper.SOVEREIGN_NAME if career.clipper.sovereign_active else service.craft_name(service.active))
 		rows.append("Active · %s    /    %s · %s" % [
 			active_name, stored, service.berth_name(parked["berth"])])
 		if career.clipper.sovereign_owned:
@@ -3609,6 +3859,8 @@ func render_cormorant(dt: float, piloting: bool) -> void:
 	plane.rotation = Vector3(sim.pitch, -sim.yaw, 0)
 	albatross_model.visible = career.service.active == Service.ALBATROSS
 	moth_model.visible = career.service.active == Service.MOTH
+	sovereign_model.visible = false
+	gannet_model.visible = false
 	wake.hide()
 	guide.hide()
 	board_view.hide()
