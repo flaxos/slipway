@@ -494,3 +494,26 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Cloud-Deck Citadel & 4-quadrant Grand Archipelago Brass Chart Table: [cloud-deck-citadel-chart.png](evidence/r1-grand-biomes-brass-ui/cloud-deck-citadel-chart.png)
 
 **Deferred human validation and next dependency** — Hands-on flight across all 4 biomes and landing atop Solstice Balloon Sky-Hub / Highspire Citadel remain deferred to human playtest. **Next ready dependency:** Milestone **R2** (Hands-On Aerial Rigging, Ropes, Pulleys, Counterweight Lifts & Deployable Hot-Spring Balloon Construction).
+
+---
+
+## Milestone R2 · Hands-On Aerial Rigging, Ropes, Pulleys, Counterweight Lifts & Hot-Spring Balloon Construction (2026-12-22)
+
+**Version / files and player change** — Stacked branch `feat/reboot-r2-aerial-rigging-pulleys` (extending `feat/reboot-r1-grand-biomes-brass-ui` `63c6e3f`). Replaces static menu-only upgrades with a genuine hands-on 3D aerial contraption system:
+- **Authoritative Persisted Contraption Network ([game/rigging.gd](../game/rigging.gd), [game/career.gd](../game/career.gd)):** Added strictly validated v2 `"rigging"` state (clean pre-R2 migration + corruption/spend/link rejection) supporting **6 modular buildable contraptions** — **Wooden Pontoon Deck** (`65 scrip`, grows a waterfront cottage when linked), **Cliff Winch Pylon** (`85 scrip`), **Pulley Sheave Tower** (`110 scrip`, double spinning sheaves + oscillating stone counterweight, `+35%` network haul bonus), **Counterweight Cliff-Lift** (`135 scrip`, hoisting cargo elevator cage, `+50 scrip/cycle`), **Hot-Spring Lift Balloon** (`180 scrip`, 76 m stitched thermal-silk balloon that physically inflates when tethered to hoist a real landable **`74 × 24 m` wooden sky-platform deck at `175 m`** with settler cottages), and **Sky-Dock Mooring Boom** (`120 scrip`, attracts a moored bobbing NPC trader airship for `+35 scrip/cycle`).
+- **Dual Hands-On Linking Verbs ([game/rigging_view.gd](../game/rigging_view.gd), [game/rigging_hud.gd](../game/rigging_hud.gd), [game/lagoon.gd](../game/lagoon.gd)):**
+  - **Aerial Rigging View (`I`):** Opens the Burnished Brass Blueprint HUD (`1–6` module select, `WASD/↑↓` pan 3D holographic brass cursor, `Enter` build, `L` link nearest anchors, `C` collect haul purse).
+  - **Physical Fly-the-Line Cable Towing (`N` from cockpit):** Hook a live glowing hemp/steel cable straight onto your aircraft’s tail near Node A, physically fly across a canyon or hot spring while the taut 3D cable trails behind you, and press `N` near Node B to splice an operating pulley cableway, lift cable, or thermal balloon tether!
+  - Linked spans run animated wooden pulley carriages along sagging catenary ropes, bank real haul earnings every `35 s` collectible via `F` or `C`, and inflated Hot-Spring Balloons shield their `175 m` flight decks from updrafts so amphibious `ON RUNWAY` touchdowns are crisp and smooth.
+
+**Disposable launch flags** — `./play.sh -- --rigging-preview` starts above **Sulfur Basin Hot Spring** with a live starter Pontoon–Pulley–Balloon rig already operating and `1,400 scrip` ready to build more contraptions, string cables (`I` / `N`), and land on your sky-platform without touching `user://first-light-career.json`.
+
+**Automated proof & native RTX 3060 evidence** —
+- **New R2 suite:** [tests/aerial_rigging_test.gd](../tests/aerial_rigging_test.gd) (**0 failures** both headless and native RTX 3060 1280×720) — proves pre-R2 migration & strict corruption rejection (unknown module, spend mismatch, dangling link), Aerial Rigging View (`I`) 1280×720 clearance, placing & linking Pontoons/Pulley Towers/Cliff-Lifts/Hot-Spring Balloons/Sky-Dock Booms, cockpit Fly-the-Line (`N`) cable hook + mid-flight tow + balloon tether splice, smooth inflation to `175 m`, live `ON RUNWAY` landing on the player-built balloon sky-platform (0 contacts), exact `+432 scrip` haul collection (`F`), and full cold-reload persistence.
+- **Preview check:** `--rigging-preview` clean startup (0 script/parse errors).
+- **Visually inspected native RTX 3060 1280×720 captures:**
+  - Aerial Rigging Blueprint HUD, holographic build beacon, hoisting Cliff-Lift, Pulley Sheave Tower & animated hanging cargo carriages over Sulfur Basin Hot Spring: [rigging-view-hot-spring.png](evidence/r2-aerial-rigging-pulleys/rigging-view-hot-spring.png)
+  - Cockpit Fly-the-Line (`N`) live taut cable trailing from Pulley Tower to Albatross approaching Hot-Spring Balloon: [fly-the-line-cable-tow.png](evidence/r2-aerial-rigging-pulleys/fly-the-line-cable-tow.png)
+  - Live `ON RUNWAY` landing atop player-built `175 m` inflated Hot-Spring Balloon Sky-Platform with Sky-Dock Mooring Boom & `+432 scrip` earnings collected: [balloon-platform-runway-landing.png](evidence/r2-aerial-rigging-pulleys/balloon-platform-runway-landing.png)
+
+**Deferred human validation and next dependency** — Hands-on freeform contraption engineering across canyons and hot springs in `./play.sh -- --rigging-preview` remains deferred to human playtest. **Next ready dependency:** Milestone **R3** (Colossal 310 m Landable Moving Carrier Airships & Hybrid On-Foot Pilot Walk across pontoons, balloon decks & cruising carriers).

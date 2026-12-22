@@ -1,0 +1,438 @@
+extends RefCounted
+## Milestone R2 · Hands-On Aerial Rigging, Ropes, Pulleys, Counterweight Lifts &
+## Deployable Hot-Spring Lift Balloons.
+## Authoritative persisted state owned by Career ("rigging" v2 block).
+
+const Biomes = preload("res://game/biomes.gd")
+
+const CYCLE_SECONDS := 35.0
+const MAX_LINK_SPAN := 460.0
+const BALLOON_DECK_HALF := Vector2(37.0, 12.5)
+const BALLOON_OPERATING_Y := 175.0
+const BALLOON_INFLATE_RATE := 0.30  # ~3.3s full inflation once tethered!
+
+const MODULES := [
+	{
+		"kind": "pontoon",
+		"key": KEY_1,
+		"name": "Wooden Pontoon Deck",
+		"cost": 65,
+		"summary": "Floating timber log-deck & winch bollard · grows a waterfront cottage when linked",
+	},
+	{
+		"kind": "pylon",
+		"key": KEY_2,
+		"name": "Cliff Winch Pylon",
+		"cost": 85,
+		"summary": "Riveted brass A-frame winch anchor for cliff-to-sea pulley cableways",
+	},
+	{
+		"kind": "pulley",
+		"key": KEY_3,
+		"name": "Pulley Sheave Tower",
+		"cost": 110,
+		"summary": "Double-sheave counterweight pulley rig · +35% network haul payout",
+	},
+	{
+		"kind": "lift",
+		"key": KEY_4,
+		"name": "Counterweight Cliff-Lift",
+		"cost": 135,
+		"summary": "Vertical timber elevator hoist · +50 scrip/cycle when linked into a rig",
+	},
+	{
+		"kind": "balloon",
+		"key": KEY_5,
+		"name": "Hot-Spring Lift Balloon",
+		"cost": 180,
+		"summary": "76 m stitched thermal-silk balloon hoisting a landable 175 m wooden sky-platform when tethered",
+	},
+	{
+		"kind": "dock_ring",
+		"key": KEY_6,
+		"name": "Sky-Dock Mooring Boom",
+		"cost": 120,
+		"summary": "Cantilevered airship spar · draws in a moored trader airship (+35 scrip/cycle)",
+	},
+]
+
+const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring"]
+
+var nodes: Array[Dictionary] = []
+var links: Array[Dictionary] = []
+var next_node_id := 1
+var next_link_id := 1
+var towing_from_id := ""
+var spent_rigging := 0
+var pending_scrip := 0
+var total_earned := 0
+var cycles_completed := 0
+var _cycle_accum := 0.0
+
+static func module_spec(kind: String) -> Dictionary:
+	for m in MODULES:
+		if str(m["kind"]) == kind:
+			return m
+	return {}
+
+func node_by_id(nid: String) -> Dictionary:
+	for n in nodes:
+		if str(n["id"]) == nid:
+			return n
+	return {}
+
+func has_link(id_a: String, id_b: String) -> bool:
+	for lk in links:
+		var a := str(lk["a"])
+		var b := str(lk["b"])
+		if (a == id_a and b == id_b) or (a == id_b and b == id_a):
+			return true
+	return false
+
+func link_count_for(nid: String) -> int:
+	var c := 0
+	for lk in links:
+		if str(lk["a"]) == nid or str(lk["b"]) == nid:
+			c += 1
+	return c
+
+func is_over_hot_spring(pos: Vector3) -> bool:
+	for sp in [Biomes.SOLSTICE_SPRING, Biomes.SULFUR_SPRING, Biomes.AMBER_SPRING, Vector3(956.0, 0.0, -368.0)]:
+		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= 240.0:
+			return true
+	return false
+
+func snap_position(kind: String, raw_pos: Vector3) -> Vector3:
+	match kind:
+		"pontoon":
+			return Vector3(raw_pos.x, 0.9, raw_pos.z)
+		"balloon":
+			# Starts at low tethered staging altitude and hoists smoothly to BALLOON_OPERATING_Y once linked!
+			return Vector3(raw_pos.x, maxf(24.0, minf(raw_pos.y, 48.0)), raw_pos.z)
+		"dock_ring":
+			# Snap right onto the rim of a nearby balloon platform or pylon if within 85 m
+			var near := nearest_node(raw_pos, 85.0, "balloon")
+			if not near.is_empty():
+				return node_world_pos(near) + Vector3(0.0, 0.0, -20.0)
+			return Vector3(raw_pos.x, maxf(10.0, raw_pos.y), raw_pos.z)
+		_:
+			return Vector3(raw_pos.x, maxf(2.0, raw_pos.y), raw_pos.z)
+
+func node_world_pos(n: Dictionary) -> Vector3:
+	var base: Vector3 = n["pos"]
+	if str(n["kind"]) == "balloon":
+		var infl := clampf(float(n.get("inflation", 0.0)), 0.0, 1.0)
+		return Vector3(base.x, lerpf(base.y, BALLOON_OPERATING_Y, infl), base.z)
+	return base
+
+func nearest_node(pos: Vector3, max_dist := 70.0, filter_kind := "", exclude_id := "") -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := max_dist
+	for n in nodes:
+		var nid := str(n["id"])
+		if nid == exclude_id:
+			continue
+		if not filter_kind.is_empty() and str(n["kind"]) != filter_kind:
+			continue
+		var wp := node_world_pos(n)
+		var d := pos.distance_to(wp)
+		if d < best_d:
+			best_d = d
+			best = n
+	return best
+
+func place_module(kind: String, raw_pos: Vector3, available_scrip: int) -> Dictionary:
+	var spec := module_spec(kind)
+	if spec.is_empty():
+		return {"ok": false, "message": "Unknown rigging module."}
+	var cost := int(spec["cost"])
+	if available_scrip < cost:
+		return {"ok": false, "message": "%s needs %d scrip (%d available)." % [str(spec["name"]), cost, available_scrip]}
+	var pos := snap_position(kind, raw_pos)
+	for existing in nodes:
+		if node_world_pos(existing).distance_to(pos) < 18.0:
+			return {"ok": false, "message": "Too close to %s — move clear by at least 18 m." % str(existing["label"])}
+	var nid := "rig_%d" % next_node_id
+	next_node_id += 1
+	var over_spring := is_over_hot_spring(pos)
+	var node_rec := {
+		"id": nid,
+		"kind": kind,
+		"label": "%s #%d" % [str(spec["name"]), next_node_id - 1],
+		"pos": pos,
+		"over_spring": over_spring,
+		"inflation": 0.25 if (kind == "balloon" and over_spring) else 0.0,
+	}
+	nodes.append(node_rec)
+	spent_rigging += cost
+	var extra := ""
+	if kind == "balloon":
+		extra = " Tether it to a pontoon or pylon [L / N] to inflate and hoist the 175 m sky-platform!"
+	elif kind == "dock_ring":
+		extra = " Link to a balloon or pylon to draw in a moored trader airship!"
+	return {
+		"ok": true,
+		"id": nid,
+		"cost": cost,
+		"node": node_rec,
+		"message": "Wren: Erected %s (-%d scrip).%s" % [str(node_rec["label"]), cost, extra],
+	}
+
+func classify_link(a: Dictionary, b: Dictionary) -> String:
+	var ka := str(a["kind"])
+	var kb := str(b["kind"])
+	if ka == "balloon" or kb == "balloon":
+		return "balloon_tether"
+	if ka == "lift" or kb == "lift":
+		return "lift_cable"
+	if ka == "pontoon" and kb == "pontoon":
+		return "rope_bridge"
+	return "pulley_line"
+
+func link_nodes(id_a: String, id_b: String) -> Dictionary:
+	if id_a.is_empty() or id_b.is_empty() or id_a == id_b:
+		return {"ok": false, "message": "Select two distinct rigging anchors to link."}
+	var a := node_by_id(id_a)
+	var b := node_by_id(id_b)
+	if a.is_empty() or b.is_empty():
+		return {"ok": false, "message": "Rigging anchor not found."}
+	if has_link(id_a, id_b):
+		return {"ok": false, "message": "Those anchors are already linked."}
+	var span := node_world_pos(a).distance_to(node_world_pos(b))
+	if span > MAX_LINK_SPAN:
+		return {"ok": false, "message": "Cable span %.0f m exceeds %.0f m maximum — add an intermediate pulley pylon." % [span, MAX_LINK_SPAN]}
+	var lkind := classify_link(a, b)
+	var lid := "link_%d" % next_link_id
+	next_link_id += 1
+	var rec := {
+		"id": lid,
+		"a": id_a,
+		"b": id_b,
+		"kind": lkind,
+		"phase": fposmod(float(next_link_id) * 0.37, 1.0),
+	}
+	links.append(rec)
+	if towing_from_id == id_a or towing_from_id == id_b:
+		towing_from_id = ""
+	var label := "Thermal Balloon Tether" if lkind == "balloon_tether" else ("Counterweight Lift Cable" if lkind == "lift_cable" else ("Pontoon Rope Bridge" if lkind == "rope_bridge" else "Pulley Cableway"))
+	return {
+		"ok": true,
+		"id": lid,
+		"kind": lkind,
+		"message": "Ada: Spliced %s between %s and %s (%.0f m) — carriages running! (+%d scrip/cycle)" % [
+			label, str(a["label"]), str(b["label"]), span, cycle_payout()
+		],
+	}
+
+## Cockpit Fly-the-Line verb (`N`): hook a live cable from Node A, fly across space, splice into Node B!
+func toggle_fly_cable(craft_pos: Vector3) -> Dictionary:
+	if towing_from_id.is_empty():
+		var src := nearest_node(craft_pos, 68.0)
+		if src.is_empty():
+			return {"ok": false, "message": "Fly within 68 m of a rigging anchor to hook a live cable [N], or press [I] to build."}
+		towing_from_id = str(src["id"])
+		return {
+			"ok": true,
+			"action": "hooked",
+			"from_id": towing_from_id,
+			"message": "Rigging cable hooked to %s! Fly to another anchor (<= 460 m) and press [N] to splice." % str(src["label"]),
+		}
+	var dst := nearest_node(craft_pos, 72.0, "", towing_from_id)
+	if not dst.is_empty():
+		var res := link_nodes(towing_from_id, str(dst["id"]))
+		return res
+	var old_src := node_by_id(towing_from_id)
+	towing_from_id = ""
+	return {
+		"ok": true,
+		"action": "released",
+		"message": "Released rigging cable from %s." % str(old_src.get("label", "anchor")),
+	}
+
+func active_balloon_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "balloon" and float(n.get("inflation", 0.0)) >= 0.92:
+			c += 1
+	return c
+
+func active_dock_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "dock_ring" and link_count_for(str(n["id"])) > 0:
+			c += 1
+	return c
+
+func active_pulley_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "pulley" and link_count_for(str(n["id"])) > 0:
+			c += 1
+	return c
+
+func active_lift_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "lift" and link_count_for(str(n["id"])) > 0:
+			c += 1
+	return c
+
+func cycle_payout() -> int:
+	if links.is_empty():
+		return 0
+	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35
+	var mult := 1.0 + float(active_pulley_count()) * 0.35
+	return int(round(float(base) * mult))
+
+func collect_earnings() -> Dictionary:
+	if pending_scrip <= 0:
+		return {"ok": false, "message": "No rigging haul earnings ready yet — link pulleys, lifts, or balloons to earn scrip every 35 s."}
+	var pay := pending_scrip
+	pending_scrip = 0
+	total_earned += pay
+	return {
+		"ok": true,
+		"pay": pay,
+		"message": "Wren: Collected +%d scrip from your operating rigging & pulley network!" % pay,
+	}
+
+func tick(dt: float) -> Dictionary:
+	var newly_inflated := ""
+	# Inflate any tethered hot-spring balloon smoothly up to its 175 m sky-platform elevation!
+	for n in nodes:
+		if str(n["kind"]) == "balloon":
+			var tethered := link_count_for(str(n["id"])) > 0
+			var prev := float(n.get("inflation", 0.0))
+			if tethered and prev < 1.0:
+				var rate := BALLOON_INFLATE_RATE * (1.35 if bool(n.get("over_spring", false)) else 0.90)
+				var nxt := minf(1.0, prev + dt * rate)
+				n["inflation"] = nxt
+				if prev < 0.95 and nxt >= 0.95:
+					newly_inflated = str(n["label"])
+	# Advance animated cargo carriage phases along every live pulley/lift span
+	for lk in links:
+		var speed := 0.14 if str(lk["kind"]) == "pulley_line" else (0.18 if str(lk["kind"]) == "lift_cable" else 0.09)
+		lk["phase"] = fposmod(float(lk.get("phase", 0.0)) + dt * speed, 1.0)
+	# Bank operating contraption haul revenue every CYCLE_SECONDS
+	var banked := 0
+	if not links.is_empty():
+		_cycle_accum += dt
+		while _cycle_accum >= CYCLE_SECONDS:
+			_cycle_accum -= CYCLE_SECONDS
+			var p := cycle_payout()
+			if p > 0:
+				pending_scrip += p
+				cycles_completed += 1
+				banked += p
+	return {"inflated": newly_inflated, "banked": banked}
+
+## Inflated player-built Hot-Spring Lift Balloons create real landable ON RUNWAY wooden sky-decks!
+func runway_height_at(pos: Vector3) -> float:
+	for n in nodes:
+		if str(n["kind"]) != "balloon":
+			continue
+		if float(n.get("inflation", 0.0)) < 0.85:
+			continue
+		var c := node_world_pos(n)
+		if absf(pos.x - c.x) <= BALLOON_DECK_HALF.x and absf(pos.z - c.z) <= BALLOON_DECK_HALF.y and pos.y >= c.y - 3.0:
+			return c.y
+	return -1000.0
+
+func record() -> Dictionary:
+	var out_nodes: Array = []
+	for n in nodes:
+		var p: Vector3 = n["pos"]
+		out_nodes.append({
+			"id": str(n["id"]),
+			"kind": str(n["kind"]),
+			"label": str(n["label"]),
+			"pos": [p.x, p.y, p.z],
+			"over_spring": bool(n.get("over_spring", false)),
+			"inflation": float(n.get("inflation", 0.0)),
+		})
+	var out_links: Array = []
+	for lk in links:
+		out_links.append({
+			"id": str(lk["id"]),
+			"a": str(lk["a"]),
+			"b": str(lk["b"]),
+			"kind": str(lk["kind"]),
+			"phase": float(lk.get("phase", 0.0)),
+		})
+	return {
+		"nodes": out_nodes,
+		"links": out_links,
+		"next_node_id": next_node_id,
+		"next_link_id": next_link_id,
+		"spent_rigging": spent_rigging,
+		"pending_scrip": pending_scrip,
+		"total_earned": total_earned,
+		"cycles_completed": cycles_completed,
+	}
+
+func restore(data: Dictionary) -> bool:
+	nodes.clear()
+	links.clear()
+	towing_from_id = ""
+	next_node_id = 1
+	next_link_id = 1
+	spent_rigging = 0
+	pending_scrip = 0
+	total_earned = 0
+	cycles_completed = 0
+	_cycle_accum = 0.0
+	if data.is_empty():
+		return true
+	if not (data.get("nodes") is Array) or not (data.get("links") is Array):
+		return false
+	var id_set: Dictionary = {}
+	var expected_spent := 0
+	for raw_n in data["nodes"]:
+		if not (raw_n is Dictionary):
+			return false
+		var nid := str(raw_n.get("id", ""))
+		var kind := str(raw_n.get("kind", ""))
+		var pa = raw_n.get("pos")
+		if nid.is_empty() or id_set.has(nid) or not (kind in VALID_KINDS) or not (pa is Array) or pa.size() != 3:
+			return false
+		var spec := module_spec(kind)
+		expected_spent += int(spec["cost"])
+		var pos := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+		var infl := float(raw_n.get("inflation", 0.0))
+		if infl < 0.0 or infl > 1.05:
+			return false
+		id_set[nid] = true
+		nodes.append({
+			"id": nid,
+			"kind": kind,
+			"label": str(raw_n.get("label", str(spec["name"]))),
+			"pos": pos,
+			"over_spring": bool(raw_n.get("over_spring", false)),
+			"inflation": clampf(infl, 0.0, 1.0),
+		})
+	for raw_l in data["links"]:
+		if not (raw_l is Dictionary):
+			return false
+		var a := str(raw_l.get("a", ""))
+		var b := str(raw_l.get("b", ""))
+		if not id_set.has(a) or not id_set.has(b) or a == b:
+			return false
+		links.append({
+			"id": str(raw_l.get("id", "link_%d" % (links.size() + 1))),
+			"a": a,
+			"b": b,
+			"kind": str(raw_l.get("kind", "pulley_line")),
+			"phase": clampf(float(raw_l.get("phase", 0.0)), 0.0, 1.0),
+		})
+	var saved_spent := int(data.get("spent_rigging", expected_spent))
+	if saved_spent < 0 or saved_spent != expected_spent:
+		return false
+	spent_rigging = saved_spent
+	pending_scrip = int(data.get("pending_scrip", 0))
+	total_earned = int(data.get("total_earned", 0))
+	cycles_completed = int(data.get("cycles_completed", 0))
+	if pending_scrip < 0 or total_earned < 0 or cycles_completed < 0:
+		return false
+	next_node_id = maxi(int(data.get("next_node_id", nodes.size() + 1)), nodes.size() + 1)
+	next_link_id = maxi(int(data.get("next_link_id", links.size() + 1)), links.size() + 1)
+	return true
