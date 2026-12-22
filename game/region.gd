@@ -85,3 +85,6 @@ const ORLOV_MAST := Vector3(-1192.0, 118.0, -1434.0)
 
 # Dedicated deep-water buoy outside Wren's cove for mooring Sovereign-6 (or the displaced small boat).
 const LAGOON_BUOY := Vector3(36.0, 0.9, -296.0)
+
+# Dedicated racing pontoon slip north of The Bent Prop Tavern for Gannet Mk.II Skimmer (clear of Jack's runway).
+const GANNET_SLIP := Vector3(-11.5, 0.9, -15.5)

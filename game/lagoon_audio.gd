@@ -28,6 +28,8 @@ func _ready() -> void:
 	make_harbour_wake("harbour_wake")
 	make_cue("flare_pop", 0.36, 480.0, 190.0, 0.72, 0.22)
 	make_chime("seismic_ping", 0.95, [220.0, 329.63, 440.0], 0.22)
+	make_gate_chime("gate_chime")
+	make_shutter("shutter")
 	# Layered continuous aviation & coastal beds
 	make_radial_engine("engine_bed")
 	make_filtered_bed("water_bed", 1.6, 0.24, 0.12, 0.22)
@@ -266,6 +268,34 @@ func make_harbour_wake(id: String) -> void:
 		data.encode_s16(i * 2, clampi(int(32767 * (winch + chord) * 0.34), -32767, 32767))
 	_register(id, data, samples, false)
 
+func make_gate_chime(id: String) -> void:
+	# Bright dual-note brass regatta bell chime on gate pass
+	var duration := 0.42
+	var samples := int(duration * RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	for i in samples:
+		var sec := float(i) / RATE
+		var n1 := sin(TAU * 659.25 * sec) * exp(-sec * 11.0)
+		var n2 := (sin(TAU * 987.77 * sec) * exp(-maxf(0.0, sec - 0.08) * 9.5)) if sec >= 0.08 else 0.0
+		data.encode_s16(i * 2, clampi(int(32767 * (n1 * 0.45 + n2 * 0.55) * 0.38), -32767, 32767))
+	_register(id, data, samples, false)
+
+func make_shutter(id: String) -> void:
+	# Crisp vintage brass camera shutter click + advance pawl
+	var duration := 0.22
+	var samples := int(duration * RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4077
+	for i in samples:
+		var sec := float(i) / RATE
+		var snap := rng.randf_range(-1.0, 1.0) * exp(-sec * 75.0) * 0.65
+		var click2 := (sin(TAU * 1350.0 * sec) * exp(-maxf(0.0, sec - 0.06) * 55.0) * 0.45) if sec >= 0.06 else 0.0
+		data.encode_s16(i * 2, clampi(int(32767 * (snap + click2) * 0.42), -32767, 32767))
+	_register(id, data, samples, false)
+
 func carrier_sound(audible: bool, rpm: float, distance: float) -> void:
 	var player: AudioStreamPlayer = cues["carrier"]
 	if audible:
@@ -283,8 +313,8 @@ func sound(id: String, pitch := 1.0) -> void:
 	player.pitch_scale = pitch
 	player.play()
 
-func boat_sound(throttle: float, speed: float, wet: bool, stepping: bool, boost: bool, compact := false, bank_load := 0.0, dt := 0.016, heavy := false) -> void:
-	var pitch_mul := 0.76 if heavy else (1.18 if compact else 1.0)
+func boat_sound(throttle: float, speed: float, wet: bool, stepping: bool, boost: bool, compact := false, bank_load := 0.0, dt := 0.016, heavy := false, racer := false) -> void:
+	var pitch_mul := 1.36 if racer else (0.76 if heavy else (1.18 if compact else 1.0))
 	bed_level("engine_bed", -31.0 + 13.5 * throttle + (2.5 if boost else 0.0),
 		(0.62 + 0.84 * throttle + clampf(speed / 120.0, 0.0, 0.25)) * pitch_mul,
 		wet or speed > 0.0 or throttle > 0.0)

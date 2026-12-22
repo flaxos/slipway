@@ -603,6 +603,98 @@ def make_sovereign(mats: dict):
     return root
 
 
+def make_gannet(mats: dict):
+    """Gannet Mk.II Skimmer: sleek Porco Rosso / Schneider Trophy crimson-and-brass racing floatplane."""
+    root = bpy.data.objects.new("GannetRoot", None)
+    bpy.context.scene.collection.objects.link(root)
+
+    # 1. Needle-nosed teardrop racing fuselage (nose z = -3.75, stern z = +3.35)
+    hull_specs = [
+        (-3.75, 0.05,  0.22,  0.30, 0.42, 0.05),   # gleaming brass spinner nose
+        (-3.15, 0.44, -0.04,  0.14, 0.56, 0.14),
+        (-2.15, 0.64, -0.18,  0.08, 0.68, 0.18),   # sculpted radial cowling chest
+        (-0.90, 0.62, -0.16,  0.08, 0.68, 0.17),   # cockpit waist
+        (0.45,  0.50, -0.06,  0.16, 0.62, 0.14),
+        (1.75,  0.32,  0.10,  0.28, 0.54, 0.10),
+        (2.85,  0.16,  0.26,  0.38, 0.50, 0.06),
+        (3.35,  0.06,  0.36,  0.44, 0.48, 0.04),   # razor tailpost
+    ]
+    rings = [hull_ring(z, w, yk, yc, yd, cr) for z, w, yk, yc, yd, cr in hull_specs]
+    loft_rings("Gannet_Fuselage", rings, mats["vermilion"], root)
+
+    # Cream racing flash stripe down both fuselage sides + copper exhaust headers + brass nose cowling ring
+    for side in (-1.0, 1.0):
+        add_tube(f"Gan_Stripe_{side}", (side * 0.56, 0.24, -2.55), (side * 0.24, 0.34, 2.35), 0.065, 0.040, mats["cream"], root, 8)
+        add_tube(f"Gan_Exhaust_{side}", (side * 0.50, 0.44, -2.50), (side * 0.48, 0.40, -0.85), 0.058, 0.048, mats["copper"], root, 8)
+    add_ellipsoid("Gan_NoseRing", (0.0, 0.32, -3.28), (0.46, 0.34, 0.22), mats["brass"], root, 14, 8)
+    add_ellipsoid("Gan_SpinnerCone", (0.0, 0.32, -3.65), (0.34, 0.30, 0.42), mats["brass"], root, 14, 8)
+
+    # Open racer windscreen & streamlined headrest fairing + pilot goggles silhouette
+    add_ellipsoid("Gan_Canopy", (0.0, 0.72, -0.58), (0.42, 0.30, 0.68), mats["glass"], root, 12, 8)
+    add_beveled_box("Gan_Headrest", (0.0, 0.70, 0.42), (0.34, 0.26, 1.15), mats["cream"], root, bevel=0.10)
+    add_ellipsoid("CloseDetail_GanPilot", (0.0, 0.80, -0.45), (0.14, 0.15, 0.15), mats["mahogany"], root, 8, 6)
+    add_beveled_box("CloseDetail_GanDash", (0.0, 0.64, -1.02), (0.36, 0.10, 0.12), mats["lantern"], root, bevel=0.02)
+
+    # 2. High-speed elliptical racing monoplane wing (10.2 m span) with cream tips & brass leading edge accents
+    for side in (-1.0, 1.0):
+        inner = [
+            (0.0,  0.42, -1.55, 1.85, 0.22),
+            (1.5,  0.46, -1.48, 1.72, 0.20),
+            (3.2,  0.52, -1.34, 1.44, 0.16),
+        ]
+        build_wing_half(f"Gan_WingIn_{side}", inner, mats["vermilion"], root, side)
+        outer = [
+            (3.18, 0.52, -1.34, 1.44, 0.16),
+            (4.25, 0.55, -1.16, 1.12, 0.12),
+            (4.92, 0.57, -0.96, 0.72, 0.08),
+            (5.15, 0.58, -0.82, 0.38, 0.04),
+        ]
+        build_wing_half(f"Gan_WingTip_{side}", outer, mats["cream"], root, side)
+        nav_mat = mats["nav_red"] if side < 0 else mats["nav_green"]
+        add_ellipsoid(f"CloseDetail_GanNav_{side}", (side * 5.15, 0.58, -0.68), (0.07, 0.06, 0.10), nav_mat, root, 8, 6)
+
+        # Twin sleek Schneider Trophy racing catamaran floats + streamlined N-struts & cross-spreader bars
+        build_pontoon(f"Gan_Float_{side}", side * 1.48, -0.78, -0.45, 1.48, mats["vermilion"], mats, root)
+        add_tube(f"Gan_StrutFwd_{side}", (side * 1.48, -0.52, -1.35), (side * 0.58, 0.24, -1.25), 0.055, 0.052, mats["iron"], root, 8)
+        add_tube(f"Gan_StrutAft_{side}", (side * 1.48, -0.52, 0.35), (side * 0.54, 0.24, 0.25), 0.052, 0.048, mats["iron"], root, 8)
+        add_tube(f"Gan_StrutWing_{side}", (side * 1.48, -0.50, -0.55), (side * 2.15, 0.45, -0.65), 0.046, 0.044, mats["iron"], root, 6)
+    add_tube("Gan_SpreaderFwd", (-1.45, -0.52, -1.30), (1.45, -0.52, -1.30), 0.044, 0.044, mats["brass"], root, 8)
+    add_tube("Gan_SpreaderAft", (-1.45, -0.52, 0.32), (1.45, -0.52, 0.32), 0.042, 0.042, mats["brass"], root, 8)
+
+    # 3. High-RPM 4-blade nose racing propeller!
+    build_propeller("PropGannet", (0.0, 0.32, -3.96), 1.06, 4, mats, root)
+
+    # 4. Swept racing tailfin & cream-tipped horizontal stabilizer
+    fin_specs = [
+        (0.42, 1.95, 1.38, 0.15),
+        (0.95, 2.24, 1.12, 0.11),
+        (1.48, 2.55, 0.80, 0.08),
+        (1.88, 2.80, 0.46, 0.04),
+    ]
+    fin_rings = []
+    for y, z_le, chord, thick in fin_specs:
+        ring = []
+        n = 10
+        for i in range(n):
+            ang = 2.0 * math.pi * i / n
+            u = 0.5 * (1.0 - math.cos(ang))
+            half_t = thick * 0.5 * math.sin(max(0.0, min(math.pi, u * math.pi)))
+            ring.append((half_t if math.sin(ang) >= 0 else -half_t, y, z_le + u * chord))
+        fin_rings.append(ring)
+    loft_rings("Gan_TailFin", fin_rings, mats["vermilion"], root)
+    add_beveled_box("Gan_FinFlash", (0.0, 1.12, 2.95), (0.14, 0.30, 0.62), mats["brass"], root, bevel=0.02)
+
+    for side in (-1.0, 1.0):
+        tail_st = [
+            (0.0,  0.54, 2.26, 0.92, 0.10),
+            (1.05, 0.56, 2.40, 0.72, 0.08),
+            (1.78, 0.57, 2.58, 0.42, 0.04),
+        ]
+        build_wing_half(f"Gan_Stab_{side}", tail_st, mats["cream"], root, side)
+
+    return root
+
+
 def merge_static_by_material(root_obj):
     """Batch static mesh children by (close_detail, material) to cut draw calls while preserving prop hubs."""
     buckets = {}
@@ -676,6 +768,10 @@ def main():
     export_hierarchy(sovereign, OUT / "sovereign.glb")
     sovereign.location = (-24.0, 0.0, 0.0)
 
+    gannet = make_gannet(mats)
+    export_hierarchy(gannet, OUT / "gannet.glb")
+    gannet.location = (34.0, 0.0, 0.0)
+
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE))
 
@@ -689,7 +785,7 @@ def main():
             stack.extend(o.children)
         return total
 
-    print(f"Exported albatross.glb ({count_tris(albatross)} tris), moth.glb ({count_tris(moth)} tris), and sovereign.glb ({count_tris(sovereign)} tris)")
+    print(f"Exported albatross.glb ({count_tris(albatross)} tris), moth.glb ({count_tris(moth)} tris), sovereign.glb ({count_tris(sovereign)} tris), and gannet.glb ({count_tris(gannet)} tris)")
 
 
 if __name__ == "__main__":
