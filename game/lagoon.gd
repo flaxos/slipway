@@ -74,6 +74,8 @@ const Lifelines = preload("res://game/lifelines.gd")
 const LifelinesView = preload("res://game/lifelines_view.gd")
 const SalvageHoist = preload("res://game/salvage_hoist.gd")
 const SalvageHoistView = preload("res://game/salvage_hoist_view.gd")
+const TowGlider = preload("res://game/tow_glider.gd")
+const TowGliderView = preload("res://game/tow_glider_view.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -130,6 +132,7 @@ var _live_mouse_pitch := 0.0
 var _live_mouse_turn := 0.0
 var lifelines_view := LifelinesView.new()
 var salvage_hoist_view := SalvageHoistView.new()
+var tow_glider_view := TowGliderView.new()
 var glide_thermals: Array[String] = []
 var rig_ground: Dictionary = {}
 var carrier_turret_mode := false
@@ -246,6 +249,8 @@ func _ready() -> void:
 	add_child(lifelines_view)
 	salvage_hoist_view.name = "SalvageHoist"
 	add_child(salvage_hoist_view)
+	tow_glider_view.name = "TowGlider"
+	add_child(tow_glider_view)
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -271,7 +276,8 @@ func _ready() -> void:
 	var preview_lifelines := "--lifelines-preview" in OS.get_cmdline_user_args()
 	var preview_contraptions := "--contraptions-preview" in OS.get_cmdline_user_args()
 	var preview_awakened := "--awakened-archipelago-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege or preview_lifelines or preview_contraptions or preview_awakened
+	var preview_tug := "--tug-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege or preview_lifelines or preview_contraptions or preview_awakened or preview_tug
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -526,6 +532,23 @@ func _ready() -> void:
 						sim.has_flown = true
 						sim.speed = 34.0
 						sim.throttle = 0.55
+					if preview_tug:
+						career.clock = 216.0  # Phase L4 Sky-Tugboat Physics showcase: Glider-Barge hitched approaching Kiln Crown Airfield!
+						career.kiln.deliver(150.0)
+						career.scrip = 1800
+						career.lifelines.spools = 4
+						var tb: Dictionary = career.rigging.place_module("balloon", Vector3(1010.0, 38.0, -390.0), career.balance())
+						var tbn: Dictionary = career.rigging.node_by_id(str(tb.get("id", "")))
+						if not tbn.is_empty():
+							tbn["inflation"] = 1.0
+						sim.pos = Vector3(920.0, 148.0, -530.0)
+						sim.yaw = PI * 0.5
+						sim.wet = false
+						sim.on_deck = false
+						sim.has_flown = true
+						sim.speed = 36.0
+						sim.throttle = 0.58
+						career.tow_glider.accept("kiln_airfield_glider", sim.pos, sim.yaw)
 					if preview_siege:
 						career.clock = 216.0  # R6 Sky-Dreadnought Boss Siege showcase over terracotta Red-Arch Pirate Reef!
 						career.kiln.deliver(150.0)
@@ -1472,6 +1495,9 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	var tether = career.current_tether()
 	var towing: bool = tether.custody == Salvage.Custody.TOWED
 	var tow_drag: float = sim.speed * (0.075 + 0.18 * tether.tension) if towing else 0.0
+	tow_drag += career.tow_glider.tow_drag_force(sim.speed)
+	if not career.rigging.tug_balloon_id.is_empty():
+		tow_drag += sim.speed * 0.055
 	var breach_unlocked: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
 	var squall: float = sky_clock.squall_at(career.clock)
 	var drift: Vector3 = career.charter.wind(sim.pos, career.clock) + sky_clock.wind_at(sim.pos, career.clock)
@@ -1661,6 +1687,21 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		save_career()
 	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, rig_ground.get("pos", rigging_cursor) if rigging_mode else rigging_cursor, squall, career.salvage_hoist, has_cranes)
 	salvage_hoist_view.sync(career.salvage_hoist, career.rigging, career.clock)
+	var craft_vel := Vector3(sin(sim.yaw) * sim.speed, sim.vs, -cos(sim.yaw) * sim.speed)
+	career.rigging.tick_balloon_tug(dt, sim.pos, sim.yaw, drift)
+	var g_ev: Dictionary = career.tow_glider.tick(dt, sim.pos, craft_vel, sim.yaw, sim.wet, drift)
+	if bool(g_ev.get("delivered", false)):
+		audio_cues.sound("coin")
+		audio_cues.sound("lamp")
+		audio_cues.sound("wayfarer_horn")
+		speak(str(g_ev["spec"]["speaker"]), str(g_ev["message"]), "GLIDER TOW", 8.5)
+		flash(str(g_ev["message"]))
+		save_career()
+	elif bool(g_ev.get("snapped", false)) or bool(g_ev.get("adrift", false)):
+		audio_cues.sound("strain", 0.9)
+		cam_shake = maxf(cam_shake, 0.24)
+		flash(str(g_ev["message"]))
+	tow_glider_view.sync(career.tow_glider, sim.pos, career.clock)
 	if rigging_mode:
 		rigging_view.set_ghost_state(bool(rig_ground.get("ok", true)), rigging_cursor, rig_ground.get("pos", rigging_cursor), true)
 	else:
@@ -1697,8 +1738,9 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 				flash(str(gres.get("message", "")))
 		if pressed.get(KEY_SHIFT, false):
 			var handled_salvage := _try_harpoon_salvage(aim_fwd)
-			var boss_h: Dictionary = {} if handled_salvage else career.fortress.try_harpoon_strike(sim.pos, aim_fwd)
-			if handled_salvage:
+			var handled_tug := false if handled_salvage else _try_harpoon_balloon_tug(aim_fwd)
+			var boss_h: Dictionary = {} if (handled_salvage or handled_tug) else career.fortress.try_harpoon_strike(sim.pos, aim_fwd)
+			if handled_salvage or handled_tug:
 				pass
 			elif bool(boss_h.get("handled", false)):
 				audio_cues.sound("hook")
@@ -1884,7 +1926,13 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100, sky_clock.report_at(career.clock)]
 	var active_craft_label: String = Regatta.GANNET_NAME if racer_clipper else (Clipper.SOVEREIGN_NAME if heavy_clipper else career.service.craft_name(career.service.active))
 	cockpit_hud.update_header(active_craft_label, career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0, str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
-	cockpit_hud.set_cable_gauge(career.lifelines.spools, career.lifelines.spool_cap(_on_carrier_deck()))
+	if career.tow_glider.is_towing():
+		cockpit_hud.set_tow_gauge(career.tow_glider.tension, "TOW TENSION")
+	elif not career.rigging.tug_balloon_id.is_empty():
+		var tv_frac := clampf(career.rigging.tug_vel.length() / 36.0, 0.15, 1.0)
+		cockpit_hud.set_tow_gauge(tv_frac, "BALLOON TUG")
+	else:
+		cockpit_hud.set_cable_gauge(career.lifelines.spools, career.lifelines.spool_cap(_on_carrier_deck()))
 	cockpit_hud.update_flight_instruments(phase, sim.speed, sim.pos.y - Flight.WATERLINE, sim.vs, sim.throttle, sim.steam, firing, sim.on_step, false)
 	cockpit_hud.update_workshop_badges(career.workshop.hull, career.workshop.equipped_tags(), false)
 	cockpit_hud.update_landing_feedback(landing_badge_text, landing_badge_heavy, landing_badge_time > 0.0)
@@ -2359,6 +2407,11 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 				audio_cues.sound("lamp")
 				speak(str(sh_res["site"]["speaker"]), result, "SALVAGE", 7.5)
 				settled_handoff = true
+		elif career.tow_glider.is_adrift() and Vector2(sim.pos.x - career.tow_glider.pos.x, sim.pos.z - career.tow_glider.pos.z).length() <= TowGlider.REHOOK_RADIUS:
+			var rh: Dictionary = career.tow_glider.rehook(sim.pos, sim.yaw)
+			if bool(rh.get("ok", false)):
+				audio_cues.sound("hook")
+				result = str(rh.get("message", ""))
 		elif career.bases.can_deliver_express(sim.pos, sim.speed, sim.on_deck):
 			var epay: Dictionary = career.bases.deliver_express(sim.pos, sim.speed, sim.on_deck)
 			result = str(epay.get("message", ""))
@@ -2922,6 +2975,8 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 	elif sim.wet and sim.speed <= 12.5 and not career.salvage_hoist.nearest_surfaced(sim.pos).is_empty():
 		var sr_spec: Dictionary = career.salvage_hoist.nearest_surfaced(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Recover %s (+%d)" % [str(sr_spec["name"]), int(sr_spec["pay"])]}
+	elif career.tow_glider.is_adrift() and Vector2(sim.pos.x - career.tow_glider.pos.x, sim.pos.z - career.tow_glider.pos.z).length() <= TowGlider.REHOOK_RADIUS:
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Re-hook Adrift Glider-Barge"}
 	elif career.outpost.can_deliver_sos(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Bring rescued crew ashore"}
 	elif career.outpost.can_deliver_mail(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
@@ -3036,6 +3091,13 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 		if career.lanterns.custody == Salvage.Custody.TOWED and career.lanterns.can_stow(sim.pos, sim.speed, sim.wet):
 			secondary.append({"key": KEY_E, "key_label": "E", "verb": "Stow pod aboard"})
 		secondary.append({"key": KEY_G, "key_label": "G", "verb": "Release line"})
+	elif career.tow_glider.is_towing():
+		secondary.append({"key": KEY_G, "key_label": "G", "verb": "Release Glider-Barge"})
+	elif not career.rigging.tug_balloon_id.is_empty():
+		secondary.append({"key": KEY_G, "key_label": "G", "verb": "Drop Balloon Anchor"})
+	elif _can_hitch_glider_here():
+		var next_g: Dictionary = career.tow_glider.next_contract()
+		secondary.append({"key": KEY_G, "key_label": "G", "verb": "Hitch Glider-Barge (+%d)" % int(next_g["pay"])})
 	if career.can_wait(sim.pos, sim.speed, sim.wet):
 		secondary.append({"key": KEY_T, "key_label": "T", "verb": "Wait for Kettle tide"})
 	elif rescue_wait_allowed():
@@ -3361,6 +3423,27 @@ func salvage_controls(pressed: Dictionary) -> void:
 	if pressed.get(KEY_G, false) and career.current_tether().release():
 		flash("Line released. The load is afloat.")
 		save_career()
+	elif pressed.get(KEY_G, false) and career.tow_glider.is_towing():
+		var grel: Dictionary = career.tow_glider.release()
+		audio_cues.sound("hook")
+		flash(str(grel.get("message", "")))
+	elif pressed.get(KEY_G, false) and not career.rigging.tug_balloon_id.is_empty():
+		var bdrop: Dictionary = career.rigging.drop_balloon_anchor()
+		audio_cues.sound("wrench")
+		audio_cues.sound("lamp")
+		_check_lifelines()
+		save_career()
+		flash(str(bdrop.get("message", "")))
+	elif pressed.get(KEY_G, false) and _can_hitch_glider_here():
+		var next_g: Dictionary = career.tow_glider.next_contract()
+		var ga: Dictionary = career.tow_glider.accept(str(next_g["id"]), sim.pos, sim.yaw)
+		if bool(ga.get("ok", false)):
+			audio_cues.sound("hook")
+			speak(str(ga["spec"]["speaker"]), str(ga["message"]), "GLIDER TOW", 8.0)
+			flash(str(ga["message"]))
+	elif pressed.get(KEY_X, false) and board_mode.is_empty() and career.tow_glider.is_active():
+		career.tow_glider.cancel()
+		flash("Glider-Barge contract stood down.")
 	if pressed.get(KEY_E, false) and career.lanterns.custody == Salvage.Custody.TOWED:
 		if career.stow_pod(sim.pos, sim.speed, sim.wet):
 			audio_cues.sound("hook")
@@ -5128,6 +5211,36 @@ func _thermal_id_at(pos: Vector3) -> String:
 			if Vector2(pos.x - wp.x, pos.z - wp.z).length() <= 85.0 and pos.y <= wp.y + 200.0:
 				return str(n["id"])
 	return ""
+
+func _can_hitch_glider_here() -> bool:
+	if career.leg != Career.Leg.COMPLETE or sim.speed > 4.5 or career.tow_glider.is_active() or not career.rigging.tug_balloon_id.is_empty():
+		return false
+	if career.current_tether().custody == Salvage.Custody.TOWED:
+		return false
+	if sim.wet and (career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 or career.horizontal_distance(sim.pos, Career.GROTTO) <= 45.0):
+		return true
+	if sim.on_deck and not grand_regions.sky_hub_at(sim.pos, sim.on_deck, sim.speed).is_empty():
+		return true
+	return false
+
+func _try_harpoon_balloon_tug(aim_fwd: Vector3) -> bool:
+	if not career.rigging.tug_balloon_id.is_empty():
+		return false
+	var balloon: Dictionary = career.rigging.nearest_node(sim.pos, 155.0, "balloon")
+	if balloon.is_empty():
+		return false
+	var bp: Vector3 = career.rigging.node_world_pos(balloon)
+	var to_b: Vector3 = bp - sim.pos
+	if to_b.length() > 1.0 and aim_fwd.dot(to_b.normalized()) < 0.50:
+		return false
+	var tres: Dictionary = career.rigging.start_balloon_tug(str(balloon["id"]))
+	if bool(tres.get("ok", false)):
+		audio_cues.sound("hook")
+		audio_cues.sound("steam", 0.95)
+		speak("wren", str(tres["message"]), "SKY TUG", 7.5)
+		flash(str(tres["message"]))
+		return true
+	return false
 
 func _try_harpoon_salvage(aim_fwd: Vector3) -> bool:
 	var relic: Dictionary = career.salvage_hoist.nearest_submerged(sim.pos, 175.0)

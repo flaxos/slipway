@@ -50,6 +50,9 @@ var controls_btn: Button
 var radio_card: RadioCard
 var cable_spools := 0
 var cable_cap := 4
+var tow_override_active := false
+var tow_override_val := 0.0
+var tow_override_label := ""
 
 var _primary_normal: StyleBoxFlat
 var _primary_hover: StyleBoxFlat
@@ -476,11 +479,21 @@ func update_flight_instruments(phase: String, speed_mps: float, altitude_m: floa
 	else:
 		throttle_bar.set_value("THR", clampf(throttle, 0.0, 1.0), "%d%%" % roundi(throttle * 100.0), Color("#a9ccb7"))
 		var cable_ratio := float(cable_spools) / float(maxi(1, cable_cap))
-		steam_bar.set_value("CABLE", cable_ratio, "%d/%d spools" % [cable_spools, cable_cap], Palette.BRASS_BRIGHT if cable_spools > 0 else Color("#7d6a4a"))
+		if tow_override_active:
+			var tcol := Color("#6dffb0") if tow_override_val < 0.55 else (Palette.AMBER_GLOW if tow_override_val < 0.82 else Color("#ff5b42"))
+			steam_bar.set_value(tow_override_label, tow_override_val, "%d%%" % roundi(tow_override_val * 100.0), tcol)
+		else:
+			steam_bar.set_value("CABLE", cable_ratio, "%d/%d spools" % [cable_spools, cable_cap], Palette.BRASS_BRIGHT if cable_spools > 0 else Color("#7d6a4a"))
 
 func set_cable_gauge(spools: int, cap: int) -> void:
 	cable_spools = spools
 	cable_cap = maxi(1, cap)
+	tow_override_active = false
+
+func set_tow_gauge(tension: float, caption_txt: String) -> void:
+	tow_override_active = true
+	tow_override_val = clampf(tension, 0.0, 1.0)
+	tow_override_label = caption_txt
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship

@@ -414,6 +414,11 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 			wp.y += sin(clock * 0.6 + float(nid.hash() % 13)) * 0.35
 			if salvage_hoist != null:
 				wp.y += float(salvage_hoist.balloon_hoist_dip(nid))
+			if rigging.tug_balloon_id == nid:
+				var tv: Vector3 = rigging.tug_vel
+				root.rotation = Vector3(clampf(-tv.z * 0.008, -0.14, 0.14), 0.0, clampf(tv.x * 0.008, -0.14, 0.14))
+			else:
+				root.rotation = Vector3.ZERO
 		root.position = wp
 		var linked := rigging.link_count_for(nid) > 0
 		for wh in v["wheels"]:
@@ -488,9 +493,22 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 			(_link_views[old_lid]["root"] as Node3D).queue_free()
 			_link_views.erase(old_lid)
 
-	# Live Fly-the-Line taut cable trailing from hooked Node A to aircraft tail!
+	# Live Fly-the-Line taut cable OR twin braided brass Balloon Tug hawsers!
 	_tow_line_mesh.clear_surfaces()
-	if not rigging.towing_from_id.is_empty():
+	if not rigging.tug_balloon_id.is_empty():
+		var bsrc := rigging.node_by_id(rigging.tug_balloon_id)
+		if not bsrc.is_empty():
+			var bpos := rigging.node_world_pos(bsrc)
+			for side_off in [Vector3(-6.0, -1.5, 0.0), Vector3(6.0, -1.5, 0.0)]:
+				var p0: Vector3 = bpos + (side_off as Vector3)
+				var p1: Vector3 = craft_pos
+				var sag := clampf(p0.distance_to(p1) * 0.055, 1.0, 10.0)
+				_tow_line_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+				for i in 13:
+					var t := float(i) / 12.0
+					_tow_line_mesh.surface_add_vertex(p0.lerp(p1, t) - Vector3.UP * (4.0 * sag * t * (1.0 - t)))
+				_tow_line_mesh.surface_end()
+	elif not rigging.towing_from_id.is_empty():
 		var src := rigging.node_by_id(rigging.towing_from_id)
 		if not src.is_empty():
 			var p0 := rigging.node_world_pos(src) + Vector3.UP * 5.0
