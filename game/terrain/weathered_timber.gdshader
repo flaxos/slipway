@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_burley;
+render_mode diffuse_toon, specular_toon;
 
 // Weathered Timber Planks & Salt-Worn Harbour Wood Shader (Milestone R5):
 // Combines warm hand-painted wood plank variation, plank seam grooves, iron nail studs,
@@ -61,8 +61,24 @@ void fragment() {
 	// Wet salt darkening close to sea level
 	float salt_wet = 1.0 - smoothstep(0.2, 2.2, p.y);
 	col *= mix(1.0, 0.72, salt_wet);
+	if (!OUTPUT_IS_SRGB) {
+		// wood_tint is source_color; only convert the hardcoded bleached grain mix back cleanly.
+		col = mix(col, pow(max(col, vec3(0.0)), vec3(1.55)), wear_amount);
+	}
 
 	ALBEDO = col;
 	ROUGHNESS = mix(0.88, clamp(0.62 + (r_tex - 0.75) * 1.8, 0.48, 0.96), fade);
 	SPECULAR = mix(0.22, 0.44, salt_wet);
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float att = clamp(ATTENUATION, 0.0, 1.0);
+	if (LIGHT_IS_DIRECTIONAL) {
+		float lit = smoothstep(0.02, 0.13, ndl) * smoothstep(0.16, 0.46, att);
+		vec3 shadow_col = ALBEDO * vec3(0.42, 0.50, 0.72) * 0.42;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+	} else {
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+	}
 }

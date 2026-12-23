@@ -17,6 +17,7 @@ var status_label: Label
 var toggle_buttons: Dictionary = {}
 var slider_labels: Dictionary = {}
 var bind_buttons: Dictionary = {}
+var quality_button: Button
 
 var _plate_off: StyleBoxFlat
 var _plate_on: StyleBoxFlat
@@ -30,8 +31,8 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -450
 	offset_right = 450
-	offset_top = -228
-	offset_bottom = 250
+	offset_top = -244
+	offset_bottom = 264
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 20, 16, true))
@@ -92,6 +93,18 @@ func _ready() -> void:
 	_add_stepper(left_col, "pitch_sensitivity", "Pitch Sensitivity", 0.5, 1.8, 0.1)
 	_add_stepper(left_col, "turn_sensitivity", "Turn Sensitivity", 0.5, 1.8, 0.1)
 	_add_stepper(left_col, "camera_shake", "Cockpit Shake", 0.0, 1.0, 0.2)
+	quality_button = _make_btn("Quality: High (Forward+ NPR)")
+	quality_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	quality_button.pressed.connect(func() -> void:
+		if _settings == null:
+			return
+		_listening_action = ""
+		_settings.graphics_preset = "low" if _settings.graphics_preset == "high" else "high"
+		status_label.text = "Quality set to %s (launch with ./play.sh --low for OpenGL Compatibility)." % _settings.graphics_preset.to_upper()
+		sync_from(_settings)
+		settings_changed.emit()
+	)
+	left_col.add_child(quality_button)
 
 	# RIGHT PANEL: 14 Customisable Key Bindings in a crisp 2-column riveted grid
 	var right_frame := PanelContainer.new()
@@ -275,3 +288,8 @@ func sync_from(settings: ControlSettings) -> void:
 		kb.text = "PRESS..." if listening else ControlSettings.key_label(_settings.key_for(aid))
 		kb.add_theme_stylebox_override("normal", _plate_listen if listening else _plate_off)
 		kb.add_theme_color_override("font_color", Palette.AMBER_GLOW if listening else Palette.BRASS_BRIGHT)
+	if quality_button != null:
+		var is_low: bool = _settings.graphics_preset == "low"
+		quality_button.text = "[LOW ]  Quality Preset (Simple / Compat)" if is_low else "[HIGH]  Quality Preset (Forward+ NPR)"
+		quality_button.add_theme_stylebox_override("normal", _plate_off if is_low else _plate_on)
+		quality_button.add_theme_color_override("font_color", Palette.PARCHMENT if is_low else Color("#b8f5dc"))

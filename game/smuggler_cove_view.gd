@@ -149,6 +149,9 @@ void fragment() {
 	// Subtle hand-drawn cloud contour ink line on dark shadow edges
 	float ink_rim = (1.0 - smoothstep(0.08, 0.19, ndv)) * (1.0 - smoothstep(0.35, 0.65, shade));
 	col = mix(col, vec3(0.26, 0.34, 0.48), ink_rim * 0.52);
+	if (!OUTPUT_IS_SRGB) {
+		col = pow(max(col, vec3(0.0)), vec3(2.2));
+	}
 	ALBEDO = col;
 }
 """
@@ -171,7 +174,11 @@ render_mode unshaded, blend_mix, depth_draw_never;
 void fragment() {
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float soft = pow(ndv, 2.2);
-	ALBEDO = mix(vec3(0.76, 0.85, 0.88), vec3(0.96, 0.98, 0.98), ndv);
+	vec3 col = mix(vec3(0.76, 0.85, 0.88), vec3(0.96, 0.98, 0.98), ndv);
+	if (!OUTPUT_IS_SRGB) {
+		col = pow(max(col, vec3(0.0)), vec3(2.2));
+	}
+	ALBEDO = col;
 	ALPHA = soft * 0.34;
 }
 """

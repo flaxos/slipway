@@ -20,6 +20,10 @@ uniform float cave_warmth : hint_range(0.0, 1.0) = 0.0;
 varying vec3 world_pos;
 varying vec3 world_nrm;
 
+vec3 _lin(vec3 c) {
+	return OUTPUT_IS_SRGB ? c : pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
@@ -61,14 +65,14 @@ void fragment() {
 
 	// Wet dark waterline band at sea level (y = 0..2.8 m)
 	float wet_band = 1.0 - smoothstep(0.2, 2.8, wp.y);
-	rock_col = mix(rock_col, rock_col * 0.56 + vec3(0.02, 0.07, 0.08), wet_band * 0.75);
+	rock_col = mix(rock_col, rock_col * 0.56 + _lin(vec3(0.02, 0.07, 0.08)), wet_band * 0.75);
 
 	// Warm amber subterranean lantern bounce inside Blackwater Cave Airbase
 	if (cave_warmth > 0.01) {
 		float lantern_wave = 0.62 + 0.38 * sin(wp.z * 0.14) * cos(wp.x * 0.12);
 		float water_caustic = (1.0 - smoothstep(0.5, 9.5, wp.y)) * (0.5 + 0.5 * sin(wp.z * 0.9 - TIME * 2.1 + wp.x * 0.7));
-		vec3 warm_stone = mix(vec3(0.16, 0.12, 0.10), vec3(0.46, 0.31, 0.19), clamp(lantern_wave * 0.75 + (1.0 - abs(wn.y)) * 0.25, 0.0, 1.0));
-		warm_stone += vec3(0.08, 0.20, 0.18) * water_caustic * 0.45;
+		vec3 warm_stone = mix(_lin(vec3(0.16, 0.12, 0.10)), _lin(vec3(0.46, 0.31, 0.19)), clamp(lantern_wave * 0.75 + (1.0 - abs(wn.y)) * 0.25, 0.0, 1.0));
+		warm_stone += _lin(vec3(0.08, 0.20, 0.18)) * water_caustic * 0.45;
 		rock_col = mix(rock_col, warm_stone, cave_warmth);
 	}
 
@@ -83,11 +87,12 @@ void fragment() {
 	if (canyon_mist > 0.01 && cave_warmth < 0.5) {
 		float mist_band = smoothstep(8.0, 46.0, wp.y) * (1.0 - smoothstep(105.0, 185.0, wp.y));
 		float mist_dist = smoothstep(45.0, 340.0, cam_d);
-		rock_col = mix(rock_col, vec3(0.74, 0.84, 0.86), clamp(mist_band * canyon_mist * (0.28 + 0.48 * mist_dist), 0.0, 0.58));
+		rock_col = mix(rock_col, _lin(vec3(0.74, 0.84, 0.86)), clamp(mist_band * canyon_mist * (0.28 + 0.48 * mist_dist), 0.0, 0.58));
 	}
 
 	ALBEDO = rock_col;
 	ROUGHNESS = mix(0.86, 0.36, wet_band * 0.7);
 	SPECULAR = mix(0.18, 0.55, wet_band);
-	EMISSION = rock_col * cave_warmth * 0.28;
+	vec3 emit_cave = rock_col * cave_warmth * 0.28;
+	EMISSION = emit_cave;
 }

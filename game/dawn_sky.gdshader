@@ -1,5 +1,6 @@
 shader_type sky;
 
+uniform float linear_space = 0.0;
 uniform float daylight : hint_range(0.0, 1.0) = 0.72;
 uniform float golden : hint_range(0.0, 1.0) = 0.0;
 uniform float twilight : hint_range(0.0, 1.0) = 0.0;
@@ -99,5 +100,8 @@ void sky() {
 	vec3 dusk_haze = mix(haze_tint.rgb, mix(vec3(0.95, 0.66, 0.44), vec3(0.58, 0.47, 0.62), 1.0 - sun_dot * 0.65), gold_mix * 0.78);
 	vec3 mist_col = mix(vec3(0.12, 0.16, 0.27), dusk_haze, dawn);
 	col = mix(col, mist_col, clamp(horizon_band * 0.28 + sea_mist * 0.34, 0.0, 0.68));
+	if (linear_space > 0.5) {
+		col = pow(max(col, vec3(0.0)), vec3(2.2));
+	}
 	COLOR = col;
 }

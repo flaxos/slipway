@@ -32,6 +32,7 @@ var invert_mouse_y := false
 var pitch_sensitivity := 1.0
 var turn_sensitivity := 1.0
 var camera_shake := 1.0
+var graphics_preset := "high"
 var bindings: Dictionary = {}
 
 func _init() -> void:
@@ -47,6 +48,7 @@ func reset_defaults() -> void:
 	pitch_sensitivity = 1.0
 	turn_sensitivity = 1.0
 	camera_shake = 1.0
+	graphics_preset = "high"
 	bindings.clear()
 	for d in ACTION_DEFS:
 		bindings[str(d["id"])] = int(d["default"])
@@ -155,6 +157,7 @@ func record() -> Dictionary:
 		"pitch_sensitivity": pitch_sensitivity,
 		"turn_sensitivity": turn_sensitivity,
 		"camera_shake": camera_shake,
+		"graphics_preset": graphics_preset,
 		"bindings": b_out,
 	}
 
@@ -169,6 +172,9 @@ func restore(data: Dictionary) -> bool:
 	if not is_finite(ps) or not is_finite(ts) or not is_finite(cs):
 		return false
 	if ps < 0.4 or ps > 2.0 or ts < 0.4 or ts > 2.0 or cs < 0.0 or cs > 1.5:
+		return false
+	var gp: Variant = data.get("graphics_preset", "high")
+	if not (gp is String) or not str(gp) in ["high", "low"]:
 		return false
 	var b_in = data.get("bindings", {})
 	if not (b_in is Dictionary):
@@ -189,6 +195,7 @@ func restore(data: Dictionary) -> bool:
 	pitch_sensitivity = ps
 	turn_sensitivity = ts
 	camera_shake = cs
+	graphics_preset = str(gp)
 	bindings = next_b
 	return true
 

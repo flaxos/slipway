@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_burley;
+render_mode diffuse_toon, specular_toon;
 
 // Stitched Quilted Thermal-Silk & Canvas Airship Envelope Shader (Milestone R5):
 // Adds stitched fabric gore seams, quilted horizontal panel bands, subtle wind ripple,
@@ -58,8 +58,24 @@ void fragment() {
 	float underside_glow = smoothstep(0.15, -0.75, n.y) * inner_warmth;
 	vec3 warm_emit = mix(vec3(1.0, 0.72, 0.34), vec3(0.45, 0.92, 0.85), 0.25) * underside_glow;
 
+	vec3 emit_col = warm_emit + vec3(0.98, 0.84, 0.56) * fresnel * 0.08;
+	if (!OUTPUT_IS_SRGB) {
+		emit_col = pow(max(emit_col, vec3(0.0)), vec3(2.2));
+	}
 	ALBEDO = cloth;
 	ROUGHNESS = mix(0.86, 0.72, stitch);
 	SPECULAR = 0.24;
-	EMISSION = warm_emit + vec3(0.98, 0.84, 0.56) * fresnel * 0.08;
+	EMISSION = emit_col;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float att = clamp(ATTENUATION, 0.0, 1.0);
+	if (LIGHT_IS_DIRECTIONAL) {
+		float lit = smoothstep(0.02, 0.16, ndl) * smoothstep(0.16, 0.46, att);
+		vec3 shadow_col = ALBEDO * vec3(0.48, 0.54, 0.76) * 0.48;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+	} else {
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+	}
 }

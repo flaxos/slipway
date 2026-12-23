@@ -5,6 +5,7 @@ Slipway & Spire is now a **harbour-builder adventure** (24 Dec 2026 pivot). See 
 ## Play
 
     ~/games/slipway-and-spire/play.sh
+    ./play.sh --low             # Compatibility Low preset (OpenGL, skips Forward+ outlines/LUTs)
     ./play.sh -- --no-save      # disposable session: nothing is read from or written to your bay save
 
 You start **on foot** on the rotten wharf of **First Light Bay**, a derelict cove south-west of Barnacle Jack's, with your battered Albatross moored at the T-head.
@@ -14,7 +15,7 @@ You start **on foot** on the rotten wharf of **First Light Bay**, a derelict cov
 | On foot | **W/S** walk, **A/D** turn, **Space** hop, **E** board the seaplane when you're close |
 | Flying | **W/S** throttle (it stays where you leave it), **↑/↓** pitch, **A/D** bank and turn |
 | Afloat | Taxi alongside a dock or beach, slow below about 11 km/h, then **E** to step ashore |
-| Anywhere | **F1** controls and axes (flip axes, presets, rebind keys) |
+| Anywhere | **F1** controls, axes and Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
 
 The compass always points home to First Light Bay. Barnacle Jack's, Wren's Grotto, Kiln Bay, Port Orlov, Far Lantern, Bellwater, the Living Slipway with *The Bent Prop* and the Blackwater cave are live scenery you can fly to; they become trade, recruit and blueprint hubs in sprint P7. Salvage, building, visitors, residents and raids arrive in sprints P1–P6.
 
@@ -28,8 +29,11 @@ Always use an isolated user-data folder so your real bay save is never touched:
     ./play.sh --headless --script tests/flight_test.gd
     ./play.sh --headless --script tests/reusable_tech_test.gd
     ./play.sh --headless --script tests/bay_boot_test.gd
-    # Native 1280×720 run with captures, and the GPU benchmark:
+    ./play.sh --headless --script tests/npr_pipeline_test.gd
+    # Native 1280×720 runs with captures (Forward+ High & Compatibility Low), and the GPU benchmark:
     ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/bay_boot_test.gd -- --captures=docs/evidence/s0-pivot-first-light-bay
+    ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/npr_pipeline_test.gd -- --captures=docs/evidence/g1-forward-plus-npr
+    ./play.sh --low --audio-driver Dummy --resolution 1280x720 --script tests/npr_pipeline_test.gd -- --captures=docs/evidence/g1-forward-plus-npr
     ./play.sh --audio-driver Dummy --resolution 1280x720 --disable-vsync --script tests/bay_benchmark.gd -- --smoke
 
 The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records each sprint's files, results, native evidence and what still needs a human playtest. Imported and generated assets are listed in [ASSET_LICENCES.md](docs/ASSET_LICENCES.md).

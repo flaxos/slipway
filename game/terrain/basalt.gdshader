@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_burley;
+render_mode diffuse_toon, specular_toon;
 
 varying vec3 world_point;
 varying vec3 world_normal;

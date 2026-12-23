@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_burley;
+render_mode diffuse_toon, specular_toon;
 
 // Tactile Weathered Riveted Metal, Hammered Copper & Painted Steel Shader (Phase V1):
 // Tuned specifically for Godot 4 `gl_compatibility` (where cubemap reflections are absent):
@@ -100,4 +100,19 @@ void fragment() {
 	METALLIC = clamp(base_metallic * 0.28 * (1.0 - rust_mask * patina_amount), 0.02, 0.34);
 	SPECULAR = mix(0.76, 0.32, rust_mask * patina_amount);
 	ALBEDO = col;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float att = clamp(ATTENUATION, 0.0, 1.0);
+	if (LIGHT_IS_DIRECTIONAL) {
+		float lit = smoothstep(0.01, 0.12, ndl) * smoothstep(0.16, 0.46, att);
+		vec3 shadow_col = ALBEDO * vec3(0.45, 0.54, 0.75) * 0.45;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+		vec3 h = normalize(LIGHT + VIEW);
+		float sd = smoothstep(0.83, 0.86, max(dot(NORMAL, h), 0.0));
+		SPECULAR_LIGHT += LIGHT_COLOR * sd * clamp(base_metallic * 0.55, 0.12, 0.6) * 0.34 * att;
+	} else {
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+	}
 }

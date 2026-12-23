@@ -27,6 +27,7 @@ const Leviathan = preload("res://game/leviathan_carrier.gd")
 const LeviathanView = preload("res://game/leviathan_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
+const NprPipeline = preload("res://game/rendering/npr_pipeline.gd")
 
 const JACKS := Vector3(0.0, 0.9, 10.0)
 const WRENS := Vector3(106.0, 0.9, -343.0)
@@ -83,6 +84,8 @@ var control_settings := ControlSettings.new()
 var settings_panel: Control
 var settings_path := ControlSettings.DEFAULT_PATH
 var settings_open := false
+var npr := NprPipeline.new()
+var force_low_cli := false
 var pending_ui_keys: Array[int] = []
 var _held := {}
 
@@ -90,8 +93,11 @@ func _ready() -> void:
 	shore = ShoreContact.new(get_world_3d())
 	var args := OS.get_cmdline_user_args()
 	no_save = no_save or "--no-save" in args
+	force_low_cli = "--low" in args
 	if not no_save:
 		control_settings.load_file(settings_path)
+	if force_low_cli:
+		control_settings.graphics_preset = "low"
 	# Aviator and audio exist before the hub views, which read focus_pos() and audio cues in _ready.
 	pilot_walk = PilotWalk.new()
 	pilot_walk.name = "Aviator"
@@ -113,6 +119,7 @@ func _ready() -> void:
 	cam.current = true
 	_snap_camera()
 	audio_cues.setup_spatial_harbour(self, cam)
+	npr.setup(self, cam, sky_env, "low" if force_low_cli else control_settings.graphics_preset)
 	_update_conditions(true)
 	_update_presentation(0.0)
 	_snap_camera()
@@ -546,7 +553,9 @@ func _set_settings_open(opened: bool) -> void:
 
 func _on_controls_changed() -> void:
 	cockpit_hud.control_hint.text = control_settings.footer_summary()
-	if not no_save:
+	npr.apply_preset(self, control_settings.graphics_preset)
+	_update_conditions(true)
+	if not no_save and not force_low_cli:
 		control_settings.save_file(settings_path)
 
 # ------------------------------------------------------------------------------------------------
@@ -716,6 +725,7 @@ func _update_conditions(force: bool) -> void:
 	var squall: float = sky_clock.squall_at(clock)
 	var mist: float = maxf(sky_clock.mist_at(clock), squall * 0.42)
 	var sky_mat := sky_env.sky.sky_material as ShaderMaterial
+	sky_mat.set_shader_parameter("linear_space", 1.0 if npr.is_forward_plus() else 0.0)
 	sky_mat.set_shader_parameter("daylight", day)
 	sky_mat.set_shader_parameter("golden", gold)
 	sky_mat.set_shader_parameter("twilight", twi)
@@ -746,6 +756,7 @@ func _update_conditions(force: bool) -> void:
 	cloud_mat.set_shader_parameter("haze_tint", fog_dusk)
 	for lamp in lamps:
 		lamp.light_energy = lerpf(1.65, 0.62, clampf(day - gold * 0.45, 0.0, 1.0))
+	npr.update_biome_lut(fp, force)
 
 func _sync_world_views(dt: float) -> void:
 	var fp := focus_pos()

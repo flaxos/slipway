@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_burley;
+render_mode diffuse_toon, specular_toon;
 
 // Kiln Bay gantry crane weathered steel: retains our locked stylised IRON / BRICK
 // colours while applying Poly Haven's CC0 1K `rusty_metal_sheet` normal + roughness
@@ -60,4 +60,16 @@ void fragment() {
 	vec3 col = mix(base_tint.rgb * 1.04, patina_tint.rgb, rust_mask * 0.24 * detail_fade);
 	col *= 1.0 + plate_relief * detail_fade;
 	ALBEDO = col;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float att = clamp(ATTENUATION, 0.0, 1.0);
+	if (LIGHT_IS_DIRECTIONAL) {
+		float lit = smoothstep(0.02, 0.13, ndl) * smoothstep(0.16, 0.46, att);
+		vec3 shadow_col = ALBEDO * vec3(0.42, 0.52, 0.74) * 0.42;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+	} else {
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+	}
 }
