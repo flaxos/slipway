@@ -269,7 +269,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 	var exp_txt := " · Postcards %d/6" % reg.postcards.size() if (reg.postcards.size() > 0 or reg.gannet_owned or reg.races_finished > 0) else ""
 	var mesa_txt := " · Mesas %d/12 · Caves %d/3" % [bases.total_built_tiers(), bases.charted_caves.size()] if (bases.total_built_tiers() > 0 or bases.charted_caves.size() > 0) else ""
 	var mirror_txt := " · Relics %d/3 · Vitality %d/3" % [career.salvage_hoist.recovered_count(), career.lifelines.vitality_stage()] if has_mirror else ""
-	var life_txt := "\nLifelines restored %d/%d · Cable aboard %d spool%s%s" % [career.lifelines.restored_count(), Lifelines.SITES.size(), career.lifelines.spools, "" if career.lifelines.spools == 1 else "s", mirror_txt]
+	var glider_txt := " · Gliders %d/3" % career.tow_glider.completed.size() if (career.tow_glider.is_active() or career.tow_glider.completed.size() > 0) else ""
+	var life_txt := "\nLifelines restored %d/%d · Cable aboard %d spool%s%s%s" % [career.lifelines.restored_count(), Lifelines.SITES.size(), career.lifelines.spools, "" if career.lifelines.spools == 1 else "s", mirror_txt, glider_txt]
 	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s%s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt, mesa_txt, life_txt]
 
 	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6 & Gannet Mk.II, Cormorant)
@@ -456,6 +457,10 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"lifeline_sites": _lifeline_markers(career),
 		"ferry_barges": barges,
 		"salvage_relics": career.salvage_hoist.active_sites(),
+		"glider_active": career.tow_glider.is_active(),
+		"glider_pos": career.tow_glider.pos,
+		"glider_target": career.tow_glider.active_spec().get("target", Vector3.ZERO),
+		"glider_name": str(career.tow_glider.active_spec().get("name", "")),
 		"boss_pos": career.fortress.boss_pos,
 		"boss_hp": career.fortress.boss_hp_fraction(),
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
@@ -698,6 +703,15 @@ class _ChartCanvas extends Control:
 			var bgp := world_to_map(bg["pos"])
 			var bd := PackedVector2Array([bgp + Vector2(0, -4.5), bgp + Vector2(4.5, 0), bgp + Vector2(0, 4.5), bgp + Vector2(-4.5, 0)])
 			draw_colored_polygon(bd, PaletteRef.BRASS_BRIGHT)
+
+		# Active Glider-Barge tow route & bullseye landing target (Phase L4)
+		if bool(state.get("glider_active", false)):
+			var gp := world_to_map(state["glider_pos"])
+			var gt := world_to_map(state["glider_target"])
+			draw_dashed_line(gp, gt, Color("#72ff9f", 0.85), 1.8, 5.0)
+			draw_arc(gt, 8.5, 0.0, TAU, 16, Color("#72ff9f"), 2.0)
+			draw_circle(gt, 3.0, Color("#fff2c2"))
+			draw_string(font, gt + Vector2(10, 4), "GLIDER LZ", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("#72ff9f"))
 
 		# Colossal 195 m Pirate Sky-Dreadnought (The Ironhook) live boss marker!
 		if bool(state.get("boss_alive", false)):

@@ -92,6 +92,9 @@ var links: Array[Dictionary] = []
 var next_node_id := 1
 var next_link_id := 1
 var towing_from_id := ""
+var tug_balloon_id := ""
+var tug_vel := Vector3.ZERO
+var balloons_relocated := 0
 var spent_rigging := 0
 var pending_scrip := 0
 var total_earned := 0
@@ -479,6 +482,61 @@ func runway_height_at(pos: Vector3) -> float:
 			return c.y
 	return -1000.0
 
+func start_balloon_tug(bid: String) -> Dictionary:
+	var n := node_by_id(bid)
+	if n.is_empty() or str(n["kind"]) != "balloon":
+		return {"ok": false, "message": "Aim harpoon at one of your Hot-Spring Lift Balloons to tug it."}
+	var keep: Array[Dictionary] = []
+	for lk in links:
+		if str(lk["a"]) != bid and str(lk["b"]) != bid:
+			keep.append(lk)
+	links = keep
+	if towing_from_id == bid:
+		towing_from_id = ""
+	tug_balloon_id = bid
+	tug_vel = Vector3.ZERO
+	return {"ok": true, "node": n, "message": "Hitched %s! Fly gently to tow it to a new thermal vent, then press [G] to drop anchor." % str(n["label"])}
+
+func tick_balloon_tug(dt: float, craft_pos: Vector3, craft_yaw: float, wind: Vector3) -> void:
+	if tug_balloon_id.is_empty():
+		return
+	var n := node_by_id(tug_balloon_id)
+	if n.is_empty():
+		tug_balloon_id = ""
+		tug_vel = Vector3.ZERO
+		return
+	var fwd := Vector3(sin(craft_yaw), 0.0, -cos(craft_yaw))
+	var cur := node_world_pos(n)
+	var target := craft_pos - fwd * 68.0
+	target.y = maxf(32.0, craft_pos.y - 6.0)
+	var wanted := (target - cur) * 0.95 + wind * 0.35
+	tug_vel = tug_vel.lerp(wanted, minf(1.0, dt * 1.8))
+	var next_wp := cur + tug_vel * dt
+	next_wp.y = maxf(32.0, next_wp.y)
+	# Write back into base pos so inflation stays intact!
+	var infl := clampf(float(n.get("inflation", 0.0)), 0.0, 1.0)
+	var base_y := (next_wp.y - BALLOON_OPERATING_Y * infl) / maxf(0.05, 1.0 - infl) if infl < 0.95 else 38.0
+	n["pos"] = Vector3(next_wp.x, clampf(base_y, 24.0, 140.0), next_wp.z)
+
+func drop_balloon_anchor() -> Dictionary:
+	if tug_balloon_id.is_empty():
+		return {"ok": false}
+	var n := node_by_id(tug_balloon_id)
+	tug_balloon_id = ""
+	tug_vel = Vector3.ZERO
+	if n.is_empty():
+		return {"ok": false}
+	var p: Vector3 = n["pos"]
+	var over_sp := is_over_hot_spring(p)
+	n["over_spring"] = over_sp
+	balloons_relocated += 1
+	return {
+		"ok": true,
+		"node": n,
+		"over_spring": over_sp,
+		"message": "Anchored %s at new mooring%s!" % [str(n["label"]), " (OVER HOT SPRING THERMAL!)" if over_sp else ""],
+	}
+
 func record() -> Dictionary:
 	var out_nodes: Array = []
 	for n in nodes:
@@ -512,12 +570,15 @@ func record() -> Dictionary:
 		"cycles_completed": cycles_completed,
 		"thermal_chains_completed": thermal_chains_completed,
 		"thermal_bonus_earned": thermal_bonus_earned,
+		"balloons_relocated": balloons_relocated,
 	}
 
 func restore(data: Dictionary) -> bool:
 	nodes.clear()
 	links.clear()
 	towing_from_id = ""
+	tug_balloon_id = ""
+	tug_vel = Vector3.ZERO
 	next_node_id = 1
 	next_link_id = 1
 	spent_rigging = 0
@@ -526,6 +587,7 @@ func restore(data: Dictionary) -> bool:
 	cycles_completed = 0
 	thermal_chains_completed = 0
 	thermal_bonus_earned = 0
+	balloons_relocated = 0
 	_cycle_accum = 0.0
 	if data.is_empty():
 		return true
@@ -584,7 +646,8 @@ func restore(data: Dictionary) -> bool:
 	cycles_completed = int(data.get("cycles_completed", 0))
 	thermal_chains_completed = int(data.get("thermal_chains_completed", 0))
 	thermal_bonus_earned = int(data.get("thermal_bonus_earned", 0))
-	if pending_scrip < 0 or total_earned < 0 or cycles_completed < 0 or thermal_chains_completed < 0 or thermal_bonus_earned < 0:
+	balloons_relocated = int(data.get("balloons_relocated", 0))
+	if pending_scrip < 0 or total_earned < 0 or cycles_completed < 0 or thermal_chains_completed < 0 or thermal_bonus_earned < 0 or balloons_relocated < 0:
 		return false
 	if thermal_bonus_earned != thermal_chains_completed * THERMAL_CHAIN_BONUS:
 		return false
