@@ -5,6 +5,7 @@ uniform float daylight : hint_range(0.0, 1.0) = 0.72;
 uniform float golden : hint_range(0.0, 1.0) = 0.0;
 uniform float twilight : hint_range(0.0, 1.0) = 0.0;
 uniform float sea_mist : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 sun_dir = vec3(-0.62, 0.24, -0.76);
 uniform vec4 upper : source_color = vec4(0.11, 0.48, 0.84, 1.0);
 uniform vec4 lower : source_color = vec4(0.66, 0.89, 1.0, 1.0);
 uniform vec4 sun_tint : source_color = vec4(1.0, 0.94, 0.77, 1.0);
@@ -22,15 +23,23 @@ float hash31(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
-float noise2(vec2 p) {
+vec2 hash22(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	float a = fract((p3.x + p3.y) * p3.z) * 6.2831853;
+	return vec2(cos(a), sin(a));
+}
+
+// Quintic Perlin gradient noise (C2 continuous, rotated octaves eliminate axial sky diamonds!)
+float gnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	float a = dot(hash22(i), f);
+	float b = dot(hash22(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+	float c = dot(hash22(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+	float d = dot(hash22(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+	return clamp(mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.72 + 0.5, 0.0, 1.0);
 }
 
 void sky() {
@@ -38,41 +47,42 @@ void sky() {
 	float gold_mix = clamp(max(golden, smoothstep(0.06, 0.44, daylight) * (1.0 - smoothstep(0.56, 0.92, daylight)) * 0.85), 0.0, 1.0);
 	float twi_mix = clamp(max(twilight, gold_mix * (1.0 - smoothstep(0.35, 0.82, daylight))), 0.0, 1.0);
 
-	// Low western-horizon sun during golden hour (matches concept video 00:00-00:03 golden sun over water)
-	float sun_y = mix(0.055, 0.34, clamp(daylight * (1.0 - gold_mix * 0.62), 0.0, 1.0));
-	vec3 to_sun = normalize(vec3(-0.62, sun_y, -0.76));
+	// Synced western sun direction (rotates smoothly into the amber-to-violet sunset corridor)
+	vec3 to_sun = normalize(sun_dir);
 	float sun_dot = max(dot(dir, to_sun), 0.0);
-	float wide_scatter = pow(sun_dot, 3.2);
-	float corona = pow(sun_dot, 8.0);
-	float tight_glow = pow(sun_dot, 54.0);
-	float sun_disk = smoothstep(0.9981, 0.9992, dot(dir, to_sun));
+	float wide_scatter = pow(sun_dot, 3.0);
+	float corona = pow(sun_dot, 8.5);
+	float tight_glow = pow(sun_dot, 52.0);
+	float sun_disk = smoothstep(0.9980, 0.9992, dot(dir, to_sun));
 
-	// Multi-band painterly sky dome: fiery apricot-gold horizon -> dusty rose mid-sky -> lavender-violet zenith
-	float elev = clamp(smoothstep(-0.03, 0.62, dir.y), 0.0, 1.0);
-	float mid_band = smoothstep(0.04, 0.24, elev) * (1.0 - smoothstep(0.28, 0.64, elev));
+	// Multi-band painterly sky dome: fiery amber-gold horizon -> dusty rose-coral mid-sky -> luminous twilight violet zenith
+	float elev = clamp(smoothstep(-0.03, 0.64, dir.y), 0.0, 1.0);
+	float mid_band = smoothstep(0.03, 0.22, elev) * (1.0 - smoothstep(0.26, 0.62, elev));
 
-	vec3 dusk_horizon = mix(vec3(1.00, 0.67, 0.34), vec3(0.94, 0.52, 0.40), twi_mix * 0.55);
-	vec3 dusk_mid = mix(vec3(0.86, 0.54, 0.52), vec3(0.54, 0.39, 0.56), twi_mix * 0.68);
-	vec3 dusk_zenith = mix(vec3(0.24, 0.26, 0.50), vec3(0.15, 0.15, 0.31), twi_mix * 0.78);
+	vec3 dusk_horizon = mix(vec3(1.00, 0.64, 0.28), vec3(0.95, 0.45, 0.34), twi_mix * 0.60);
+	vec3 dusk_mid = mix(vec3(0.84, 0.46, 0.49), vec3(0.49, 0.31, 0.56), twi_mix * 0.74);
+	vec3 dusk_zenith = mix(vec3(0.22, 0.20, 0.48), vec3(0.11, 0.10, 0.28), twi_mix * 0.82);
 
-	vec3 day_low = mix(lower.rgb, dusk_horizon, gold_mix * 0.88);
-	vec3 day_high = mix(upper.rgb, dusk_zenith, clamp(gold_mix * 0.74 + twi_mix * 0.45, 0.0, 0.96));
-	vec3 air = mix(day_low, day_high, pow(elev, 0.70));
-	air = mix(air, dusk_mid, mid_band * gold_mix * 0.56);
+	vec3 day_low = mix(lower.rgb, dusk_horizon, gold_mix * 0.90);
+	vec3 day_high = mix(upper.rgb, dusk_zenith, clamp(gold_mix * 0.76 + twi_mix * 0.52, 0.0, 0.97));
+	vec3 air = mix(day_low, day_high, pow(elev, 0.68));
+	air = mix(air, dusk_mid, mid_band * clamp(gold_mix * 0.62 + twi_mix * 0.22, 0.0, 0.78));
 
-	float horiz_mask = 1.0 - smoothstep(0.0, 0.38, max(dir.y, 0.0));
-	air += vec3(1.0, 0.62, 0.26) * wide_scatter * horiz_mask * gold_mix * 0.38;
+	float horiz_mask = 1.0 - smoothstep(0.0, 0.40, max(dir.y, 0.0));
+	air += vec3(1.0, 0.60, 0.22) * wide_scatter * horiz_mask * (0.14 + gold_mix * 0.44);
 
 	if (dir.y > 0.025) {
 		vec2 uv = dir.xz / (dir.y + 0.22) * 1.12;
-		float w1 = noise2(uv * 2.1 + vec2(0.4, -0.3));
-		float w2 = noise2(uv * 4.8 - vec2(1.1, 0.7));
-		float w3 = noise2(uv * 9.5 + vec2(2.3, 1.4));
-		float wisp = w1 * 0.55 + w2 * 0.30 + w3 * 0.15;
-		float cirrus = smoothstep(0.52, 0.83, wisp) * smoothstep(0.025, 0.22, dir.y) * (1.0 - smoothstep(0.52, 0.90, dir.y));
+		vec2 uv_r = vec2(uv.x * 0.80 - uv.y * 0.60, uv.x * 0.60 + uv.y * 0.80);
+		vec2 uv_r2 = vec2(uv.x * 0.48 + uv.y * 0.88, -uv.x * 0.88 + uv.y * 0.48);
+		float w1 = gnoise(uv_r * 2.05 + vec2(0.4, -0.3));
+		float w2 = gnoise(uv_r2 * 4.55 - vec2(1.1, 0.7));
+		float w3 = gnoise(uv * 9.2 + vec2(2.3, 1.4));
+		float wisp = w1 * 0.54 + w2 * 0.31 + w3 * 0.15;
+		float cirrus = smoothstep(0.50, 0.84, wisp) * smoothstep(0.025, 0.22, dir.y) * (1.0 - smoothstep(0.52, 0.90, dir.y));
 		vec3 wisp_lit = mix(vec3(0.99, 0.96, 0.92), vec3(1.0, 0.69, 0.44), gold_mix * 0.85);
 		vec3 wisp_shade = mix(vec3(0.76, 0.84, 0.92), vec3(0.44, 0.34, 0.52), clamp(gold_mix * 0.75 + twi_mix * 0.5, 0.0, 1.0));
-		vec3 wisp_col = mix(wisp_shade, wisp_lit, smoothstep(0.48, 0.82, w1 + sun_dot * 0.35));
+		vec3 wisp_col = mix(wisp_shade, wisp_lit, smoothstep(0.42, 0.82, w1 + sun_dot * 0.35));
 		air = mix(air, wisp_col, cirrus * (0.26 + gold_mix * 0.28));
 	}
 

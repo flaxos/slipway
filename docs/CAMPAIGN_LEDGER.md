@@ -902,3 +902,31 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Blackwater Arch Gorge basalt walls & canyon sea: [high_04-blackwater-arch-gorge.png](evidence/g1-forward-plus-npr/high_04-blackwater-arch-gorge.png) vs [low_04-blackwater-arch-gorge.png](evidence/g1-forward-plus-npr/low_04-blackwater-arch-gorge.png)
 
 **Deferred human validation and next dependency** — Interactive human eye check of live `F1` Quality Preset switching and subjective aesthetic review across daytime/dusk flight remains deferred to human playtest (automated/native checks never replace human validation). **Next ready dependency:** Sprint **G2 · Sea & sky** (dynamic sky dome scattering, animated cumulonimbus cloud lighting, planar shoreline foam, and reflection).
+
+## Sprint G2 · Sea & sky (2026-12-24)
+
+**Version / files** — Camera-snapped Gerstner ocean patch + outer horizon skirt with per-pixel wave normals, crest whitecaps & First Light Bay shore surf; curved Kelvin V-wake ribbon & `GPUParticles3D` hydro-spray; 30-tower cumulonimbus horizon impostors & cauliflower-displaced 3D cloud stacks; Forward+ hardware `VolumetricFog`, coastal `FogVolume`s, conical crepuscular god-ray shafts & rotated quintic amber-to-violet dusk sky on `feat/g2-sea-and-sky`:
+- Ocean, sky, clouds & atmosphere: [game/rendering/sea_sky_fx.gd](../game/rendering/sea_sky_fx.gd), [game/mint_water.gdshader](../game/mint_water.gdshader), [game/dawn_sky.gdshader](../game/dawn_sky.gdshader), [game/cloud_bank.gdshader](../game/cloud_bank.gdshader), [game/ocean_swell.gd](../game/ocean_swell.gd), [game/shaders/cloud_impostor.gdshader](../game/shaders/cloud_impostor.gdshader), [game/shaders/hull_wake.gdshader](../game/shaders/hull_wake.gdshader), [game/shaders/spray_foam.gdshader](../game/shaders/spray_foam.gdshader), [game/shaders/god_rays.gdshader](../game/shaders/god_rays.gdshader)
+- Runtime, docs & tests: [game/bay/bay_main.gd](../game/bay/bay_main.gd), [START_HERE.md](../START_HERE.md), [docs/CAMPAIGN_LEDGER.md](CAMPAIGN_LEDGER.md), [tests/g2_sea_sky_test.gd](../tests/g2_sea_sky_test.gd), [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High: Gerstner sea, GPU spray, volumetric fog, god rays & cumulonimbus horizon) or `./play.sh --low -- --no-save` (Compatibility Low: omits Forward+-only volumetric fog/god rays cleanly with zero shader errors).
+
+**Automated & native evidence (all run after final code/shader edit under isolated `XDG_DATA_HOME`):**
+- [tests/g2_sea_sky_test.gd](../tests/g2_sea_sky_test.gd): **PASS** headless (`gerstner=true, gpu_spray=true, clouds=30, vol_fog=true, low=false`), native RTX 3060 Forward+ 1280×720 (`vol_fog=true, low=false`), and native `--low` Compatibility 1280×720 (`vol_fog=false, low=true`, zero `fog` shader errors).
+- [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd): **PASS** headless (`converted=3066`), native Forward+ (`converted=3066`), and native `--low` (`converted=0`).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd): **PASS** headless & native Forward+ RTX 3060 1280×720 (expanded shader load check now includes all G1 & G2 `.gdshader` files).
+- [tests/bay_boot_test.gd](../tests/bay_boot_test.gd): **PASS** headless & native Forward+ RTX 3060 1280×720 (`0 scrip`).
+- [tests/flight_test.gd](../tests/flight_test.gd): **PASS** headless (`Empty climb 10.48s; loaded climb 12.85s; touchdown 40.7m/s; failures 0.`).
+- Startup smoke (`--audio-driver Dummy --resolution 1280x720 --quit-after 25 -- --no-save`): **PASS** (`rc=0`) on both Forward+ and `--low` Compatibility.
+- **Uncapped RTX 3060 GPU Benchmarks ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync`, 1280×720, 3 runs each):**
+  - **Vulkan Forward+ (High):** First Light Bay median **2.97–3.20 ms** (p95 **4.13–4.65 ms**, 2,172 calls, 309,868 primitives) · Kiln Bay median **2.92–3.07 ms** (p95 **4.07–4.35 ms**, 2,280 calls, 282,150 primitives) · Chase sweep median **2.84–3.03 ms** (p95 **4.01–4.38 ms**, 2,200 calls, 302,755 primitives) — well below the `< 8.3 ms` frame target.
+  - **OpenGL Compatibility (`--low`):** First Light Bay median **3.96–4.44 ms** (p95 **5.94–6.36 ms**, 2,182 calls, 309,546 primitives) · Kiln Bay median **4.12–4.70 ms** (p95 **6.00–6.61 ms**, 2,419 calls, 281,828 primitives) · Chase sweep median **4.04–4.36 ms** (p95 **5.80–6.52 ms**, 2,208 calls, 302,433 primitives).
+- **Loop-metric baseline:** G2 is a global graphics pipeline sprint; `bay_boot_test` confirms `scrip == 0` with zero visitor trades (`0` awarded on takeoff/landing/flying).
+- **Visually inspected native 1280×720 captures & concept comparison (`docs/evidence/g2-sea-and-sky/`):**
+  - Concept-frame 2×4 comparison sheet (G2 Noon, Amber-to-Violet Dusk, Planing Wake/Spray & Harbour Dusk vs North-Star videos): [g2-concept-comparison-sheet.png](evidence/g2-sea-and-sky/g2-concept-comparison-sheet.png)
+  - First Light Bay noon swells, shore surf & cumulonimbus horizon: [g2-01-first-light-noon.png](evidence/g2-sea-and-sky/g2-01-first-light-noon.png) ([--low](evidence/g2-sea-and-sky/low_g2-01-first-light-noon.png))
+  - First Light Bay amber-to-violet dusk & western sun path: [g2-02-first-light-dusk.png](evidence/g2-sea-and-sky/g2-02-first-light-dusk.png) ([--low](evidence/g2-sea-and-sky/low_g2-02-first-light-dusk.png))
+  - Albatross step-planing Kelvin V-wake lace & GPU hydro-spray: [g2-03-planing-wake-spray.png](evidence/g2-sea-and-sky/g2-03-planing-wake-spray.png) ([--low](evidence/g2-sea-and-sky/low_g2-03-planing-wake-spray.png))
+  - Bent Prop & Jack's harbour dusk showpiece with dirigible & cloud towers: [g2-04-harbour-dusk-showpiece.png](evidence/g2-sea-and-sky/g2-04-harbour-dusk-showpiece.png) ([--low](evidence/g2-sea-and-sky/low_g2-04-harbour-dusk-showpiece.png))
+
+**Deferred human validation and next dependency** — Interactive human playtest of water touchdown spray, open-channel Gerstner takeoff feel, dusk flight transitions, and `F1` preset switching remains deferred to human playtest. **Next ready dependency:** Sprint **P1 · The aviator on foot** (rigged CC0 character, sprint, jump, ladders & nets, swim, crate carry, seamless boarding, tool belt).

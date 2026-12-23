@@ -30,10 +30,12 @@ Always use an isolated user-data folder so your real bay save is never touched:
     ./play.sh --headless --script tests/reusable_tech_test.gd
     ./play.sh --headless --script tests/bay_boot_test.gd
     ./play.sh --headless --script tests/npr_pipeline_test.gd
+    ./play.sh --headless --script tests/g2_sea_sky_test.gd
     # Native 1280×720 runs with captures (Forward+ High & Compatibility Low), and the GPU benchmark:
     ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/bay_boot_test.gd -- --captures=docs/evidence/s0-pivot-first-light-bay
     ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/npr_pipeline_test.gd -- --captures=docs/evidence/g1-forward-plus-npr
     ./play.sh --low --audio-driver Dummy --resolution 1280x720 --script tests/npr_pipeline_test.gd -- --captures=docs/evidence/g1-forward-plus-npr
+    ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/g2_sea_sky_test.gd -- --captures=docs/evidence/g2-sea-and-sky
     ./play.sh --audio-driver Dummy --resolution 1280x720 --disable-vsync --script tests/bay_benchmark.gd -- --smoke
 
 The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records each sprint's files, results, native evidence and what still needs a human playtest. Imported and generated assets are listed in [ASSET_LICENCES.md](docs/ASSET_LICENCES.md).
