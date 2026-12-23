@@ -4,8 +4,6 @@ extends Node3D
 ## hot-spring balloon sky-hubs, Crown plateaus, or the moving 310 m flight deck of CSS Sovereign Dawn!
 
 const Palette = preload("res://game/palette.gd")
-const LivingHarbour = preload("res://game/living_harbour.gd")
-const SmugglerRun = preload("res://game/smuggler_run.gd")
 
 var active := false
 var pos := Vector3.ZERO
@@ -19,6 +17,9 @@ var bounds_center := Vector3.ZERO
 var bounds_half := Vector2(60.0, 60.0)
 var floor_y := 1.05
 var craft_ref_pos := Vector3.ZERO
+## Optional host callback `func(pos: Vector3, current_floor: float) -> float` returning the walkable
+## surface height under the aviator (or a value below -100 when there is no special surface).
+var floor_query := Callable()
 var zip_active := false
 var zip_from := Vector3.ZERO
 var zip_to := Vector3.ZERO
@@ -220,12 +221,10 @@ func tick(dt: float, move_fwd: float, move_turn: float, jump: bool, clock: float
 		vy = 6.2
 		grounded = false
 	var target_floor := floor_y
-	if surface_name == "Sunbreak Wooden Pontoon Village":
-		target_floor = LivingHarbour.walkable_floor_y(pos, floor_y)
-	elif surface_name == "Blackwater Subterranean Cave Airbase":
-		var cf := SmugglerRun.walkable_cave_floor_y(pos, floor_y)
-		if cf > 0.0:
-			target_floor = cf
+	if floor_query.is_valid():
+		var qf: float = float(floor_query.call(pos, floor_y))
+		if qf > -100.0:
+			target_floor = qf
 	vy -= 18.0 * dt
 	pos.y += vy * dt
 	if grounded and target_floor > pos.y and (target_floor - pos.y) <= 1.25:

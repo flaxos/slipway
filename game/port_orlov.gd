@@ -4,7 +4,6 @@ extends "res://game/terrain/archipelago.gd"
 ## terracotta Crown refinery plateau, Slipway Truce buoys, and Cormorant high mast.
 
 const Region = preload("res://game/region.gd")
-const Passage = preload("res://game/crown_passage.gd")
 
 const IRON := Color("#354446")
 const OCHRE := Color("#c68c3e")

@@ -13,7 +13,7 @@ extends Node3D
 ##     hanging lanterns, 2 buoyant twin-float scout seaplanes moored in recessed side water slips, and 4 animated
 ##     mechanics (glowing marshalling wands, rope haulers & Quartermaster Bruno)!
 
-const SmugglerRun = preload("res://game/smuggler_run.gd")
+const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
 const Shore = preload("res://game/shore_contact.gd")
@@ -149,6 +149,9 @@ void fragment() {
 	// Subtle hand-drawn cloud contour ink line on dark shadow edges
 	float ink_rim = (1.0 - smoothstep(0.08, 0.19, ndv)) * (1.0 - smoothstep(0.35, 0.65, shade));
 	col = mix(col, vec3(0.26, 0.34, 0.48), ink_rim * 0.52);
+	if (!OUTPUT_IS_SRGB) {
+		col = pow(max(col, vec3(0.0)), vec3(2.2));
+	}
 	ALBEDO = col;
 }
 """
@@ -171,7 +174,11 @@ render_mode unshaded, blend_mix, depth_draw_never;
 void fragment() {
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float soft = pow(ndv, 2.2);
-	ALBEDO = mix(vec3(0.76, 0.85, 0.88), vec3(0.96, 0.98, 0.98), ndv);
+	vec3 col = mix(vec3(0.76, 0.85, 0.88), vec3(0.96, 0.98, 0.98), ndv);
+	if (!OUTPUT_IS_SRGB) {
+		col = pow(max(col, vec3(0.0)), vec3(2.2));
+	}
+	ALBEDO = col;
 	ALPHA = soft * 0.34;
 }
 """
@@ -299,7 +306,7 @@ func _build_cumulonimbus_cloud_sea_and_dreadnought() -> void:
 		var side_sgn: float = -1.0 if (ci % 2 == 0) else 1.0
 		var near_rim: bool = ci < 22
 		var cx_off: float = rng.randf_range(64.0, 145.0) if near_rim else rng.randf_range(135.0, 460.0)
-		var cx: float = SmugglerRun.CORRIDOR_X + side_sgn * cx_off
+		var cx: float = Blackwater.CORRIDOR_X + side_sgn * cx_off
 		var cz: float = rng.randf_range(940.0, 1680.0)
 		var cy: float = rng.randf_range(148.0, 188.0) if near_rim else rng.randf_range(168.0, 236.0)
 		var base_r: float = rng.randf_range(34.0, 68.0)
@@ -314,15 +321,15 @@ func _build_cumulonimbus_cloud_sea_and_dreadnought() -> void:
 		flank_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Distant horizon cloud deck ahead behind the canyon head so Beat A feels perched high above an endless cloud ocean!
 	for hi in 12:
-		var hx: float = SmugglerRun.CORRIDOR_X + (float(hi) - 5.5) * 95.0
-		if absf(hx - SmugglerRun.CORRIDOR_X) < 76.0:
+		var hx: float = Blackwater.CORRIDOR_X + (float(hi) - 5.5) * 95.0
+		if absf(hx - Blackwater.CORRIDOR_X) < 76.0:
 			continue
 		var hs := _s(cloud_root, 64.0, Vector3(hx, 156.0 + float(hi % 3) * 14.0, 1180.0 + float(hi % 4) * 115.0), _cloud_mat, Vector3(1.45, 0.72, 1.35))
 		hs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Colossal 238 m Riveted Brass-and-Iron Sky-Dreadnought (*HMS Leviathan Crown*)
 	dreadnought_root.name = "HMSLeviathanCrown"
-	dreadnought_root.position = SmugglerRun.DREADNOUGHT_HOME
+	dreadnought_root.position = Blackwater.DREADNOUGHT_HOME
 	add_child(dreadnought_root)
 
 	var hull_mi := MeshInstance3D.new()
@@ -404,7 +411,7 @@ func _build_cumulonimbus_cloud_sea_and_dreadnought() -> void:
 # 2) BEAT B — MISTY HEXAGONAL-BASALT CHICANE CANYON & 85 m VOLCANIC ARCHWAY
 # ==============================================================================
 func _build_misty_basalt_canyon_and_archway() -> void:
-	var cx := SmugglerRun.CORRIDOR_X
+	var cx := Blackwater.CORRIDOR_X
 	var green_canopy := _std(Color("#365e2d"), 0.86)
 
 	# 12 pairs of towering 145-235 m stepped hexagonal-columnar inked basalt canyon walls (z = 1275..1905)
@@ -436,7 +443,7 @@ func _build_misty_basalt_canyon_and_archway() -> void:
 
 	# 3 Diegetic Swaying Red-and-Brass Smuggler Speed-Sense Gates strung across the canyon dive!
 	var rope_m := _std(Color("#8c7048"), 0.9)
-	for gp in SmugglerRun.SPEED_GATES:
+	for gp in Blackwater.SPEED_GATES:
 		var g_node := Node3D.new()
 		g_node.position = gp
 		add_child(g_node)
@@ -453,7 +460,7 @@ func _build_misty_basalt_canyon_and_archway() -> void:
 			_s(g_node, 0.85, Vector3(lx_f, 6.2, 0), _amber_lantern)
 
 	# MONUMENTAL 85 m NATURAL VOLCANIC STONE ARCHWAY AT z = 1650 (clear opening 48 m wide x 52 m tall!)
-	var az := SmugglerRun.ARCH_CENTER.z
+	var az := Blackwater.ARCH_CENTER.z
 	_solid_cliff_box(Vector3(64.0, 128.0, 38.0), Vector3(cx - 56.0, 60.0, az))
 	_solid_cliff_box(Vector3(64.0, 128.0, 38.0), Vector3(cx + 56.0, 60.0, az))
 	# Spanning natural stone arch bridge overhead (bottom soffit at y = 54 m -> 100% clear below y = 50 m!)
@@ -480,7 +487,7 @@ func _build_misty_basalt_canyon_and_archway() -> void:
 # 3) BEAT C — CLIFF-RINGED EMERALD SMUGGLER'S LAGOON & FLARE ALIGNMENT BUOYS
 # ==============================================================================
 func _build_emerald_lagoon_and_flare_buoys() -> void:
-	var cx := SmugglerRun.CORRIDOR_X
+	var cx := Blackwater.CORRIDOR_X
 	var sand_m := _std(Color("#e2ca96"), 0.90)
 	var palm_trunk := _std(Color("#6b4f37"), 0.88)
 	var palm_leaf := _std(Color("#3a6e32"), 0.82)
@@ -522,8 +529,8 @@ func _build_emerald_lagoon_and_flare_buoys() -> void:
 # 4) BEAT D — 26 m TIMBER BLAST-DOORS & SUBTERRANEAN LANTERN-LIT CAVE AIRBASE
 # ==============================================================================
 func _build_blast_doors_and_subterranean_cave_airbase() -> void:
-	var cx := SmugglerRun.CORRIDOR_X
-	var portal_z := SmugglerRun.BLAST_DOOR_POS.z  # 1930.0
+	var cx := Blackwater.CORRIDOR_X
+	var portal_z := Blackwater.BLAST_DOOR_POS.z  # 1930.0
 
 	# Towering solid cliff massif above & flanking the 38 m-wide x 28 m-tall cave portal (always visible through the archway!)
 	_solid_cliff_box(Vector3(84.0, 165.0, 42.0), Vector3(cx - 61.0, 79.0, portal_z))
@@ -645,7 +652,7 @@ func _build_blast_doors_and_subterranean_cave_airbase() -> void:
 	rope_crew_b = m_b["torso"]
 	_bar(cave_root, Vector3(cx - 12.8, 1.25, portal_z + 62.0), Vector3(cx - 20.6, 2.05, portal_z + 77.2), 0.07, _std(Color("#b6925e"), 0.9))
 
-	_build_mechanic_body(cave_root, SmugglerRun.BRUNO_DOCK_POS, -1.57, Color("#8c3b2b"), Color("#2b241f"))
+	_build_mechanic_body(cave_root, Blackwater.BRUNO_DOCK_POS, -1.57, Color("#8c3b2b"), Color("#2b241f"))
 
 func _build_moored_float_fighter(root: Node3D) -> void:
 	# Twin-float seaplane fighter (`moth.glb` + twin central pontoons so it sits authentically in water!)
@@ -688,8 +695,8 @@ func _build_mechanic_body(parent: Node3D, pos: Vector3, yaw: float, coat_col: Co
 
 func sync(clock: float, dt: float, plane_pos: Vector3) -> void:
 	# 1) Dreadnought station-keeping, 8 fast-spinning propellers, blinking signal lamps & pulsing wake rings
-	var dp := SmugglerRun.dreadnought_pos(clock)
-	var dyaw := SmugglerRun.dreadnought_yaw(clock)
+	var dp := Blackwater.dreadnought_pos(clock)
+	var dyaw := Blackwater.dreadnought_yaw(clock)
 	dreadnought_root.position = dp
 	dreadnought_root.rotation.y = -dyaw
 	dreadnought_root.rotation.z = sin(clock * 0.38) * 0.025
@@ -721,13 +728,13 @@ func sync(clock: float, dt: float, plane_pos: Vector3) -> void:
 		fb.rotation.z = float((sw["slope"] as Vector2).x) * 0.35
 
 	# 4) Mechanized 26 m Timber Blast-Doors swinging smoothly open on approach!
-	var open_r := SmugglerRun.blast_door_open_ratio(plane_pos)
+	var open_r := Blackwater.blast_door_open_ratio(plane_pos)
 	blast_door_left.rotation.y = open_r * 1.38
 	blast_door_right.rotation.y = -open_r * 1.38
 
 	# 5) Traversing overhead steel bridge-crane trolleys, buoyant moored floatplanes & lively cave crew!
 	for ti in bridge_trolleys.size():
-		bridge_trolleys[ti].position.x = SmugglerRun.CORRIDOR_X + sin(clock * 0.32 + float(ti) * 2.1) * 14.0
+		bridge_trolleys[ti].position.x = Blackwater.CORRIDOR_X + sin(clock * 0.32 + float(ti) * 2.1) * 14.0
 	for mf in moored_floatplanes:
 		var mn: Node3D = mf["node"]
 		var ph: float = float(mf["phase"])

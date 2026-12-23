@@ -16,7 +16,7 @@ const ACTION_DEFS := [
 	{"id": "interact", "label": "Context Action / Dock", "default": KEY_F, "group": "actions"},
 	{"id": "fire_guns", "label": "Nose / Deck Cannons", "default": KEY_CTRL, "group": "actions"},
 	{"id": "harpoon", "label": "Multi-Purpose Harpoon", "default": KEY_SHIFT, "group": "actions"},
-	{"id": "walk_deck", "label": "Walk On Foot / Stow", "default": KEY_E, "group": "actions"},
+	{"id": "walk_deck", "label": "Board Craft / Step Ashore", "default": KEY_E, "group": "actions"},
 	{"id": "rigging_view", "label": "Aerial Rigging View", "default": KEY_I, "group": "actions"},
 	{"id": "carrier_helm", "label": "310m Carrier Helm", "default": KEY_H, "group": "actions"},
 	{"id": "chart_table", "label": "Archipelago Chart", "default": KEY_M, "group": "actions"},
@@ -32,6 +32,7 @@ var invert_mouse_y := false
 var pitch_sensitivity := 1.0
 var turn_sensitivity := 1.0
 var camera_shake := 1.0
+var graphics_preset := "high"
 var bindings: Dictionary = {}
 
 func _init() -> void:
@@ -47,6 +48,7 @@ func reset_defaults() -> void:
 	pitch_sensitivity = 1.0
 	turn_sensitivity = 1.0
 	camera_shake = 1.0
+	graphics_preset = "high"
 	bindings.clear()
 	for d in ACTION_DEFS:
 		bindings[str(d["id"])] = int(d["default"])
@@ -133,11 +135,10 @@ func footer_summary() -> String:
 	var tr_k := "%s/%s" % [key_label(key_for("turn_left")), key_label(key_for("turn_right"))]
 	var inv_tag := " [INV]" if invert_pitch else ""
 	var my_tag := " · Mouse Yoke" if mouse_flight else ""
-	return "%s Thr · %s Pitch%s · %s Turn · %s Interact · J Board · %s Rig · N Cable · %s Chart%s" % [
+	return "%s Thr · %s Pitch%s · %s Turn · %s Board / Step ashore · %s Interact%s" % [
 		th_k, pt_k, inv_tag, tr_k,
+		key_label(key_for("walk_deck")),
 		key_label(key_for("interact")),
-		key_label(key_for("rigging_view")),
-		key_label(key_for("chart_table")),
 		my_tag,
 	]
 
@@ -156,6 +157,7 @@ func record() -> Dictionary:
 		"pitch_sensitivity": pitch_sensitivity,
 		"turn_sensitivity": turn_sensitivity,
 		"camera_shake": camera_shake,
+		"graphics_preset": graphics_preset,
 		"bindings": b_out,
 	}
 
@@ -170,6 +172,9 @@ func restore(data: Dictionary) -> bool:
 	if not is_finite(ps) or not is_finite(ts) or not is_finite(cs):
 		return false
 	if ps < 0.4 or ps > 2.0 or ts < 0.4 or ts > 2.0 or cs < 0.0 or cs > 1.5:
+		return false
+	var gp: Variant = data.get("graphics_preset", "high")
+	if not (gp is String) or not str(gp) in ["high", "low"]:
 		return false
 	var b_in = data.get("bindings", {})
 	if not (b_in is Dictionary):
@@ -190,6 +195,7 @@ func restore(data: Dictionary) -> bool:
 	pitch_sensitivity = ps
 	turn_sensitivity = ts
 	camera_shake = cs
+	graphics_preset = str(gp)
 	bindings = next_b
 	return true
 

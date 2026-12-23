@@ -27,6 +27,10 @@ uniform float reef_mouth;
 uniform float reef_half_gap;
 varying vec3 world;
 
+vec3 _u_srgb(vec3 c) {
+	return OUTPUT_IS_SRGB ? c : pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
 	p += dot(p, p + 45.32);
@@ -114,8 +118,8 @@ void fragment() {
 	float sunbreak_shelf = clamp((1.0 - smoothstep(40.0, 320.0, length(p - vec2(420.0, 520.0)))) * 0.92
 		+ (1.0 - smoothstep(14.0, 195.0, length(p - vec2(-24.0, 16.0)))) * 0.85
 		+ (1.0 - smoothstep(24.0, 210.0, abs(p.x - 12.0))) * 0.38 + drift, 0.0, 1.0);
-	vec3 dusk_deep_sb = mix(deep_water.rgb, vec3(0.05, 0.25, 0.32), clamp(gold_mix * 0.80 + twi_mix * 0.35, 0.0, 0.92));
-	vec3 dusk_shal_sb = mix(shallows.rgb, vec3(0.11, 0.47, 0.49), clamp(gold_mix * 0.82 + twi_mix * 0.35, 0.0, 0.92));
+	vec3 dusk_deep_sb = mix(_u_srgb(deep_water.rgb), vec3(0.05, 0.25, 0.32), clamp(gold_mix * 0.80 + twi_mix * 0.35, 0.0, 0.92));
+	vec3 dusk_shal_sb = mix(_u_srgb(shallows.rgb), vec3(0.11, 0.47, 0.49), clamp(gold_mix * 0.82 + twi_mix * 0.35, 0.0, 0.92));
 	vec3 col_sunbreak = mix(dusk_deep_sb, dusk_shal_sb, sunbreak_shelf);
 	float sand_glow = clamp((1.0 - smoothstep(18.0, 155.0, length(p - vec2(420.0, 520.0))))
 		+ (1.0 - smoothstep(12.0, 86.0, length(p - vec2(-42.0, 22.0)))) * 0.72, 0.0, 1.0);
@@ -147,7 +151,8 @@ void fragment() {
 	vec3 ghibli_emerald = mix(vec3(0.04, 0.56, 0.46), vec3(0.20, 0.84, 0.67), clamp(em_shallows + crest * 0.22, 0.0, 1.0));
 	water = mix(water, ghibli_emerald, em_lagoon * 0.90);
 	float em_beach_surf = (1.0 - smoothstep(0.0, 5.5, abs(abs(p.x + 780.0) - 55.0 + sin(p.y * 0.12 + age * 1.6) * 2.2))) * em_lagoon_z;
-	water = mix(water, pearl.rgb, em_beach_surf * (0.45 + 0.40 * crest));
+	vec3 pearl_s = _u_srgb(pearl.rgb);
+	water = mix(water, pearl_s, em_beach_surf * (0.45 + 0.40 * crest));
 
 	float in_blackwater_cave = (1.0 - smoothstep(26.0, 34.0, abs(p.x + 780.0))) * smoothstep(2266.0, 2276.0, p.y) * (1.0 - smoothstep(2482.0, 2492.0, p.y));
 
@@ -164,7 +169,7 @@ void fragment() {
 	float shelf = (1.0 - smoothstep(0.17, 0.37, abs(reef_shape - 1.0))) * broken_ring;
 	float reef_crest = (1.0 - smoothstep(0.02, 0.11, abs(reef_shape - 1.015))) * broken_ring;
 	water = mix(water, vec3(0.24, 0.80, 0.66), shelf * 0.76);
-	water = mix(water, pearl.rgb, reef_crest * (0.28 + 0.25 * crest));
+	water = mix(water, pearl_s, reef_crest * (0.28 + 0.25 * crest));
 
 	// Animated shoreline surf foam collars (including the new Harbour Volcanic Reef at (-41, 41)!)
 	float foam = clamp(
@@ -174,8 +179,8 @@ void fragment() {
 		shoal_foam(p, vec2(-3100.0, -680.0), 185.0, 228.0, age) * 0.55,
 		0.0, 1.0
 	);
-	water = mix(water, pearl.rgb, foam * (0.48 + 0.32 * crest));
-	water = mix(water, pearl.rgb, crest * (0.14 * detail_fade + 0.03 + w_citadel * 0.07));
+	water = mix(water, pearl_s, foam * (0.48 + 0.32 * crest));
+	water = mix(water, pearl_s, crest * (0.14 * detail_fade + 0.03 + w_citadel * 0.07));
 
 	// Low-sun golden specular shimmer path across turquoise ripples (matches 00:00-00:03 of video!)
 	float sun_y = mix(0.065, 0.34, clamp(daylight * (1.0 - gold_mix * 0.60), 0.0, 1.0));
@@ -215,7 +220,7 @@ void fragment() {
 	float lamp_arch = exp(-pow((p.x + 3100.0) * 0.018, 2.0) - pow((p.y + 680.0) * 0.018, 2.0));
 	float lamp_glow = clamp(lamp_tavern * 0.95 + lamp_jack * 0.65 + lamp_wren * 0.48 + lamp_kiln * 0.48 + lamp_arch * 0.55, 0.0, 1.0);
 	float night_boost = mix(0.88, 0.34, clamp(daylight - gold_mix * 0.38, 0.0, 1.0));
-	water = mix(water, lamplight.rgb, lamp_glow * night_boost * ripple_mod);
+	water = mix(water, _u_srgb(lamplight.rgb), lamp_glow * night_boost * ripple_mod);
 
 	// Dynamic Electric-Blue Arc-Welding Reflection Pool beside the Drydock Cradle (00:04-00:07!)
 	if (weld_glow > 0.01) {
@@ -253,6 +258,10 @@ void fragment() {
 		+ vec3(0.54, 0.67, 0.80) * w_citadel;
 	vec3 dusk_haze = mix(vec3(0.58, 0.48, 0.64), vec3(0.95, 0.68, 0.45), pow(sun_facing, 1.2));
 	haze_day = mix(haze_day, dusk_haze, gold_mix * 0.74);
-	vec3 haze = mix(vec3(0.10, 0.15, 0.26), mix(haze_day, distance_haze.rgb, 0.42), smoothstep(0.02, 0.60, daylight));
-	ALBEDO = mix(water, haze, clamp(horizon * 0.86 + sea_mist * 0.22, 0.0, 0.98) * (1.0 - in_blackwater_cave));
+	vec3 haze = mix(vec3(0.10, 0.15, 0.26), mix(haze_day, _u_srgb(distance_haze.rgb), 0.42), smoothstep(0.02, 0.60, daylight));
+	vec3 out_col = mix(water, haze, clamp(horizon * 0.86 + sea_mist * 0.22, 0.0, 0.98) * (1.0 - in_blackwater_cave));
+	if (!OUTPUT_IS_SRGB) {
+		out_col = pow(max(out_col, vec3(0.0)), vec3(2.2));
+	}
+	ALBEDO = out_col;
 }

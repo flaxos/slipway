@@ -1,0 +1,24 @@
+# Asset licence ledger
+
+Every imported or generated asset is listed here. Agents may import from the **pre-approved sources** without asking; anything else needs a stated reason and approval first.
+
+## Pre-approved sources (24 Dec 2026)
+
+| Source | Use | Licence |
+|---|---|---|
+| Poly Haven (polyhaven.com) | PBR textures, normal/roughness maps, HDRIs | CC0 |
+| Quaternius (quaternius.com) | Character bases, rigs, animation sets, props | CC0 |
+| Kenney (kenney.nl) | Props, animation sets, UI icons | CC0 |
+| Project Blender pipeline (`art/`) | Scripted kit pieces, aircraft, buildings | Original (project) |
+| AI image generation (Nano Banana via image-generator) | Concept sheets, hand-painted texture atlases, decals | Original (project), generated |
+
+Rules: download at the smallest resolution that works (1K maps by default), keep originals out of `game/` unless they're used at runtime, and record placeholders so they can be replaced before a showcase capture.
+
+## Imported assets
+
+| Asset | Source / generator | Author | Licence | Import path | Placeholder? |
+|---|---|---|---|---|---|
+| Seaside rock normal + roughness (1K) | Poly Haven `seaside_rock` | Poly Haven | CC0 | `game/assets/textures/polyhaven/seaside_rock_*` | No |
+| Rusty metal sheet normal + roughness (1K) | Poly Haven `rusty_metal_sheet` | Poly Haven | CC0 | `game/assets/textures/polyhaven/rusty_metal_sheet_*` | No |
+| Albatross, Moth, Gannet, Sovereign aircraft | Project Blender pipeline | Project | Original | `game/assets/aircraft/*.glb` | No |
+| Wren's Grotto and Kiln expansion models | Project Blender pipeline | Project | Original | `game/assets/wrens-grotto/`, `game/assets/kiln-expansion/` | No |
