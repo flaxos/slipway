@@ -6,7 +6,14 @@ extends Node3D
 const Lifelines = preload("res://game/lifelines.gd")
 const Palette = preload("res://game/palette.gd")
 
+const BARGE_ROUTES := [
+	{"id": "barge_kiln_wren", "req": ["kiln_fuel", "wren_lift"], "name": "Kiln–Wren Ferry", "a": Vector3(145.0, 0.9, -290.0), "b": Vector3(810.0, 0.9, -252.0), "speed": 0.018},
+	{"id": "barge_wren_lantern", "req": ["wren_lift", "lantern_moor"], "name": "Wren–Lantern Barge", "a": Vector3(-80.0, 0.9, -365.0), "b": Vector3(-1020.0, 0.9, -515.0), "speed": 0.015},
+	{"id": "barge_kiln_solstice", "req": ["kiln_fuel", "solstice_exchange"], "name": "Kiln–Solstice Supply", "a": Vector3(1420.0, 0.9, -380.0), "b": Vector3(2760.0, 0.9, -460.0), "speed": 0.014},
+]
+
 var _sites: Dictionary = {}
+var _barges: Array[Dictionary] = []
 
 func _mat(col: Color, glow := 0.0, alpha := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -100,6 +107,34 @@ func _villager(parent: Node3D, pos: Vector3, coat: Color) -> Node3D:
 func _ready() -> void:
 	for s in Lifelines.SITES:
 		_build_site(s)
+	_build_barges()
+
+func _build_barges() -> void:
+	var timber := _mat(Color("#7c593c"))
+	var dark_hull := _mat(Color("#473427"))
+	var brass := _mat(Palette.BRASS)
+	var warm := _mat(Palette.LANTERN, 2.2)
+	var crate_m := _mat(Color("#a8783e"))
+	for spec in BARGE_ROUTES:
+		var b := Node3D.new()
+		b.name = str(spec["id"])
+		b.visible = false
+		add_child(b)
+		_box(b, Vector3(5.6, 1.8, 13.5), Vector3(0, 0.4, 0), dark_hull)
+		_box(b, Vector3(5.0, 0.5, 12.6), Vector3(0, 1.4, 0), timber)
+		_box(b, Vector3(3.6, 2.6, 4.2), Vector3(0, 2.8, 2.4), timber)
+		_cyl(b, 0.5, 0.6, 3.6, Vector3(0, 4.8, 2.2), brass, 8)
+		_box(b, Vector3(1.8, 1.3, 1.8), Vector3(-1.0, 2.2, -2.5), crate_m)
+		_box(b, Vector3(1.5, 1.1, 1.5), Vector3(1.1, 2.1, -2.2), crate_m)
+		_box(b, Vector3(0.85, 0.85, 0.85), Vector3(0, 2.6, -6.4), warm)
+		_barges.append({"node": b, "spec": spec, "pos": spec["a"], "active": false})
+
+func active_barge_positions() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for bd in _barges:
+		if bool(bd["active"]):
+			out.append({"name": str(bd["spec"]["name"]), "pos": bd["pos"]})
+	return out
 
 func _build_site(s: Dictionary) -> void:
 	var sid := str(s["id"])
@@ -170,12 +205,62 @@ func _build_site(s: Dictionary) -> void:
 			landmark.add_child(spinner)
 			var beam := _box(spinner, Vector3(1.6, 1.6, 70.0), Vector3(0, 0, 36.0), _mat(Color("#ffe6a8"), 2.0, 0.22))
 			beam.name = "Beam"
+		"solstice_exchange":
+			# Steam condenser & twin brass crane masts below Solstice!
+			_cyl(landmark, 3.2, 3.8, 7.5, Vector3(-6.0, 3.8, -4.0), _mat(Palette.BRASS))
+			_cyl(landmark, 1.4, 1.8, 12.0, Vector3(-6.0, 10.0, -4.0), _mat(Color("#52f0df"), 1.9))
+			_cyl(landmark, 0.45, 0.65, 11.0, Vector3(6.0, 5.5, 2.0), _mat(Color("#3a3230")))
+			_box(landmark, Vector3(1.0, 1.0, 9.5), Vector3(6.0, 10.5, -2.5), _mat(Palette.BRASS))
+		"deadmans_watch":
+			# Sandstone arch watchtower with burning brass beacon!
+			_box(landmark, Vector3(6.2, 12.0, 6.2), Vector3(0, 6.0, 0), _mat(Color("#5e4232")))
+			_box(landmark, Vector3(7.2, 1.6, 7.2), Vector3(0, 12.5, 0), _mat(Palette.BRASS))
+			_box(landmark, Vector3(2.2, 2.4, 2.2), Vector3(0, 14.5, 0), warm)
+			_box(landmark, Vector3(0.2, 2.8, 6.0), Vector3(3.8, 10.0, 2.6), _mat(Color("#d94f3c")))
+		"highspire_relay":
+			# Brass bell-spire & rotating signal mirror crowning Highspire!
+			_cyl(landmark, 1.2, 2.4, 16.0, Vector3(0, 8.0, 0), _mat(Palette.BRASS))
+			_cyl(landmark, 2.2, 1.0, 3.2, Vector3(0, 15.0, 0), _mat(Palette.AMBER_GLOW, 2.4))
+			spinner = Node3D.new()
+			spinner.position = Vector3(0, 19.5, 0)
+			landmark.add_child(spinner)
+			_box(spinner, Vector3(5.6, 4.2, 0.5), Vector3.ZERO, _mat(Color("#f4f6f0"), 2.2))
+
+	# Cascading Vitality Stages (grow organically as 3+ and 5+ lifelines come alive!)
+	var stage_2 := Node3D.new()
+	stage_2.position = island_pos
+	stage_2.visible = false
+	after.add_child(stage_2)
+	var cottage_wall := _mat(Color("#c6976c"))
+	var roof_t := _mat(Color("#ab4935"))
+	for ci in 2:
+		var cx := -14.0 + float(ci) * 26.0
+		_box(stage_2, Vector3(5.4, 3.6, 4.8), Vector3(cx, 1.8, 10.0), cottage_wall)
+		_box(stage_2, Vector3(6.2, 1.2, 5.6), Vector3(cx, 4.1, 10.0), roof_t)
+		_box(stage_2, Vector3(1.5, 1.0, 0.14), Vector3(cx, 2.2, 12.45), warm)
+	# Overhead pennant / laundry line strung between the new cottages
+	for pi in 7:
+		var pt := float(pi) / 6.0
+		_box(stage_2, Vector3(0.9, 1.1, 0.12), Vector3(lerpf(-12.0, 12.0, pt), 6.2 - sin(pt * PI) * 1.4, 10.0), _mat(Color("#e8c874") if pi % 2 == 0 else Color("#d94f3c")))
+
+	var stage_3 := Node3D.new()
+	stage_3.position = island_pos
+	stage_3.visible = false
+	after.add_child(stage_3)
+	for li in 9:
+		var lt := float(li) / 8.0
+		var lx := lerpf(-18.0, 18.0, lt)
+		_box(stage_3, Vector3(0.85, 0.85, 0.85), Vector3(lx, 11.2 - sin(lt * PI) * 2.2, -3.0), warm)
+	var mirror_mast := _cyl(stage_3, 0.35, 0.5, 14.0, Vector3(12.0, 7.0, -10.0), _mat(Palette.BRASS))
+	mirror_mast.name = "SignalMirrorMast"
+	_box(stage_3, Vector3(2.8, 2.8, 0.4), Vector3(12.0, 14.5, -10.0), _mat(Color("#dff6ff"), 2.4))
+
 	# Goods carriages on the actual catenary cable are animated by RiggingView.
 	_sites[sid] = {
 		"spec": s, "ring_a": ring_a, "ring_b": ring_b, "label_a": label_a, "label_b": label_b,
 		"ring_red": ring_red, "ring_amber": ring_amber, "beacon": beacon, "flare": flare, "flare_mat": flare_mat,
 		"pennant": pennant, "stranded_lbl": stranded_lbl, "after": after, "villagers": villagers,
-		"spinner": spinner, "landmark": landmark,
+		"spinner": spinner, "landmark": landmark, "stage_2": stage_2, "stage_3": stage_3,
 	}
 
 func _set_ring(ring: Node3D, m: Material) -> void:
@@ -183,6 +268,7 @@ func _set_ring(ring: Node3D, m: Material) -> void:
 		(c as MeshInstance3D).material_override = m
 
 func sync(lifelines, rigging, clock: float, rig_mode: bool) -> void:
+	var vstage: int = lifelines.vitality_stage()
 	for sid in _sites:
 		var v: Dictionary = _sites[sid]
 		var s: Dictionary = v["spec"]
@@ -207,6 +293,8 @@ func sync(lifelines, rigging, clock: float, rig_mode: bool) -> void:
 			(v["flare_mat"] as StandardMaterial3D).emission_energy_multiplier = 1.2 + 2.4 * maxf(0.0, sin(clock * 5.0))
 		var after: Node3D = v["after"]
 		after.visible = done
+		(v["stage_2"] as Node3D).visible = done and vstage >= 2
+		(v["stage_3"] as Node3D).visible = done and vstage >= 3
 		if not done:
 			continue
 		var vill: Array = v["villagers"]
@@ -221,3 +309,29 @@ func sync(lifelines, rigging, clock: float, rig_mode: bool) -> void:
 				var rise := fposmod(float(k) * 3.4 + clock * 2.4, 17.0)
 				puff.position.y = 15.5 + rise
 				puff.position.x = -12.0 + rise * 0.16
+
+	# Animate automated Inter-Island Wooden Ferry Barges between restored pairs!
+	for idx in _barges.size():
+		var bd: Dictionary = _barges[idx]
+		var spec: Dictionary = bd["spec"]
+		var live := true
+		for req_id in spec["req"]:
+			if not lifelines.is_restored(str(req_id)):
+				live = false
+				break
+		bd["active"] = live
+		var bnode: Node3D = bd["node"]
+		bnode.visible = live
+		if not live:
+			continue
+		var ph := fposmod(clock * float(spec["speed"]) + float(idx) * 0.31, 1.0)
+		var forward := ph < 0.5
+		var t := (ph * 2.0) if forward else (2.0 - ph * 2.0)
+		var pa: Vector3 = spec["a"]
+		var pb: Vector3 = spec["b"]
+		var pos := pa.lerp(pb, t)
+		pos.y = 0.9 + sin(clock * 1.6 + float(idx) * 2.0) * 0.14
+		var dir := (pb - pa) if forward else (pa - pb)
+		bnode.position = pos
+		bnode.rotation.y = atan2(dir.x, -dir.z)
+		bd["pos"] = pos

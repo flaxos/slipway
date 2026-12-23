@@ -270,7 +270,8 @@ func _ready() -> void:
 	var preview_siege := "--siege-preview" in OS.get_cmdline_user_args()
 	var preview_lifelines := "--lifelines-preview" in OS.get_cmdline_user_args()
 	var preview_contraptions := "--contraptions-preview" in OS.get_cmdline_user_args()
-	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege or preview_lifelines or preview_contraptions
+	var preview_awakened := "--awakened-archipelago-preview" in OS.get_cmdline_user_args()
+	var preview_fleet := "--fleet-preview" in OS.get_cmdline_user_args() or preview_return or preview_evening or preview_breach or preview_orlov or preview_clipper or preview_regatta or preview_outpost or preview_crown_bases or preview_grand_world or preview_rigging or preview_carrier or preview_pirates or preview_living or preview_siege or preview_lifelines or preview_contraptions or preview_awakened
 	if "--escort-preview" in OS.get_cmdline_user_args() or preview_survey or preview_kiln or preview_fleet:
 		no_save = true
 		career.leg = Career.Leg.COMPLETE
@@ -496,6 +497,35 @@ func _ready() -> void:
 						sim.has_flown = true
 						sim.speed = 0.0
 						sim.throttle = 0.0
+					if preview_awakened:
+						career.clock = 216.0  # Phase L3 Cascading 4-Biome Lifelines showcase (4/6 live, barges running, Drydock unlocked!)
+						career.kiln.deliver(150.0)
+						career.scrip = 2600
+						career.lifelines.spools = 4
+						# Restore Kiln, Wren, Far Lantern & Deadman's Arch with real grounded rigs!
+						var ak1: Dictionary = career.rigging.place_module("pontoon", Vector3(959.0, 0.9, -370.0), career.balance())
+						var ak2: Dictionary = career.rigging.place_module("pylon", Vector3(1045.0, 24.5, -381.0), career.balance())
+						career.rigging.link_nodes(str(ak1.get("id", "")), str(ak2.get("id", "")))
+						var aw1: Dictionary = career.rigging.place_module("pontoon", Vector3(123.0, 0.9, -327.0), career.balance())
+						var aw2: Dictionary = career.rigging.place_module("lift", Vector3(153.0, 93.0, -393.0), career.balance())
+						career.rigging.link_nodes(str(aw1.get("id", "")), str(aw2.get("id", "")))
+						var al1: Dictionary = career.rigging.place_module("pontoon", Vector3(-1112.0, 0.9, -539.0), career.balance())
+						var al2: Dictionary = career.rigging.place_module("pylon", Vector3(-1157.0, 7.5, -599.0), career.balance())
+						var al3: Dictionary = career.rigging.place_module("pylon", Vector3(-1172.0, 4.2, -474.0), career.balance())
+						career.rigging.link_nodes(str(al1.get("id", "")), str(al2.get("id", "")))
+						career.rigging.link_nodes(str(al1.get("id", "")), str(al3.get("id", "")))
+						var aa1: Dictionary = career.rigging.place_module("pylon", Vector3(-3265.0, 289.0, -835.0), career.balance())
+						var aa2: Dictionary = career.rigging.place_module("pylon", Vector3(-2925.0, 272.0, -535.0), career.balance())
+						career.rigging.link_nodes(str(aa1.get("id", "")), str(aa2.get("id", "")))
+						career.lifelines.check_restorations(career.rigging)
+						career.rigging.place_module("drydock", Vector3(2805.0, 0.9, -430.0), career.balance())
+						sim.pos = Vector3(2680.0, 115.0, -380.0)
+						sim.yaw = 1.95
+						sim.wet = false
+						sim.on_deck = false
+						sim.has_flown = true
+						sim.speed = 34.0
+						sim.throttle = 0.55
 					if preview_siege:
 						career.clock = 216.0  # R6 Sky-Dreadnought Boss Siege showcase over terracotta Red-Arch Pirate Reef!
 						career.kiln.deliver(150.0)
@@ -1608,10 +1638,11 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	outpost_view.sync(career.outpost, career.clock, dt)
 	bases_view.sync(career.bases, career.clock)
 	grand_regions.tick(career.clock, dt)
-	var rig_ev: Dictionary = career.rigging.tick(dt, squall)
+	var has_cranes: bool = career.lifelines.has_swivel_cranes()
+	var rig_ev: Dictionary = career.rigging.tick(dt, squall, has_cranes)
 	if int(rig_ev.get("banked", 0)) > 0 and career.lifelines.restored_count() > 0:
 		# Goods flowing along live lifelines pay a dividend into the rigging purse.
-		career.rigging.pending_scrip += Lifelines.DIVIDEND_PER_LIFELINE * career.lifelines.restored_count()
+		career.rigging.pending_scrip += career.lifelines.dividend_per_lifeline() * career.lifelines.restored_count()
 	if not str(rig_ev.get("inflated", "")).is_empty():
 		audio_cues.sound("steam")
 		audio_cues.sound("lamp")
@@ -1628,7 +1659,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		speak(str(hspec["speaker"]), str(hspec["surfaced_line"]), "SALVAGE", 8.0)
 		flash(str(hspec["surfaced_line"]))
 		save_career()
-	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, rig_ground.get("pos", rigging_cursor) if rigging_mode else rigging_cursor, squall, career.salvage_hoist)
+	rigging_view.sync(career.rigging, career.clock, dt, sim.pos, rigging_mode, rig_ground.get("pos", rigging_cursor) if rigging_mode else rigging_cursor, squall, career.salvage_hoist, has_cranes)
 	salvage_hoist_view.sync(career.salvage_hoist, career.rigging, career.clock)
 	if rigging_mode:
 		rigging_view.set_ghost_state(bool(rig_ground.get("ok", true)), rigging_cursor, rig_ground.get("pos", rigging_cursor), true)
@@ -1743,7 +1774,7 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	cockpit_hud.update_combat_hud(show_ret, ret_name, h_frac, career.combat.gunner_mode_label(), not career.combat.harpoon_target_id.is_empty(), player_safe_sky)
 	if rigging_mode:
 		var yard_short := _spool_yard_short()
-		rigging_hud.sync_rigging(career.rigging, rigging_kind, career.balance(), rigging_cursor, rig_ground, career.lifelines.spools, career.lifelines.spool_cap(_on_carrier_deck()), career.lifelines.objective_text(career.rigging), yard_short)
+		rigging_hud.sync_rigging(career.rigging, rigging_kind, career.balance(), rigging_cursor, rig_ground, career.lifelines.spools, career.lifelines.spool_cap(_on_carrier_deck()), career.lifelines.objective_text(career.rigging), yard_short, career.lifelines.has_drydock_unlock())
 	escort_view.sync(career.escort, sim.pos, career.clock)
 	cormorant.sync(career.passage, dt)
 	audio_cues.carrier_sound(sim.pos.distance_to(career.passage.pos) < 210.0 and not career.passage.moored(),
@@ -3540,6 +3571,8 @@ func workshop_port() -> String:
 		return "Port Orlov"
 	if at_wayfarer():
 		return "Wayfarer Outpost"
+	if not career.rigging.drydock_near(sim.pos, 40.0).is_empty():
+		return "Floating Drydock"
 	return ""
 
 func workshop_pill_label() -> String:
@@ -4234,7 +4267,7 @@ func update_board() -> void:
 	cockpit_hud.set_board_open(chart_open or board_view.visible or settings_open)
 	if chart_open:
 		chart_view.sync_chart(career, sim.pos, sim.yaw, sky_clock.report_at(career.clock), _last_active_target, chart_pin_id,
-			wingman_view.active(), wingman_view.mode_label(), wingman_view.pos, corsair_view.threat_live(), corsair_view.pos)
+			wingman_view.active(), wingman_view.mode_label(), wingman_view.pos, corsair_view.threat_live(), corsair_view.pos, lifelines_view.active_barge_positions())
 		return
 	if not board_view.visible:
 		return
@@ -5203,6 +5236,10 @@ func _fly_cable_verb() -> void:
 	flash(str(nres.get("message", "")))
 
 func _rigging_place_current() -> void:
+	if rigging_kind == "drydock" and not career.lifelines.has_drydock_unlock():
+		audio_cues.sound("strain", 0.85)
+		flash("Floating Drydock locked — reconnect Deadman's Arch Watch-Post first to unlock it!")
+		return
 	_update_rig_ground()
 	if not bool(rig_ground.get("ok", false)):
 		audio_cues.sound("strain", 0.85)
@@ -5333,7 +5370,7 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 		speak(str(whs["speaker"]), str(whs["surfaced_line"]), "SALVAGE", 8.0)
 	grand_regions.tick(career.clock, dt)
 	leviathan_view.sync(career.leviathan, career.clock, dt, career.fortress)
-	rigging_view.sync(career.rigging, career.clock, dt, pilot_walk.pos, false, Vector3.ZERO, sky_clock.squall_at(career.clock), career.salvage_hoist)
+	rigging_view.sync(career.rigging, career.clock, dt, pilot_walk.pos, false, Vector3.ZERO, sky_clock.squall_at(career.clock), career.salvage_hoist, career.lifelines.has_swivel_cranes())
 	salvage_hoist_view.sync(career.salvage_hoist, career.rigging, career.clock)
 	living_world.tick(career.clock, career.leviathan)
 	var walk_safe: bool = career.combat.in_safe_haven(pilot_walk.pos)

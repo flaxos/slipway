@@ -139,7 +139,7 @@ func run() -> void:
 	scene.sim.speed = 0.0
 	tick()
 	tap(KEY_I)
-	check(scene.rigging_mode and scene.rigging_hud.visible and scene.rigging_hud.mod_buttons.size() == 9, "3x3 Rigging Blueprint HUD opens with all 9 modules")
+	check(scene.rigging_mode and scene.rigging_hud.visible and scene.rigging_hud.mod_buttons.size() == 10, "Rigging Blueprint HUD opens with all 10 modules")
 	tap(KEY_9)
 	scene.rigging_cursor = Vector3(2345.0, 345.0, -895.0)
 	tap(KEY_ENTER)

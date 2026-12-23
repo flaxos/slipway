@@ -75,9 +75,16 @@ const MODULES := [
 		"cost": 130,
 		"summary": "Ridge windmill winch (35 m+ ledge) · +35/cycle & +40% network payout during squalls",
 	},
+	{
+		"kind": "drydock",
+		"key": KEY_0,
+		"name": "Floating Drydock",
+		"cost": 150,
+		"summary": "Mobile outer-biome Workshop & hull repair cradle (unlocks at Deadman's Arch · +45/cycle)",
+	},
 ]
 
-const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret", "beacon_mast", "windmill"]
+const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret", "beacon_mast", "windmill", "drydock"]
 const THERMAL_CHAIN_BONUS := 35
 
 var nodes: Array[Dictionary] = []
@@ -129,6 +136,8 @@ func is_over_hot_spring(pos: Vector3) -> bool:
 func snap_position(kind: String, raw_pos: Vector3) -> Vector3:
 	match kind:
 		"pontoon":
+			return Vector3(raw_pos.x, 0.9, raw_pos.z)
+		"drydock":
 			return Vector3(raw_pos.x, 0.9, raw_pos.z)
 		"balloon":
 			# Starts at low tethered staging altitude and hoists smoothly to BALLOON_OPERATING_Y once linked!
@@ -340,6 +349,23 @@ func active_windmill_count() -> int:
 			c += 1
 	return c
 
+func active_drydock_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "drydock":
+			c += 1
+	return c
+
+func active_pontoon_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "pontoon" and link_count_for(str(n["id"])) > 0:
+			c += 1
+	return c
+
+func drydock_near(pos: Vector3, radius := 40.0) -> Dictionary:
+	return nearest_node(pos, radius, "drydock")
+
 func award_thermal_chain() -> Dictionary:
 	thermal_chains_completed += 1
 	thermal_bonus_earned += THERMAL_CHAIN_BONUS
@@ -361,11 +387,12 @@ func beacon_updraft_at(pos: Vector3) -> float:
 			best = maxf(best, 14.0 * (1.0 - hd / 58.0))
 	return best
 
-func cycle_payout(squall := 0.0) -> int:
+func cycle_payout(squall := 0.0, has_cranes := false) -> int:
 	if links.is_empty():
 		return 0
 	var wm := active_windmill_count()
-	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25 + active_beacon_count() * 40 + wm * 35
+	var crane_bonus := active_pontoon_count() * 45 if has_cranes else 0
+	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25 + active_beacon_count() * 40 + wm * 35 + active_drydock_count() * 45 + crane_bonus
 	var mult := 1.0 + float(active_pulley_count()) * 0.35
 	if squall > 0.25 and wm > 0:
 		mult *= 1.40
@@ -410,7 +437,7 @@ func collect_earnings() -> Dictionary:
 		"message": "Wren: Collected +%d scrip from your operating rigging & pulley network!" % pay,
 	}
 
-func tick(dt: float, squall := 0.0) -> Dictionary:
+func tick(dt: float, squall := 0.0, has_cranes := false) -> Dictionary:
 	var newly_inflated := ""
 	# Inflate any tethered hot-spring balloon smoothly up to its 175 m sky-platform elevation!
 	for n in nodes:
@@ -433,7 +460,7 @@ func tick(dt: float, squall := 0.0) -> Dictionary:
 		_cycle_accum += dt
 		while _cycle_accum >= CYCLE_SECONDS:
 			_cycle_accum -= CYCLE_SECONDS
-			var p := cycle_payout(squall)
+			var p := cycle_payout(squall, has_cranes)
 			if p > 0:
 				pending_scrip += p
 				cycles_completed += 1

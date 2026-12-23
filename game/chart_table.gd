@@ -220,7 +220,7 @@ func _make_pill(caption: String, key_code: int) -> Button:
 	b.pressed.connect(func() -> void: action_requested.emit(key_code))
 	return b
 
-func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String, wingman_active := false, wingman_mode := "", wingman_pos := Vector3.ZERO, corsair_active := false, corsair_pos := Vector3.ZERO) -> void:
+func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report: String, active_target: Vector3, pin_id: String, wingman_active := false, wingman_mode := "", wingman_pos := Vector3.ZERO, corsair_active := false, corsair_pos := Vector3.ZERO, barges: Array = []) -> void:
 	weather_label.text = "%s   ·   %d scrip" % [weather_report, career.balance()]
 	pin_btn.visible = not pin_id.is_empty()
 	wingman_btn.visible = career.service.staffed() and not career.fleet.active() and not career.service.transferring()
@@ -241,7 +241,8 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		boss_btn.text = "8 · Ironhook" if career.fortress.boss_alive else "8 · Hunt Ironhook"
 
 	var has_seismic: bool = career.fleet.has_base(FleetDispatch.SEISMIC)
-	var breach_unlocked: bool = career.leg == Career.Leg.COMPLETE and career.service.staffed()
+	var has_mirror: bool = career.lifelines.has_signal_mirror()
+	var breach_unlocked: bool = (career.leg == Career.Leg.COMPLETE and career.service.staffed()) or has_mirror
 	var tide_txt := "EXPOSED (%ds)" % ceili(career.window_seconds()) if career.window_open() else "Opens in %ds" % ceili(career.window_seconds())
 	var shoulder_txt := "OPEN" if Kiln.south_open(career.clock) else "CLOSED"
 	var breach_txt := "Quiet"
@@ -256,18 +257,19 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 			breach_pos = site["pos"]
 			breach_name = str(site["name"])
 			breach_txt = "BREACH %s (%ds)" % [breach_name, ceili(career.breach.active_remaining(career.clock))]
-		elif has_seismic and career.breach.is_warning(career.clock):
+		elif (has_seismic or has_mirror) and career.breach.is_warning(career.clock):
 			breach_visible = true
 			breach_warn = true
 			breach_pos = site["pos"]
 			breach_name = str(site["name"])
 			breach_txt = "TREMOR %s (%ds)" % [breach_name, ceili(career.breach.warn_remaining(career.clock))]
-	var seis_tag := " [SEISMIC]" if has_seismic else ""
+	var seis_tag := " [MIRROR]" if has_mirror else (" [SEISMIC]" if has_seismic else "")
 	var reg = career.regatta
 	var bases = career.bases
 	var exp_txt := " · Postcards %d/6" % reg.postcards.size() if (reg.postcards.size() > 0 or reg.gannet_owned or reg.races_finished > 0) else ""
 	var mesa_txt := " · Mesas %d/12 · Caves %d/3" % [bases.total_built_tiers(), bases.charted_caves.size()] if (bases.total_built_tiers() > 0 or bases.charted_caves.size() > 0) else ""
-	var life_txt := "\nLifelines restored %d/%d · Cable aboard %d spool%s" % [career.lifelines.restored_count(), Lifelines.SITES.size(), career.lifelines.spools, "" if career.lifelines.spools == 1 else "s"]
+	var mirror_txt := " · Relics %d/3 · Vitality %d/3" % [career.salvage_hoist.recovered_count(), career.lifelines.vitality_stage()] if has_mirror else ""
+	var life_txt := "\nLifelines restored %d/%d · Cable aboard %d spool%s%s" % [career.lifelines.restored_count(), Lifelines.SITES.size(), career.lifelines.spools, "" if career.lifelines.spools == 1 else "s", mirror_txt]
 	intel_label.text = "Kettle Tide%s: %s  ·  Shoulder: %s\nBlink-Island: %s%s%s%s" % [seis_tag, tide_txt, shoulder_txt, breach_txt, exp_txt, mesa_txt, life_txt]
 
 	# Single-location fleet ledger (Albatross, Moth, optional Sovereign-6 & Gannet Mk.II, Cormorant)
@@ -452,6 +454,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"raid_pos": career.economy.active_raid_pos,
 		"boss_alive": career.fortress.boss_alive,
 		"lifeline_sites": _lifeline_markers(career),
+		"ferry_barges": barges,
 		"salvage_relics": career.salvage_hoist.active_sites(),
 		"boss_pos": career.fortress.boss_pos,
 		"boss_hp": career.fortress.boss_hp_fraction(),
@@ -689,6 +692,12 @@ class _ChartCanvas extends Control:
 			draw_rect(Rect2(sp_pos + Vector2(-2, -8), Vector2(stw + 4, 10)), Color(PaletteRef.IRON_DARK, 0.88), true)
 			draw_rect(Rect2(sp_pos + Vector2(-2, -8), Vector2(stw + 4, 10)), Color(scol, 0.72), false, 1.0)
 			draw_string(font, sp_pos, stag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, scol)
+
+		# Automated Inter-Island Ferry Barges running between restored Lifeline communities
+		for bg in state.get("ferry_barges", []):
+			var bgp := world_to_map(bg["pos"])
+			var bd := PackedVector2Array([bgp + Vector2(0, -4.5), bgp + Vector2(4.5, 0), bgp + Vector2(0, 4.5), bgp + Vector2(-4.5, 0)])
+			draw_colored_polygon(bd, PaletteRef.BRASS_BRIGHT)
 
 		# Colossal 195 m Pirate Sky-Dreadnought (The Ironhook) live boss marker!
 		if bool(state.get("boss_alive", false)):

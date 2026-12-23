@@ -125,7 +125,7 @@ func run() -> void:
 
 	# Objective is front and centre once the chapter is complete
 	park(Region.KILN_MOUTH)
-	check(scene.active_instruction().begins_with("Lifeline 1/3 · Kiln Bay Fuel Line"), "Cue line states the first lifeline objective (%s)" % scene.active_instruction())
+	check(scene.active_instruction().begins_with("Lifeline 1/6 · Kiln Bay Fuel Line"), "Cue line states the first lifeline objective (%s)" % scene.active_instruction())
 
 	# 3. Kiln Bay — grounded placement, rejected placement, cable rules, spools
 	park(Vector3(930.0, 0.9, -330.0))
@@ -235,7 +235,7 @@ func run() -> void:
 	scene.rigging_cursor = Vector3(-1112.0, 40.0, -539.0)
 	tap(KEY_L)
 	check(not r2.is_empty() and scene.career.lifelines.is_restored("lantern_moor"), "Two moor lines to separate rock: Far Lantern reconnected")
-	check(scene.career.lifelines.all_restored() and scene.active_instruction().begins_with("All three lifelines are live"), "All three lifelines restored")
+	check(scene.career.lifelines.restored_count() == 3 and scene.active_instruction().begins_with("Lifeline 4/6"), "First three lifelines restored; outer-biome lifelines next")
 	close_rigging()
 
 	# 6. Harpoon anchor bolt only bites real rock
@@ -260,7 +260,7 @@ func run() -> void:
 	# 7. Chart shows the reconnected network
 	park(Region.KILN_MOUTH)
 	tap(KEY_M)
-	check(scene.chart_view.visible and scene.chart_view.intel_label.text.contains("Lifelines restored 3/3"), "Chart intel reports 3/3 lifelines")
+	check(scene.chart_view.visible and scene.chart_view.intel_label.text.contains("Lifelines restored 3/6"), "Chart intel reports 3/6 lifelines")
 	await capture("chart-lifelines-restored")
 	tap(KEY_ESCAPE)
 
@@ -268,7 +268,7 @@ func run() -> void:
 	var saved: Dictionary = scene.career.record()
 	var reloaded := Career.new()
 	check(reloaded.restore(saved), "Lifelines career reloads cleanly")
-	check(reloaded.lifelines.all_restored() and reloaded.lifelines.spools == scene.career.lifelines.spools, "Restored islands and carried spools persist")
+	check(reloaded.lifelines.restored_count() == 3 and reloaded.lifelines.spools == scene.career.lifelines.spools, "Restored islands and carried spools persist")
 	check(reloaded.balance() == scene.career.balance(), "Exact balance persists")
 
 	scene.free()

@@ -31,6 +31,10 @@ static func _check_kind(kind: String, probe: Dictionary) -> Dictionary:
 			if water:
 				return {"ok": true, "surface": "water"}
 			return {"ok": false, "reason": "Pontoons float — move the cursor out over open water."}
+		"drydock":
+			if water:
+				return {"ok": true, "surface": "water"}
+			return {"ok": false, "reason": "Floating Drydocks float — move the cursor out over open water."}
 		"turret":
 			if water:
 				return {"ok": true, "surface": "water"}

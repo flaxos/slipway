@@ -62,6 +62,49 @@ const SITES := [
 		"gift_text": "The raft's lighthouse is lit — Far Lantern becomes a free spool yard.",
 		"live_line": "Plover: She's holding! Both lines taut and the lighthouse is burning for the first time since the Surge. Come by for cable any time.",
 	},
+	{
+		"id": "solstice_exchange",
+		"name": "Solstice Thermal Exchange",
+		"island": "Solstice Hub",
+		"speaker": "ada",
+		"need": "The geothermal cauldron below Solstice needs a feeder tether. Float a pontoon on the lagoon and link it to a Hot-Spring Lift Balloon over the spring.",
+		"mode": "connect",
+		"a": {"pos": Vector3(2950.0, 0.9, -520.0), "r": 120.0, "kinds": ["balloon"], "label": "Solstice cauldron · Hot-Spring Lift Balloon"},
+		"b": {"pos": Vector3(2820.0, 0.9, -460.0), "r": 85.0, "kinds": ["pontoon"], "label": "Solstice lagoon · Wooden Pontoon"},
+		"pay": 280,
+		"gift": "swivel_cranes",
+		"gift_text": "Swivel Harbour Cranes unlocked — linked pontoons earn +45/cycle & yards load 2 spools at a time.",
+		"live_line": "Ada: Solstice cauldron's roaring through the exchange! Fitting swivel brass cranes onto every linked pontoon — double-loading spools from here on out.",
+	},
+	{
+		"id": "deadmans_watch",
+		"name": "Deadman's Arch Watch-Post",
+		"island": "Deadman's Arch",
+		"speaker": "bram",
+		"need": "Corsairs own the arch until the beacons speak. Bolt towers atop both North and South Arch Pillars and string a high watch-line across the gap.",
+		"mode": "connect",
+		"a": {"pos": Vector3(-3265.0, 289.0, -835.0), "r": 65.0, "kinds": TOWER_KINDS, "label": "North Arch Pillar · pylon or tower"},
+		"b": {"pos": Vector3(-2925.0, 272.0, -535.0), "r": 65.0, "kinds": TOWER_KINDS, "label": "South Arch Pillar · pylon or tower"},
+		"pay": 320,
+		"gift": "drydock_unlock",
+		"gift_text": "Floating Drydock [I → 0] unlocked — build a mobile Workshop & repair cradle anywhere over open water.",
+		"live_line": "Bram: Both arch pillars are singing clear across Deadman's gap! Salvaged blueprints for a Floating Drydock — build it anywhere out on the reef [I → 0].",
+	},
+	{
+		"id": "highspire_relay",
+		"name": "Highspire Bell-Relay",
+		"island": "Highspire Citadel",
+		"speaker": "wren",
+		"need": "Too steep and too tall for one straight line. Chain a 2-hop relay from the Highspire sea pontoon through an intermediate balloon up to the rim ledge.",
+		"mode": "relay",
+		"min_hops": 2,
+		"a": {"pos": Vector3(220.0, 0.9, -4190.0), "r": 95.0, "kinds": ["pontoon"], "label": "Highspire sea · Wooden Pontoon"},
+		"b": {"pos": Vector3(220.0, 391.7, -4410.0), "r": 85.0, "kinds": TOWER_KINDS, "label": "Highspire rim ledge · pylon or tower"},
+		"pay": 380,
+		"gift": "signal_mirror",
+		"gift_text": "Signal Mirror Relay live — full Chart Table intel (Blink-Islands, Relics & Vitality) + 30 scrip lifeline dividend.",
+		"live_line": "Wren: Listen to the Highspire bell echoing over the cloud sea! Every signal mirror across the archipelago is flashing in sync.",
+	},
 ]
 
 var spools := 0
@@ -83,6 +126,28 @@ func restored_count() -> int:
 
 func all_restored() -> bool:
 	return restored.size() >= SITES.size()
+
+func has_swivel_cranes() -> bool:
+	return is_restored("solstice_exchange")
+
+func has_drydock_unlock() -> bool:
+	return is_restored("deadmans_watch")
+
+func has_signal_mirror() -> bool:
+	return is_restored("highspire_relay")
+
+func vitality_stage() -> int:
+	var n := restored.size()
+	if n >= 5:
+		return 3
+	if n >= 3:
+		return 2
+	if n >= 1:
+		return 1
+	return 0
+
+func dividend_per_lifeline() -> int:
+	return 30 if has_signal_mirror() else DIVIDEND_PER_LIFELINE
 
 func next_site() -> Dictionary:
 	for s in SITES:
@@ -125,15 +190,22 @@ func load_spool(pos: Vector3, on_carrier: bool, available_scrip: int) -> Diction
 	if spools >= cap:
 		return {"ok": false, "message": "Hold full: %d/%d cable spools (%d kg)." % [spools, cap, roundi(spool_mass())]}
 	var cost := int(yard["cost"])
-	if available_scrip < cost:
+	var batch := 2 if has_swivel_cranes() else 1
+	var room := cap - spools
+	var want := mini(batch, room)
+	if cost > 0:
+		want = mini(want, available_scrip / cost)
+	if want <= 0:
 		return {"ok": false, "message": "A spool costs %d scrip (%d available)." % [cost, available_scrip]}
-	spools += 1
-	spent_spools += cost
+	spools += want
+	spent_spools += cost * want
+	var total_cost := cost * want
 	return {
 		"ok": true,
-		"cost": cost,
-		"message": "%s: loaded a %d m cable spool (%s) — %d/%d aboard, %d kg." % [
-			str(yard["name"]), roundi(spool_metres()), "free" if cost == 0 else "-%d scrip" % cost, spools, cap, roundi(spool_mass())
+		"loaded": want,
+		"cost": total_cost,
+		"message": "%s: loaded %d × %d m cable spool%s (%s) — %d/%d aboard, %d kg." % [
+			str(yard["name"]), want, roundi(spool_metres()), "" if want == 1 else "s", "free" if total_cost == 0 else "-%d scrip" % total_cost, spools, cap, roundi(spool_mass())
 		],
 	}
 
@@ -161,9 +233,9 @@ static func zone_nodes(rigging, zone: Dictionary) -> Array[String]:
 			out.append(str(n["id"]))
 	return out
 
-static func _connected(rigging, from_ids: Array[String], to_ids: Array[String]) -> bool:
+static func _min_hops(rigging, from_ids: Array[String], to_ids: Array[String]) -> int:
 	if from_ids.is_empty() or to_ids.is_empty():
-		return false
+		return -1
 	var adj: Dictionary = {}
 	for lk in rigging.links:
 		var a := str(lk["a"])
@@ -174,19 +246,21 @@ static func _connected(rigging, from_ids: Array[String], to_ids: Array[String]) 
 			adj[b] = []
 		(adj[a] as Array).append(b)
 		(adj[b] as Array).append(a)
-	var seen: Dictionary = {}
-	var queue: Array = from_ids.duplicate()
+	var dist: Dictionary = {}
+	var queue: Array = []
 	for f in from_ids:
-		seen[f] = true
+		dist[f] = 0
+		queue.append(f)
 	while not queue.is_empty():
 		var cur := str(queue.pop_front())
+		var d := int(dist[cur])
 		if cur in to_ids:
-			return true
+			return d
 		for nb in adj.get(cur, []):
-			if not seen.has(nb):
-				seen[nb] = true
+			if not dist.has(nb):
+				dist[nb] = d + 1
 				queue.append(nb)
-	return false
+	return -1
 
 ## Progress summary for one site: what is in place, what is missing.
 static func site_progress(rigging, s: Dictionary) -> Dictionary:
@@ -202,9 +276,14 @@ static func site_progress(rigging, s: Dictionary) -> Dictionary:
 			elif lb in a_ids and la in b_ids:
 				anchors[la] = true
 		var need := int(s.get("moor_lines", 2))
-		return {"a": not a_ids.is_empty(), "b": anchors.size() >= 1, "lines": anchors.size(), "need": need, "done": anchors.size() >= need}
-	var done := _connected(rigging, a_ids, b_ids)
-	return {"a": not a_ids.is_empty(), "b": not b_ids.is_empty(), "lines": 1 if done else 0, "need": 1, "done": done}
+		return {"a": not a_ids.is_empty(), "b": anchors.size() >= 1, "lines": anchors.size(), "need": need, "hops": 1 if anchors.size() >= need else 0, "done": anchors.size() >= need}
+	var hops := _min_hops(rigging, a_ids, b_ids)
+	if str(s["mode"]) == "relay":
+		var min_h := int(s.get("min_hops", 2))
+		var relay_done := hops >= min_h
+		return {"a": not a_ids.is_empty(), "b": not b_ids.is_empty(), "lines": 1 if relay_done else 0, "need": min_h, "hops": hops, "done": relay_done}
+	var done := hops >= 1
+	return {"a": not a_ids.is_empty(), "b": not b_ids.is_empty(), "lines": 1 if done else 0, "need": 1, "hops": hops, "done": done}
 
 ## Returns newly restored sites (exactly once each); pays out and unlocks gifts.
 func check_restorations(rigging) -> Array[Dictionary]:
@@ -222,7 +301,7 @@ func check_restorations(rigging) -> Array[Dictionary]:
 func objective_text(rigging) -> String:
 	var s := next_site()
 	if s.is_empty():
-		return "All three lifelines are live — the archipelago is talking again. Keep the lines flying and the goods moving."
+		return "All six lifelines are live — the whole archipelago is awake and humming."
 	var prog := site_progress(rigging, s)
 	var step := ""
 	if not bool(prog["a"]):
@@ -231,10 +310,12 @@ func objective_text(rigging) -> String:
 		step = "Place: %s." % str(s["b"]["label"])
 	elif str(s["mode"]) == "moor":
 		step = "Moor lines %d/%d — link the pontoon to another rock anchor." % [int(prog["lines"]), int(prog["need"])]
+	elif str(s["mode"]) == "relay":
+		step = "2-hop relay required — link through an intermediate balloon/pylon (not 1 direct span)."
 	else:
 		step = "Link the two ends with cable (L in Rigging, or fly it with N)."
-	return "Lifeline %d/3 · %s — %s  [I] Rigging · %d spool%s aboard" % [
-		restored.size() + 1, str(s["name"]), step, spools, "" if spools == 1 else "s"
+	return "Lifeline %d/%d · %s — %s  [I] Rigging · %d spool%s aboard" % [
+		restored.size() + 1, SITES.size(), str(s["name"]), step, spools, "" if spools == 1 else "s"
 	]
 
 func record() -> Dictionary:

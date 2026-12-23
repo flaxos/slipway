@@ -35,6 +35,7 @@ const SHORT_NAMES := {
 	"turret": "Flak",
 	"beacon_mast": "Beacon",
 	"windmill": "Windmill",
+	"drydock": "Drydock",
 }
 
 func _ready() -> void:
@@ -137,7 +138,7 @@ func _btn(txt: String, act: String) -> Button:
 	b.pressed.connect(func() -> void: action_pressed.emit(act))
 	return b
 
-func sync_rigging(rig: Rigging, selected_kind: String, available_scrip: int, cursor_pos: Vector3, ground: Dictionary = {}, spools := 0, spool_cap := 4, objective := "", yard_name := "") -> void:
+func sync_rigging(rig: Rigging, selected_kind: String, available_scrip: int, cursor_pos: Vector3, ground: Dictionary = {}, spools := 0, spool_cap := 4, objective := "", yard_name := "", drydock_unlocked := false) -> void:
 	stats_label.text = "%d Anchors · %d Cables · Cable %d/%d spools · +%d scrip/35s · Purse %d" % [
 		rig.nodes.size(), rig.links.size(), spools, spool_cap, rig.cycle_payout(), rig.pending_scrip
 	]
@@ -161,12 +162,15 @@ func sync_rigging(rig: Rigging, selected_kind: String, available_scrip: int, cur
 	spool_btn.disabled = yard_name.is_empty() or spools >= spool_cap
 	for kind in mod_buttons:
 		var b: Button = mod_buttons[kind]
+		if kind == "drydock":
+			b.text = "0 Drydock (150)" if drydock_unlocked else "0 Drydock [Arch]"
+			b.disabled = not drydock_unlocked
 		var st := _btn_selected if kind == selected_kind else _btn_normal
 		b.add_theme_stylebox_override("normal", st)
 		b.add_theme_stylebox_override("hover", _btn_selected if kind == selected_kind else _btn_hover)
 		b.add_theme_stylebox_override("pressed", _btn_selected)
 	var cost := int(spec.get("cost", 0))
 	place_btn.text = "Enter · Build (-%d)" % cost
-	place_btn.disabled = available_scrip < cost
+	place_btn.disabled = available_scrip < cost or (selected_kind == "drydock" and not drydock_unlocked)
 	collect_btn.text = "C · Collect +%d" % rig.pending_scrip
 	collect_btn.disabled = rig.pending_scrip <= 0
