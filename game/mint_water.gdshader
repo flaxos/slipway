@@ -21,11 +21,16 @@ uniform float zeppelin_glow : hint_range(0.0, 1.5) = 0.0;
 uniform vec4 basin_blue : source_color = vec4(0.07, 0.24, 0.46, 1.0);
 uniform vec4 basin_shelf : source_color = vec4(0.16, 0.46, 0.60, 1.0);
 uniform float shadow_weight = 0.25;
+uniform vec2 focus_xz = vec2(-320.0, 620.0);
+uniform float sea_state : hint_range(0.0, 2.0) = 1.0;
+uniform vec3 sun_dir = vec3(-0.62, 0.24, -0.76);
 uniform vec2 reef_center;
 uniform vec2 reef_radii = vec2(1.0);
 uniform float reef_mouth;
 uniform float reef_half_gap;
 varying vec3 world;
+varying vec2 base_xz;
+varying float g_amp_scale;
 
 vec3 _u_srgb(vec3 c) {
 	return OUTPUT_IS_SRGB ? c : pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
@@ -49,16 +54,18 @@ float vnoise(vec2 p) {
 }
 
 vec2 wave_slope(vec2 p, float t) {
+	// Six rotated trig swell + capillary components (C-infinity smooth, zero square-lattice artifacts!)
 	float w1 = p.x * 0.137 + p.y * 0.089 - t * 1.18;
 	float w2 = p.x * -0.071 + p.y * 0.211 - t * 1.47;
 	float w3 = p.x * 0.263 - p.y * 0.173 + t * 1.83;
 	float w4 = p.x * -0.191 - p.y * 0.317 - t * 2.21;
-	vec2 warp = vec2(sin(w1) * 1.6 + cos(w2) * 1.1, cos(w1) * 1.3 - sin(w3) * 0.9);
-	float n1 = vnoise((p + warp) * 0.085 + vec2(t * 0.12, -t * 0.09));
-	float n2 = vnoise((p - warp * 0.6) * 0.195 + vec2(-t * 0.18, t * 0.14));
+	float w5 = p.x * 0.412 + p.y * 0.338 - t * 2.65;
+	float w6 = p.x * -0.355 + p.y * 0.449 + t * 2.94;
+	float warp_x = sin(w1 * 0.7 + w3 * 0.4) * 0.18;
+	float warp_z = cos(w2 * 0.7 - w4 * 0.4) * 0.18;
 	return vec2(
-		cos(w1) * 0.15 + cos(w2) * -0.08 + cos(w3) * 0.09 + (n1 - 0.5) * 0.30,
-		cos(w1) * 0.10 + cos(w2) * 0.17 + cos(w4) * -0.10 + (n2 - 0.5) * 0.30
+		cos(w1 + warp_x) * 0.15 + cos(w2) * -0.09 + cos(w3) * 0.10 + cos(w5) * 0.06 + cos(w6) * -0.04,
+		cos(w1 + warp_z) * 0.11 + cos(w2) * 0.17 + cos(w4) * -0.11 + cos(w5) * 0.05 + cos(w6) * 0.05
 	);
 }
 
@@ -71,8 +78,51 @@ float shoal_foam(vec2 p, vec2 center, float inner_r, float outer_r, float t) {
 	return ring * (0.45 + 0.55 * surf);
 }
 
+float bay_shelter(vec2 xz) {
+	float s = 1.0;
+	s = min(s, mix(0.24, 1.0, smoothstep(26.0, 145.0, distance(xz, vec2(-320.0, 635.0)))));
+	s = min(s, mix(0.24, 1.0, smoothstep(24.0, 145.0, distance(xz, vec2(0.0, 10.0)))));
+	s = min(s, mix(0.28, 1.0, smoothstep(24.0, 145.0, distance(xz, vec2(106.0, -343.0)))));
+	s = min(s, mix(0.26, 1.0, smoothstep(28.0, 160.0, distance(xz, vec2(1148.0, -261.0)))));
+	return s;
+}
+
+vec4 gerstner_wave(vec2 p, vec2 d, float amp, float wl, float steep, float spd, float t, inout vec3 tan_x, inout vec3 tan_z) {
+	float k = 6.2831853 / wl;
+	float c = sqrt(9.8 / k) * spd;
+	vec2 dir = normalize(d);
+	float f = k * (dot(dir, p) - c * t);
+	float sf = sin(f);
+	float cf = cos(f);
+	float qa = steep / max(k * amp, 0.001);
+	float a_sin = amp * sf;
+	float wa_cf = k * amp * cf;
+	tan_x += vec3(-dir.x * dir.x * steep * sf, dir.x * wa_cf, -dir.x * dir.y * steep * sf);
+	tan_z += vec3(-dir.x * dir.y * steep * sf, dir.y * wa_cf, -dir.y * dir.y * steep * sf);
+	return vec4(dir.x * qa * amp * cf, a_sin, dir.y * qa * amp * cf, steep * max(sf, 0.0));
+}
+
 void vertex() {
-	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 w0 = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	base_xz = w0.xz;
+	float edge_fade = 1.0 - smoothstep(95.0, 168.0, length(w0.xz - focus_xz));
+	float calm = bay_shelter(w0.xz);
+	float amp_scale = clamp(sea_state, 0.25, 2.0) * calm * edge_fade;
+	g_amp_scale = clamp(sea_state, 0.25, 2.0) * calm;
+	float t = TIME;
+
+	vec3 tan_x = vec3(1.0, 0.0, 0.0);
+	vec3 tan_z = vec3(0.0, 0.0, 1.0);
+	vec3 disp = vec3(0.0);
+
+	// Ultra-smooth long-period ocean swell displacement (wl >= 38 m on 2.5 m grid: zero grazing Mach facets!)
+	if (amp_scale > 0.002) {
+		vec4 g1 = gerstner_wave(w0.xz, vec2(0.84, 0.54), 0.15 * amp_scale, 56.0, 0.18 * amp_scale, 0.92, t, tan_x, tan_z);
+		vec4 g2 = gerstner_wave(w0.xz, vec2(-0.34, 0.94), 0.09 * amp_scale, 38.0, 0.14 * amp_scale, 1.08, t, tan_x, tan_z);
+		disp = g1.xyz + g2.xyz;
+	}
+	VERTEX += disp;
+	world = w0 + disp;
 }
 
 void fragment() {
@@ -97,26 +147,45 @@ void fragment() {
 
 	float horizon = smoothstep(320.0, 9600.0, cam_dist);
 
-	// Calm turquoise Adriatic swells with crisp close-range glassy ripple facets (matches 00:00-00:08 of video!)
+	// Smooth per-pixel Gerstner normals (zero barycentric 5 m facets) + close ripples
+	vec3 px_tx = vec3(1.0, 0.0, 0.0);
+	vec3 px_tz = vec3(0.0, 0.0, 1.0);
+	float px_fade = g_amp_scale * (1.0 - smoothstep(140.0, 620.0, cam_dist));
+	float gerstner_crest = 0.0;
+	if (px_fade > 0.004) {
+		vec4 pg1 = gerstner_wave(base_xz, vec2(0.84, 0.54), 0.24 * px_fade, 42.0, 0.26 * px_fade, 0.92, age, px_tx, px_tz);
+		vec4 pg2 = gerstner_wave(base_xz, vec2(-0.34, 0.94), 0.15 * px_fade, 26.0, 0.22 * px_fade, 1.08, age, px_tx, px_tz);
+		vec4 pg3 = gerstner_wave(base_xz, vec2(0.62, -0.78), 0.08 * px_fade, 14.5, 0.20 * px_fade, 1.24, age, px_tx, px_tz);
+		vec4 pg4 = gerstner_wave(base_xz, vec2(-0.76, -0.65), 0.045 * px_fade, 8.6, 0.16 * px_fade, 1.40, age, px_tx, px_tz);
+		gerstner_crest = clamp(pg1.w + pg2.w * 0.72 + pg3.w * 0.45 + max(pg1.y + pg2.y, 0.0) * 0.95, 0.0, 1.4);
+	}
+	vec3 g_n = normalize(cross(px_tz, px_tx));
 	vec2 slope = wave_slope(p, age);
 	float detail_fade = 1.0 - smoothstep(160.0, 1150.0, cam_dist);
-	float close_rip = 1.0 - smoothstep(28.0, 185.0, cam_dist);
+	float close_rip = 1.0 - smoothstep(28.0, 195.0, cam_dist);
 	float swell_band = sin(p.y * 0.62 + p.x * 0.21 - age * 1.65 + slope.x * 2.4) * 0.55
 		+ sin(p.y * 1.35 - p.x * 0.34 + age * 2.15 + slope.y * 2.2) * 0.30;
-	slope.y += swell_band * 0.26 * close_rip;
-	slope.x += cos(p.x * 0.54 - p.y * 0.28 + age * 1.4) * 0.14 * close_rip;
-	vec3 n = normalize(vec3(-slope.x * (0.38 + 0.68 * detail_fade), 1.0, -slope.y * (0.38 + 0.68 * detail_fade)));
+	slope.y += swell_band * 0.28 * close_rip;
+	slope.x += cos(p.x * 0.54 - p.y * 0.28 + age * 1.4) * 0.16 * close_rip;
+	vec3 rip_n = normalize(vec3(-slope.x * (0.36 + 0.64 * detail_fade), 1.0, -slope.y * (0.36 + 0.64 * detail_fade)));
+	vec3 n = normalize(vec3(rip_n.x + g_n.x * 0.95, rip_n.y, rip_n.z + g_n.z * 0.95));
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - world);
 	float fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 2.75);
 
-	float ribbon_noise = vnoise(vec2(p.x * 0.042 + slope.x * 0.9 + age * 0.07, p.y * 0.145 + slope.y * 0.9 - age * 0.11));
-	float fine_ripple = vnoise(vec2(p.x * 0.18 - age * 0.15, p.y * 0.44 + age * 0.20));
-	float crest = smoothstep(0.58, 0.84, ribbon_noise * 0.64 + fine_ripple * 0.36 + slope.y * 0.24);
+	vec2 p_rot = vec2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
+	float ribbon_noise = vnoise(vec2(p_rot.x * 0.045 + slope.x * 0.8 + age * 0.07, p_rot.y * 0.125 + slope.y * 0.8 - age * 0.11));
+	float fine_ripple = vnoise(vec2(p_rot.x * 0.16 - age * 0.14, p_rot.y * 0.29 + age * 0.18));
+	float lace_noise = vnoise(p_rot * 0.26 - vec2(age * 0.12, age * 0.18));
+	float crest = smoothstep(0.56, 0.84, ribbon_noise * 0.58 + fine_ripple * 0.30 + slope.y * 0.20 + gerstner_crest * 0.26);
+	float whitecap = smoothstep(0.58, 0.82, (gerstner_crest * 0.72 + lace_noise * 0.44) * (0.62 + 0.38 * sea_state)) * (1.0 - smoothstep(220.0, 560.0, cam_dist));
 
-	// 4 distinct regional ocean palettes (rich deep jade-turquoise Adriatic swells at golden/twilight hour!)
+	// Shallow shelf & beach tint around Barnacle Jack's and First Light Bay cove
 	float drift = (vnoise(p * 0.005) - 0.5) * 0.30;
+	float fl_beach = length((p - vec2(-320.0, 692.0)) / vec2(44.0, 22.0));
+	float fl_cove_shelf = clamp(1.0 - smoothstep(0.95, 2.2, fl_beach), 0.0, 1.0);
 	float sunbreak_shelf = clamp((1.0 - smoothstep(40.0, 320.0, length(p - vec2(420.0, 520.0)))) * 0.92
 		+ (1.0 - smoothstep(14.0, 195.0, length(p - vec2(-24.0, 16.0)))) * 0.85
+		+ fl_cove_shelf * 0.88
 		+ (1.0 - smoothstep(24.0, 210.0, abs(p.x - 12.0))) * 0.38 + drift, 0.0, 1.0);
 	vec3 dusk_deep_sb = mix(_u_srgb(deep_water.rgb), vec3(0.05, 0.25, 0.32), clamp(gold_mix * 0.80 + twi_mix * 0.35, 0.0, 0.92));
 	vec3 dusk_shal_sb = mix(_u_srgb(shallows.rgb), vec3(0.11, 0.47, 0.49), clamp(gold_mix * 0.82 + twi_mix * 0.35, 0.0, 0.92));
@@ -171,34 +240,38 @@ void fragment() {
 	water = mix(water, vec3(0.24, 0.80, 0.66), shelf * 0.76);
 	water = mix(water, pearl_s, reef_crest * (0.28 + 0.25 * crest));
 
-	// Animated shoreline surf foam collars (including the new Harbour Volcanic Reef at (-41, 41)!)
+	// Animated shoreline surf foam collars (First Light Bay beach + headlands, Jack's Reef, Shoals & Red-Arch!)
+	float fl_shore_ring = 1.0 - smoothstep(0.0, 0.28, abs(fl_beach + (vnoise(p * 0.09) - 0.5) * 0.22 - 1.06));
+	float fl_surf_wave = smoothstep(0.42, 0.84, sin((fl_beach * 24.0 + age * 2.2) * 0.95) * 0.5 + 0.5);
+	float fl_surf = fl_shore_ring * (0.45 + 0.55 * fl_surf_wave) * (1.0 - smoothstep(0.25, 0.95, 1.0 - lace_noise) * 0.35);
 	float foam = clamp(
 		shoal_foam(p, vec2(420.0, 520.0), 112.0, 146.0, age) * 0.75 +
 		shoal_foam(p, vec2(-66.0, 18.0), 42.0, 62.0, age) * 0.55 +
-		shoal_foam(p, vec2(25.5, 49.5), 6.5, 13.5, age) * 0.72 +
-		shoal_foam(p, vec2(-3100.0, -680.0), 185.0, 228.0, age) * 0.55,
+		shoal_foam(p, vec2(25.5, 49.5), 6.5, 13.5, age) * 0.75 +
+		shoal_foam(p, vec2(-320.0, 565.0), 74.0, 96.0, age) * 0.42 +
+		fl_surf * 0.92 +
+		shoal_foam(p, vec2(-3100.0, -680.0), 185.0, 228.0, age) * 0.62,
 		0.0, 1.0
 	);
-	water = mix(water, pearl_s, foam * (0.48 + 0.32 * crest));
-	water = mix(water, pearl_s, crest * (0.14 * detail_fade + 0.03 + w_citadel * 0.07));
+	water = mix(water, pearl_s, foam * (0.52 + 0.34 * crest));
+	water = mix(water, pearl_s, clamp(crest * (0.14 * detail_fade + 0.03 + w_citadel * 0.07) + whitecap * 0.68, 0.0, 0.86));
 
-	// Low-sun golden specular shimmer path across turquoise ripples (matches 00:00-00:03 of video!)
-	float sun_y = mix(0.065, 0.34, clamp(daylight * (1.0 - gold_mix * 0.60), 0.0, 1.0));
-	vec3 sun_dir = normalize(vec3(-0.62, sun_y, -0.76));
-	vec3 half_vec = normalize(sun_dir + view_dir);
-	float spec_tight = pow(max(dot(n, half_vec), 0.0), mix(34.0, 72.0, 1.0 - gold_mix * 0.45));
-	float spec_broad = pow(max(dot(n, half_vec), 0.0), 12.0) * gold_mix * 0.42;
-	float painterly_glint = smoothstep(0.10, 0.66, spec_tight * 1.45 + spec_broad + crest * 0.22 * spec_tight * 3.8);
-	vec3 glint_tint = mix(vec3(0.58, 0.78, 0.94), mix(vec3(1.0, 0.94, 0.78), vec3(1.0, 0.76, 0.40), gold_mix * 0.85), smoothstep(0.08, 0.58, daylight));
-	water = mix(water, glint_tint, clamp(painterly_glint * (mix(0.24, 0.50, daylight) + gold_mix * 0.24) * (1.0 - sea_mist * 0.55), 0.0, 0.76));
+	// Low-sun golden specular shimmer path across Gerstner ripples (matches Concept Video 1 dusk sheen!)
+	vec3 s_dir = normalize(sun_dir);
+	vec3 half_vec = normalize(s_dir + view_dir);
+	float spec_tight = pow(max(dot(n, half_vec), 0.0), mix(34.0, 74.0, 1.0 - gold_mix * 0.45));
+	float spec_broad = pow(max(dot(n, half_vec), 0.0), 11.0) * gold_mix * 0.46;
+	float painterly_glint = smoothstep(0.10, 0.66, spec_tight * 1.48 + spec_broad + crest * 0.24 * spec_tight * 3.8);
+	vec3 glint_tint = mix(vec3(0.58, 0.78, 0.94), mix(vec3(1.0, 0.94, 0.78), vec3(1.0, 0.76, 0.38), gold_mix * 0.88), smoothstep(0.08, 0.58, daylight));
+	water = mix(water, glint_tint, clamp(painterly_glint * (mix(0.24, 0.52, daylight) + gold_mix * 0.28) * (1.0 - sea_mist * 0.55), 0.0, 0.80));
 
-	// Amber-and-lavender dusk sky Fresnel reflection on calm wave faces (00:06-00:14)
+	// Amber-to-violet dusk sky Fresnel reflection on tilted Gerstner wave faces
 	vec3 sky_refl_day = vec3(0.52, 0.82, 0.96) * w_sunbreak
 		+ vec3(0.92, 0.78, 0.56) * w_caldera
 		+ vec3(0.84, 0.64, 0.50) * w_pirate
 		+ vec3(0.58, 0.76, 0.94) * w_citadel;
-	float sun_facing = clamp(dot(normalize(vec2(-view_dir.x, -view_dir.z)), normalize(vec2(sun_dir.x, sun_dir.z))) * 0.5 + 0.5, 0.0, 1.0);
-	vec3 dusk_refl = mix(vec3(0.36, 0.34, 0.56), vec3(0.98, 0.68, 0.38), pow(sun_facing, 1.25));
+	float sun_facing = clamp(dot(normalize(vec2(-view_dir.x, -view_dir.z)), normalize(vec2(s_dir.x, s_dir.z))) * 0.5 + 0.5, 0.0, 1.0);
+	vec3 dusk_refl = mix(vec3(0.32, 0.27, 0.54), vec3(0.99, 0.65, 0.34), pow(sun_facing, 1.25));
 	sky_refl_day = mix(sky_refl_day, dusk_refl, clamp(gold_mix * 0.86 + twi_mix * 0.38, 0.0, 0.94));
 	vec3 sky_refl = mix(vec3(0.11, 0.17, 0.30), sky_refl_day, smoothstep(0.02, 0.56, daylight));
 	float facet_refl = clamp(fresnel * (0.38 + gold_mix * 0.22) + band_shade * close_rip * gold_mix * 0.20, 0.0, 0.78);

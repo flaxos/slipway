@@ -28,6 +28,7 @@ const LeviathanView = preload("res://game/leviathan_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const NprPipeline = preload("res://game/rendering/npr_pipeline.gd")
+const SeaSkyFx = preload("res://game/rendering/sea_sky_fx.gd")
 
 const JACKS := Vector3(0.0, 0.9, 10.0)
 const WRENS := Vector3(106.0, 0.9, -343.0)
@@ -75,8 +76,9 @@ var propellers: Array[Node3D] = []
 var cam: Camera3D
 var audio_cues: Node
 var wake: Node3D
-var spray: CPUParticles3D
-var touchdown: CPUParticles3D
+var spray: GPUParticles3D
+var touchdown: GPUParticles3D
+var sea_sky := SeaSkyFx.new()
 
 # UI
 var cockpit_hud: Control
@@ -216,15 +218,16 @@ func _make_world() -> void:
 	sunlight.light_color = Color("#ffe2b7")
 	sunlight.light_energy = 0.77
 	sunlight.shadow_enabled = true
+	sunlight.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sunlight.directional_shadow_max_distance = 750.0
 	add_child(sunlight)
-	var water := PlaneMesh.new()
-	water.size = Vector2(26000, 26000)
-	var surface := mesh(self, water, Vector3(0.0, 0.0, -2000.0), Color("#0d5c78"))
-	surface.name = "Sea"
 	sea_mat = ShaderMaterial.new()
 	sea_mat.shader = preload("res://game/mint_water.gdshader")
-	surface.material_override = sea_mat
+	sea_sky.build_gerstner_sea(self, sea_mat)
 	_make_clouds()
+	sea_sky.build_cumulonimbus_impostors(self)
+	var allow_vol := RenderingServer.get_current_rendering_method() != "gl_compatibility" and not RenderingServer.get_current_rendering_method().contains("compatibility")
+	sea_sky.build_volumetric_atmosphere(self, allow_vol)
 	var coast := preload("res://game/terrain/archipelago.tscn").instantiate()
 	coast.name = "Archipelago"
 	add_child(coast)
@@ -273,12 +276,13 @@ func _make_clouds() -> void:
 	var shape := SphereMesh.new()
 	shape.radius = 1.0
 	shape.height = 2.0
-	shape.radial_segments = 16
-	shape.rings = 8
+	shape.radial_segments = 24
+	shape.rings = 12
 	var banks := [
-		[Vector3(-360, 148, -680), 1.15], [Vector3(45, 182, -790), 1.35], [Vector3(420, 155, -720), 1.20],
-		[Vector3(-840, 195, -560), 1.45], [Vector3(960, 210, -540), 1.40], [Vector3(-420, 225, -1820), 1.65],
-		[Vector3(310, 190, -1620), 1.50], [Vector3(-620, 170, 980), 1.30], [Vector3(80, 200, 1240), 1.55],
+		[Vector3(-360, 148, -680), 1.25], [Vector3(45, 188, -790), 1.48], [Vector3(420, 155, -720), 1.28],
+		[Vector3(-840, 205, -560), 1.55], [Vector3(960, 215, -540), 1.50], [Vector3(-420, 235, -1820), 1.75],
+		[Vector3(310, 195, -1620), 1.55], [Vector3(-760, 185, 1080), 1.42], [Vector3(120, 205, 1260), 1.62],
+		[Vector3(-920, 225, 160), 1.65], [Vector3(-580, 178, -220), 1.38], [Vector3(780, 210, 420), 1.45],
 	]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2026
@@ -287,15 +291,17 @@ func _make_clouds() -> void:
 		group.position = spec[0]
 		add_child(group)
 		var s: float = spec[1]
-		for i in 7:
-			var t := (float(i) - 3.0) / 3.0
+		# 9-lobe towering cumulonimbus anvil stacks (wide flat bases + crowned cumulus turrets)
+		for i in 9:
+			var t := (float(i) - 4.0) / 4.0
 			var puff := MeshInstance3D.new()
 			puff.mesh = shape
 			puff.material_override = cloud_mat
 			puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var dome := 1.0 - t * t * 0.65
-			puff.position = Vector3(t * 98.0 * s, dome * 18.0 * s + rng.randf_range(-4.0, 5.0), rng.randf_range(-16.0, 16.0) * s)
-			puff.scale = Vector3((28.0 + dome * 24.0) * s, (10.0 + dome * 19.0) * s, (22.0 + dome * 14.0) * s)
+			var dome := 1.0 - t * t * 0.72
+			var crown := 1.0 if absf(t) < 0.36 else 0.0
+			puff.position = Vector3(t * 108.0 * s, dome * 24.0 * s + crown * 22.0 * s + rng.randf_range(-4.0, 6.0), rng.randf_range(-18.0, 18.0) * s)
+			puff.scale = Vector3((30.0 + dome * 26.0) * s, (12.0 + dome * 22.0 + crown * 14.0) * s, (24.0 + dome * 16.0) * s)
 			group.add_child(puff)
 
 func _make_barnacle_jacks() -> void:
@@ -361,77 +367,11 @@ func _make_plane() -> void:
 			box(prop, Vector3(0.18, 2.22, 0.11), Vector3.ZERO, Palette.INK)
 			propellers.append(prop)
 
-func _puff_texture() -> GradientTexture2D:
-	var grad := Gradient.new()
-	grad.set_color(0, Color(1, 1, 1, 0.92))
-	grad.set_color(1, Color(1, 1, 1, 0.0))
-	grad.add_point(0.45, Color(1, 1, 1, 0.55))
-	var tex := GradientTexture2D.new()
-	tex.width = 32
-	tex.height = 32
-	tex.fill = GradientTexture2D.FILL_RADIAL
-	tex.fill_from = Vector2(0.5, 0.5)
-	tex.fill_to = Vector2(1.0, 0.5)
-	tex.gradient = grad
-	return tex
-
-func _particles(parent: Node3D, count: int, seconds: float, direction: Vector3, tint: Color, burst: bool, puff_size := 0.55) -> CPUParticles3D:
-	var plume := CPUParticles3D.new()
-	plume.amount = count
-	plume.lifetime = seconds
-	plume.one_shot = burst
-	plume.explosiveness = 0.92 if burst else 0.0
-	plume.emitting = false
-	plume.direction = direction
-	plume.spread = 75.0 if burst else 24.0
-	plume.gravity = Vector3(0, -4, 0)
-	plume.initial_velocity_min = 2.5
-	plume.initial_velocity_max = 9.5 if burst else 5.8
-	plume.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	plume.emission_box_extents = Vector3(1.1, 0.07, 0.5)
-	var fade := Gradient.new()
-	fade.set_color(0, Color(tint, 0.58))
-	fade.set_color(1, Color(tint, 0.0))
-	plume.color_ramp = fade
-	var quad := QuadMesh.new()
-	quad.size = Vector2(puff_size, puff_size)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.vertex_color_use_as_albedo = true
-	m.albedo_texture = _puff_texture()
-	quad.material = m
-	plume.mesh = quad
-	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(plume)
-	return plume
-
 func _make_fx() -> void:
-	wake = Node3D.new()
-	wake.name = "Wake"
-	add_child(wake)
-	var foam := _puff_texture()
-	for i in 14:
-		var offset := float(i) + 1.0
-		var fade := 1.0 - smoothstep(1.0, 15.0, offset)
-		for side in [-1.0, 1.0]:
-			var quad := QuadMesh.new()
-			quad.size = Vector2(0.85 + offset * 0.16, 1.55 + offset * 0.24)
-			var m := StandardMaterial3D.new()
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			m.albedo_texture = foam
-			m.albedo_color = Color("#e3f3e8", 0.56 * fade)
-			var patch := MeshInstance3D.new()
-			patch.mesh = quad
-			patch.material_override = m
-			patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			patch.position = Vector3(side * (0.48 + offset * 0.24), 0.06, 2.2 + offset * 0.95)
-			patch.rotation = Vector3(-PI * 0.5, side * 0.24, 0.0)
-			wake.add_child(patch)
-	spray = _particles(self, 46, 0.52, Vector3(0, 0.45, 1), Color("#edf6f0"), false)
-	touchdown = _particles(self, 68, 0.78, Vector3.UP, Color("#f4f8f2"), true, 0.72)
+	var fx := sea_sky.build_wake_and_gpu_spray(self)
+	wake = fx["wake"]
+	spray = fx["spray"]
+	touchdown = fx["touchdown"]
 
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -643,9 +583,7 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		if sim.hard_strike:
 			flash("Hard strike! Turn clear of the rocks.")
 	if sim.just_splashed:
-		touchdown.global_position = Vector3(sim.pos.x, 0.25, sim.pos.z)
-		touchdown.restart()
-		touchdown.emitting = true
+		sea_sky.trigger_touchdown_burst(sim.pos)
 		audio_cues.sound("heavy_splash" if sim.touchdown_vs > 6.2 else "smooth_splash")
 	if not sim.landing_grade.is_empty():
 		last_landing_grade = sim.landing_grade
@@ -669,12 +607,11 @@ func _update_presentation(dt: float) -> void:
 	for prop in propellers:
 		prop.rotation.z += dt * spin
 	var forward := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
-	wake.visible = sim.wet and sim.speed > 2.5
-	wake.position = Vector3(sim.pos.x, 0.0, sim.pos.z)
-	wake.rotation.y = -sim.yaw
-	spray.emitting = sim.wet and sim.speed > 8.0
-	spray.global_position = sim.pos - forward * 2.0 + Vector3.UP * 0.3
+	sea_sky.update_wake_and_spray(sim.pos, sim.yaw, sim.speed, sim.roll, sim.wet, sim.on_step)
 	_update_camera(dt, forward)
+	var snap_xz := Vector2(cam.global_position.x, cam.global_position.z) if cam != null else Vector2(focus_pos().x, focus_pos().z)
+	sea_sky.snap_sea(snap_xz)
+	sea_mat.set_shader_parameter("focus_xz", snap_xz)
 	_update_conditions(false)
 	_sync_world_views(dt)
 	_update_hud(dt)
@@ -711,6 +648,10 @@ func _snap_camera() -> void:
 		var f := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
 		cam.position = sim.pos - f * 18.2 + Vector3.UP * 6.2
 		cam.look_at(sim.pos + f * 9.0)
+	var snap_xz := Vector2(cam.global_position.x, cam.global_position.z)
+	sea_sky.snap_sea(snap_xz)
+	if sea_mat != null:
+		sea_mat.set_shader_parameter("focus_xz", snap_xz)
 
 func _update_conditions(force: bool) -> void:
 	var fp := focus_pos()
@@ -724,12 +665,15 @@ func _update_conditions(force: bool) -> void:
 	var twi: float = sky_clock.twilight_at(clock)
 	var squall: float = sky_clock.squall_at(clock)
 	var mist: float = maxf(sky_clock.mist_at(clock), squall * 0.42)
+	var sun_y := lerpf(0.058, 0.42, clampf(day * (1.0 - gold * 0.64), 0.0, 1.0))
+	var sun_dir := Vector3(-0.62 - 0.14 * gold, sun_y, -0.76 + 0.12 * gold).normalized()
 	var sky_mat := sky_env.sky.sky_material as ShaderMaterial
 	sky_mat.set_shader_parameter("linear_space", 1.0 if npr.is_forward_plus() else 0.0)
 	sky_mat.set_shader_parameter("daylight", day)
 	sky_mat.set_shader_parameter("golden", gold)
 	sky_mat.set_shader_parameter("twilight", twi)
 	sky_mat.set_shader_parameter("sea_mist", mist)
+	sky_mat.set_shader_parameter("sun_dir", sun_dir)
 	sky_mat.set_shader_parameter("upper", biome["sky_upper"])
 	sky_mat.set_shader_parameter("lower", biome["sky_lower"])
 	sky_mat.set_shader_parameter("sun_tint", biome["sun_tint"])
@@ -740,20 +684,30 @@ func _update_conditions(force: bool) -> void:
 	sky_env.fog_density = float(biome["fog_density"]) + 0.0028 * mist
 	var fog_dusk: Color = (biome["fog_color"] as Color).lerp(Color("#c4846c"), gold * 0.65)
 	sky_env.fog_light_color = Color("#1e2440").lerp(fog_dusk, day)
-	var sun_dusk: Color = (biome["sun_color"] as Color).lerp(Color("#ffab52"), gold * 0.85)
+	var sun_dusk: Color = (biome["sun_color"] as Color).lerp(Color("#ffaa4a"), gold * 0.88)
 	sunlight.light_energy = lerpf(0.16, float(biome["sun_energy"]) * lerpf(1.0, 1.18, gold), day) * (1.0 - 0.38 * mist) * (1.0 - 0.28 * squall)
 	sunlight.light_color = Color("#889ec8").lerp(sun_dusk, day)
-	sunlight.rotation_degrees.x = lerpf(-10.5, lerpf(-43.0, -13.5, gold * 0.82), day)
+	var sun_z := sun_dir
+	var sun_x := Vector3.UP.cross(sun_z).normalized()
+	var sun_y_b := sun_z.cross(sun_x).normalized()
+	sunlight.basis = Basis(sun_x, sun_y_b, sun_z)
 	for target in [sea_mat, cloud_mat]:
 		target.set_shader_parameter("daylight", day)
 		target.set_shader_parameter("golden", gold)
 		target.set_shader_parameter("twilight", twi)
 		target.set_shader_parameter("sea_mist", mist)
+		target.set_shader_parameter("sun_dir", sun_dir)
+	var snap_xz := Vector2(cam.global_position.x, cam.global_position.z) if cam != null else Vector2(fp.x, fp.z)
+	sea_sky.snap_sea(snap_xz)
 	sea_mat.set_shader_parameter("distance_haze", fog_dusk)
 	sea_mat.set_shader_parameter("aircraft_xz", Vector2(sim.pos.x, sim.pos.z))
+	sea_mat.set_shader_parameter("sea_state", lerpf(1.0, 1.65, squall))
+	sea_mat.set_shader_parameter("focus_xz", snap_xz)
 	cloud_mat.set_shader_parameter("lit_tint", biome["cloud_lit"])
 	cloud_mat.set_shader_parameter("shadow_tint", biome["cloud_shadow"])
 	cloud_mat.set_shader_parameter("haze_tint", fog_dusk)
+	var use_vol := (npr.preset == "high" and npr.is_forward_plus())
+	sea_sky.sync_atmosphere(use_vol, sky_env, sunlight, sun_dir, day, gold, twi, mist, squall, biome, fog_dusk)
 	for lamp in lamps:
 		lamp.light_energy = lerpf(1.65, 0.62, clampf(day - gold * 0.45, 0.0, 1.0))
 	npr.update_biome_lut(fp, force)

@@ -4,6 +4,7 @@ extends RefCounted
 ## continues to use the stable flat waterline datum.
 
 const SHELTER_CENTERS := [
+	Vector2(-320.0, 635.0),  # First Light Bay wharf & cove
 	Vector2(0.0, 10.0),      # Barnacle Jack's
 	Vector2(106.0, -343.0),  # Wren's Grotto
 	Vector2(138.0, -310.0),  # Iona's slip
