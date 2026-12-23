@@ -32,6 +32,10 @@ const SalvageHoist = preload("res://game/salvage_hoist.gd")
 var salvage_hoist := SalvageHoist.new()
 const TowGlider = preload("res://game/tow_glider.gd")
 var tow_glider := TowGlider.new()
+const LivingHarbour = preload("res://game/living_harbour.gd")
+var living_harbour := LivingHarbour.new()
+const SmugglerRun = preload("res://game/smuggler_run.gd")
+var smuggler_run := SmugglerRun.new()
 const Escort = preload("res://game/kettle_escort.gd")
 var escort = Escort.new()
 const Survey = preload("res://game/outer_survey.gd")
@@ -81,7 +85,7 @@ var recovery_mooring := ""
 const VISITOR_TRAVEL := 26.0
 
 func balance() -> int:
-	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned + clipper.total_earned + regatta.total_earned + outpost.total_earned + bases.total_earned + rigging.total_earned + leviathan.total_earned + combat.total_earned + economy.total_earned + fortress.total_earned + lifelines.total_earned + salvage_hoist.total_earned + tow_glider.total_earned - workshop.spent - fleet.spent_base - clipper.spent_fleet - regatta.spent_regatta - outpost.spent_outpost - bases.spent_bases - rigging.spent_rigging - combat.spent_combat - economy.spent_trade - fortress.spent_fortress - lifelines.spent_spools
+	return scrip + charter.total_paid + workshop.bonus_claimed + fleet.total_earned + breach.total_earned + orlov.total_earned + clipper.total_earned + regatta.total_earned + outpost.total_earned + bases.total_earned + rigging.total_earned + leviathan.total_earned + combat.total_earned + economy.total_earned + fortress.total_earned + lifelines.total_earned + salvage_hoist.total_earned + tow_glider.total_earned + living_harbour.total_earned + smuggler_run.total_earned - workshop.spent - fleet.spent_base - clipper.spent_fleet - regatta.spent_regatta - outpost.spent_outpost - bases.spent_bases - rigging.spent_rigging - combat.spent_combat - economy.spent_trade - fortress.spent_fortress - lifelines.spent_spools
 
 func advance_dispatch() -> Dictionary:
 	return fleet.advance(clock)
@@ -105,14 +109,14 @@ func cargo_mass() -> float:
 		if service.rescue == Service.Rescue.ABOARD:
 			return Service.PASSENGER_MASS
 		match packet:
-			Packet.OUTBOUND: return 105.0
-			Packet.REPLY: return 45.0
-		return charter.mass() + economy.cargo_mass() + lifelines.spool_mass()
+			Packet.OUTBOUND: return 105.0 + living_harbour.cargo_mass() + smuggler_run.cargo_mass()
+			Packet.REPLY: return 45.0 + living_harbour.cargo_mass() + smuggler_run.cargo_mass()
+		return charter.mass() + economy.cargo_mass() + lifelines.spool_mass() + living_harbour.cargo_mass() + smuggler_run.cargo_mass()
 	match leg:
-		Leg.CROWN_RUN: return 480.0
-		Leg.GROTTO_RUN: return 190.0
-		Leg.RETURN_RELIC: return Lanterns.MASS
-	return 0.0
+		Leg.CROWN_RUN: return 480.0 + living_harbour.cargo_mass() + smuggler_run.cargo_mass()
+		Leg.GROTTO_RUN: return 190.0 + living_harbour.cargo_mass() + smuggler_run.cargo_mass()
+		Leg.RETURN_RELIC: return Lanterns.MASS + living_harbour.cargo_mass() + smuggler_run.cargo_mass()
+	return living_harbour.cargo_mass() + smuggler_run.cargo_mass()
 
 func horizontal_distance(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
@@ -468,7 +472,7 @@ func escort_debrief() -> String:
 
 func record() -> Dictionary:
 	return {
-		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "clipper_fleet": clipper.record(), "regatta": regatta.record(), "outpost_charter": outpost.record(), "crown_bases": bases.record(), "rigging": rigging.record(), "leviathan": leviathan.record(), "combat": combat.record(), "economy": economy.record(), "fortress": fortress.record(), "lifelines": lifelines.record(), "salvage_hoist": salvage_hoist.record(), "tow_glider": tow_glider.record(), "leg": leg, "clock": clock, "scrip": scrip,
+		"version": 2, "visitor_started": visitor_started, "recovery_mooring": recovery_mooring, "bellwater_packet": packet, "wrens_service": service.record(), "crown_passage": passage.record(), "last_light_escort": escort.record(), "outer_survey": survey.record(), "kiln_recovery": kiln.record(), "kiln_night_shift": night_shift.record(), "workshop": workshop.record(), "fleet_dispatch": fleet.record(), "blink_breach": breach.record(), "orlov": orlov.record(), "clipper_fleet": clipper.record(), "regatta": regatta.record(), "outpost_charter": outpost.record(), "crown_bases": bases.record(), "rigging": rigging.record(), "leviathan": leviathan.record(), "combat": combat.record(), "economy": economy.record(), "fortress": fortress.record(), "lifelines": lifelines.record(), "salvage_hoist": salvage_hoist.record(), "tow_glider": tow_glider.record(), "living_harbour": living_harbour.record(), "smuggler_run": smuggler_run.record(), "leg": leg, "clock": clock, "scrip": scrip,
 		"lift": lift_working, "missed": missed_windows, "last_missed": last_missed,
 		"routes_flown": routes_flown, "dispatch_remaining": dispatch_remaining,
 		"dispatch_sent": dispatch_sent, "dispatch_paid": dispatch_paid, "charter": charter.record(), Lanterns.ID: lanterns.record(),
@@ -655,7 +659,15 @@ func restore(data: Dictionary) -> bool:
 	var glider_data: Variant = data.get("tow_glider", {}) if version == 2 else {}
 	if not glider_data is Dictionary or not next_glider.restore(glider_data):
 		return false
-	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned + next_clipper.total_earned + next_regatta.total_earned + next_outpost.total_earned + next_bases.total_earned + next_rigging.total_earned + next_leviathan.total_earned + next_combat.total_earned + next_economy.total_earned + next_fortress.total_earned + next_lifelines.total_earned + next_hoist.total_earned + next_glider.total_earned
+	var next_harbour := LivingHarbour.new()
+	var harbour_data: Variant = data.get("living_harbour", {}) if version == 2 else {}
+	if not harbour_data is Dictionary or not next_harbour.restore(harbour_data):
+		return false
+	var next_smuggler := SmugglerRun.new()
+	var smuggler_data: Variant = data.get("smuggler_run", {}) if version == 2 else {}
+	if not smuggler_data is Dictionary or not next_smuggler.restore(smuggler_data):
+		return false
+	var gross_income: int = int(data["scrip"]) + charter.total_paid + next_workshop.bonus_claimed + next_fleet.total_earned + next_breach.total_earned + next_orlov.total_earned + next_clipper.total_earned + next_regatta.total_earned + next_outpost.total_earned + next_bases.total_earned + next_rigging.total_earned + next_leviathan.total_earned + next_combat.total_earned + next_economy.total_earned + next_fortress.total_earned + next_lifelines.total_earned + next_hoist.total_earned + next_glider.total_earned + next_harbour.total_earned + next_smuggler.total_earned
 	if next_workshop.spent + next_fleet.spent_base + next_clipper.spent_fleet + next_regatta.spent_regatta + next_outpost.spent_outpost + next_bases.spent_bases + next_rigging.spent_rigging + next_combat.spent_combat + next_economy.spent_trade + next_fortress.spent_fortress + next_lifelines.spent_spools > gross_income:
 		return false
 	workshop = next_workshop
@@ -674,6 +686,8 @@ func restore(data: Dictionary) -> bool:
 	lifelines = next_lifelines
 	salvage_hoist = next_hoist
 	tow_glider = next_glider
+	living_harbour = next_harbour
+	smuggler_run = next_smuggler
 	night_shift = next_shift
 	kiln = next_kiln
 	survey = next_survey

@@ -115,6 +115,16 @@ const CAST := {
 		"skin": Color("#d9a982"),
 		"prop": "goggles",
 	},
+	"bruno": {
+		"name": "Bruno",
+		"role": "Quartermaster · Blackwater Cave",
+		"accent": Color("#f0b23a"),
+		"coat": Color("#8c3b2b"),
+		"hat": Color("#2b241f"),
+		"hair": Color("#3a2c24"),
+		"skin": Color("#dca882"),
+		"prop": "captain",
+	},
 }
 
 var portrait: _PortraitBadge

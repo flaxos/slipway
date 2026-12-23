@@ -87,12 +87,12 @@ void fragment() {
 	float band_b = 0.5 + 0.5 * cos(y_strata * 0.32 + sin(p.x * 0.019) * 1.9);
 	float strata_mix = clamp(band_a * 0.62 + band_b * 0.32, 0.0, 1.0);
 
-	// 1) Sunbreak Shoals: warm coastal limestone/basalt, golden-yellow sand beaches, lush emerald grass
-	vec3 sb_rock = mix(vec3(0.18, 0.24, 0.25), vec3(0.46, 0.39, 0.27), strata_mix);
-	vec3 sb_earth = vec3(0.49, 0.38, 0.23);
-	vec3 sb_grass_a = vec3(0.17, 0.42, 0.22);
-	vec3 sb_grass_b = vec3(0.44, 0.58, 0.27);
-	vec3 sb_sand = vec3(0.91, 0.78, 0.45);
+	// 1) Sunbreak Shoals: warm coastal limestone/basalt, golden-yellow sand beaches, rich olive-sage coastal meadows
+	vec3 sb_rock = mix(vec3(0.16, 0.21, 0.24), vec3(0.44, 0.37, 0.27), strata_mix);
+	vec3 sb_earth = vec3(0.46, 0.35, 0.22);
+	vec3 sb_grass_a = vec3(0.16, 0.33, 0.20);
+	vec3 sb_grass_b = vec3(0.35, 0.45, 0.24);
+	vec3 sb_sand = vec3(0.88, 0.75, 0.45);
 
 	// 2) Caldera Hot Springs: dark volcanic basalt, glowing ochre sulfur tuff, sage-gold mesa caps
 	vec3 ca_rock = mix(vec3(0.11, 0.15, 0.17), vec3(0.38, 0.26, 0.16), strata_mix);

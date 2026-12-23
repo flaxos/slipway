@@ -4,6 +4,8 @@ extends Node3D
 ## hot-spring balloon sky-hubs, Crown plateaus, or the moving 310 m flight deck of CSS Sovereign Dawn!
 
 const Palette = preload("res://game/palette.gd")
+const LivingHarbour = preload("res://game/living_harbour.gd")
+const SmugglerRun = preload("res://game/smuggler_run.gd")
 
 var active := false
 var pos := Vector3.ZERO
@@ -217,10 +219,21 @@ func tick(dt: float, move_fwd: float, move_turn: float, jump: bool, clock: float
 	if jump and grounded:
 		vy = 6.2
 		grounded = false
+	var target_floor := floor_y
+	if surface_name == "Sunbreak Wooden Pontoon Village":
+		target_floor = LivingHarbour.walkable_floor_y(pos, floor_y)
+	elif surface_name == "Blackwater Subterranean Cave Airbase":
+		var cf := SmugglerRun.walkable_cave_floor_y(pos, floor_y)
+		if cf > 0.0:
+			target_floor = cf
 	vy -= 18.0 * dt
 	pos.y += vy * dt
-	if pos.y <= floor_y:
-		pos.y = floor_y
+	if grounded and target_floor > pos.y and (target_floor - pos.y) <= 1.25:
+		# Smoothly climb exterior timber stairs up to The Bent Prop's 2nd-story lantern deck!
+		pos.y = target_floor
+		vy = 0.0
+	elif pos.y <= target_floor:
+		pos.y = target_floor
 		vy = 0.0
 		grounded = true
 

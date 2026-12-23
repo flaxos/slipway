@@ -206,7 +206,7 @@ func _build_harbor_skiffs() -> void:
 	var red_m := _std_mat(Color("#b84333"), 0.80)
 	var glow_m := _std_mat(Palette.AMBER_GLOW, 0.4, 1.4)
 	var specs := [
-		{"pos": Vector3(-11.0, 0.4, 34.0), "yaw": 0.45},
+		{"pos": Vector3(34.0, 0.4, 24.0), "yaw": 0.45},
 		{"pos": Vector3(-56.0, 0.4, -4.0), "yaw": -0.82},
 		{"pos": Biomes.SUNBREAK_SANDBAR + Vector3(-92.0, 0.4, 14.0), "yaw": 1.15},
 		{"pos": Biomes.SUNBREAK_SANDBAR + Vector3(-76.0, 0.4, -42.0), "yaw": -0.40},

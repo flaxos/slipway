@@ -16,6 +16,7 @@ const SOLSTICE_SPRING := Vector3(2950.0, 0.9, -520.0)      # Steaming turquoise 
 const SULFUR_SPRING := Vector3(2250.0, 0.9, -1100.0)       # Open geothermal hot-spring anchor (R2 buildable)
 const AMBER_SPRING := Vector3(3520.0, 0.9, -180.0)         # Open geothermal hot-spring anchor (R2 buildable)
 const SUNBREAK_SANDBAR := Vector3(420.0, 0.9, 520.0)       # Yellow-sand coral atoll & wooden pontoon hamlet
+const BLACKWATER_CAVE := Vector3(-780.0, 0.9, 2390.0)      # Misty basalt canyon arch & subterranean smuggler cave airbase
 const DEADMANS_ARCH := Vector3(-3100.0, 0.9, -680.0)       # Colossal terracotta sandstone sea-arch & pirate cove
 const HIGHSPIRE_CITADEL := Vector3(220.0, 420.0, -4550.0)  # 550 m brass fortress spire piercing the cloud sea
 
@@ -51,6 +52,14 @@ const GRAND_LANDMARKS := [
 		"pos": HIGHSPIRE_CITADEL,
 		"kind": "high_citadel",
 		"label_off": Vector2(12, 4),
+	},
+	{
+		"id": "blackwater_cave",
+		"name": "Blackwater Cave Base",
+		"region": SUNBREAK,
+		"pos": BLACKWATER_CAVE,
+		"kind": "atoll",
+		"label_off": Vector2(10, 8),
 	},
 ]
 

@@ -76,6 +76,10 @@ const SalvageHoist = preload("res://game/salvage_hoist.gd")
 const SalvageHoistView = preload("res://game/salvage_hoist_view.gd")
 const TowGlider = preload("res://game/tow_glider.gd")
 const TowGliderView = preload("res://game/tow_glider_view.gd")
+const LivingHarbour = preload("res://game/living_harbour.gd")
+const LivingHarbourView = preload("res://game/living_harbour_view.gd")
+const SmugglerRun = preload("res://game/smuggler_run.gd")
+const SmugglerCoveView = preload("res://game/smuggler_cove_view.gd")
 const ChartTable = preload("res://game/chart_table.gd")
 const Palette = preload("res://game/palette.gd")
 const CREAM := Palette.SAIL
@@ -133,6 +137,23 @@ var _live_mouse_turn := 0.0
 var lifelines_view := LifelinesView.new()
 var salvage_hoist_view := SalvageHoistView.new()
 var tow_glider_view := TowGliderView.new()
+var living_harbour_view := LivingHarbourView.new()
+var smuggler_cove_view := SmugglerCoveView.new()
+var hull_oil_smoke: CPUParticles3D
+var wing_salvage_davit: Node3D
+var wing_salvage_pod: Node3D
+var diesel_soot_left: CPUParticles3D
+var diesel_soot_right: CPUParticles3D
+var step_fan_left: Node3D
+var step_fan_right: Node3D
+var wing_ribbon_mesh := ImmediateMesh.new()
+var wing_ribbon_mi: MeshInstance3D
+var _ribbon_pts_l: Array[Vector3] = []
+var _ribbon_pts_r: Array[Vector3] = []
+var _prop_blur_discs: Array[MeshInstance3D] = []
+var _cam_roll_lag := 0.0
+var _splash_squat := 0.0
+var _soot_burst_timer := 0.0
 var glide_thermals: Array[String] = []
 var rig_ground: Dictionary = {}
 var carrier_turret_mode := false
@@ -251,6 +272,12 @@ func _ready() -> void:
 	add_child(salvage_hoist_view)
 	tow_glider_view.name = "TowGlider"
 	add_child(tow_glider_view)
+	living_harbour_view.name = "LivingHarbour"
+	add_child(living_harbour_view)
+	smuggler_cove_view.name = "SmugglerCoveAndCave"
+	add_child(smuggler_cove_view)
+	smuggler_cove_view.setup(cloud_mat)
+	_attach_plane_salvage_and_wear()
 	add_child(audio_cues)
 	demo = "--demo" in OS.get_cmdline_user_args()
 	no_save = no_save or demo or "--no-save" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args()
@@ -626,9 +653,38 @@ func _ready() -> void:
 		career.dispatch_paid = true
 		sim.pos = Career.GROTTO
 		sim.yaw = -0.62
+	elif "--harbour-preview" in OS.get_cmdline_user_args():
+		no_save = true
+		career.leg = Career.Leg.COMPLETE
+		career.lift_working = true
+		career.lanterns.custody = Salvage.Custody.DELIVERED
+		career.service.accept(Service.Route.LEE)
+		career.service.bring_home()
+		career.scrip = 680
+		career.clock = 233.0  # 18:15 rich golden-hour sunset & lavender twilight over the Living Harbour!
+		sim.pos = Vector3(-1.5, 0.9, 31.0)
+		sim.yaw = -0.78
+	elif "--smuggler-preview" in OS.get_cmdline_user_args():
+		no_save = true
+		career.leg = Career.Leg.COMPLETE
+		career.lift_working = true
+		career.lanterns.custody = Salvage.Custody.DELIVERED
+		career.service.accept(Service.Route.LEE)
+		career.service.bring_home()
+		career.scrip = 720
+		career.clock = 152.0  # Crisp sunlit cumulonimbus cloud-sea lighting over southern Sunbreak!
+		career.smuggler_run.smuggler_livery_unlocked = true
+		career.smuggler_run.smuggler_livery_active = true
+		sim.pos = SmugglerRun.CLOUD_LAUNCH_POS
+		sim.yaw = SmugglerRun.CLOUD_LAUNCH_YAW
+		sim.wet = false
+		sim.has_flown = true
+		sim.speed = 38.0
+		sim.throttle = 0.82
+		career.smuggler_run.start_cloud_dive(sim.pos)
 	elif "--dusk-preview" in OS.get_cmdline_user_args() or "--night-preview" in OS.get_cmdline_user_args():
 		no_save = true
-		career.clock = 300.0 if "--night-preview" in OS.get_cmdline_user_args() else 247.0
+		career.clock = 300.0 if "--night-preview" in OS.get_cmdline_user_args() else 235.0
 	elif not no_save:
 		load_career()
 	sim.apply_tuning(career.workshop.flight_tuning())
@@ -640,8 +696,10 @@ func _ready() -> void:
 	cam.far = 14000.0
 	add_child(cam)
 	cam.current = true
-	cam.position = sim.pos + Vector3(10, 7, 22)
-	cam.look_at(sim.pos + Vector3(0, 1, -8))
+	var init_fwd := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
+	cam.position = sim.pos - init_fwd * 18.2 + Vector3(0.0, 6.2, 0.0)
+	cam.look_at(sim.pos + init_fwd * 10.0 + Vector3(0.0, 1.0, 0.0))
+	audio_cues.setup_spatial_harbour(self, cam)
 	postcard = "--postcard" in OS.get_cmdline_user_args()
 	hud_panel.visible = not postcard
 
@@ -687,6 +745,8 @@ func make_world() -> void:
 	sky.sky_material = palette
 	env.sky = sky
 	env.background_mode = Environment.BG_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.04
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#c0d9d8")
 	env.ambient_light_energy = 0.42
@@ -715,18 +775,27 @@ func make_world() -> void:
 	var coast := preload("res://game/terrain/archipelago.tscn").instantiate()
 	add_child(coast)
 	coast.set_water_features(sea_mat)
+	var jack_plank := LivingWorld.make_timber_material(Color("#765840"), 0.78)
+	var jack_wall := LivingWorld.make_timber_material(Color("#8c6244"), 0.86)
+	var jack_roof := LivingWorld.make_timber_material(Color("#5c3d32"), 0.92)
 	for i in 18:
-		box(self, Vector3(6.8, 0.34, 1.0), Vector3(-9, 0.78, 15.0 - i * 1.07), Color("#7d6350").lerp(CREAM, rng.randf_range(0,0.18)))
+		var dp := box(self, Vector3(6.8, 0.34, 1.0), Vector3(-9, 0.78, 15.0 - i * 1.07), Color("#7d6350").lerp(CREAM, rng.randf_range(0,0.18)))
+		dp.material_override = jack_plank
 	for z in [14.0, 6.0, -3.0]:
 		for x in [-12.2,-5.8]:
-			barrel(self, 0.19, 0.22, 2.8, Vector3(x, 0.45, z), Color("#624f42"))
-	box(self, Vector3(8, 0.6, 10), Vector3(-17, 0.95, 12), Color("#755848"))
-	solid_box(Vector3(5.7, 3.4, 7.1), Vector3(-17, 2.65, 12), Color("#bd8962"))
+			barrel(self, 0.19, 0.22, 2.8, Vector3(x, 0.45, z), Color("#624f42")).material_override = jack_roof
+	box(self, Vector3(8, 0.6, 10), Vector3(-17, 0.95, 12), Color("#755848")).material_override = jack_plank
+	solid_box(Vector3(5.7, 3.4, 7.1), Vector3(-17, 2.65, 12), Color("#bd8962")).material_override = jack_wall
 	for i in [-1, 1]:
 		var roof := box(self, Vector3(3.85, 0.28, 8), Vector3(-17 + i * 1.67, 4.86, 12), Color("#68453e"))
 		roof.rotation.z = -float(i) * 0.38
+		roof.material_override = jack_roof
 	box(self, Vector3(0.07, 1.02, 1.7), Vector3(-14.13, 3.11, 12), GOLD, true)
+	box(self, Vector3(0.11, 1.08, 0.09), Vector3(-14.10, 3.11, 12), Color("#3c2a1e")).material_override = jack_roof
+	box(self, Vector3(0.11, 0.09, 1.76), Vector3(-14.10, 3.11, 12), Color("#3c2a1e")).material_override = jack_roof
 	box(self, Vector3(1.5, 1, 0.08), Vector3(-17, 3.1, 8.42), GOLD, true)
+	box(self, Vector3(0.09, 1.06, 0.11), Vector3(-17, 3.1, 8.39), Color("#3c2a1e")).material_override = jack_roof
+	box(self, Vector3(1.56, 0.09, 0.11), Vector3(-17, 3.1, 8.39), Color("#3c2a1e")).material_override = jack_roof
 	dress_dock()
 	var signpost := place_sign(Vector3(-16.8, 6.12, 12), "BARNACLE JACK’S")
 	signpost.font_size = 54
@@ -959,6 +1028,130 @@ func make_plane() -> void:
 	sovereign_model.hide()
 	gannet_model.hide()
 
+func _attach_plane_salvage_and_wear() -> void:
+	# Deployable brass-and-steel wing salvage davit boom + slung glowing coral relic + low-hull nacelle oil smoke!
+	hull_oil_smoke = flight_particles(plane, 32, 1.35, Vector3(0.15, 0.45, 1.0), Color(0.18, 0.17, 0.17, 0.72), false, 0.62)
+	hull_oil_smoke.position = Vector3(2.85, 1.32, 0.45)
+	hull_oil_smoke.emitting = false
+	wing_salvage_davit = Node3D.new()
+	wing_salvage_davit.name = "WingSalvageDavit"
+	wing_salvage_davit.position = Vector3(-2.65, 1.12, -0.15)
+	wing_salvage_davit.visible = false
+	plane.add_child(wing_salvage_davit)
+	var brass_m := StandardMaterial3D.new()
+	brass_m.albedo_color = Color("#cfa04e")
+	brass_m.metallic = 0.74
+	brass_m.roughness = 0.32
+	var davit_arm := MeshInstance3D.new()
+	var dbm := BoxMesh.new()
+	dbm.size = Vector3(1.85, 0.14, 0.16)
+	davit_arm.mesh = dbm
+	davit_arm.material_override = brass_m
+	davit_arm.position = Vector3(-0.75, 0.25, 0.0)
+	davit_arm.rotation.z = 0.22
+	wing_salvage_davit.add_child(davit_arm)
+	var davit_cable := MeshInstance3D.new()
+	var dcm := CylinderMesh.new()
+	dcm.top_radius = 0.035
+	dcm.bottom_radius = 0.035
+	dcm.height = 1.45
+	davit_cable.mesh = dcm
+	davit_cable.material_override = brass_m
+	davit_cable.position = Vector3(-1.52, -0.35, 0.0)
+	wing_salvage_davit.add_child(davit_cable)
+	wing_salvage_pod = living_harbour_view.build_slung_relic_mini(wing_salvage_davit)
+	wing_salvage_pod.position = Vector3(-1.52, -1.25, 0.0)
+
+	# Phase V2 Tactile Arcade Flight Juice FX:
+	# 1) Throttle-transient dark heavy-oil diesel soot puffs directly from both radial nacelles!
+	diesel_soot_left = flight_particles(plane, 28, 0.85, Vector3(-0.08, 0.12, 1.0), Color(0.14, 0.12, 0.11, 0.84), false, 0.72)
+	diesel_soot_left.position = Vector3(-2.35, 1.38, 0.65)
+	diesel_soot_left.emitting = false
+	diesel_soot_right = flight_particles(plane, 28, 0.85, Vector3(0.08, 0.12, 1.0), Color(0.14, 0.12, 0.11, 0.84), false, 0.72)
+	diesel_soot_right.position = Vector3(2.35, 1.38, 0.65)
+	diesel_soot_right.emitting = false
+
+	# 2) Motion-blurred translucent propeller discs on active airscrew hubs (spin crisply in flight & cave taxi!)
+	var blur_disc_mat := StandardMaterial3D.new()
+	blur_disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	blur_disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	blur_disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	blur_disc_mat.albedo_color = Color(0.88, 0.84, 0.74, 0.24)
+	var disc_cyl := CylinderMesh.new()
+	disc_cyl.top_radius = 1.28
+	disc_cyl.bottom_radius = 1.28
+	disc_cyl.height = 0.03
+	disc_cyl.radial_segments = 18
+	for prop_hub in propellers:
+		var dmi := MeshInstance3D.new()
+		dmi.mesh = disc_cyl
+		dmi.material_override = blur_disc_mat
+		dmi.rotation.x = PI * 0.5
+		dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		prop_hub.add_child(dmi)
+		_prop_blur_discs.append(dmi)
+
+	# 3) Dynamic 3D High-G Curling Wingtip Vapor Ribbons (world-space ImmediateMesh strip!)
+	var rib_mat := StandardMaterial3D.new()
+	rib_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rib_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rib_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rib_mat.vertex_color_use_as_albedo = true
+	wing_ribbon_mi = MeshInstance3D.new()
+	wing_ribbon_mi.mesh = wing_ribbon_mesh
+	wing_ribbon_mi.material_override = rib_mat
+	wing_ribbon_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wing_ribbon_mi)
+
+	# 4) Crisp Sculpted Swept-Feather Cel-Shaded Spray Sheets erupting off both hull chines when planing ON STEP!
+	var fan_mat := StandardMaterial3D.new()
+	fan_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fan_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fan_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	fan_mat.vertex_color_use_as_albedo = true
+	for side_f in [-1.0, 1.0]:
+		var sf: float = float(side_f)
+		var fan_root := Node3D.new()
+		fan_root.visible = false
+		add_child(fan_root)
+		var am := ArrayMesh.new()
+		var verts := PackedVector3Array()
+		var cols := PackedColorArray()
+		# 5 swept anime/Ghibli triangular hydro-spray feathers + low turquoise-white chine foam sheet!
+		for fi in 5:
+			var t := float(fi) / 4.0
+			var ox := sf * (0.45 + t * 1.45)
+			var oy := 0.28 + sin(t * PI) * 0.72 + t * 0.35
+			var oz := -0.35 + t * 2.85
+			var root_p := Vector3(sf * (0.18 + t * 0.22), 0.04, -0.55 + t * 0.85)
+			var crest_a := Vector3(ox, oy, oz)
+			var crest_b := Vector3(ox + sf * 0.42, oy * 0.48, oz + 0.82)
+			var c_base := Color(0.94, 0.99, 1.0, 0.88)
+			var c_tip := Color(0.84, 0.98, 0.99, 0.14)
+			var c_mid := Color(0.92, 0.99, 1.0, 0.62)
+			verts.append_array([root_p, crest_a, crest_b])
+			cols.append_array([c_base, c_mid, c_tip])
+		# Low horizontal V-wake foam ribbon hugging the water surface
+		var w0 := Vector3(sf * 0.15, 0.05, -0.4)
+		var w1 := Vector3(sf * 2.15, 0.06, 3.6)
+		var w2 := Vector3(sf * 0.55, 0.05, 3.9)
+		verts.append_array([w0, w1, w2])
+		cols.append_array([Color(0.98, 1.0, 1.0, 0.82), Color(0.75, 0.96, 0.96, 0.08), Color(0.88, 0.99, 0.99, 0.28)])
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = verts
+		arr[Mesh.ARRAY_COLOR] = cols
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = am
+		fmi.material_override = fan_mat
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fan_root.add_child(fmi)
+		if sf < 0.0:
+			step_fan_left = fan_root
+		else:
+			step_fan_right = fan_root
+
 func make_gannet_airframe(model: Node3D, spinning: bool) -> Array[Node3D]:
 	var airscrews: Array[Node3D] = []
 	var document := GLTFDocument.new()
@@ -1121,29 +1314,30 @@ func sync_workshop_visuals() -> void:
 	var foils: bool = w.is_equipped(Workshop.FOILS)
 	var blower: bool = w.is_equipped(Workshop.BLOWER)
 	var gyro: bool = w.is_equipped(Workshop.GYRO)
-	var token := "%s|%d|%d|%d|%d" % [w.active_livery, int(piezo), int(foils), int(blower), int(gyro)]
+	var smug_liv: bool = bool(career.smuggler_run.smuggler_livery_active)
+	var token := "%s|%d|%d|%d|%d|%d" % [w.active_livery, int(piezo), int(foils), int(blower), int(gyro), int(smug_liv)]
 	if token == _visual_outfit_token:
 		return
 	_visual_outfit_token = token
-	var alb_col: Color = w.active_livery_color(false)
-	var moth_col: Color = w.active_livery_color(true)
-	_tint_airframe(albatross_model, false, alb_col, piezo, foils, blower, gyro)
-	_tint_airframe(moth_model, true, moth_col, piezo, foils, blower, gyro)
-	_tint_airframe(sovereign_model, false, alb_col, piezo, foils, blower, gyro)
-	_tint_airframe(gannet_model, false, alb_col, piezo, foils, blower, gyro)
-	_tint_airframe(regatta_view.gannet_parked, false, alb_col, piezo, foils, blower, gyro)
+	var alb_col: Color = Color("#1e334f") if smug_liv else w.active_livery_color(false)
+	var moth_col: Color = Color("#1e334f") if smug_liv else w.active_livery_color(true)
+	_tint_airframe(albatross_model, false, alb_col, piezo, foils, blower, gyro, smug_liv)
+	_tint_airframe(moth_model, true, moth_col, piezo, foils, blower, gyro, smug_liv)
+	_tint_airframe(sovereign_model, false, alb_col, piezo, foils, blower, gyro, smug_liv)
+	_tint_airframe(gannet_model, false, alb_col, piezo, foils, blower, gyro, smug_liv)
+	_tint_airframe(regatta_view.gannet_parked, false, alb_col, piezo, foils, blower, gyro, smug_liv)
 	if rescue_view.stored_boats.has(Service.ALBATROSS):
-		_tint_airframe(rescue_view.stored_boats[Service.ALBATROSS], false, alb_col, piezo, foils, blower, gyro)
+		_tint_airframe(rescue_view.stored_boats[Service.ALBATROSS], false, alb_col, piezo, foils, blower, gyro, smug_liv)
 	if rescue_view.stored_boats.has(Service.MOTH):
-		_tint_airframe(rescue_view.stored_boats[Service.MOTH], true, moth_col, piezo, foils, blower, gyro)
+		_tint_airframe(rescue_view.stored_boats[Service.MOTH], true, moth_col, piezo, foils, blower, gyro, smug_liv)
 	if wingman_view.models.has(Service.ALBATROSS):
-		_tint_airframe(wingman_view.models[Service.ALBATROSS], false, alb_col, piezo, foils, blower, gyro)
+		_tint_airframe(wingman_view.models[Service.ALBATROSS], false, alb_col, piezo, foils, blower, gyro, smug_liv)
 	if wingman_view.models.has(Service.MOTH):
-		_tint_airframe(wingman_view.models[Service.MOTH], true, moth_col, piezo, foils, blower, gyro)
+		_tint_airframe(wingman_view.models[Service.MOTH], true, moth_col, piezo, foils, blower, gyro, smug_liv)
 	for bid in bent_prop_view.buoy_models:
-		_tint_airframe(bent_prop_view.buoy_models[bid], bid == Service.MOTH, moth_col if bid == Service.MOTH else alb_col, piezo, foils, blower, gyro)
+		_tint_airframe(bent_prop_view.buoy_models[bid], bid == Service.MOTH, moth_col if bid == Service.MOTH else alb_col, piezo, foils, blower, gyro, smug_liv)
 
-func _tint_airframe(root: Node, compact: bool, paint_color: Color, piezo_active: bool, foils_active: bool, blower_active: bool, gyro_active := false) -> void:
+func _tint_airframe(root: Node, compact: bool, paint_color: Color, piezo_active: bool, foils_active: bool, blower_active: bool, gyro_active := false, smuggler_two_tone := false) -> void:
 	if root == null:
 		return
 	var foils_node := root.get_node_or_null("StepFoilsFit") as Node3D
@@ -1166,6 +1360,11 @@ func _tint_airframe(root: Node, compact: bool, paint_color: Color, piezo_active:
 					m = m.duplicate() as StandardMaterial3D
 					mi.set_surface_override_material(s, m)
 				m.albedo_color = paint_color
+			elif m.resource_name == "SailclothCream" or mi.name.contains("SailclothCream"):
+				if mi.get_surface_override_material(s) == null:
+					m = m.duplicate() as StandardMaterial3D
+					mi.set_surface_override_material(s, m)
+				m.albedo_color = Color("#e2a832") if smuggler_two_tone else Color("#f5e4bc")
 			elif m.resource_name == "BoilerCopper" or mi.name.contains("BoilerCopper"):
 				if mi.get_surface_override_material(s) == null:
 					m = m.duplicate() as StandardMaterial3D
@@ -1468,6 +1667,8 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	sim.hull_mass = 2450.0 if racer_clipper else (8600.0 if heavy_clipper else (4690.0 if compact else 5400.0))
 	sim.wing_area = 34.0 if racer_clipper else (68.0 if heavy_clipper else (40.0 if compact else 44.0))
 	var tuning: Dictionary = career.workshop.flight_tuning()
+	if career.living_harbour.coral_condenser_fitted:
+		tuning["thrust_scale"] = float(tuning.get("thrust_scale", 1.0)) * career.living_harbour.condenser_thrust_scale()
 	if racer_clipper:
 		tuning["thrust_scale"] = float(tuning.get("thrust_scale", 1.0)) * 1.26
 		tuning["turn_scale"] = 1.24
@@ -1517,6 +1718,10 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		var pull: Vector3 = tether.pod - sim.pos
 		pull.y = 0.0
 		drift += pull.normalized() * (tether.tension * 2.2)
+	if SmugglerRun.is_inside_cave(sim.pos):
+		drift = Vector3.ZERO
+	elif SmugglerRun.is_in_canyon_or_cove(sim.pos):
+		drift *= 0.22
 	cam_shake = maxf(0.0, cam_shake - dt * 1.8)
 	landing_badge_time = maxf(0.0, landing_badge_time - dt)
 	var was_on_deck: bool = sim.on_deck
@@ -1553,8 +1758,11 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	if not was_wet and sim.wet:
 		var heavy: bool = sim.landing_grade == "Heavy splashdown"
 		var smooth_land: bool = sim.landing_grade == "Smooth splashdown"
-		var splash_cue := "heavy_splash" if heavy else ("smooth_splash" if smooth_land else "splash")
+		var in_smuggler_waters: bool = SmugglerRun.is_in_canyon_or_cove(sim.pos)
+		var splash_cue := "cave_splash" if in_smuggler_waters else ("heavy_splash" if heavy else ("smooth_splash" if smooth_land else "splash"))
 		audio_cues.sound(splash_cue, clampf(1.14 - sim.touchdown_speed / 135.0, 0.77, 1.08))
+		_splash_squat = 1.0
+		_soot_burst_timer = maxf(_soot_burst_timer, 0.42)
 		touchdown.global_position = Vector3(sim.pos.x, 0.25, sim.pos.z)
 		touchdown.initial_velocity_max = 12.5 if heavy else (6.5 if smooth_land else 9.5)
 		touchdown.restart()
@@ -1808,6 +2016,67 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	combat_view.sync(career.combat, sim.pos, dt)
 	sky_fortress_view.sync(career.fortress, career.clock, dt, sim.pos)
 	living_world.tick(career.clock, career.leviathan)
+	var near_derrick_now: bool = sim.wet and sim.speed <= 6.5 and career.living_harbour.near_reef_derrick(sim.pos)
+	var reeling_held: bool = career.living_harbour.relic_state == "reeling" and (bool(actions.get(KEY_F, false)) or boost or bool(actions.get(KEY_SPACE, false)))
+	var lh_ev: Dictionary = career.living_harbour.tick(dt, reeling_held, near_derrick_now)
+	if lh_ev.has("winch_clank"):
+		audio_cues.sound("winch_clank", float(lh_ev["winch_clank"]))
+	if lh_ev.has("vent_jolt") and sim.wet:
+		var jolt_amt := float(lh_ev["vent_jolt"])
+		sim.roll = clampf(sim.roll + sin(career.clock * 19.0) * jolt_amt * dt * 8.0, -0.35, 0.35)
+		cam_shake = maxf(cam_shake, jolt_amt * 1.35)
+	if bool(lh_ev.get("snapped", false)):
+		career.workshop.hull = maxf(Workshop.MIN_HULL, career.workshop.hull - 0.05)
+		audio_cues.sound("strain", 0.78)
+		cam_shake = maxf(cam_shake, 0.42)
+		flash(str(lh_ev.get("message", "")))
+	elif bool(lh_ev.get("breached", false)):
+		sim.cargo_kg = career.cargo_mass()
+		audio_cues.sound("harbour_wake")
+		audio_cues.sound("coin")
+		speak("jack", str(lh_ev.get("message", "")), "SALVAGE", 8.5)
+		flash(str(lh_ev.get("message", "")))
+		save_career()
+	elif lh_ev.has("wager_expired"):
+		audio_cues.sound("escort_call")
+		flash(str(lh_ev["wager_expired"]))
+	if bool(lh_ev.get("cradle_splashed", false)) and sim.wet:
+		audio_cues.sound("smooth_splash")
+		touchdown.global_position = Vector3(sim.pos.x, 0.25, sim.pos.z)
+		touchdown.restart()
+		touchdown.emitting = true
+	var in_cradle_now: bool = sim.wet and sim.speed <= 6.0 and career.living_harbour.near_drydock_cradle(sim.pos)
+	living_harbour_view.sync(career.living_harbour, career.clock, dt, sea_mat, in_cradle_now)
+	var sm_ev: Dictionary = career.smuggler_run.tick(dt, sim.pos, sim.speed, sim.wet, sim.on_step, sim.roll, career.clock)
+	var drd_wake: float = float(sm_ev.get("wake", 0.0))
+	if drd_wake > 0.05 and not sim.wet:
+		cam_shake = maxf(cam_shake, drd_wake * 0.22)
+	if bool(sm_ev.get("dreadnought_horn", false)):
+		audio_cues.sound("dreadnought_horn")
+	if bool(sm_ev.get("beat_a", false)):
+		speak("bruno", "Nice bank under HMS Leviathan Crown’s propwash (+95 Wake Bonus armed)! Roll straight down into the misty basalt gorge!", "SMUGGLER RUN", 7.5)
+		flash("Dreadnought Propwash Wake Banked (+95 bonus armed) — dive for the Volcanic Stone Archway!")
+	if sm_ev.has("gate_whoosh"):
+		audio_cues.sound("arch_whoosh", 0.92 + float(int(sm_ev["gate_whoosh"])) * 0.08)
+	if bool(sm_ev.get("beat_b", false)):
+		audio_cues.sound("arch_whoosh", 1.08)
+		audio_cues.sound("gate_chime")
+		cam_shake = maxf(cam_shake, 0.18)
+		flash("Threaded the Volcanic Stone Archway (+115 bonus armed) — flare onto the Emerald Lagoon buoys!")
+	if bool(sm_ev.get("beat_c", false)):
+		audio_cues.sound("gate_chime", 1.15)
+		flash("Crisp Hydro-Step Splashdown (+65 bonus armed) — taxi straight through the Timber Blast-Doors!")
+	if bool(sm_ev.get("entered_cave", false)):
+		audio_cues.sound("harbour_wake", 0.86)
+		speak("bruno", "Blast-doors clear! Bring her down the center canal to my inner slipway [F] — watch the marshaller’s amber wands!", "BLACKWATER CAVE", 8.5)
+	smuggler_cove_view.sync(career.clock, dt, sim.pos)
+	audio_cues.sync_spatial_harbour(LivingHarbour.zeppelin_pos(career.clock), career.living_harbour.weld_arc_intensity(career.clock), career.living_harbour.relic_state == "reeling", career.living_harbour.cradle_timer > 0.0, SmugglerRun.dreadnought_pos(career.clock))
+	if hull_oil_smoke != null:
+		hull_oil_smoke.emitting = career.workshop.hull < 0.78 and not postcard
+	if wing_salvage_davit != null:
+		wing_salvage_davit.visible = career.living_harbour.relic_state in ["reeling", "slung"]
+	if wing_salvage_pod != null:
+		wing_salvage_pod.visible = career.living_harbour.relic_state == "slung"
 	var near_hostile: Dictionary = career.combat.nearest_hostile(sim.pos, 520.0)
 	var boss_in_range: bool = career.fortress.boss_alive and sim.pos.distance_to(career.fortress.boss_pos) <= 640.0
 	var show_ret: bool = (not player_safe_sky) and (boss_in_range or not near_hostile.is_empty()) and not postcard
@@ -1860,23 +2129,71 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	var tip_y := 0.58 if racer_clipper else (2.04 if heavy_clipper else (1.08 if compact else 1.33))
 	wing_vapor_left.position = Vector3(-tip_x, tip_y, -0.35)
 	wing_vapor_right.position = Vector3(tip_x, tip_y, -0.35)
-	var vapor_on: bool = not sim.wet and (absf(sim.roll) > 0.27 or firing or sim.pitch > 0.23)
-	wing_vapor_left.emitting = vapor_on
-	wing_vapor_right.emitting = vapor_on
-	audio_cues.boat_sound(sim.throttle, sim.speed, sim.wet, sim.on_step, firing, compact, absf(sim.roll) / 0.58, dt, heavy_clipper, racer_clipper)
-	plane.position = sim.pos + Vector3(0.0, bob_y, 0.0)
-	plane.rotation = Vector3(sim.pitch + sim.plow_pitch + wave_pitch, -sim.yaw, sim.roll + wave_roll)
+	var high_g_pull: bool = (not sim.wet) and (not sim.on_deck) and (absf(sim.roll) > 0.24 or sim.dive_ratio > 0.28 or sim.pitch_rate > 0.18 or firing or sim.pitch > 0.23)
+	wing_vapor_left.emitting = high_g_pull
+	wing_vapor_right.emitting = high_g_pull
+
+	# State-driven heavy-oil diesel soot coughs (firewalling, steep climb load, OR throttle-chop flare!)
+	if absf(sim.throttle_rate) > 0.16 or ( not sim.wet and sim.throttle > 0.90 and sim.pitch > 0.12 ):
+		_soot_burst_timer = maxf(_soot_burst_timer, 0.28)
+	else:
+		_soot_burst_timer = maxf(0.0, _soot_burst_timer - dt)
+	var soot_active: bool = (_soot_burst_timer > 0.01) and not postcard
+	if diesel_soot_left != null and diesel_soot_right != null:
+		diesel_soot_left.emitting = soot_active
+		diesel_soot_right.emitting = soot_active
+
+	# Stepped V-keel lateral white cel-spray fans & hydrodynamic splashdown hull squat!
+	_splash_squat = move_toward(_splash_squat, 0.0, dt * 2.2)
+	var show_step_fans: bool = sim.wet and (sim.on_step or (_splash_squat > 0.12 and sim.speed > 10.5))
+	if step_fan_left != null and step_fan_right != null:
+		step_fan_left.visible = show_step_fans
+		step_fan_right.visible = show_step_fans
+		if show_step_fans:
+			var fan_sc := clampf(sim.speed / 24.0 + _splash_squat * 0.45, 0.65, 1.45)
+			step_fan_left.position = Vector3(sim.pos.x, 0.08, sim.pos.z) - side * (spray_span * 0.45)
+			step_fan_left.rotation.y = -sim.yaw
+			step_fan_left.scale = Vector3.ONE * fan_sc
+			step_fan_right.position = Vector3(sim.pos.x, 0.08, sim.pos.z) + side * (spray_span * 0.45)
+			step_fan_right.rotation.y = -sim.yaw
+			step_fan_right.scale = Vector3.ONE * fan_sc
+
+	var inside_smuggler_cave: bool = SmugglerRun.is_inside_cave(sim.pos)
+	audio_cues.boat_sound(sim.throttle, sim.speed, sim.wet, sim.on_step, firing, compact, absf(sim.roll) / 0.58, dt, heavy_clipper, racer_clipper, career.workshop.hull, sim.dive_ratio, inside_smuggler_cave)
+	var cradle_y: float = float(career.living_harbour.cradle_lift_height()) if in_cradle_now else 0.0
+	var squat_dip: float = -sin(_splash_squat * PI) * 0.24 if sim.wet else 0.0
+	var squat_pitch: float = -sin(_splash_squat * PI) * 0.065 if sim.wet else 0.0
+	plane.position = sim.pos + Vector3(0.0, (bob_y * (1.0 - clampf(cradle_y, 0.0, 1.0))) + cradle_y + squat_dip, 0.0)
+	plane.rotation = Vector3((sim.pitch + sim.plow_pitch + wave_pitch + squat_pitch) * (1.0 - clampf(cradle_y * 0.7, 0.0, 1.0)), -sim.yaw, (sim.roll + wave_roll) * (1.0 - clampf(cradle_y * 0.7, 0.0, 1.0)))
+	_update_curling_wingtip_ribbons(tip_x, tip_y, high_g_pull and not postcard)
+	var prop_spin_active: bool = (sim.throttle > 0.02 or sim.speed > 1.2 or not sim.wet)
+	for d_disc in _prop_blur_discs:
+		d_disc.visible = prop_spin_active and albatross_model.visible
 	for prop in propellers:
-		prop.rotation.z += dt * (2.2 + sim.throttle * 48.0 + (12.0 if firing else 0.0))
+		prop.rotation.z += dt * ((9.5 if prop_spin_active else 1.8) + sim.throttle * 48.0 + (12.0 if firing else 0.0))
 	for sprop in sovereign_propellers:
 		sprop.rotation.z += dt * (2.2 + sim.throttle * 44.0 + (12.0 if firing else 0.0))
 	for gprop in gannet_propellers:
 		gprop.rotation.z += dt * (3.0 + sim.throttle * 64.0 + (16.0 if firing else 0.0))
-	var bank_side: float = (4.5 if racer_clipper else (6.6 if heavy_clipper else 5.3)) - float(sim.roll) * 4.2
-	var cam_back: float = 15.8 if racer_clipper else (24.5 if heavy_clipper else 18.2)
-	var cam_up: float = (5.2 if racer_clipper else (8.2 if heavy_clipper else 6.2)) + (0.6 if sim.on_step else 0.0)
+
+	# Spring-arm chase camera roll lag, steep-dive FOV stretch & splashdown impact compression!
+	_cam_roll_lag = lerpf(_cam_roll_lag, float(sim.roll), 1.0 - exp(-dt * 2.4))
+	var roll_lag_delta: float = float(sim.roll) - _cam_roll_lag
+	var bank_side: float = (4.5 if racer_clipper else (6.6 if heavy_clipper else 5.3)) - float(sim.roll) * 4.2 - roll_lag_delta * 3.4
+	var cam_back: float = (15.8 if racer_clipper else (24.5 if heavy_clipper else 18.2)) - sim.dive_ratio * 1.8
+	var cam_up: float = (5.2 if racer_clipper else (8.2 if heavy_clipper else 6.2)) + (0.6 if sim.on_step else 0.0) - sin(_splash_squat * PI) * 0.95 + sim.dive_ratio * 1.35
+	if inside_smuggler_cave:
+		bank_side *= 0.35
+		cam_up = minf(cam_up, 5.4)
+	# Scale-aware low-angle awe framing near the Living Harbour & beneath LZ-4 Argent Spire!
+	var zep_pos: Vector3 = LivingHarbour.zeppelin_pos(career.clock)
+	var zep_hd := Vector2(sim.pos.x - zep_pos.x, sim.pos.z - zep_pos.z).length()
+	var zep_awe := (1.0 - smoothstep(45.0, 175.0, zep_hd)) * (1.0 - smoothstep(30.0, 95.0, absf((zep_pos.y - 24.0) - sim.pos.y)))
+	var harbour_awe: float = (1.0 - smoothstep(18.0, 72.0, float(career.horizontal_distance(sim.pos, Career.HOME)))) * (1.0 if sim.wet and sim.speed < 14.0 else 0.0)
+	var awe_blend := clampf(maxf(harbour_awe * 0.75, zep_awe * 0.85), 0.0, 1.0)
+	cam_up -= awe_blend * 2.15
 	var goal: Vector3 = sim.pos - forward * cam_back + side * bank_side + Vector3.UP * cam_up
-	var look_target: Vector3 = sim.pos + forward * 9.0 + Vector3.UP * (0.75 + float(sim.pitch) * 3.5)
+	var look_target: Vector3 = sim.pos + forward * 9.0 + Vector3.UP * (0.75 + float(sim.pitch) * 3.5 + awe_blend * 2.95)
 	if towing:
 		var span: Vector3 = sim.pos.lerp(tether.pod, 0.47)
 		goal = span - forward * 8.0 + side * 15.0 + Vector3.UP * 7.0
@@ -1914,8 +2231,8 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 		if rain_particles.emitting:
 			rain_particles.position = cam.global_position + Vector3(0.0, 11.0, 0.0) - cam.global_transform.basis.z * 21.0
 	if not postcard:
-		cam.rotation.z += sim.roll * 0.13
-	var target_fov: float = 59.0 if postcard else (58.0 + clampf(float(sim.speed) / 55.0, 0.0, 1.0) * 4.5 + (4.5 if firing else 0.0) + (1.2 if sim.step_pop > 0.0 else 0.0))
+		cam.rotation.z += sim.roll * 0.13 + roll_lag_delta * 0.16
+	var target_fov: float = 59.0 if postcard else (58.0 + clampf(float(sim.speed) / 55.0, 0.0, 1.0) * 4.5 + sim.dive_ratio * 7.8 + (4.5 if firing else 0.0) + (1.2 if sim.step_pop > 0.0 else 0.0) + awe_blend * 4.5)
 	cam.fov = lerpf(cam.fov, target_fov, 1.0 - exp(-dt * 4.5))
 	var phase := "On runway" if sim.on_deck else ("Afloat" if sim.wet else ("GLIDE %d/3" % glide_thermals.size() if (sim.silent_glide and glide_thermals.size() > 0) else ("SILENT GLIDE" if sim.silent_glide else "Airborne")))
 	if sim.on_step:
@@ -1926,7 +2243,10 @@ func step_controls(dt: float, power: float, nose: float, turn: float, boost: boo
 	hud.text = "%s   ·   %3.0f km/h   ·   %3.0f m   ·   Throttle %3.0f%%   ·   %s" % [phase, sim.speed*3.6, maxf(0,sim.pos.y-Flight.WATERLINE), sim.throttle*100, sky_clock.report_at(career.clock)]
 	var active_craft_label: String = Regatta.GANNET_NAME if racer_clipper else (Clipper.SOVEREIGN_NAME if heavy_clipper else career.service.craft_name(career.service.active))
 	cockpit_hud.update_header(active_craft_label, career.balance(), career.cargo_mass(), sky_clock.report_at(career.clock), flash_time > 0.0, str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
-	if career.tow_glider.is_towing():
+	if career.living_harbour.relic_state == "reeling":
+		var v_tag: String = "WINCH · SURGE!" if bool(career.living_harbour.is_vent_erupting()) else ("WINCH · VENT!" if bool(career.living_harbour.is_vent_warning()) else "WINCH STRAIN")
+		cockpit_hud.set_tow_gauge(float(career.living_harbour.winch_strain), v_tag)
+	elif career.tow_glider.is_towing():
 		cockpit_hud.set_tow_gauge(career.tow_glider.tension, "TOW TENSION")
 	elif not career.rigging.tug_balloon_id.is_empty():
 		var tv_frac := clampf(career.rigging.tug_vel.length() / 36.0, 0.15, 1.0)
@@ -2359,6 +2679,13 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 			else:
 				audio_cues.sound("strain", 0.85)
 			flash(str(pres.get("message", "")))
+		if pressed.get(KEY_L, false) and board_mode.is_empty() and sim.wet and SmugglerRun.is_inside_cave(sim.pos):
+			var l_res: Dictionary = career.smuggler_run.toggle_smuggler_livery()
+			if bool(l_res.get("ok", false)):
+				audio_cues.sound("wrench")
+				sync_workshop_visuals()
+				save_career()
+			flash(str(l_res.get("message", "")))
 		if pressed.get(KEY_X, false) and board_mode.is_empty():
 			if career.regatta.racing():
 				var wmsg: String = career.regatta.withdraw_race()
@@ -2407,6 +2734,86 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 				audio_cues.sound("lamp")
 				speak(str(sh_res["site"]["speaker"]), result, "SALVAGE", 7.5)
 				settled_handoff = true
+		elif not sim.wet and not career.living_harbour.nearest_mooring_ring(sim.pos, career.clock).is_empty():
+			var zres: Dictionary = career.living_harbour.grapple_zeppelin_mooring()
+			if bool(zres.get("ok", false)):
+				result = str(zres.get("message", ""))
+				audio_cues.sound("zeppelin_horn")
+				audio_cues.sound("coin")
+				speak("sera" if bool(zres.get("had_wager", false)) else "jack", result, "SKY-LINER", 8.5)
+				settled_handoff = true
+			else:
+				audio_cues.sound("strain", 0.85)
+				result = str(zres.get("message", ""))
+		elif sim.wet and sim.speed <= 5.5 and career.living_harbour.near_drydock_cradle(sim.pos) and (career.leg == Career.Leg.COMPLETE or career.living_harbour.relic_state == "slung" or career.workshop.needs_repair()):
+			var dd_res: Dictionary = career.living_harbour.trigger_drydock_cradle(career.workshop, career.balance())
+			if bool(dd_res.get("ok", false)):
+				result = str(dd_res.get("message", ""))
+				audio_cues.sound("weld_strike")
+				audio_cues.sound("winch_clank")
+				if int(dd_res.get("pay", 0)) > 0:
+					audio_cues.sound("coin")
+				speak("wren", result, "DRYDOCK", 8.5)
+				settled_handoff = true
+			else:
+				result = str(dd_res.get("message", ""))
+		elif sim.wet and sim.speed <= 6.5 and SmugglerRun.near_cave_slip(sim.pos):
+			var s_settle: Dictionary = career.smuggler_run.settle_run_at_cave_slip()
+			if bool(s_settle.get("ok", false)):
+				career.workshop.free_touch_up(0.35)
+				sync_workshop_visuals()
+				audio_cues.sound("coin")
+				audio_cues.sound("harbour_wake")
+				var pay_s: int = int(s_settle["payout"])
+				var liv_note := " Unlocked Smuggler Mustard-Gold & Deep Navy livery [L]!" if bool(s_settle.get("unlocked_livery", false)) else ""
+				result = "Bruno: Blackwater Smuggler’s Run complete in %.1fs (%d/3 bonus beats) — +%d scrip!%s" % [float(s_settle["elapsed"]), int(s_settle["beats_hit"]), pay_s, liv_note]
+				speak("bruno", result, "BLACKWATER CAVE", 9.0)
+				settled_handoff = true
+			elif not bool(career.smuggler_run.contraband_active):
+				var cb_res: Dictionary = career.smuggler_run.accept_contraband()
+				sim.cargo_kg = career.cargo_mass()
+				audio_cues.sound("hook")
+				result = str(cb_res.get("message", ""))
+				speak("bruno", result, "BLACKWATER CAVE", 8.5)
+				settled_handoff = true
+			else:
+				result = "Bruno: Deliver that 290 kg Heavy-Oil Manifold to Barnacle Jack’s or Port Orlov [F], or taxi aft to the Cave Hoist [F] to re-launch above the cloud sea!"
+		elif sim.wet and sim.speed <= 6.5 and SmugglerRun.near_cave_relaunch(sim.pos):
+			sim.pos = SmugglerRun.CLOUD_LAUNCH_POS
+			sim.yaw = SmugglerRun.CLOUD_LAUNCH_YAW
+			sim.wet = false
+			sim.on_step = false
+			sim.has_flown = true
+			sim.speed = 38.0
+			sim.vs = -1.5
+			sim.pitch = -0.06
+			sim.roll = 0.0
+			sim.throttle = 0.82
+			var rl_fwd := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
+			cam.position = sim.pos - rl_fwd * 18.2 + Vector3(0.0, 6.2, 0.0)
+			career.smuggler_run.start_cloud_dive(sim.pos)
+			audio_cues.sound("dreadnought_horn")
+			result = "Bruno: Hoisted clear above the sunlit cumulonimbus sea — bank beneath HMS Leviathan Crown and dive for the Archway!"
+			speak("bruno", result, "SMUGGLER RUN", 8.0)
+		elif sim.wet and sim.speed <= 6.5 and bool(career.smuggler_run.contraband_active) and (career.horizontal_distance(sim.pos, Career.HOME) <= 34.0 or career.horizontal_distance(sim.pos, Region.ORLOV_SLIP) <= 45.0):
+			var p_lbl := "Barnacle Jack’s" if career.horizontal_distance(sim.pos, Career.HOME) <= 34.0 else "Port Orlov"
+			var d_cb: Dictionary = career.smuggler_run.deliver_contraband(p_lbl)
+			sim.cargo_kg = career.cargo_mass()
+			audio_cues.sound("coin")
+			audio_cues.sound("lamp")
+			result = str(d_cb.get("message", ""))
+			speak("jack" if p_lbl.begins_with("Barnacle") else "vance", result, "CONTRABAND", 8.5)
+			settled_handoff = true
+		elif sim.wet and sim.speed <= 5.5 and career.living_harbour.near_reef_derrick(sim.pos) and career.living_harbour.relic_state != "reeling":
+			var dr_res: Dictionary = career.living_harbour.start_derrick_salvage()
+			if bool(dr_res.get("ok", false)):
+				audio_cues.sound("hook")
+				audio_cues.sound("winch_clank")
+				result = str(dr_res.get("message", ""))
+				speak("jack", result, "REEF DERRICK", 8.0)
+			else:
+				audio_cues.sound("strain", 0.85)
+				result = str(dr_res.get("message", ""))
 		elif career.tow_glider.is_adrift() and Vector2(sim.pos.x - career.tow_glider.pos.x, sim.pos.z - career.tow_glider.pos.z).length() <= TowGlider.REHOOK_RADIUS:
 			var rh: Dictionary = career.tow_glider.rehook(sim.pos, sim.yaw)
 			if bool(rh.get("ok", false)):
@@ -2703,6 +3110,19 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		target = career.service.return_target(sim.pos) if career.service.rescue == Service.Rescue.ABOARD else (Service.PUNT if career.service.reached_mark else career.service.mark())
 	elif to_basin:
 		target = Region.basin_waypoint(sim.pos, career.packet == Career.Packet.REPLY, Charter.HARBOR)
+	var smuggler_hud_active: bool = career.leg == Career.Leg.COMPLETE and not active and not racing_cup and not heavy_aboard and not express_live and not sos_live and not mail_live and not vault_aboard and not orlov_aboard and not escort_active and not shift_active and not kiln_job and not charting_kiln and not surveying and not viewing_carrier and not rescue_active and not to_basin and chart_pin_id.is_empty() and (career.smuggler_run.run_active or career.smuggler_run.contraband_active)
+	if smuggler_hud_active:
+		if career.smuggler_run.run_active:
+			if sim.pos.z < 1275.0:
+				target = SmugglerRun.dreadnought_pos(career.clock) + Vector3(0.0, -26.0, 0.0)
+			elif sim.pos.z < 1955.0:
+				target = SmugglerRun.ARCH_CENTER
+			elif sim.pos.z < 2265.0:
+				target = SmugglerRun.BLAST_DOOR_POS
+			else:
+				target = SmugglerRun.CAVE_SLIP_POS
+		else:
+			target = Region.ORLOV_SLIP if career.horizontal_distance(sim.pos, Region.ORLOV_SLIP) < career.horizontal_distance(sim.pos, Career.HOME) else Career.HOME
 	var pin_active: bool = not chart_pin_id.is_empty() and career.leg == Career.Leg.COMPLETE \
 		and not racing_cup and not sos_live and not mail_live and not express_live and not vault_aboard and not orlov_aboard and not heavy_aboard and not active and not rescue_active and not escort_active and not surveying and not kiln_job \
 		and not charting_kiln and not viewing_carrier and not to_basin
@@ -2823,6 +3243,23 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	elif pin_active:
 		place_name = "Pin · " + chart_pin_name
 		approach = "Chart pin · M opens chart"
+	elif smuggler_hud_active:
+		if career.smuggler_run.run_active:
+			if sim.pos.z < 1275.0:
+				place_name = "HMS Leviathan Crown · Wake"
+				approach = "Bank beneath the dreadnought keel (+95 scrip)"
+			elif sim.pos.z < 1955.0:
+				place_name = "Volcanic Stone Archway"
+				approach = "Dive & thread the 85 m canyon arch (+115 scrip)"
+			elif sim.pos.z < 2265.0:
+				place_name = "Emerald Lagoon · Blast-Doors"
+				approach = "Flare ON STEP between amber buoys (+65 scrip)"
+			else:
+				place_name = "Blackwater Cave Airbase"
+				approach = "F  Settle Smuggler’s Run at Bruno’s slip"
+		else:
+			place_name = "Port Orlov · Contraband" if target == Region.ORLOV_SLIP else "Barnacle Jack’s · Contraband"
+			approach = "F  Offload Heavy-Oil Manifold (+235 scrip)"
 	if south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT]:
 		place_name = "South Shoulder"
 		approach = "Hold marked height · Q returns to west lights"
@@ -2869,7 +3306,7 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 	if career.kiln.delivered() and not career.kiln.working(career.clock) and sim.pos.distance_to(Region.KILN_SLIP) < 85.0:
 		notice.text = "Ada is fitting the engine · Steam slip opens in %ds" % ceili(career.kiln.ready_at - career.clock)
 	var has_objective: bool = career.leg != Career.Leg.COMPLETE or not career.dispatch_sent or racing_cup or sos_live or mail_live or vault_aboard or orlov_aboard or heavy_aboard or active or rescue_active \
-		or escort_active or surveying or kiln_job or charting_kiln or viewing_carrier or to_basin or pin_active
+		or escort_active or surveying or kiln_job or charting_kiln or viewing_carrier or to_basin or pin_active or smuggler_hud_active
 	cockpit_hud.update_compass(sim.yaw, bearing, place_name, range_m, has_objective)
 	var prompts := collect_plane_prompts(target, place_name, range_m, active, rescue_active, escort_active, surveying, kiln_job, charting_kiln, viewing_carrier, to_basin)
 	cockpit_hud.update_prompts(prompts["primary"], prompts["secondary"], prompts["coach"], dt)
@@ -2877,7 +3314,8 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		or (active and career.charter.accepted == Charter.PUMPS) or viewing_carrier \
 		or express_live or (pin_active and chart_pin_id.begins_with("mesa:")) \
 		or (pin_active and chart_pin_id == "convoy") \
-		or (south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT])
+		or (south_guidance and target in [Region.KILN_SOUTH_LEAD, Region.KILN_SOUTH_SLOT, Region.KILN_SOUTH_EXIT]) \
+		or (smuggler_hud_active and career.smuggler_run.run_active and sim.pos.z < 1955.0)
 	var ring_radius := 14.0 if ring_airborne else (9.0 if (target == career.lanterns.pod or target == career.kiln.tow.pod or target == career.night_shift.tow.pod or target == Service.PUNT or target == Region.RAFT_FLOAT) else 12.0)
 	var ring_ready: bool = not prompts["primary"].is_empty() and range_m <= (88.0 if ring_airborne else 45.0)
 	var show_ring: bool = not racing_cup and (has_objective or not prompts["primary"].is_empty())
@@ -2888,6 +3326,14 @@ func update_career(dt: float, pressed: Dictionary) -> void:
 		save_career()
 
 func build_approach_coach(target: Vector3, place_name: String, range_m: float) -> String:
+	if career.smuggler_run.run_active and place_name in ["HMS Leviathan Crown · Wake", "Volcanic Stone Archway", "Emerald Lagoon · Blast-Doors", "Blackwater Cave Airbase"]:
+		if place_name == "HMS Leviathan Crown · Wake":
+			return "Bank beneath HMS Leviathan Crown’s propwash wake (+95 scrip)"
+		if place_name == "Volcanic Stone Archway":
+			return "Hold canyon dive — thread the 85 m Volcanic Stone Archway (+115 scrip)"
+		if place_name == "Emerald Lagoon · Blast-Doors":
+			return "Taxi straight through the 26 m Timber Blast-Doors into Blackwater Cave" if sim.wet else "Flare ON STEP onto Emerald Lagoon between the amber buoys (+65 scrip)"
+		return "Coast below 23 km/h to Bruno’s inner cave slipway [F]"
 	if career.regatta.racing():
 		var gate_alt: float = career.regatta.current_gate_pos().y
 		var alt_err: float = sim.pos.y - gate_alt
@@ -2975,6 +3421,22 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 	elif sim.wet and sim.speed <= 12.5 and not career.salvage_hoist.nearest_surfaced(sim.pos).is_empty():
 		var sr_spec: Dictionary = career.salvage_hoist.nearest_surfaced(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Recover %s (+%d)" % [str(sr_spec["name"]), int(sr_spec["pay"])]}
+	elif not sim.wet and not career.living_harbour.nearest_mooring_ring(sim.pos, career.clock).is_empty():
+		var z_pay: int = LivingHarbour.ZEPPELIN_BASE_PAY + (LivingHarbour.WAGER_BONUS_PAY if bool(career.living_harbour.wager_active) else 0) + (90 if career.living_harbour.relic_state == "slung" else 0)
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple LZ-4 Argent Spire Mooring Coil (+%d)" % z_pay}
+	elif sim.wet and sim.speed <= 5.5 and career.living_harbour.near_drydock_cradle(sim.pos) and (career.leg == Career.Leg.COMPLETE or career.living_harbour.relic_state == "slung" or career.workshop.needs_repair()):
+		var dd_verb: String = "Drydock Cradle · Weld Coral Relic (+%d)" % (LivingHarbour.REPEAT_RELIC_PAY if bool(career.living_harbour.coral_condenser_fitted) else LivingHarbour.FIRST_RELIC_PAY) if career.living_harbour.relic_state == "slung" else "Hoist into Floating Drydock Cradle (Arc-Weld Hull)"
+		primary = {"key": KEY_F, "key_label": "F", "verb": dd_verb}
+	elif sim.wet and sim.speed <= 6.5 and SmugglerRun.near_cave_slip(sim.pos):
+		var c_verb := "Complete Blackwater Smuggler’s Run · Claim Purse" if (bool(career.smuggler_run.run_active) or bool(career.smuggler_run.beat_a_wake) or bool(career.smuggler_run.beat_b_arch) or bool(career.smuggler_run.beat_c_step)) else ("Load Blackwater Heavy-Oil Manifold (+235)" if not bool(career.smuggler_run.contraband_active) else "Bruno’s Slip · Deliver Manifold to Jack’s/Orlov")
+		primary = {"key": KEY_F, "key_label": "F", "verb": c_verb}
+	elif sim.wet and sim.speed <= 6.5 and SmugglerRun.near_cave_relaunch(sim.pos):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Launch Cloud-Sea Dreadnought Dive Run"}
+	elif sim.wet and sim.speed <= 6.5 and bool(career.smuggler_run.contraband_active) and (career.horizontal_distance(sim.pos, Career.HOME) <= 34.0 or career.horizontal_distance(sim.pos, Region.ORLOV_SLIP) <= 45.0):
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Offload Blackwater Heavy-Oil Manifold (+235)"}
+	elif sim.wet and sim.speed <= 5.5 and career.living_harbour.near_reef_derrick(sim.pos):
+		var der_verb: String = ("Hold F · Reel Relic (%d%% · %s)" % [roundi(float(career.living_harbour.relic_progress) * 100.0), "STEAM SURGE!" if bool(career.living_harbour.is_vent_erupting()) else ("VENT!" if bool(career.living_harbour.is_vent_warning()) else "PULL")]) if career.living_harbour.relic_state == "reeling" else "Drop Derrick Hook · Reef Engine"
+		primary = {"key": KEY_F, "key_label": "F", "verb": der_verb}
 	elif career.tow_glider.is_adrift() and Vector2(sim.pos.x - career.tow_glider.pos.x, sim.pos.z - career.tow_glider.pos.z).length() <= TowGlider.REHOOK_RADIUS:
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Re-hook Adrift Glider-Barge"}
 	elif career.outpost.can_deliver_sos(sim.pos, sim.speed, sim.wet, Career.GROTTO, career.clock):
@@ -3151,6 +3613,9 @@ func collect_plane_prompts(target: Vector3, place_name: String, range_m: float, 
 		var near_lm: Dictionary = career.regatta.nearest_landmark(sim.pos, 280.0)
 		if not near_lm.is_empty() and not (str(near_lm["id"]) in career.regatta.postcards):
 			secondary.append({"key": KEY_P, "key_label": "P", "verb": "Snap Postcard (+45)"})
+	var max_sec := 4 if not primary.is_empty() else 6
+	if secondary.size() > max_sec:
+		secondary.resize(max_sec)
 
 	var coach := ""
 	if primary.is_empty():
@@ -3353,6 +3818,8 @@ func update_conditions() -> void:
 	var biome: Dictionary = Biomes.sample(sim.pos)
 	_current_biome = biome
 	var day: float = sky_clock.light_at(career.clock)
+	var gold: float = sky_clock.golden_at(career.clock)
+	var twi: float = sky_clock.twilight_at(career.clock)
 	var mist: float = sky_clock.mist_at(career.clock)
 	var squall: float = sky_clock.squall_at(career.clock)
 	mist = maxf(mist, squall * 0.42)
@@ -3365,29 +3832,38 @@ func update_conditions() -> void:
 		mist = maxf(mist, 0.28)
 	var sky_mat := sky_env.sky.sky_material as ShaderMaterial
 	sky_mat.set_shader_parameter("daylight", day)
+	sky_mat.set_shader_parameter("golden", gold)
+	sky_mat.set_shader_parameter("twilight", twi)
 	sky_mat.set_shader_parameter("sea_mist", mist)
 	sky_mat.set_shader_parameter("upper", biome["sky_upper"])
 	sky_mat.set_shader_parameter("lower", biome["sky_lower"])
 	sky_mat.set_shader_parameter("sun_tint", biome["sun_tint"])
 	sky_mat.set_shader_parameter("haze_tint", biome["fog_color"])
-	sky_env.ambient_light_energy = lerpf(0.32, float(biome["ambient_energy"]), day)
-	sky_env.ambient_light_color = Color("#587696").lerp(biome["ambient_color"], day)
+	var amb_day: Color = (biome["ambient_color"] as Color).lerp(Color("#7a6894"), clampf(gold * 0.72 + twi * 0.35, 0.0, 0.90))
+	sky_env.ambient_light_energy = lerpf(0.30, float(biome["ambient_energy"]) * lerpf(1.0, 0.88, gold), day)
+	sky_env.ambient_light_color = Color("#464b74").lerp(amb_day, day)
 	sky_env.fog_density = float(biome["fog_density"]) + 0.0028 * mist
-	sky_env.fog_light_color = Color("#1e344a").lerp(biome["fog_color"], day)
-	sunlight.light_energy = lerpf(0.16, float(biome["sun_energy"]), day) * (1.0 - 0.38 * mist) * (1.0 - 0.28 * squall)
-	sunlight.light_color = Color("#98bada").lerp(biome["sun_color"], day)
-	sunlight.rotation_degrees.x = lerpf(-12.0, -43.0, day)
+	var fog_dusk: Color = (biome["fog_color"] as Color).lerp(Color("#c4846c"), gold * 0.65)
+	sky_env.fog_light_color = Color("#1e2440").lerp(fog_dusk, day)
+	var sun_dusk: Color = (biome["sun_color"] as Color).lerp(Color("#ffab52"), gold * 0.85)
+	sunlight.light_energy = lerpf(0.16, float(biome["sun_energy"]) * lerpf(1.0, 1.18, gold), day) * (1.0 - 0.38 * mist) * (1.0 - 0.28 * squall)
+	sunlight.light_color = Color("#889ec8").lerp(sun_dusk, day)
+	sunlight.rotation_degrees.x = lerpf(-10.5, lerpf(-43.0, -13.5, gold * 0.82), day)
 	sea_mat.set_shader_parameter("daylight", day)
+	sea_mat.set_shader_parameter("golden", gold)
+	sea_mat.set_shader_parameter("twilight", twi)
 	sea_mat.set_shader_parameter("sea_mist", mist)
-	sea_mat.set_shader_parameter("distance_haze", biome["fog_color"])
+	sea_mat.set_shader_parameter("distance_haze", fog_dusk)
 	if cloud_mat != null:
 		cloud_mat.set_shader_parameter("daylight", day)
+		cloud_mat.set_shader_parameter("golden", gold)
+		cloud_mat.set_shader_parameter("twilight", twi)
 		cloud_mat.set_shader_parameter("sea_mist", mist)
 		cloud_mat.set_shader_parameter("lit_tint", biome["cloud_lit"])
 		cloud_mat.set_shader_parameter("shadow_tint", biome["cloud_shadow"])
-		cloud_mat.set_shader_parameter("haze_tint", biome["fog_color"])
+		cloud_mat.set_shader_parameter("haze_tint", fog_dusk)
 	for lamp in lamps:
-		lamp.light_energy = lerpf(1.48, 0.62, day)
+		lamp.light_energy = lerpf(1.65, 0.62, clampf(day - gold * 0.45, 0.0, 1.0))
 
 
 func can_berth() -> bool:
@@ -3656,6 +4132,8 @@ func workshop_port() -> String:
 		return "Wayfarer Outpost"
 	if not career.rigging.drydock_near(sim.pos, 40.0).is_empty():
 		return "Floating Drydock"
+	if SmugglerRun.is_inside_cave(sim.pos):
+		return "Blackwater Cave Airbase"
 	return ""
 
 func workshop_pill_label() -> String:
@@ -5427,6 +5905,7 @@ func _can_walk_here() -> bool:
 		return true
 	if sim.wet and (career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 \
 		or career.horizontal_distance(sim.pos, Biomes.SUNBREAK_SANDBAR) <= 130.0 \
+		or SmugglerRun.is_inside_cave(sim.pos) \
 		or not career.rigging.nearest_node(sim.pos, 28.0, "pontoon").is_empty()):
 		return true
 	return false
@@ -5451,11 +5930,14 @@ func _enter_pilot_walk() -> void:
 	elif not near_pontoon.is_empty():
 		var pp: Vector3 = career.rigging.node_world_pos(near_pontoon)
 		pilot_walk.enter(pp + Vector3(0.0, 0.5, 2.0), sim.yaw, "pontoon", str(near_pontoon["label"]), pp, Vector2(12.0, 12.0), pp.y + 0.55, sim.pos)
+	elif SmugglerRun.is_inside_cave(sim.pos):
+		var east_dock_spawn := Vector3(-760.8, 1.18, clampf(sim.pos.z, 2285.0, 2455.0))
+		pilot_walk.enter(east_dock_spawn, 0.0, "pontoon", "Blackwater Subterranean Cave Airbase", Vector3(-780.0, 1.18, 2372.0), Vector2(28.0, 96.0), 1.18, sim.pos)
 	else:
 		# Stepping ashore onto Barnacle Jack's Wooden Pontoon Village & Yellow Sand Beach!
-		var dock_spawn := Vector3(-11.0, 1.05, 11.0) if career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 else (Biomes.SUNBREAK_SANDBAR + Vector3(-78.0, 1.3, -18.0))
-		var center := Vector3(-42.0, 1.05, 14.0) if career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 else Biomes.SUNBREAK_SANDBAR
-		var half := Vector2(46.0, 38.0) if career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 else Vector2(100.0, 80.0)
+		var dock_spawn := Vector3(-11.0, 1.15, 11.0) if career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 else (Biomes.SUNBREAK_SANDBAR + Vector3(-78.0, 1.3, -18.0))
+		var center := Vector3(-34.0, 1.15, 12.0) if career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 else Biomes.SUNBREAK_SANDBAR
+		var half := Vector2(36.0, 34.0) if career.horizontal_distance(sim.pos, Career.HOME) <= 45.0 else Vector2(100.0, 80.0)
 		pilot_walk.enter(dock_spawn, -PI * 0.5, "pontoon", "Sunbreak Wooden Pontoon Village", center, half, dock_spawn.y, sim.pos)
 	audio_cues.sound("radio_click")
 	flash("On foot · %s — W/S Walk · A/D Turn · Space Hop · F Zip/Crew/Hangar/Deck Gun · E Re-board%s." % [
@@ -5486,6 +5968,13 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 	rigging_view.sync(career.rigging, career.clock, dt, pilot_walk.pos, false, Vector3.ZERO, sky_clock.squall_at(career.clock), career.salvage_hoist, career.lifelines.has_swivel_cranes())
 	salvage_hoist_view.sync(career.salvage_hoist, career.rigging, career.clock)
 	living_world.tick(career.clock, career.leviathan)
+	var walk_lh_ev: Dictionary = career.living_harbour.tick(dt, false, false)
+	if walk_lh_ev.has("wager_expired"):
+		flash(str(walk_lh_ev["wager_expired"]))
+	living_harbour_view.sync(career.living_harbour, career.clock, dt, sea_mat, false)
+	smuggler_cove_view.sync(career.clock, dt, sim.pos)
+	bent_prop_view.sync(career, dt)
+	audio_cues.sync_spatial_harbour(LivingHarbour.zeppelin_pos(career.clock), career.living_harbour.weld_arc_intensity(career.clock), false, career.living_harbour.cradle_timer > 0.0, SmugglerRun.dreadnought_pos(career.clock))
 	var walk_safe: bool = career.combat.in_safe_haven(pilot_walk.pos)
 	career.combat.tick(dt, pilot_walk.pos, walk_safe, career.leviathan.pos, false)
 	career.fortress.tick(dt, career.combat, pilot_walk.pos, walk_safe, career.leviathan.pos)
@@ -5498,6 +5987,9 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 	cam.position = cam.position.lerp(wcam, 1.0 - exp(-dt * 6.5))
 	cam.look_at(pilot_walk.pos + wfwd * 4.5 + Vector3.UP * 1.45)
 	var near_npc: Dictionary = living_world.nearest_crew(pilot_walk.pos, 8.5)
+	var on_tavern_balcony: bool = career.living_harbour.near_tavern_balcony(pilot_walk.pos)
+	var on_drydock_walk: bool = career.living_harbour.near_drydock_cradle(pilot_walk.pos, 10.5)
+	var near_bruno: bool = SmugglerRun.near_bruno_on_foot(pilot_walk.pos)
 	var near_zip: Dictionary = {} if pilot_walk.zip_active else _nearest_zipline_from(pilot_walk.pos)
 	var near_relic: Dictionary = {} if pilot_walk.zip_active else career.salvage_hoist.nearest_submerged(pilot_walk.pos, 95.0)
 	var near_sponson := was_carrier and _near_carrier_sponson(pilot_walk.pos)
@@ -5515,6 +6007,12 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 			pri = {"key": KEY_F, "key_label": "F", "verb": "Ride Zip-Line to %s" % str(near_zip["to_n"]["label"])}
 		elif not near_relic.is_empty() and not career.rigging.nearest_balloon_over(near_relic["pos"], SalvageHoist.BALLOON_MAX_RANGE).is_empty():
 			pri = {"key": KEY_F, "key_label": "F", "verb": "Hook Balloon Hoist to %s" % str(near_relic["name"])}
+		elif on_tavern_balcony:
+			pri = {"key": KEY_F, "key_label": "F", "verb": "Talk to Captain Sera · Dusk Zeppelin Wager (+320)"}
+		elif near_bruno:
+			pri = {"key": KEY_F, "key_label": "F", "verb": "Talk to Quartermaster Bruno · Blackwater Smuggler’s Manifest"}
+		elif on_drydock_walk and (career.workshop.needs_repair() or career.living_harbour.relic_state == "slung"):
+			pri = {"key": KEY_F, "key_label": "F", "verb": "Run Floating Drydock Cradle & Arc-Welder"}
 		elif not near_npc.is_empty():
 			pri = {"key": KEY_F, "key_label": "F", "verb": "Talk to %s" % str(near_npc["name"])}
 		elif pilot_walk.near_craft():
@@ -5561,6 +6059,31 @@ func _step_pilot_walk(dt: float, move_fwd: float, move_turn: float, jump: bool, 
 					save_career()
 				flash(str(hres2.get("message", "")))
 				return
+		if on_tavern_balcony:
+			var w_res: Dictionary = career.living_harbour.accept_tavern_wager()
+			audio_cues.sound("mug_clink")
+			speak("sera", str(w_res.get("message", "")), "THE BENT PROP", 9.0)
+			flash(str(w_res.get("message", "")))
+			save_career()
+			return
+		if near_bruno:
+			var br_res: Dictionary = career.smuggler_run.accept_contraband()
+			sim.cargo_kg = career.cargo_mass()
+			audio_cues.sound("mug_clink")
+			speak("bruno", str(br_res.get("message", "")), "BLACKWATER CAVE", 9.0)
+			flash(str(br_res.get("message", "")))
+			save_career()
+			return
+		if on_drydock_walk and (career.workshop.needs_repair() or career.living_harbour.relic_state == "slung"):
+			var wd_res: Dictionary = career.living_harbour.trigger_drydock_cradle(career.workshop, career.balance())
+			audio_cues.sound("weld_strike")
+			audio_cues.sound("winch_clank")
+			if int(wd_res.get("pay", 0)) > 0:
+				audio_cues.sound("coin")
+			speak("wren", str(wd_res.get("message", "")), "DRYDOCK", 8.5)
+			flash(str(wd_res.get("message", "")))
+			save_career()
+			return
 		if not near_npc.is_empty():
 			audio_cues.sound("radio_click")
 			speak(str(near_npc["speaker"]), str(near_npc["line"]), "QUAYSIDE", 9.0)
@@ -5802,3 +6325,58 @@ func _on_controls_changed() -> void:
 	if not no_save:
 		control_settings.save_file(settings_path)
 	audio_cues.sound("radio_click")
+
+func _update_curling_wingtip_ribbons(tip_x: float, tip_y: float, emit_now: bool) -> void:
+	if wing_ribbon_mesh == null or plane == null:
+		return
+	wing_ribbon_mesh.clear_surfaces()
+	var pl_world: Vector3 = plane.to_global(Vector3(-tip_x, tip_y, -0.25))
+	var pr_world: Vector3 = plane.to_global(Vector3(tip_x, tip_y, -0.25))
+	if not _ribbon_pts_l.is_empty() and pl_world.distance_to(_ribbon_pts_l[_ribbon_pts_l.size() - 1]) > 16.0:
+		_ribbon_pts_l.clear()
+		_ribbon_pts_r.clear()
+	if emit_now:
+		_ribbon_pts_l.append(pl_world)
+		_ribbon_pts_r.append(pr_world)
+		if _ribbon_pts_l.size() > 22:
+			_ribbon_pts_l.pop_front()
+			_ribbon_pts_r.pop_front()
+	else:
+		if not _ribbon_pts_l.is_empty():
+			_ribbon_pts_l.pop_front()
+		if not _ribbon_pts_r.is_empty():
+			_ribbon_pts_r.pop_front()
+	if _ribbon_pts_l.size() < 2 or _ribbon_pts_r.size() < 2:
+		return
+	var clk: float = float(career.clock)
+	var cam_p: Vector3 = cam.global_position if cam != null else (plane.global_position + Vector3(0, 5, -18))
+	for side_idx in 2:
+		var pts: Array[Vector3] = _ribbon_pts_l if side_idx == 0 else _ribbon_pts_r
+		var sgn: float = -1.0 if side_idx == 0 else 1.0
+		var n_pts := pts.size()
+		wing_ribbon_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in n_pts:
+			var u := float(i) / float(n_pts - 1)  # 0 = oldest tail, 1 = fresh wingtip
+			var age := 1.0 - u
+			var curl_ang := clk * 9.0 + age * 8.5 * sgn
+			var curl_r := age * 0.24
+			var center := pts[i] + Vector3(cos(curl_ang) * curl_r, sin(curl_ang) * curl_r, 0.0)
+			var tangent: Vector3 = (pts[min(i + 1, n_pts - 1)] - pts[max(i - 1, 0)])
+			if tangent.length_squared() < 1e-5:
+				tangent = Vector3.FORWARD
+			else:
+				tangent = tangent.normalized()
+			var to_cam := (cam_p - center)
+			var side_ribbon := tangent.cross(to_cam)
+			if side_ribbon.length_squared() < 1e-5:
+				side_ribbon = Vector3.RIGHT
+			else:
+				side_ribbon = side_ribbon.normalized()
+			var half_w := lerpf(0.05, 0.24, sin(u * PI * 0.85 + 0.15))
+			var alpha := pow(u, 1.15) * 0.82
+			var off := side_ribbon * half_w
+			wing_ribbon_mesh.surface_set_color(Color(0.97, 0.99, 1.0, alpha))
+			wing_ribbon_mesh.surface_add_vertex(center - off)
+			wing_ribbon_mesh.surface_set_color(Color(0.97, 0.99, 1.0, alpha))
+			wing_ribbon_mesh.surface_add_vertex(center + off)
+		wing_ribbon_mesh.surface_end()

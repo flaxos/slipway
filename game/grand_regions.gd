@@ -161,12 +161,12 @@ func _add_wooden_home(parent: Node3D, pos: Vector3, yaw: float, scale_v := 1.0, 
 	h.rotation.y = yaw
 	h.scale = Vector3.ONE * scale_v
 	parent.add_child(h)
-	var wood_deck: Material = LivingWorld.make_timber_material(Color("#7c593c"), 0.76)
-	var wood_wall: Material = LivingWorld.make_timber_material(Color("#c4966a"), 1.05)
-	var timber_dark := _mat("timber_dark", Color("#523a29"), 0.90)
-	var roof_mat := _mat(roof_key, Color("#a34734") if roof_key == "roof_terra" else Color("#3c6469"), 0.82)
-	var glow_win := _mat("glow_win", Color("#ffb756"), 0.4, 0.0, 1.35)
-	var cloth_awning := _mat("cloth_awning", Color("#e8c882"), 0.92, 0.0, 0.0, true)
+	var wood_deck: Material = LivingWorld.make_timber_material(Color("#72533b"), 0.76)
+	var wood_wall: Material = LivingWorld.make_timber_material(Color("#9e7450"), 1.05)
+	var timber_dark := _mat("timber_dark", Color("#493324"), 0.90)
+	var roof_mat: Material = LivingWorld.make_timber_material(Color("#7d3f31") if roof_key == "roof_terra" else Color("#3b585d"), 1.15)
+	var glow_win := _mat("glow_win", Color("#ffae4a"), 0.4, 0.0, 1.45)
+	var cloth_awning := _mat("cloth_awning", Color("#d8b97c"), 0.92, 0.0, 0.0, true)
 
 	# Timber stilt porch + main cabin
 	_box(h, Vector3(9.4, 0.48, 8.8), Vector3(0, 0.24, 0), wood_deck)
@@ -174,13 +174,18 @@ func _add_wooden_home(parent: Node3D, pos: Vector3, yaw: float, scale_v := 1.0, 
 		for sz in [-3.8, 3.8]:
 			_cyl(h, 0.22, 0.26, 3.8, Vector3(sx, -1.5, sz), timber_dark, 6)
 	_box(h, Vector3(6.4, 4.0, 5.8), Vector3(0, 2.48, -0.4), wood_wall)
-	# Pitched overhanging timber roof
+	# Pitched overhanging timber-shingle roof
 	for side in [-1.0, 1.0]:
 		_box(h, Vector3(4.3, 0.30, 7.2), Vector3(side * 1.85, 5.15, -0.4), roof_mat, Vector3(0, 0, -side * 0.42))
-	# Warm glowing cabin windows & porch awning
-	_box(h, Vector3(1.5, 1.15, 0.10), Vector3(-1.3, 2.7, 2.52), glow_win)
-	_box(h, Vector3(1.5, 1.15, 0.10), Vector3(1.4, 2.7, 2.52), glow_win)
-	_box(h, Vector3(0.10, 1.15, 1.6), Vector3(3.22, 2.7, -0.4), glow_win)
+	# Framed mullioned cabin windows & porch awning
+	for wx in [-1.3, 1.4]:
+		_box(h, Vector3(1.56, 1.24, 0.08), Vector3(wx, 2.7, 2.51), timber_dark)
+		_box(h, Vector3(1.32, 1.00, 0.12), Vector3(wx, 2.7, 2.52), glow_win)
+		_box(h, Vector3(0.09, 1.20, 0.15), Vector3(wx, 2.7, 2.53), timber_dark)
+		_box(h, Vector3(1.48, 0.09, 0.15), Vector3(wx, 2.7, 2.53), timber_dark)
+	_box(h, Vector3(0.08, 1.24, 1.66), Vector3(3.21, 2.7, -0.4), timber_dark)
+	_box(h, Vector3(0.12, 1.00, 1.42), Vector3(3.22, 2.7, -0.4), glow_win)
+	_box(h, Vector3(0.15, 1.20, 0.09), Vector3(3.23, 2.7, -0.4), timber_dark)
 	_box(h, Vector3(5.6, 0.12, 2.3), Vector3(0, 3.65, 3.15), cloth_awning, Vector3(0.24, 0, 0))
 	# Porch posts + hanging lantern
 	for sx in [-2.6, 2.6]:

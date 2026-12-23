@@ -24,6 +24,10 @@ var touchdown_speed := 0.0
 var touchdown_vs := 0.0
 var landing_grade := ""
 var just_stepped := false
+var just_splashed := false
+var throttle_rate := 0.0
+var pitch_rate := 0.0
+var dive_ratio := 0.0
 var step_pop := 0.0
 var plow_pitch := 0.0
 var impact_speed := 0.0
@@ -52,6 +56,7 @@ func apply_tuning(t: Dictionary) -> void:
 func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind := Vector3.ZERO, tow_drag := 0.0, query_contact := Callable(), runway_y := -1000.0) -> void:
 	var was_on_step := on_step
 	just_stepped = false
+	just_splashed = false
 	landing_grade = ""
 	step_pop = maxf(0.0, step_pop - dt)
 	var has_runway := runway_y > WATERLINE + 2.0 and pos.y >= runway_y - 2.6
@@ -59,13 +64,17 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	if on_deck and not has_runway:
 		on_deck = false
 	var grounded := wet or on_deck
+	var prev_thr := throttle
 	throttle = clampf(throttle + power * dt * 0.65, 0.0, 1.0)
+	throttle_rate = (throttle - prev_thr) / maxf(dt, 0.001)
 	# Boost meter removed (Lifelines UAT): the only extra push is Green-Throttle's
 	# emerald overdrive, which burns while the throttle is held wide open.
 	var overdrive := green_boost_scale > 1.01 and throttle >= 0.97
 	steam = 1.0  # legacy save field; no longer a gameplay resource
+	var prev_pitch := pitch
 	var target_pitch := nose * (0.31 if (not grounded or (on_deck and speed > 22.0)) else 0.22)
 	pitch = move_toward(pitch, target_pitch, dt * 0.75)
+	pitch_rate = (pitch - prev_pitch) / maxf(dt, 0.001)
 	var previous_yaw := yaw
 	yaw += turn * turn_scale * dt * (0.20 + 0.48 * clampf(speed / 15.0, 0, 1))
 	# Expressive aircraft bank in flight (up to ~33 deg) and subtle outward heel on water (level on runway).
@@ -139,6 +148,7 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 			else:
 				landing_grade = "Firm runway touchdown"
 	if not wet and not on_deck and pos.y <= WATERLINE and vs < 0.0:
+		just_splashed = true
 		touchdown_speed = speed
 		touchdown_vs = absf(vs)
 		wet = true
@@ -150,6 +160,7 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 				landing_grade = "Clean landing"
 			else:
 				landing_grade = "Heavy splashdown"
+	dive_ratio = clampf((-vs - 1.5) / 9.5, 0.0, 1.0) if (not wet and not on_deck) else 0.0
 
 func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, previous_yaw: float) -> void:
 	var motion := velocity * dt
