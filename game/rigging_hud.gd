@@ -25,9 +25,21 @@ var _btn_normal: StyleBoxFlat
 var _btn_selected: StyleBoxFlat
 var _btn_hover: StyleBoxFlat
 
+const SHORT_NAMES := {
+	"pontoon": "Pontoon",
+	"pylon": "Winch",
+	"pulley": "Pulley",
+	"lift": "Cliff-Lift",
+	"balloon": "Balloon",
+	"dock_ring": "Sky-Dock",
+	"turret": "Flak",
+	"beacon_mast": "Beacon",
+	"windmill": "Windmill",
+}
+
 func _ready() -> void:
 	position = Vector2(20, 198)
-	custom_minimum_size = Vector2(448, 0)
+	custom_minimum_size = Vector2(468, 0)
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 10, true))
 
 	_btn_normal = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 8, 2, false, false)
@@ -52,8 +64,8 @@ func _ready() -> void:
 	col.add_child(HSeparator.new())
 
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 6)
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 5)
 	grid.add_theme_constant_override("v_separation", 4)
 	col.add_child(grid)
 
@@ -65,7 +77,7 @@ func _ready() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		b.text = "%d  %s (%d)" % [idx + 1, str(m["name"]), int(m["cost"])]
+		b.text = "%d %s (%d)" % [idx + 1, str(SHORT_NAMES.get(kind, m["name"])), int(m["cost"])]
 		b.add_theme_font_size_override("font_size", 11)
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)

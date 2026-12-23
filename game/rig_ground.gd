@@ -7,6 +7,8 @@ const TIDE_LINE := 3.5          # hits below this are tidal sand / shingle — w
 const PYLON_MIN_UP := 0.30      # ~72° — winch pylons bolt into steep rock faces
 const TOWER_MIN_UP := 0.72      # ~44° — pulley / lift / beacon towers need a ledge
 const TURRET_MIN_UP := 0.70
+const WINDMILL_MIN_Y := 35.0
+const WINDMILL_MIN_UP := 0.65
 const SEARCH_RINGS := [0.0, 5.0, 10.0, 15.0]
 const CABLE_END_SKIP := 7.0     # metres at each end that may sit inside the anchor's rock
 
@@ -53,6 +55,14 @@ static func _check_kind(kind: String, probe: Dictionary) -> Dictionary:
 			if up < TOWER_MIN_UP:
 				return {"ok": false, "reason": "Too steep for a tower (%d°) — find a ledge, or bolt a Winch Pylon [2] here." % roundi(rad_to_deg(acos(clampf(up, -1.0, 1.0))))}
 			return {"ok": true, "surface": "ledge"}
+		"windmill":
+			if water:
+				return {"ok": false, "reason": "Windmills need a high rock ridge (35 m+)."}
+			if pos.y < WINDMILL_MIN_Y:
+				return {"ok": false, "reason": "Too low for steady ridge wind (%.0f m) — place above 35 m." % pos.y}
+			if up < WINDMILL_MIN_UP:
+				return {"ok": false, "reason": "Too steep for a Windmill tower (%d°)." % roundi(rad_to_deg(acos(clampf(up, -1.0, 1.0))))}
+			return {"ok": true, "surface": "ridge ledge"}
 	return {"ok": true, "surface": "air"}
 
 ## Resolve the cursor into a grounded placement. Searches small rings around the cursor so

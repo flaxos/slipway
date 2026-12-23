@@ -68,9 +68,17 @@ const MODULES := [
 		"cost": 160,
 		"summary": "Thermal updraft ring spire (+14 m/s climb boost) · launches Zip-Skiffs along cables (+40/cycle)",
 	},
+	{
+		"kind": "windmill",
+		"key": KEY_9,
+		"name": "Windmill Winch",
+		"cost": 130,
+		"summary": "Ridge windmill winch (35 m+ ledge) · +35/cycle & +40% network payout during squalls",
+	},
 ]
 
-const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret", "beacon_mast"]
+const VALID_KINDS := ["pontoon", "pylon", "pulley", "lift", "balloon", "dock_ring", "turret", "beacon_mast", "windmill"]
+const THERMAL_CHAIN_BONUS := 35
 
 var nodes: Array[Dictionary] = []
 var links: Array[Dictionary] = []
@@ -81,6 +89,8 @@ var spent_rigging := 0
 var pending_scrip := 0
 var total_earned := 0
 var cycles_completed := 0
+var thermal_chains_completed := 0
+var thermal_bonus_earned := 0
 var _cycle_accum := 0.0
 
 static func module_spec(kind: String) -> Dictionary:
@@ -156,6 +166,19 @@ func nearest_node(pos: Vector3, max_dist := 70.0, filter_kind := "", exclude_id 
 		var d := pos.distance_to(wp)
 		if d < best_d:
 			best_d = d
+			best = n
+	return best
+
+func nearest_balloon_over(pos: Vector3, max_hd := 110.0) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := max_hd
+	for n in nodes:
+		if str(n["kind"]) != "balloon":
+			continue
+		var wp := node_world_pos(n)
+		var hd := Vector2(pos.x - wp.x, pos.z - wp.z).length()
+		if hd < best_d:
+			best_d = hd
 			best = n
 	return best
 
@@ -310,6 +333,23 @@ func active_beacon_count() -> int:
 			c += 1
 	return c
 
+func active_windmill_count() -> int:
+	var c := 0
+	for n in nodes:
+		if str(n["kind"]) == "windmill" and link_count_for(str(n["id"])) > 0:
+			c += 1
+	return c
+
+func award_thermal_chain() -> Dictionary:
+	thermal_chains_completed += 1
+	thermal_bonus_earned += THERMAL_CHAIN_BONUS
+	total_earned += THERMAL_CHAIN_BONUS
+	return {
+		"ok": true,
+		"pay": THERMAL_CHAIN_BONUS,
+		"message": "Silent Thermal Chain! Soared 3 thermals at zero throttle (+%d scrip)." % THERMAL_CHAIN_BONUS,
+	}
+
 func beacon_updraft_at(pos: Vector3) -> float:
 	var best := 0.0
 	for n in nodes:
@@ -321,11 +361,14 @@ func beacon_updraft_at(pos: Vector3) -> float:
 			best = maxf(best, 14.0 * (1.0 - hd / 58.0))
 	return best
 
-func cycle_payout() -> int:
+func cycle_payout(squall := 0.0) -> int:
 	if links.is_empty():
 		return 0
-	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25 + active_beacon_count() * 40
+	var wm := active_windmill_count()
+	var base := links.size() * 45 + active_lift_count() * 50 + active_balloon_count() * 55 + active_dock_count() * 35 + active_turret_count() * 25 + active_beacon_count() * 40 + wm * 35
 	var mult := 1.0 + float(active_pulley_count()) * 0.35
+	if squall > 0.25 and wm > 0:
+		mult *= 1.40
 	return int(round(float(base) * mult))
 
 ## Auto-firing Brass Flak Defense Turrets defend your rigging hubs from hostile pirates & raids!
@@ -367,7 +410,7 @@ func collect_earnings() -> Dictionary:
 		"message": "Wren: Collected +%d scrip from your operating rigging & pulley network!" % pay,
 	}
 
-func tick(dt: float) -> Dictionary:
+func tick(dt: float, squall := 0.0) -> Dictionary:
 	var newly_inflated := ""
 	# Inflate any tethered hot-spring balloon smoothly up to its 175 m sky-platform elevation!
 	for n in nodes:
@@ -390,7 +433,7 @@ func tick(dt: float) -> Dictionary:
 		_cycle_accum += dt
 		while _cycle_accum >= CYCLE_SECONDS:
 			_cycle_accum -= CYCLE_SECONDS
-			var p := cycle_payout()
+			var p := cycle_payout(squall)
 			if p > 0:
 				pending_scrip += p
 				cycles_completed += 1
@@ -440,6 +483,8 @@ func record() -> Dictionary:
 		"pending_scrip": pending_scrip,
 		"total_earned": total_earned,
 		"cycles_completed": cycles_completed,
+		"thermal_chains_completed": thermal_chains_completed,
+		"thermal_bonus_earned": thermal_bonus_earned,
 	}
 
 func restore(data: Dictionary) -> bool:
@@ -452,6 +497,8 @@ func restore(data: Dictionary) -> bool:
 	pending_scrip = 0
 	total_earned = 0
 	cycles_completed = 0
+	thermal_chains_completed = 0
+	thermal_bonus_earned = 0
 	_cycle_accum = 0.0
 	if data.is_empty():
 		return true
@@ -508,7 +555,11 @@ func restore(data: Dictionary) -> bool:
 	pending_scrip = int(data.get("pending_scrip", 0))
 	total_earned = int(data.get("total_earned", 0))
 	cycles_completed = int(data.get("cycles_completed", 0))
-	if pending_scrip < 0 or total_earned < 0 or cycles_completed < 0:
+	thermal_chains_completed = int(data.get("thermal_chains_completed", 0))
+	thermal_bonus_earned = int(data.get("thermal_bonus_earned", 0))
+	if pending_scrip < 0 or total_earned < 0 or cycles_completed < 0 or thermal_chains_completed < 0 or thermal_bonus_earned < 0:
+		return false
+	if thermal_bonus_earned != thermal_chains_completed * THERMAL_CHAIN_BONUS:
 		return false
 	next_node_id = maxi(int(data.get("next_node_id", nodes.size() + 1)), nodes.size() + 1)
 	next_link_id = maxi(int(data.get("next_link_id", links.size() + 1)), links.size() + 1)

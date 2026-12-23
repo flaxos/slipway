@@ -15,6 +15,7 @@ var steam := 1.0
 var wet := true
 var on_deck := false
 var on_step := false
+var silent_glide := false
 var has_flown := false
 var landed := false
 var cargo_kg := 0.0
@@ -75,9 +76,10 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	var total_mass := hull_mass + cargo_kg + outfit_mass_kg
 	var weight_factor := hull_mass / total_mass
 	# 44 m² / 5.4 t at sea level; about 37 m/s at CL=1.45.
-	var lift := 0.5 * 1.225 * wing_area * speed * speed * clampf(0.72 + pitch * 3.5, 0.05, 1.55)
+	silent_glide = (not wet) and (not on_deck) and (throttle < 0.05) and (speed >= 16.0) and (pitch >= -0.08)
+	var lift := 0.5 * 1.225 * wing_area * speed * speed * clampf(0.72 + pitch * 3.5, 0.05, 1.55) * (1.16 if silent_glide else 1.0)
 	var planing := smoothstep(step_enter_speed - 6.0, step_enter_speed + 7.0, speed)
-	var drag := 0.00175 * speed * speed
+	var drag := 0.00175 * speed * speed * (0.65 if silent_glide else 1.0)
 	if wet:
 		drag += lerpf(0.5, 0.10, planing) * speed * 0.28 * water_drag_scale
 	elif on_deck:

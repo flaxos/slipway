@@ -285,7 +285,7 @@ func _handle_actor_defeat(a: Dictionary, prefix := "Downed") -> Dictionary:
 		"message": "Bram: %s %s! Salvage bounty +%d scrip credited." % [prefix, str(a["name"]), pay],
 	}
 
-func tick(dt: float, player_pos: Vector3, player_safe: bool, carrier_pos := Vector3.ZERO, carrier_helm := false) -> Dictionary:
+func tick(dt: float, player_pos: Vector3, player_safe: bool, carrier_pos := Vector3.ZERO, carrier_helm := false, stealth := false) -> Dictionary:
 	cannon_cd = maxf(0.0, cannon_cd - dt)
 	gunner_cd = maxf(0.0, gunner_cd - dt)
 	harpoon_cd = maxf(0.0, harpoon_cd - dt)
@@ -325,7 +325,8 @@ func tick(dt: float, player_pos: Vector3, player_safe: bool, carrier_pos := Vect
 		# Hostile return fire ONLY when player is in contested skies & within 340 m!
 		if str(a["faction"]) == "pirate" and not player_safe:
 			var dist := (a["pos"] as Vector3).distance_to(player_pos)
-			if dist < 340.0:
+			var detect_r := 170.0 if stealth else 340.0
+			if dist < detect_r:
 				a["fire_cd"] = float(a["fire_cd"]) - dt
 				if float(a["fire_cd"]) <= 0.0:
 					a["fire_cd"] = 2.1 if str(a["kind"]) == "skiff" else 1.5

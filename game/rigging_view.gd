@@ -142,6 +142,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 	var docked_ship: Node3D = null
 	var turret_head: Node3D = null
 	var beacon_ring: Node3D = null
+	var windmill_rotor: Node3D = null
 
 	match kind:
 		"pontoon":
@@ -300,6 +301,23 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 				_box(beacon_ring, Vector3(3.6, 0.75, 0.75), Vector3(cos(a) * 6.5, 0.0, sin(a) * 6.5), emerald, Vector3(0, -a, 0))
 			_box(beacon_ring, Vector3(1.8, 2.2, 1.8), Vector3.ZERO, glow)
 
+		"windmill":
+			# Ridge Windmill Winch Tower with 4 spinning canvas-and-timber sails!
+			var canvas_m := _mat("rig_canvas", Palette.SAIL, 0.85)
+			_cyl(root, 2.3, 3.6, 13.0, Vector3(0, 6.5, 0), plank, 8)
+			_box(root, Vector3(3.8, 2.6, 5.2), Vector3(0, 13.8, 0.4), wood)
+			_box(root, Vector3(0.9, 0.9, 0.9), Vector3(0, 15.6, 0.4), glow)
+			windmill_rotor = Node3D.new()
+			windmill_rotor.position = Vector3(0, 13.8, -2.5)
+			root.add_child(windmill_rotor)
+			_cyl(windmill_rotor, 0.9, 0.9, 1.2, Vector3.ZERO, brass, 10, Vector3(PI * 0.5, 0, 0))
+			for i in 4:
+				var arm := Node3D.new()
+				arm.rotation.z = float(i) * PI * 0.5
+				windmill_rotor.add_child(arm)
+				_box(arm, Vector3(0.42, 9.2, 0.28), Vector3(0, 4.9, 0), iron)
+				_box(arm, Vector3(2.2, 6.8, 0.14), Vector3(1.15, 5.4, 0.08), canvas_m, Vector3(0, 0.22, 0))
+
 	return {
 		"root": root,
 		"kind": kind,
@@ -310,6 +328,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 		"docked_ship": docked_ship,
 		"turret_head": turret_head,
 		"beacon_ring": beacon_ring,
+		"windmill_rotor": windmill_rotor,
 	}
 
 func _build_link_mesh(lk: Dictionary) -> Dictionary:
@@ -353,7 +372,7 @@ func _build_link_mesh(lk: Dictionary) -> Dictionary:
 		"b_id": str(lk["b"]),
 	}
 
-func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_mode: bool, ghost_pos: Vector3) -> void:
+func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_mode: bool, ghost_pos: Vector3, squall := 0.0, salvage_hoist = null) -> void:
 	# Reconcile placed node views
 	var seen_nodes: Dictionary = {}
 	for n in rigging.nodes:
@@ -369,6 +388,8 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 			wp.y += sin(clock * 1.4 + float(nid.hash() % 17)) * 0.09
 		elif kind == "balloon":
 			wp.y += sin(clock * 0.6 + float(nid.hash() % 13)) * 0.35
+			if salvage_hoist != null:
+				wp.y += float(salvage_hoist.balloon_hoist_dip(nid))
 		root.position = wp
 		var linked := rigging.link_count_for(nid) > 0
 		for wh in v["wheels"]:
@@ -392,6 +413,9 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 			var br: Node3D = v["beacon_ring"]
 			br.rotation.y = clock * 1.9
 			br.position.y = 29.0 + sin(clock * 2.6) * 0.65
+		if v.get("windmill_rotor") != null:
+			var wr: Node3D = v["windmill_rotor"]
+			wr.rotation.z -= dt * (5.8 if squall > 0.25 else 2.2)
 
 	for old_id in _node_views.keys():
 		if not seen_nodes.has(old_id):
