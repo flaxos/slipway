@@ -143,6 +143,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 	var turret_head: Node3D = null
 	var beacon_ring: Node3D = null
 	var windmill_rotor: Node3D = null
+	var swivel_crane: Node3D = null
 
 	match kind:
 		"pontoon":
@@ -161,6 +162,15 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 			for side in [-1.0, 1.0]:
 				_box(cottage, Vector3(4.0, 0.28, 6.4), Vector3(side * 1.7, 4.4, 0), roof, Vector3(0, 0, -side * 0.40))
 			_box(cottage, Vector3(1.8, 1.1, 0.12), Vector3(0, 2.2, 2.72), glow)
+			# Swivel Harbour Crane (unlocked by Solstice Thermal Exchange on linked pontoons!)
+			swivel_crane = Node3D.new()
+			swivel_crane.position = Vector3(4.2, 0.5, -3.5)
+			swivel_crane.visible = false
+			root.add_child(swivel_crane)
+			_cyl(swivel_crane, 0.45, 0.58, 7.2, Vector3(0, 3.6, 0), brass, 8)
+			_box(swivel_crane, Vector3(0.55, 0.55, 7.4), Vector3(0, 7.1, -3.2), iron, Vector3(-0.22, 0, 0))
+			_box(swivel_crane, Vector3(0.18, 3.2, 0.18), Vector3(0, 6.2, -6.4), rope)
+			_box(swivel_crane, Vector3(1.1, 0.9, 1.1), Vector3(0, 4.3, -6.4), glow)
 
 		"pylon":
 			_box(root, Vector3(7.0, 1.6, 7.0), Vector3(0, 0.8, 0), iron)
@@ -318,6 +328,19 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 				_box(arm, Vector3(0.42, 9.2, 0.28), Vector3(0, 4.9, 0), iron)
 				_box(arm, Vector3(2.2, 6.8, 0.14), Vector3(1.15, 5.4, 0.08), canvas_m, Vector3(0, 0.22, 0))
 
+		"drydock":
+			# Floating Drydock Pontoon (unlocked by Deadman's Arch Watch-Post): outer-biome Workshop & repair cradle!
+			_box(root, Vector3(18.0, 1.0, 14.0), Vector3(0, -0.1, 0), plank)
+			for sx in [-7.6, 7.6]:
+				_box(root, Vector3(2.8, 2.2, 13.6), Vector3(sx, 1.0, 0), wood)
+				_cyl(root, 0.42, 0.52, 11.0, Vector3(sx, 6.2, 0), iron, 8)
+			_box(root, Vector3(18.0, 1.6, 2.0), Vector3(0, 11.8, 0), brass)
+			for sx in [-7.4, 7.4]:
+				for sz in [-5.8, 5.8]:
+					_box(root, Vector3(0.85, 0.95, 0.85), Vector3(sx, 2.7, sz), glow)
+			_box(root, Vector3(0.24, 4.2, 0.24), Vector3(0, 9.2, 0), rope)
+			_box(root, Vector3(2.4, 1.4, 2.4), Vector3(0, 6.8, 0), brass)
+
 	return {
 		"root": root,
 		"kind": kind,
@@ -329,6 +352,7 @@ func _build_node_mesh(rec: Dictionary) -> Dictionary:
 		"turret_head": turret_head,
 		"beacon_ring": beacon_ring,
 		"windmill_rotor": windmill_rotor,
+		"swivel_crane": swivel_crane,
 	}
 
 func _build_link_mesh(lk: Dictionary) -> Dictionary:
@@ -372,7 +396,7 @@ func _build_link_mesh(lk: Dictionary) -> Dictionary:
 		"b_id": str(lk["b"]),
 	}
 
-func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_mode: bool, ghost_pos: Vector3, squall := 0.0, salvage_hoist = null) -> void:
+func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_mode: bool, ghost_pos: Vector3, squall := 0.0, salvage_hoist = null, has_cranes := false) -> void:
 	# Reconcile placed node views
 	var seen_nodes: Dictionary = {}
 	for n in rigging.nodes:
@@ -384,7 +408,7 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 		var root: Node3D = v["root"]
 		var wp := rigging.node_world_pos(n)
 		var kind := str(n["kind"])
-		if kind == "pontoon":
+		if kind in ["pontoon", "drydock"]:
 			wp.y += sin(clock * 1.4 + float(nid.hash() % 17)) * 0.09
 		elif kind == "balloon":
 			wp.y += sin(clock * 0.6 + float(nid.hash() % 13)) * 0.35
@@ -416,6 +440,11 @@ func sync(rigging: Rigging, clock: float, dt: float, craft_pos: Vector3, build_m
 		if v.get("windmill_rotor") != null:
 			var wr: Node3D = v["windmill_rotor"]
 			wr.rotation.z -= dt * (5.8 if squall > 0.25 else 2.2)
+		if v.get("swivel_crane") != null:
+			var sc: Node3D = v["swivel_crane"]
+			sc.visible = has_cranes and linked
+			if sc.visible:
+				sc.rotation.y = sin(clock * 0.75 + float(nid.hash() % 11)) * 0.85
 
 	for old_id in _node_views.keys():
 		if not seen_nodes.has(old_id):
