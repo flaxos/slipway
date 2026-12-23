@@ -7,12 +7,10 @@ extends Node3D
 
 const Palette = preload("res://game/palette.gd")
 const Region = preload("res://game/region.gd")
-const Service = preload("res://game/grotto_service.gd")
-const Clipper = preload("res://game/clipper_fleet.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
-const LivingHarbour = preload("res://game/living_harbour.gd")
+const Slipway = preload("res://game/world/living_slipway.gd")
 
 const METAL_NOR := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
 const METAL_ROUGH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
@@ -20,10 +18,6 @@ const METAL_ROUGH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rou
 var world
 var tav_root := Node3D.new()
 var tavern_prop := Node3D.new()
-var buoy_root := Node3D.new()
-var buoy_lantern: MeshInstance3D
-var buoy_models := {}
-var buoy_sign: Label3D
 
 var _patrons: Array[Dictionary] = []
 var _stove_smoke: Array[Dictionary] = []
@@ -40,7 +34,6 @@ func _ready() -> void:
 	world = get_parent()
 	_init_materials()
 	_build_bent_prop_tavern()
-	_build_deep_lagoon_buoy()
 
 func _make_metal(tint: Color, patina: Color, metallic := 0.65, rough := 0.38, panel := 0.65) -> Material:
 	var nor := Archipelago._load_shared_tex(METAL_NOR)
@@ -125,7 +118,7 @@ func _torus(parent: Node3D, inner_r: float, outer_r: float, pos: Vector3, m: Mat
 
 func _build_bent_prop_tavern() -> void:
 	# Moored safely west of Jack's runway (-22.0, 0.0, -4.5), clear of GANNET_SLIP (-11.5, 0.9, -15.5)
-	var origin := LivingHarbour.TAVERN_ORIGIN
+	var origin := Slipway.TAVERN_ORIGIN
 	tav_root.name = "TheBentProp"
 	tav_root.position = origin
 	add_child(tav_root)
@@ -199,7 +192,7 @@ func _build_bent_prop_tavern() -> void:
 		_b(tav_root, Vector3(0.92, 0.09, 2.3), Vector3(-4.0 + float(st) * 0.92, 3.92, 4.4), aw_m, Vector3(0.32, 0, 0))
 
 	# 3) WALKABLE EXTERIOR TIMBER STAIRCASE (East/South flank: x_local = +4.6, climbing z = +10.8 -> +5.2 in world, i.e. local z = +10.9 -> +5.3)
-	# Matches LivingHarbour.walkable_floor_y(p): world x = -22 + 4.4 = -17.6 (within [-20.2, -15.2]), world z = 6.5 -> 0.8 (local z = 11.0 -> 5.3)!
+	# Matches Slipway.walkable_floor_y(p): world x = -22 + 4.4 = -17.6 (within [-20.2, -15.2]), world z = 6.5 -> 0.8 (local z = 11.0 -> 5.3)!
 	var steps := 11
 	for s_idx in steps:
 		var frac := float(s_idx) / float(steps - 1)
@@ -426,58 +419,11 @@ void fragment() {
 				cl.add_child(mi)
 			_stove_smoke.append({"node": cl, "origin": origin + (h as Vector3) + Vector3(0, 0.55, 0), "phase": float(i) / 7.0})
 
-func _build_deep_lagoon_buoy() -> void:
-	buoy_root.name = "DeepLagoonBuoy"
-	buoy_root.position = Vector3(Region.LAGOON_BUOY.x, 0.0, Region.LAGOON_BUOY.z)
-	add_child(buoy_root)
-
-	world.barrel(buoy_root, 1.45, 1.85, 1.35, Vector3(0, 0.42, -9.5), Palette.VERMILION, 10)
-	world.barrel(buoy_root, 1.55, 1.55, 0.35, Vector3(0, 0.95, -9.5), Color("#d4a04a"), 10)
-	world.barrel(buoy_root, 0.16, 0.20, 3.6, Vector3(0, 2.7, -9.5), Palette.INK, 6)
-	buoy_lantern = world.box(buoy_root, Vector3(0.85, 0.90, 0.85), Vector3(0, 4.7, -9.5), Palette.LANTERN, true)
-	var buoy_light := OmniLight3D.new()
-	buoy_light.light_color = Palette.LANTERN
-	buoy_light.light_energy = 2.0
-	buoy_light.omni_range = 34.0
-	buoy_light.position = Vector3(0, 5.2, -9.5)
-	buoy_root.add_child(buoy_light)
-
-	for id in [Clipper.SOVEREIGN_ID, Service.ALBATROSS, Service.MOTH]:
-		var holder := Node3D.new()
-		holder.visible = false
-		holder.position = Vector3(0.0, 0.9, 0.0)
-		holder.rotation.y = 0.55
-		buoy_root.add_child(holder)
-		if id == Clipper.SOVEREIGN_ID:
-			world.make_sovereign_airframe(holder, false)
-		else:
-			world.make_airframe(holder, id == Service.MOTH, false)
-		buoy_models[id] = holder
-
-	buoy_sign = world.place_sign(Region.LAGOON_BUOY + Vector3(0.0, 8.8, 0.0), "SOVEREIGN-6 · BUOY")
-	buoy_sign.pixel_size = 0.022
-	buoy_sign.hide()
-	buoy_root.hide()
-
-func moored_craft_id(career) -> String:
-	var clip = career.clipper
-	if not clip.sovereign_owned:
-		return ""
-	if not clip.sovereign_active:
-		if clip.tomas_active() and clip.tomas_craft == Clipper.SOVEREIGN_ID:
-			return ""
-		return Clipper.SOVEREIGN_ID
-	var displaced: String = career.service.active
-	if clip.tomas_active() and clip.tomas_craft == displaced:
-		return ""
-	return displaced
-
-func sync(career, dt: float) -> void:
+func sync(clk: float, dt: float) -> void:
 	tavern_prop.rotation.x += dt * 0.85
-	var clk: float = float(career.clock)
 
 	# Buoyant gentle OceanSwell heave & roll on The Bent Prop's oil-drum pontoon raft!
-	var tav_swell := OceanSwell.sample(Vector2(LivingHarbour.TAVERN_ORIGIN.x, LivingHarbour.TAVERN_ORIGIN.z), clk)
+	var tav_swell := OceanSwell.sample(Vector2(Slipway.TAVERN_ORIGIN.x, Slipway.TAVERN_ORIGIN.z), clk)
 	tav_root.position.y = float(tav_swell["height"]) * 0.36
 	var t_slope: Vector2 = tav_swell["slope"]
 	tav_root.rotation.z = t_slope.x * 0.14
@@ -504,23 +450,3 @@ func sync(career, dt: float) -> void:
 		mi.position = orig + Vector3(frac * 3.8 + sin(frac * 5.0) * 0.4, frac * 8.2, -frac * 1.8)
 		var sc := 0.48 + frac * 1.55
 		mi.scale = Vector3(sc, sc * 0.85, sc)
-
-	var clip = career.clipper
-	buoy_root.visible = clip.sovereign_owned
-	if not clip.sovereign_owned:
-		buoy_sign.visible = false
-		return
-	var moored := moored_craft_id(career)
-	var swell := OceanSwell.sample(Vector2(Region.LAGOON_BUOY.x, Region.LAGOON_BUOY.z), clk)
-	var bob: float = float(swell["height"]) * 0.75
-	for id in buoy_models:
-		var m: Node3D = buoy_models[id]
-		m.visible = (id == moored)
-		if m.visible:
-			m.position.y = 0.9 + bob
-			m.rotation.z = float((swell["slope"] as Vector2).x) * 0.45
-	if buoy_lantern != null:
-		buoy_lantern.scale = Vector3.ONE * (0.92 + 0.14 * sin(clk * 3.4))
-	buoy_sign.visible = not world.postcard and not moored.is_empty()
-	if buoy_sign.visible:
-		buoy_sign.text = "%s · DEEP BUOY [F]" % clip.craft_display_name(moored).to_upper()

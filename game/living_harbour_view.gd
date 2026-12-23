@@ -14,7 +14,7 @@ extends Node3D
 const Palette = preload("res://game/palette.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
 const LivingWorld = preload("res://game/living_world.gd")
-const LivingHarbour = preload("res://game/living_harbour.gd")
+const Slipway = preload("res://game/world/living_slipway.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
 
 const METAL_NOR := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
@@ -347,7 +347,7 @@ void fragment() {
 
 	# Timber-Piling Open-Lattice Salvage Derrick Crane in open turquoise water at (16.0, 0.0, 44.0), boom extending WEST to (9.2, 44.0) (frame_02.png!)
 	derrick_root.name = "PilingSalvageDerrick"
-	derrick_root.position = Vector3(LivingHarbour.REEF_DERRICK_POS.x, 0.0, LivingHarbour.REEF_DERRICK_POS.z)
+	derrick_root.position = Vector3(Slipway.REEF_DERRICK_POS.x, 0.0, Slipway.REEF_DERRICK_POS.z)
 	derrick_root.rotation.y = PI
 	add_child(derrick_root)
 
@@ -1173,7 +1173,7 @@ func _build_silver_rigid_zeppelin() -> void:
 		var strobe := _s(coil_holder, 0.34, Vector3(0, 2.25, 0), beacon_amber)
 		mooring_lines.append({"anchor": anc_p, "line": rope_line, "coil": coil_holder, "strobe": strobe})
 
-func sync(lh: LivingHarbour, clock: float, dt: float, sea_mat: ShaderMaterial = null, player_in_cradle := false) -> void:
+func sync(lh: Slipway, clock: float, dt: float, sea_mat: ShaderMaterial = null, player_in_cradle := false) -> void:
 	var dd_swell := OceanSwell.sample(Vector2(-14.5, 23.0), clock)
 	var dd_slope: Vector2 = dd_swell["slope"]
 	drydock_root.position.y = float(dd_swell["height"]) * 0.38
@@ -1361,8 +1361,8 @@ func sync(lh: LivingHarbour, clock: float, dt: float, sea_mat: ShaderMaterial = 
 			pmi.position = pos + Vector3(frac * 3.5, 6.8 + frac * 7.5, -frac * 2.0)
 			pmi.scale = Vector3.ONE * (0.55 + frac * 1.7)
 
-	var zp := LivingHarbour.zeppelin_pos(clock)
-	var zyaw := LivingHarbour.zeppelin_yaw(clock)
+	var zp := Slipway.zeppelin_pos(clock)
+	var zyaw := Slipway.zeppelin_yaw(clock)
 	zeppelin_root.position = zp
 	zeppelin_root.rotation.y = -zyaw
 	zeppelin_root.rotation.z = sin(clock * 0.42) * 0.022
@@ -1371,7 +1371,7 @@ func sync(lh: LivingHarbour, clock: float, dt: float, sea_mat: ShaderMaterial = 
 	for si in searchlight_pivots.size():
 		var piv := searchlight_pivots[si]
 		piv.rotation.z = sin(clock * 0.55 + float(si) * 1.4) * 0.16
-	var world_rings := LivingHarbour.zeppelin_mooring_rings(clock)
+	var world_rings := Slipway.zeppelin_mooring_rings(clock)
 	for mi in mooring_lines.size():
 		var entry: Dictionary = mooring_lines[mi]
 		var anc_local: Vector3 = entry["anchor"]

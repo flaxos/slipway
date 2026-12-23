@@ -1,0 +1,153 @@
+extends RefCounted
+## Harbour-builder save format `slipway-bay` v1 (`user://slipway-bay-v1.json`).
+## Strictly validated: any wrong type, non-finite number, out-of-range position, unknown tier,
+## negative resource or scrip not backed by visitor trade income rejects the whole file, and a
+## rejected file is never overwritten (the game boots fresh with saving blocked instead).
+## Writes go to a temporary file that is validated and then renamed over the real save.
+
+const Flight = preload("res://game/flight.gd")
+
+const FORMAT := "slipway-bay"
+const VERSION := 1
+const DEFAULT_PATH := "user://slipway-bay-v1.json"
+const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
+const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings"]
+const CRAFT_IDS := ["albatross"]
+const WORLD_LIMIT := 12000.0
+
+var clock := 150.0
+var mode := "foot"          # "foot" or "craft"
+var foot_pos := Vector3.ZERO
+var foot_yaw := 0.0
+var craft_id := "albatross"
+var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
+var tier := "derelict_cove"
+var resources := {}
+var scrip := 0
+var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
+var pieces: Array = []      # placed kit pieces (P2+)
+var peaceful_harbour := false
+
+func _init() -> void:
+	for r in RESOURCES:
+		resources[r] = 0
+
+func record() -> Dictionary:
+	return {
+		"format": FORMAT,
+		"version": VERSION,
+		"clock": clock,
+		"mode": mode,
+		"foot": {"pos": [foot_pos.x, foot_pos.y, foot_pos.z], "yaw": foot_yaw},
+		"craft_id": craft_id,
+		"craft": craft.duplicate(true),
+		"bay": {
+			"tier": tier,
+			"resources": resources.duplicate(),
+			"scrip": scrip,
+			"trade_income": trade_income,
+			"pieces": pieces.duplicate(true),
+		},
+		"settings": {"peaceful_harbour": peaceful_harbour},
+	}
+
+static func _is_num(v: Variant) -> bool:
+	return typeof(v) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(v))
+
+static func _is_whole(v: Variant) -> bool:
+	return _is_num(v) and float(v) == floorf(float(v))
+
+static func _vec3(v: Variant) -> Variant:
+	if not v is Array or (v as Array).size() != 3:
+		return null
+	for c in v:
+		if not _is_num(c):
+			return null
+	var p := Vector3(float(v[0]), float(v[1]), float(v[2]))
+	if absf(p.x) > WORLD_LIMIT or absf(p.z) > WORLD_LIMIT or p.y < -5.0 or p.y > 900.0:
+		return null
+	return p
+
+## Validates `data` completely before touching any field. Returns true and applies it on success.
+func restore(data: Variant) -> bool:
+	if not data is Dictionary:
+		return false
+	var d: Dictionary = data
+	if d.get("format") != FORMAT or not _is_whole(d.get("version")) or int(d["version"]) != VERSION:
+		return false
+	if not _is_num(d.get("clock")) or float(d["clock"]) < 0.0:
+		return false
+	if not d.get("mode") in ["foot", "craft"]:
+		return false
+	var foot: Variant = d.get("foot")
+	if not foot is Dictionary or not _is_num((foot as Dictionary).get("yaw")):
+		return false
+	var fp: Variant = _vec3((foot as Dictionary).get("pos"))
+	if fp == null:
+		return false
+	if not d.get("craft_id") in CRAFT_IDS:
+		return false
+	var craft_v: Variant = d.get("craft")
+	if not craft_v is Dictionary:
+		return false
+	var probe := Flight.new()
+	if not probe.restore(craft_v) or _vec3((craft_v as Dictionary).get("pos")) == null:
+		return false
+	var bay: Variant = d.get("bay")
+	if not bay is Dictionary:
+		return false
+	var b: Dictionary = bay
+	if not b.get("tier") in TIERS:
+		return false
+	var res: Variant = b.get("resources")
+	if not res is Dictionary or (res as Dictionary).size() != RESOURCES.size():
+		return false
+	for r in RESOURCES:
+		var amount: Variant = (res as Dictionary).get(r)
+		if not _is_whole(amount) or int(amount) < 0 or int(amount) > 99999:
+			return false
+	if not _is_whole(b.get("scrip")) or not _is_whole(b.get("trade_income")):
+		return false
+	if int(b["scrip"]) < 0 or int(b["trade_income"]) < 0 or int(b["scrip"]) > int(b["trade_income"]):
+		return false
+	if not b.get("pieces") is Array:
+		return false
+	var settings: Variant = d.get("settings")
+	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
+		return false
+	# Every check passed: apply.
+	clock = float(d["clock"])
+	mode = str(d["mode"])
+	foot_pos = fp
+	foot_yaw = wrapf(float((foot as Dictionary)["yaw"]), -PI, PI)
+	craft_id = str(d["craft_id"])
+	craft = (craft_v as Dictionary).duplicate(true)
+	tier = str(b["tier"])
+	for r in RESOURCES:
+		resources[r] = int((res as Dictionary)[r])
+	scrip = int(b["scrip"])
+	trade_income = int(b["trade_income"])
+	pieces = (b["pieces"] as Array).duplicate(true)
+	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
+	return true
+
+## Loads `path`. Returns "missing", "ok" or "rejected" (a rejected file must not be overwritten).
+func load_file(path := DEFAULT_PATH) -> String:
+	if not FileAccess.file_exists(path):
+		return "missing"
+	var text := FileAccess.get_file_as_string(path)
+	var parsed: Variant = JSON.parse_string(text)
+	return "ok" if restore(parsed) else "rejected"
+
+func save_file(path := DEFAULT_PATH) -> Error:
+	var payload := record()
+	var check = (get_script() as GDScript).new()
+	if not check.restore(JSON.parse_string(JSON.stringify(payload))):
+		return ERR_INVALID_DATA
+	var tmp := path + ".pending"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_string(JSON.stringify(payload, "\t"))
+	f.close()
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))

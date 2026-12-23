@@ -1,4 +1,39 @@
 # Slipway & Spire — creative direction
+
+## 24 December 2026 pivot: harbour-builder adventure (supersedes everything below)
+
+Approved in the 24 December 2026 interview. Where this section conflicts with the older sections (working pilot's adventure, mission board, Lifelines as the core loop, R1–R7 and V1–V2 payouts), **this section wins**. The final pilot-adventure build is archived at git tag `v-pilot-adventure-final`.
+
+**What game this is.** You arrive on foot at a derelict bay with one battered seaplane. You salvage, build and rig a waterfront that people want to dock at. What you build decides who comes; who comes decides what you can build next; and pirates notice when the bay grows rich. Flying boats and airships are tools (hauling, scouting, defence), not the whole game. "Cozy" means the vibe only (Porco Rosso / TaleSpin warmth), never a mechanic: no postcards for points, no scrip for errands, no A-to-B job board.
+
+**Core loop.** Salvage (on foot, by skiff, by plane) → workbench (planks, rope, fittings) → build (snap docks, place prefabs) → visitors arrive (a fuel dock brings seaplanes, a tavern brings aviators) → residents take jobs (crane, salvage, turrets, supply runs) → the harbour tiers up (blueprints, bigger craft, outposts) → wealth draws raids → repair and build more. Rigging (cableways, pulleys, lifts) carries real resources from harvest sites to the workbench and building sites.
+
+| # | Locked decision | Practical translation |
+|---|---|---|
+| 1 | Harbour-builder adventure | Three pillars: building, on-foot play and flight. |
+| 2 | Build to attract | Each built function attracts specific visitors (fuel dock → seaplanes, tavern → aviators and crew, mooring mast → airships). Visitors bring trade, recruits and blueprints. |
+| 3 | Hands-on, then rigged | Early resources are collected by hand (driftwood, scrap, brass grappled by plane). Later, every cableway, pulley or lift carries real crates between harvest nodes, the workbench and stockpiles. **A rope that moves nothing is a design bug.** |
+| 4 | Hybrid snap kit, built on foot | Pilings, docks, walkways, stairs and rope bridges snap piece by piece. Buildings are authored prefabs that snap onto sockets and flat plots. A pull-back build camera helps with placement. |
+| 5 | Hard strip of the old missions | The job board, charters, regatta, postcards, chart pins and chapter missions are deleted. The reusable tech is kept: flight model, aircraft, airships, carrier decks, on-foot walk, terrain-grounded rigging, harpoon and combat, shaders, and the authored towns and bays. |
+| 6 | One home bay plus living neighbours | First Light Bay is yours. Barnacle Jack's, Kiln Bay, Wren's, Port Orlov and the Blackwater cave stay authored NPC hubs for trade, recruits and blueprints. Outpost sites can be claimed later and rigged to home. |
+| 7 | Telegraphed, wealth-scaled raids | Scouts on the horizon → bell warning → raiders hit docks, lines and moored craft. Defend from the plane, from turrets you built, or by paying tribute. Damage is repairable and never a wipe. A **Peaceful Harbour** setting turns raids off. |
+| 8 | Fly for what the bay lacks | Wreck-field brass, caldera thermal silk, cliff timber, volcanic ore and relic parts need aircraft. Bigger craft carry bigger loads. Airships become a mobile workshop and bulk freighter that docks at your mast. |
+| 9 | Rich third-person traversal | Walk, sprint, jump, ladders and nets, swim, zip-lines and lifts, carry crates (slower), seamless boarding of boats, planes and decks, and a tool belt (hammer, hook, lantern). A rigged, animated character replaces the box pilot. |
+| 10 | One kit, three users | A `KitPiece` resource (mesh, sockets, footprint, cost, function tags) drives player build mode, a dev Town Author mode and later procgen. Terrain Stamps (sea stacks, mesas with caves, cliff shelves, build plateaus) do the same for landmass. |
+| 11 | Authored heart, procedural frontier | The hand-made archipelago is the core. A seeded, streamed frontier past the Storm Wall comes late, after the builder loop exists. |
+| 12 | Forward+ NPR renderer | Vulkan Forward+ with the RTX 3060 as the target: toon lighting, screen-space ink outlines, volumetric fog and god rays, painterly clouds, a Gerstner ocean, GPU particles. Compatibility survives as a simpler Low preset. |
+| 13 | Pre-approved CC0 assets | See [ASSET_LICENCES.md](ASSET_LICENCES.md). |
+| 14 | Autonomous agents | Human playtests are optional and never block. Automated loop metrics stand in for the fun gate. |
+| 15 | Clean save | `user://slipway-bay-v1.json` with a strict validator. The old `first-light-career.json` is left on disk and no longer read. |
+| 16 | Interleaved graphics | Global pipeline sprints come first; each gameplay sprint then ships its own final-look art. |
+| 17 | Harbour tiers | Derelict Cove → Fishing Slip → Seaplane Wharf → Trading Port → Sky Harbour. Each tier needs built functions plus resident visitors. Scrip exists only as the trade currency with visitors. |
+| 18 | Visible residents | Recruits take jobs at buildings you placed and you watch them work (crane, beach salvage, repairs, turrets, supply flights). Jobs are assigned on a crew board with no micro-management. |
+
+**Visual north star.** The two concept videos (24 Dec 2026 audits): Ghibli cel shading with ink outlines, amber-and-violet dusk over turquoise swells, swaying pontoons, venting steam, blue welding sparks, string-lantern taverns, massive dirigibles against kilometre-high cliffs, cumulonimbus seas, crisp cartoon spray, lantern-lit cave bases.
+
+---
+
+# Superseded direction (history)
 **Approved in the 20 December 2026 interactive design session.** This adds decisions to the five original briefs and takes precedence where they conflict. It doesn't replace their ideas or claim their features are built.
 
 ## Portfolio you can visit

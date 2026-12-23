@@ -18,6 +18,8 @@ static var _shared_crags: Array[ArrayMesh] = []
 
 var full_triangles := 0
 var lod_triangles := 0
+## Set false before adding to the tree to use this node only as a landform builder (no starter map).
+var build_default := true
 
 static func _load_shared_tex(res_path: String) -> ImageTexture:
 	var abs_path := ProjectSettings.globalize_path(res_path)
@@ -115,6 +117,8 @@ static func shared_crag_meshes() -> Array[ArrayMesh]:
 	return _shared_crags
 
 func _ready() -> void:
+	if not build_default:
+		return
 	# Grounded volcanic earth-and-basalt mesas with broad coastal skirts, stepped terraces,
 	# recessed cave nooks, and flat green Crown plateaus — keeping every working water slip,
 	# approach channel, and reef opening clear while staying well under the 55k triangle budget.

@@ -1,8 +1,7 @@
 extends "res://game/terrain/archipelago.gd"
 ## The caldera is open to the west. No geometry crosses the low-water channel.
 const Region = preload("res://game/region.gd")
-const Career = preload("res://game/career.gd")
-const Kiln = preload("res://game/kiln_recovery.gd")
+const SkyClock = preload("res://game/sky_clock.gd")
 const IRON := Color("#3c4b4a")
 const BRICK := Color("#a3614a")
 const SLATE := Color("#546a70")
@@ -163,7 +162,7 @@ func _ready() -> void:
 		exhaust.append(puff())
 	for i in 4:
 		ferry_smoke.append(puff())
-	sync(Kiln.new(), 0.0)
+	sync(0.0)
 
 func block(at: Vector3, size: Vector3, tint: Color) -> MeshInstance3D:
 	var mesh_node: MeshInstance3D = world.box(self, size, at, tint)
@@ -418,7 +417,7 @@ func make_lashings() -> void:
 		spill.omni_range = 7.0
 		spill.light_color = Palette.LANTERN
 		spill.light_energy = 1.2
-	lashings_crew = world.rescue_view.person(self, COPPER)
+	lashings_crew = world.person(self, COPPER)
 	var plate: Label3D = world.place_sign(Vector3(1046, 8.5, -319), "THE LASHINGS")
 	plate.pixel_size = 0.031
 
@@ -504,7 +503,7 @@ func make_ferry_homecoming() -> void:
 	# Mara (ferry skipper) + 3 ferry crew/passengers who step onto the lit walkway on arrival.
 	var coats := [Color("#2c586b"), Palette.VERMILION, Palette.SAGE, Color("#cfa04e")]
 	for i in coats.size():
-		var member: Node3D = world.rescue_view.person(self, coats[i])
+		var member: Node3D = world.person(self, coats[i])
 		if i == 0:
 			# Mara carries a warm harbour lantern on the walkway
 			world.box(member, Vector3(0.24, 0.34, 0.24), Vector3(0.36, 0.96, 0.18), Palette.LANTERN, true)
@@ -927,31 +926,35 @@ func rise(clouds: Array[Sprite3D], origin: Vector3, clock: float, width: float) 
 		clouds[i].scale = Vector3.ONE * (0.6 + width * 0.17 + 0.18 * phase)
 		clouds[i].modulate.a = (1.0 - phase / clouds.size()) * 0.75
 
-func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
-	high_beacon.visible = shift != null and shift.commissioned()
-	mast_hawsers.visible = high_beacon.visible and world.career.passage.berth == Career.Passage.KILN
-	covered_lenses.visible = high_beacon.visible
+## Kiln Bay is a restored, living NPC hub in the harbour-builder pivot: boiler lit, hoist working,
+## Mara's ferry alongside the lantern walkway. Animation is ambient and driven only by the world clock.
+static func south_open(clock: float) -> bool:
+	var hour := fposmod(SkyClock.DAWN_HOUR + clock * 24.0 / SkyClock.DAY_SECONDS, 24.0)
+	return hour >= 7.0 and hour < 18.0 and fposmod(clock, 90.0) < 60.0
+
+func sync(clock: float) -> void:
+	high_beacon.visible = true
+	mast_hawsers.visible = false
+	covered_lenses.visible = true
 	var hour := fposmod(6.6 + clock / 20.0, 24.0)
 	night_lights.visible = hour >= 18.2 or hour < 6.4
 	lashings_crew.position = Vector3(1047 + 5.5 * sin(clock * 0.53), 1.91, -328.4)
 	lashings_crew.rotation.y = PI / 2.0 if cos(clock * 0.53) > 0.0 else -PI / 2.0
 	for fitting in shift_dock.get_children():
 		if fitting is OmniLight3D or fitting is Label3D:
-			fitting.visible = shift != null and shift.commissioned()
-	var label := "SOUTH SHOULDER · OPEN" if Kiln.south_open(clock) else "SOUTH SHOULDER · USE WEST LIGHTS"
+			fitting.visible = true
+	var label := "SOUTH SHOULDER · OPEN" if south_open(clock) else "SOUTH SHOULDER · USE WEST LIGHTS"
 	if shoulder_board.text != label:
 		shoulder_board.text = label
-		var color := Palette.LANTERN if Kiln.south_open(clock) else Palette.VERMILION
+		var color := Palette.LANTERN if south_open(clock) else Palette.VERMILION
 		for lens in shoulder_lenses:
 			lens.material_override = world.mat(color, true)
-	var cargo = shift.tow if shift != null and shift.recovering() else job.tow
-	cradle.visible = cargo.custody in [Kiln.Tether.Custody.FLOATING, Kiln.Tether.Custody.TOWED]
-	cradle.position = cargo.pod + Vector3.UP * sin(clock * 3.1) * 0.11
-	var running := job.working(clock)
-	var ferry_called := shift != null and shift.ferry_called()
-	var ferry_prog := shift.ferry_progress(clock) if ferry_called else 0.0
+	cradle.visible = false
+	var running := true
+	var ferry_called := true
+	var ferry_prog := 1.0
 	if crane_block != null:
-		var crane_working := running and (night_lights.visible or (shift != null and shift.recovering()) or (ferry_called and ferry_prog < 1.0))
+		var crane_working := running and (night_lights.visible or (ferry_called and ferry_prog < 1.0))
 		var payout := 0.5 - 0.5 * cos(TAU * fposmod(clock + 2.0, 11.0) / 11.0) if crane_working else 0.0
 		var hoist := Region.KILN_SLIP + Vector3(-7, 8.1 - 2.1 * payout, -7.4)
 		var crane_head := Region.KILN_SLIP + Vector3(-7, 16.4, -7.4)
@@ -970,7 +973,7 @@ func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
 	mechanic.position = Region.KILN_SLIP + Vector3(10 + 3.2 * sin(clock * 0.76), 1.2, -20.0)
 	mechanic.rotation.y = 1.50 if cos(clock * 0.76) > 0.0 else -1.50
 	tender_lamps.visible = running
-	var f := fposmod(maxf(clock - job.ready_at, 0.0), 46.0)
+	var f := fposmod(maxf(clock, 0.0), 46.0)
 	var leg := smoothstep(6.0, 19.0, f) * (1.0 - smoothstep(24.0, 41.0, f))
 	tender.position = Region.KILN_TENDER + Vector3(57 * leg, sin(clock * 2.9) * 0.10, 31 * leg)
 	tender.rotation.y = 0.48 if f < 23.0 or f > 43.0 else PI + 0.48
@@ -980,7 +983,7 @@ func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
 		steam.visible = running
 	if running:
 		rise(exhaust, Region.KILN_SLIP + Vector3(45.1, 24.0, -41.1), clock, 3.7)
-	shift_audio(clock, running, shift != null and shift.commissioned(), ferry_called and ferry_prog < 1.0)
+	shift_audio(clock, running, true, false)
 
 func sync_ferry(clock: float, running: bool, ferry_called: bool, prog: float) -> void:
 	ferry_vessel.visible = running
@@ -1066,7 +1069,7 @@ func shift_audio(clock: float, running: bool, commissioned: bool, waking_hoist :
 		boiler_audio = port_sound("kiln_boiler", Region.KILN_SLIP + Vector3(29, 6, -22), 160.0)
 		vent_audio = port_sound("kiln_vent", Region.KILN_SLIP + Vector3(45, 23, -41), 175.0)
 		crane_audio = port_sound("kiln_crane", Region.KILN_COVERED + Vector3(7, 4, -10), 85.0)
-	var nearby: bool = world.sim.pos.distance_to(Region.KILN_SLIP) < 190.0
+	var nearby: bool = world.focus_pos().distance_to(Region.KILN_SLIP) < 190.0
 	if running and nearby and not boiler_audio.playing:
 		boiler_audio.play()
 	elif (not nearby or not running) and boiler_audio.playing:

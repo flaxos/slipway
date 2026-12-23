@@ -1,5 +1,58 @@
 # Slipway & Spire campaign runway
 
+## Active roadmap: harbour-builder pivot (24 Dec 2026)
+
+Locked decisions are in the pivot section of [CREATIVE_DIRECTION.md](CREATIVE_DIRECTION.md). Everything below the "Superseded runway" heading is history. Each sprint is single-writer and ends with headless and native tests, inspected 1280×720 captures, loop-metric results and a [ledger](CAMPAIGN_LEDGER.md) entry. **G** = global graphics, **P** = gameplay pillar (ships its own final-look art), **W** = world.
+
+### Phase A: First Light Bay vertical slice
+
+| Sprint | Outcome | Graphics shipped | Proof |
+|---|---|---|---|
+| **S0 · Pivot & strip** | Archive tag `v-pilot-adventure-final`; delete the mission systems; new `slipway-bay-v1` save; rewrite `AGENTS.md` and the GDD; boot free-roam on foot into First Light Bay with the battered seaplane | none | Reusable-tech suite and boot-to-bay test green, headless and native |
+| **G1 · Forward+ & NPR core** | Renderer switch; global toon light ramp; screen-space depth and normal ink outlines; per-biome colour-grade LUTs; Low preset | Pipeline | A/B captures of 4 landmarks; GPU benchmark p95 under 8.3 ms |
+| **G2 · Sea & sky** | Gerstner ocean with crest foam, shore surf, hull wake and GPU spray; painterly cumulonimbus impostors and volumes; volumetric fog and god rays; amber-to-violet dusk | Pipeline | Dusk and noon captures beside concept frames |
+| **P1 · The aviator on foot** | Rigged CC0 character: sprint, jump, ladders and nets, swim, carry, seamless boarding, tool belt | Toon character and animation set | Traversal replay dock → boat → plane → deck |
+| **P2 · Kit & build mode** | `KitPiece` + sockets, ghost placement, build camera, deconstruct with refund, first 10 pieces, dev Town Author mode | Hand-painted kit atlas, weathered timber and rope | Build replay of a 12-piece wharf; Town Author round trip |
+| **P3 · Salvage & workbench** | Driftwood and scrap nodes, physical crates, skiff, plane grapple at a brass wreck field, workbench recipes | Wreck field, debris, crate and tool props | Salvage → craft → build in under 10 minutes |
+| **P4 · Rigging as logistics** | Cableways, pulleys and a crane move crates between nodes, workbench and stockpiles, with visible throughput and idle-line warnings | Swaying rope, sheave, trolley and lift art | Zero idle lines; automated haul feeds a build |
+| **P5 · Visitors & residents** | Fuel dock brings a trader seaplane; tavern recruits; crew board jobs; NPC pathing on docks, lifts and lines; tiers 1–2 | Residents, crowds, tavern lanterns | First visitor under 15 minutes; a resident runs the crane |
+| **P6 · Raids** | Scouts, bell warning, raider skiffs and planes; buildable turrets; repair; tribute; Peaceful toggle | Pennants, muzzle flash, fire and smoke, damage states | Defended and undefended raid replays; repair restores |
+| **G3 · Concept-quality bay pass** | Set dressing, sway, steam, welding sparks, string lanterns, spatial audio, dusk showpiece | Showcase | Side-by-side sheet against concept-video frames |
+
+### Phase B: The living archipelago
+
+| Sprint | Outcome |
+|---|---|
+| **W1 · Terrain Stamp kit** | Sea stacks, mesas with caves, cliff shelves, build plateaus; rebuild First Light Bay's landmass with mass and nooks |
+| **P7 · Neighbour hubs** | Jack's, Kiln, Wren's, Orlov and Blackwater become trade, recruit and blueprint hubs; caldera silk and volcanic ore runs |
+| **P8 · Tiers 3–4** | Trading Port: hangar slip, market, warehouse, larger craft, supply-run pilots |
+| **P9 · Outposts & inter-island rigging** | Claim cliff-top, vent and sea-stack sites; long cableways and lifts link them home |
+| **P10 · Sky Harbour (tier 5)** | Mooring mast, airship docking, airship as a mobile workshop and bulk freighter |
+| **G4 · Regional art** | Concept-quality passes for the 4 biomes, kilometre-scale vistas, crowds, LOD |
+
+### Phase C: Frontier
+
+| Sprint | Outcome |
+|---|---|
+| **W2 · Procgen frontier** | Seeded chunks past the Storm Wall, assembled from stamps, kits and biome palettes |
+| **W3 · Frontier content** | Pirate havens, rare wrecks, claimable sites, frontier raids |
+| **G5 · Scale & performance** | Impostors, HLOD, streaming budgets, final colour pass |
+
+### Automated loop metrics (the autonomous fun gate)
+
+Each applies from the sprint that introduces the mechanic.
+
+- Time to first placed piece: under 3 minutes from a fresh save (P2+).
+- First visitor arrives: under 15 minutes of scripted optimal play (P5+).
+- Every rigged line carries a resource within 60 seconds of completion; idle lines fail (P4+).
+- Each tier-up visibly changes the bay (new residents, docked craft or lit buildings), proven in captures (P5+).
+- Raids always give a warning of at least 45 seconds, and full repair is possible from tier-1 resources (P6+).
+- No mechanic awards scrip without a visitor trade (S0+).
+
+---
+
+# Superseded runway (pilot adventure, history only)
+
 See the [campaign ledger](CAMPAIGN_LEDGER.md) for implemented phases, test results and native evidence.
 
 ## Approved addendum: collect ships and inhabit harbours
