@@ -452,6 +452,7 @@ func sync_chart(career: Career, sim_pos: Vector3, sim_yaw: float, weather_report
 		"raid_pos": career.economy.active_raid_pos,
 		"boss_alive": career.fortress.boss_alive,
 		"lifeline_sites": _lifeline_markers(career),
+		"salvage_relics": career.salvage_hoist.active_sites(),
 		"boss_pos": career.fortress.boss_pos,
 		"boss_hp": career.fortress.boss_hp_fraction(),
 		"sos_active": outp.sos_stage == Outpost.SosStage.SIGNAL,
@@ -674,6 +675,20 @@ class _ChartCanvas extends Control:
 			draw_rect(Rect2(tag_pos + Vector2(-3, -8), Vector2(tw + 6, 10)), Color(PaletteRef.IRON_DARK, 0.88), true)
 			draw_rect(Rect2(tag_pos + Vector2(-3, -8), Vector2(tw + 6, 10)), Color(lcol2, 0.72), false, 1.0)
 			draw_string(font, tag_pos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, lcol2)
+
+		# Submerged/Hoisting/Surfaced Pre-Surge Salvage Relics (Phase L2 Balloon-Hoist Salvage)
+		for sr in state.get("salvage_relics", []):
+			var srp := world_to_map(sr["pos"])
+			var sst := str(sr["state"])
+			var scol := Color("#5ceee4") if sst == "submerged" else (PaletteRef.AMBER_GLOW if sst == "hoisting" else Color("#72ff9f"))
+			draw_arc(srp, 6.2, 0.0, TAU, 12, scol, 1.8)
+			draw_circle(srp, 2.2, scol)
+			var stag := "RELIC" if sst == "submerged" else ("HOIST" if sst == "hoisting" else "READY")
+			var stw := font.get_string_size(stag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x
+			var sp_pos := srp + Vector2(-stw * 0.5, 16)
+			draw_rect(Rect2(sp_pos + Vector2(-2, -8), Vector2(stw + 4, 10)), Color(PaletteRef.IRON_DARK, 0.88), true)
+			draw_rect(Rect2(sp_pos + Vector2(-2, -8), Vector2(stw + 4, 10)), Color(scol, 0.72), false, 1.0)
+			draw_string(font, sp_pos, stag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, scol)
 
 		# Colossal 195 m Pirate Sky-Dreadnought (The Ironhook) live boss marker!
 		if bool(state.get("boss_alive", false)):

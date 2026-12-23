@@ -17,6 +17,17 @@ var bounds_center := Vector3.ZERO
 var bounds_half := Vector2(60.0, 60.0)
 var floor_y := 1.05
 var craft_ref_pos := Vector3.ZERO
+var zip_active := false
+var zip_from := Vector3.ZERO
+var zip_to := Vector3.ZERO
+var zip_t := 0.0
+var zip_speed := 18.0
+var zip_span := 1.0
+var zip_dest_label := ""
+var zip_dest_kind := "pontoon"
+var zip_dest_center := Vector3.ZERO
+var zip_dest_half := Vector2(36.0, 36.0)
+var zip_dest_floor_y := 1.05
 
 var _avatar: Node3D
 var _leg_l: Node3D
@@ -24,6 +35,7 @@ var _leg_r: Node3D
 var _arm_l: Node3D
 var _arm_r: Node3D
 var _scarf: Node3D
+var _trolley: Node3D
 
 func _ready() -> void:
 	_build_avatar()
@@ -91,6 +103,15 @@ func _build_avatar() -> void:
 	_avatar.add_child(_arm_r)
 	_box(_arm_r, Vector3(0.18, 0.62, 0.20), Vector3(0, -0.28, 0), jacket)
 
+	# Overhead brass zip-line pulley trolley (shown only while riding a rigged cable)
+	_trolley = Node3D.new()
+	_trolley.position = Vector3(0, 2.05, 0)
+	_trolley.visible = false
+	_avatar.add_child(_trolley)
+	_box(_trolley, Vector3(0.18, 0.55, 0.18), Vector3(0, -0.1, 0), brass)
+	_box(_trolley, Vector3(0.95, 0.14, 0.14), Vector3(0, -0.35, 0), brass)
+	_box(_trolley, Vector3(0.36, 0.36, 0.52), Vector3(0, 0.22, 0), _mat(Color("#2a2f36"), 0.55, 0.6))
+
 func enter(spawn_pos: Vector3, start_yaw: float, kind: String, sname: String, center: Vector3, half: Vector2, deck_y: float, craft_pos: Vector3) -> void:
 	active = true
 	pos = Vector3(spawn_pos.x, deck_y, spawn_pos.z)
@@ -110,13 +131,66 @@ func enter(spawn_pos: Vector3, start_yaw: float, kind: String, sname: String, ce
 
 func exit() -> void:
 	active = false
+	zip_active = false
+	if _trolley != null:
+		_trolley.visible = false
 	visible = false
+
+func start_zip(from_p: Vector3, to_p: Vector3, dest_label: String, dest_kind: String, dest_center: Vector3, dest_half: Vector2, dest_floor_y: float) -> void:
+	zip_active = true
+	zip_from = from_p
+	zip_to = to_p
+	zip_t = 0.0
+	zip_span = maxf(4.0, from_p.distance_to(to_p))
+	var drop := from_p.y - to_p.y
+	zip_speed = clampf(18.0 + drop * 0.14, 15.0, 32.0) if drop > 2.0 else 16.5
+	zip_dest_label = dest_label
+	zip_dest_kind = dest_kind
+	zip_dest_center = dest_center
+	zip_dest_half = dest_half
+	zip_dest_floor_y = dest_floor_y
+	var d := to_p - from_p
+	if Vector2(d.x, d.z).length() > 0.2:
+		yaw = atan2(d.x, -d.z)
+	if _trolley != null:
+		_trolley.visible = true
+
+func finish_zip() -> void:
+	zip_active = false
+	if _trolley != null:
+		_trolley.visible = false
+	surface_kind = zip_dest_kind
+	surface_name = zip_dest_label
+	bounds_center = zip_dest_center
+	bounds_half = zip_dest_half
+	floor_y = zip_dest_floor_y
+	pos = Vector3(zip_dest_center.x, zip_dest_floor_y, zip_dest_center.z)
+	vy = 0.0
+	grounded = true
+	position = pos
+	rotation.y = -yaw
 
 func near_craft() -> bool:
 	return pos.distance_to(craft_ref_pos) <= 18.0
 
 func tick(dt: float, move_fwd: float, move_turn: float, jump: bool, clock: float, carrier = null) -> void:
 	if not active:
+		return
+	if zip_active:
+		zip_t = minf(1.0, zip_t + (zip_speed / zip_span) * dt)
+		var sag := minf(zip_span * 0.06, 8.0)
+		var cable_pt := zip_from.lerp(zip_to, zip_t) - Vector3.UP * (4.0 * sag * zip_t * (1.0 - zip_t))
+		pos = cable_pt - Vector3.UP * 2.15
+		position = pos
+		rotation.y = -yaw
+		_arm_l.rotation.x = -2.55
+		_arm_r.rotation.x = -2.55
+		_leg_l.rotation.x = 0.35 + sin(clock * 8.0) * 0.12
+		_leg_r.rotation.x = 0.55 - sin(clock * 8.0) * 0.12
+		_scarf.rotation.x = 0.65 + sin(clock * 14.0) * 0.18
+		_scarf.rotation.y = sin(clock * 11.0) * 0.25
+		if zip_t >= 1.0:
+			finish_zip()
 		return
 	# Follow moving 310 m carrier deck seamlessly!
 	if surface_kind == "carrier" and carrier != null:
