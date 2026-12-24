@@ -27,13 +27,17 @@ const Leviathan = preload("res://game/leviathan_carrier.gd")
 const LeviathanView = preload("res://game/leviathan_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
+const BaySkiff = preload("res://game/world/bay_skiff.gd")
 const NprPipeline = preload("res://game/rendering/npr_pipeline.gd")
 const SeaSkyFx = preload("res://game/rendering/sea_sky_fx.gd")
 
 const JACKS := Vector3(0.0, 0.9, 10.0)
 const WRENS := Vector3(106.0, 0.9, -343.0)
 const CRAFT_NAME := "Albatross"
+const SKIFF_NAME := "Harbour Skiff"
 const BOARD_RANGE := 18.0
+const SKIFF_BOARD_RANGE := 6.8
+const DECK_ASHORE_SPEED := 14.0
 const STEP_ASHORE_SPEED := 3.2
 const AUTOSAVE_SECONDS := 8.0
 
@@ -70,8 +74,10 @@ var slipway_ambience = Slipway.new()
 var hub_views := {}
 
 # Player
-var pilot_walk: Node3D
+var pilot_walk: PilotWalk
+var skiff: BaySkiff
 var plane: Node3D
+var _held_crate: Dictionary = {}
 var propellers: Array[Node3D] = []
 var cam: Camera3D
 var audio_cues: Node
@@ -187,6 +193,8 @@ func person(parent: Node3D, coat: Color) -> Node3D:
 	return person_root
 
 func focus_pos() -> Vector3:
+	if mode == "boat" and skiff != null:
+		return skiff.pos
 	return pilot_walk.pos if mode == "foot" else sim.pos
 
 # ------------------------------------------------------------------------------------------------
@@ -235,6 +243,10 @@ func _make_world() -> void:
 	_make_barnacle_jacks()
 	bay = FirstLightBay.new()
 	add_child(bay)
+	skiff = BaySkiff.new()
+	skiff.pos = FirstLightBay.SKIFF_MOORING
+	skiff.yaw = FirstLightBay.SKIFF_MOORING_YAW
+	add_child(skiff)
 	# Authored neighbour hubs (ambient NPC scenery until P7 turns them into trade/recruit hubs).
 	var grotto := preload("res://game/grotto_buildings.gd").new()
 	grotto.name = "WrensGrotto"
@@ -400,17 +412,29 @@ func _start_session(args: PackedStringArray) -> void:
 		save.mode = "foot"
 		save.foot_pos = FirstLightBay.FOOT_SPAWN
 		save.foot_yaw = FirstLightBay.FOOT_SPAWN_YAW
+		save.tool_slot = 0
 		var moored = Flight.new()
 		moored.pos = FirstLightBay.MOORING
 		moored.yaw = FirstLightBay.MOORING_YAW
 		save.craft = moored.snapshot()
+		save.skiff = {"x": FirstLightBay.SKIFF_MOORING.x, "z": FirstLightBay.SKIFF_MOORING.z, "yaw": FirstLightBay.SKIFF_MOORING_YAW}
 	clock = save.clock
 	sim = Flight.new()
 	sim.restore(save.craft)
+	if skiff != null and not save.skiff.is_empty():
+		skiff.restore(save.skiff)
 	mode = save.mode
+	pilot_walk.set_tool_slot(save.tool_slot)
 	if mode == "foot":
-		pilot_walk.enter(save.foot_pos, save.foot_yaw, "pontoon", FirstLightBay.surface_name(save.foot_pos), save.foot_pos, Vector2(12000.0, 12000.0), maxf(save.foot_pos.y, 1.05), sim.pos)
+		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
+		var kind := "carrier" if on_deck_spawn else "pontoon"
+		var sname := "CSS Sovereign Dawn" if on_deck_spawn else FirstLightBay.surface_name(save.foot_pos)
+		pilot_walk.enter(save.foot_pos, save.foot_yaw, kind, sname, save.foot_pos, Vector2(12000.0, 12000.0), maxf(save.foot_pos.y, 1.05), sim.pos)
 		pilot_walk.pos = save.foot_pos
+	elif mode == "boat" and skiff != null:
+		skiff.seated = true
+		skiff.sync_visual(clock, 0.0, sky_clock.golden_at(clock))
+		pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, 0.0, 0.0)
 	if save_blocked:
 		flash("Your bay logbook couldn’t be read, so it’s been left untouched. This session won’t save.")
 	elif load_status == "missing":
@@ -425,7 +449,9 @@ func show_radio(line: String) -> void:
 		cockpit_hud.show_radio("jack", line, "FIRST LIGHT BAY", 9.0)
 
 func _walk_floor_query(pos: Vector3, current: float) -> float:
-	var f := FirstLightBay.walkable_floor(pos)
+	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
+		return carrier.pos.y + Leviathan.DECK_OFFSET_Y
+	var f := FirstLightBay.walkable_floor_near(pos, current)
 	if f > -100.0:
 		return f
 	var slip := Slipway.walkable_floor_y(pos, -1000.0)
@@ -433,8 +459,10 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 		return slip
 	return Blackwater.walkable_cave_floor_y(pos, current)
 
-## Any walkable surface the aviator can stand on (beach, wharf, Jack's yard decks, the cave docks).
+## Any walkable surface the aviator can stand on (beach, wharf, lookout deck, carrier deck, Jack's, cave docks).
 func walkable_at(pos: Vector3) -> bool:
+	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
+		return carrier.is_on_deck(pos)
 	if FirstLightBay.walkable_floor(pos) > -100.0:
 		return true
 	if Blackwater.walkable_cave_floor_y(pos, 1.2) > -100.0:
@@ -445,32 +473,133 @@ func walkable_at(pos: Vector3) -> bool:
 func near_craft() -> bool:
 	return mode == "foot" and pilot_walk.pos.distance_to(sim.pos) <= BOARD_RANGE
 
+func near_skiff() -> bool:
+	return mode == "foot" and skiff != null and pilot_walk.pos.distance_to(skiff.pos) <= SKIFF_BOARD_RANGE
+
+func boat_near_craft() -> bool:
+	return mode == "boat" and skiff != null and skiff.pos.distance_to(sim.pos) <= BOARD_RANGE
+
 func can_step_ashore() -> bool:
-	if mode != "craft" or not sim.wet or sim.speed > STEP_ASHORE_SPEED:
+	if mode != "craft":
+		return false
+	if sim.on_deck and sim.speed <= DECK_ASHORE_SPEED:
+		return true
+	if not sim.wet or sim.speed > STEP_ASHORE_SPEED:
 		return false
 	return not FirstLightBay.nearest_step_ashore(sim.pos).is_empty() or _jacks_step_point().length() > 0.0
 
-func _jacks_step_point() -> Vector3:
-	var d := Vector2(sim.pos.x - (-9.0), sim.pos.z - 6.0).length()
-	return Vector3(-9.0, 1.12, clampf(sim.pos.z, -7.0, 15.0)) if d <= 22.0 else Vector3.ZERO
+func _jacks_step_point(from_pos := Vector3.INF) -> Vector3:
+	var p: Vector3 = sim.pos if from_pos == Vector3.INF else from_pos
+	var d := Vector2(p.x - (-9.0), p.z - 6.0).length()
+	return Vector3(-9.0, 1.12, clampf(p.z, -7.0, 15.0)) if d <= 22.0 else Vector3.ZERO
 
 func board() -> bool:
+	if mode == "boat" and boat_near_craft():
+		return board_from_boat()
 	if not near_craft():
 		return false
 	mode = "craft"
+	if skiff != null:
+		skiff.seated = false
+	if pilot_walk.surface_kind == "carrier":
+		sim.on_deck = true
 	pilot_walk.exit()
 	audio_cues.sound("prop")
-	flash("Aboard the %s. W throttle, ↑/↓ pitch, A/D turn. Land, then taxi alongside a dock or beach and press E to step ashore." % CRAFT_NAME)
+	flash("Aboard the %s. W throttle, ↑/↓ pitch, A/D turn. Land on a cove or the carrier deck, then press E to step out." % CRAFT_NAME)
+	_save_now()
+	return true
+
+func board_skiff() -> bool:
+	if not near_skiff():
+		return false
+	if pilot_walk.is_carrying():
+		_drop_held_crate()
+	mode = "boat"
+	pilot_walk.travel_state = "ground"
+	pilot_walk.active = false
+	pilot_walk.visible = true
+	skiff.seated = true
+	skiff.sync_visual(clock, 0.0, sky_clock.golden_at(clock))
+	pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, 0.0, 0.0)
+	audio_cues.sound("mooring")
+	flash("Aboard the %s. W/S motor, A/D steer, Shift surge, E step ashore or board %s." % [SKIFF_NAME, CRAFT_NAME])
+	_save_now()
+	return true
+
+func board_from_boat() -> bool:
+	if not boat_near_craft():
+		return false
+	skiff.seated = false
+	skiff.speed = 0.0
+	mode = "craft"
+	pilot_walk.exit()
+	audio_cues.sound("prop")
+	flash("Stepped from %s straight aboard the %s!" % [SKIFF_NAME, CRAFT_NAME])
+	_save_now()
+	return true
+
+func step_ashore_from_boat() -> bool:
+	if mode != "boat" or skiff == null:
+		return false
+	var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
+	var jp := _jacks_step_point(skiff.pos)
+	var dest := Vector3.ZERO
+	var label := ""
+	if not spot.is_empty():
+		dest = spot["pos"]
+		label = str(spot["name"])
+	elif jp.length() > 0.0:
+		dest = jp
+		label = "Barnacle Jack’s Yard"
+	skiff.seated = false
+	skiff.speed = 0.0
+	mode = "foot"
+	if dest != Vector3.ZERO:
+		var face := atan2(skiff.pos.x - dest.x, -(skiff.pos.z - dest.z)) + PI
+		pilot_walk.enter(dest, face, "pontoon", label, dest, Vector2(12000.0, 12000.0), dest.y, sim.pos)
+		audio_cues.sound("mooring")
+		flash("Stepped ashore at %s." % label)
+	else:
+		var splash_p := skiff.pos + Vector3(cos(skiff.yaw), 0.0, sin(skiff.yaw)) * 2.2
+		pilot_walk.enter(splash_p, skiff.yaw, "water", "Cove Water", splash_p, Vector2(12000.0, 12000.0), -0.35, sim.pos)
+		pilot_walk.enter_swim(splash_p)
+		audio_cues.sound("smooth_splash")
+		flash("Slipped into Cove Water for a swim.")
 	_save_now()
 	return true
 
 func step_ashore() -> bool:
+	if mode == "boat":
+		if boat_near_craft():
+			return board_from_boat()
+		return step_ashore_from_boat()
 	if not can_step_ashore():
-		if mode == "craft" and sim.wet and sim.speed > STEP_ASHORE_SPEED:
+		if mode == "craft" and sim.on_deck and sim.speed > DECK_ASHORE_SPEED:
+			flash("Brake below %d km/h on deck to step out." % roundi(DECK_ASHORE_SPEED * 3.6))
+		elif mode == "craft" and sim.wet and sim.speed > STEP_ASHORE_SPEED:
 			flash("Slow down below %d km/h to step ashore." % roundi(STEP_ASHORE_SPEED * 3.6))
 		elif mode == "craft" and sim.wet:
 			flash("Taxi alongside a dock or beach to step ashore.")
 		return false
+	if sim.on_deck:
+		var deck_y: float = carrier.pos.y + Leviathan.DECK_OFFSET_Y
+		var right := Vector3(cos(sim.yaw), 0.0, sin(sim.yaw))
+		var deck_dest: Vector3 = sim.pos + right * 4.2
+		deck_dest.y = deck_y
+		if not carrier.is_on_deck(deck_dest):
+			deck_dest = sim.pos - right * 4.2
+			deck_dest.y = deck_y
+		if not carrier.is_on_deck(deck_dest):
+			deck_dest = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, clampf(carrier.world_to_local(sim.pos).z, -Leviathan.DECK_HALF_LEN + 3.0, Leviathan.DECK_HALF_LEN - 3.0)))
+			deck_dest.y = deck_y
+		sim.throttle = 0.0
+		sim.speed = 0.0
+		mode = "foot"
+		pilot_walk.enter(deck_dest, sim.yaw, "carrier", "CSS Sovereign Dawn Deck", deck_dest, Vector2(12000.0, 12000.0), deck_y, sim.pos)
+		audio_cues.sound("mooring")
+		flash("Stepped onto moving CSS Sovereign Dawn flight deck (%d km/h cruise). Press E by %s to re-board." % [roundi(carrier.speed * 3.6), CRAFT_NAME])
+		_save_now()
+		return true
 	var spot := FirstLightBay.nearest_step_ashore(sim.pos)
 	var dest: Vector3 = spot["pos"] if not spot.is_empty() else _jacks_step_point()
 	var label: String = str(spot.get("name", "Barnacle Jack’s Yard"))
@@ -510,12 +639,17 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_E] = Input.is_physical_key_pressed(control_settings.key_for("walk_deck"))
 	keys[KEY_F] = Input.is_physical_key_pressed(control_settings.key_for("interact"))
 	keys[KEY_SPACE] = Input.is_physical_key_pressed(control_settings.key_for("boost"))
+	keys[KEY_SHIFT] = Input.is_physical_key_pressed(control_settings.key_for("harpoon"))
+	keys[KEY_1] = Input.is_physical_key_pressed(control_settings.key_for("tool_1"))
+	keys[KEY_2] = Input.is_physical_key_pressed(control_settings.key_for("tool_2"))
+	keys[KEY_3] = Input.is_physical_key_pressed(control_settings.key_for("tool_3"))
+	keys[KEY_Q] = Input.is_physical_key_pressed(control_settings.key_for("tool_next"))
 	step_input(dt, {
 		"power": float(axes["power"]), "nose": float(axes["nose"]), "turn": float(axes["turn"]),
-		"walk": raw_power, "walk_turn": raw_turn, "keys": keys,
+		"walk": raw_power, "walk_turn": raw_turn, "sprint": bool(keys[KEY_SHIFT]), "keys": keys,
 	})
 
-## One simulation step. `input`: power/nose/turn (flight axes), walk/walk_turn (on-foot), keys {code: held}.
+## One simulation step. `input`: power/nose/turn (flight axes), walk/walk_turn/sprint (on-foot/boat), keys {code: held}.
 func step_input(dt: float, input: Dictionary) -> void:
 	var keys: Dictionary = input.get("keys", {})
 	var pressed := {}
@@ -535,6 +669,8 @@ func step_input(dt: float, input: Dictionary) -> void:
 	flash_time = maxf(0.0, flash_time - dt)
 	if mode == "foot":
 		_step_foot(dt, input, pressed)
+	elif mode == "boat":
+		_step_boat(dt, input, pressed)
 	else:
 		_step_craft(dt, input, pressed)
 	_step_world(dt)
@@ -543,19 +679,173 @@ func step_input(dt: float, input: Dictionary) -> void:
 	if autosave_timer >= AUTOSAVE_SECONDS:
 		_save_now()
 
-func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
-	if pressed.has(KEY_E) and board():
+func _nearest_crate(reach := 2.8) -> Dictionary:
+	if bay == null:
+		return {}
+	var best := {}
+	var best_d := reach
+	for c in bay.carry_crates:
+		if bool(c.get("held", false)):
+			continue
+		var wp: Vector3 = c["world_pos"]
+		if absf(wp.y - pilot_walk.pos.y) > 2.2:
+			continue
+		var d := Vector2(wp.x - pilot_walk.pos.x, wp.z - pilot_walk.pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = c
+	return best
+
+func _pickup_crate(crate: Dictionary) -> void:
+	if crate.is_empty() or pilot_walk.is_carrying():
 		return
+	crate["held"] = true
+	var n: Node3D = crate["node"]
+	n.visible = false
+	_held_crate = crate
+	pilot_walk.start_carry(str(crate["id"]), str(crate["label"]))
+	audio_cues.sound("mooring")
+	flash("Carrying %s (pace slowed — press F to set down)." % str(crate["label"]))
+
+func _drop_held_crate() -> void:
+	if not pilot_walk.is_carrying() or _held_crate.is_empty():
+		return
+	var fwd := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+	var drop_p: Vector3 = pilot_walk.pos + fwd * 0.9
+	var fy := _walk_floor_query(drop_p, pilot_walk.pos.y)
+	if fy > -100.0:
+		drop_p.y = fy
+	else:
+		drop_p = pilot_walk.pos
+	_held_crate["held"] = false
+	_held_crate["world_pos"] = drop_p
+	var n: Node3D = _held_crate["node"]
+	n.position = drop_p - FirstLightBay.CENTER
+	n.visible = true
+	var lbl := str(_held_crate["label"])
+	_held_crate = {}
+	pilot_walk.drop_carry()
+	audio_cues.sound("mooring")
+	flash("Set down %s." % lbl)
+
+func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
+	if pressed.has(KEY_1):
+		pilot_walk.set_tool_slot(0)
+	elif pressed.has(KEY_2):
+		pilot_walk.set_tool_slot(1)
+	elif pressed.has(KEY_3):
+		pilot_walk.set_tool_slot(2)
+	elif pressed.has(KEY_Q):
+		pilot_walk.cycle_tool(1)
+
+	if pressed.has(KEY_E):
+		if near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
+			if board_skiff():
+				return
+		if board():
+			return
+
+	if pressed.has(KEY_F):
+		if pilot_walk.travel_state == "climb":
+			var mid_y := (float(pilot_walk.active_climbable.get("bottom_y", 0.0)) + float(pilot_walk.active_climbable.get("top_y", 1.0))) * 0.5
+			pilot_walk.release_climb(pilot_walk.pos.y >= mid_y)
+			return
+		if pilot_walk.is_carrying():
+			_drop_held_crate()
+			return
+		var crate := _nearest_crate()
+		if not crate.is_empty() and pilot_walk.travel_state == "ground":
+			_pickup_crate(crate)
+			return
+		var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
+		if not climb.is_empty():
+			pilot_walk.start_climb(climb)
+			flash("Climbing %s (W/S climb, Space/F release)." % str(climb["label"]))
+			return
+		if pilot_walk.travel_state == "ground":
+			pilot_walk.swing_tool()
+			audio_cues.sound("radio_click")
+			flash("%s swing." % pilot_walk.active_tool_name())
+
 	var prev: Vector3 = pilot_walk.pos
+	var prev_state: String = pilot_walk.travel_state
+	var walk_v := float(input.get("walk", 0.0))
+	var turn_v := float(input.get("walk_turn", 0.0))
+	var jump_b := bool(pressed.get(KEY_SPACE, false))
+	var sprint_b := bool(input.get("sprint", false)) or bool(input.get("keys", {}).get(KEY_SHIFT, false))
+
+	if pilot_walk.surface_kind == "carrier":
+		sim.pos = carrier.carry_point(sim.pos)
+		sim.yaw = wrapf(sim.yaw + float(carrier.last_yaw_delta), -PI, PI)
+		pilot_walk.pos = carrier.carry_point(pilot_walk.pos)
+		pilot_walk.yaw = wrapf(pilot_walk.yaw + float(carrier.last_yaw_delta), -PI, PI)
+		prev = pilot_walk.pos
+
 	pilot_walk.craft_ref_pos = sim.pos
-	pilot_walk.tick(dt, float(input.get("walk", 0.0)), float(input.get("walk_turn", 0.0)), bool(pressed.get(KEY_SPACE, false)), clock)
-	# Keep the aviator on real walkable surfaces: no strolling across the sea.
-	if not walkable_at(pilot_walk.pos):
-		pilot_walk.pos = Vector3(prev.x, pilot_walk.pos.y, prev.z)
+	pilot_walk.tick(dt, walk_v, turn_v, jump_b, clock, sprint_b)
+
+	if pilot_walk.surface_kind == "carrier":
+		var loc: Vector3 = carrier.world_to_local(pilot_walk.pos)
+		loc.x = clampf(loc.x, -Leviathan.DECK_HALF_WID + 1.4, Leviathan.DECK_HALF_WID - 1.4)
+		loc.z = clampf(loc.z, -Leviathan.DECK_HALF_LEN + 2.2, Leviathan.DECK_HALF_LEN - 2.2)
+		var deck_p: Vector3 = carrier.local_to_world(Vector3(loc.x, Leviathan.DECK_OFFSET_Y, loc.z))
+		pilot_walk.pos.x = deck_p.x
+		pilot_walk.pos.z = deck_p.z
+		pilot_walk.floor_y = carrier.pos.y + Leviathan.DECK_OFFSET_Y
+		if pilot_walk.grounded:
+			pilot_walk.pos.y = pilot_walk.floor_y
 		pilot_walk.position = pilot_walk.pos
-	var floor_here := _walk_floor_query(pilot_walk.pos, pilot_walk.floor_y)
-	if floor_here > -100.0:
-		pilot_walk.floor_y = floor_here
+		return
+
+	if pilot_walk.travel_state == "swim":
+		var wade_y := FirstLightBay.walkable_floor_near(pilot_walk.pos, FirstLightBay.BEACH_Y)
+		if wade_y > 0.8 and FirstLightBay.beach_swim_exit(pilot_walk.pos):
+			pilot_walk.travel_state = "ground"
+			pilot_walk.grounded = true
+			pilot_walk.vy = 0.0
+			pilot_walk.floor_y = wade_y
+			pilot_walk.pos.y = wade_y
+			pilot_walk.surface_kind = "pontoon"
+			pilot_walk.surface_name = FirstLightBay.surface_name(pilot_walk.pos)
+			pilot_walk.position = pilot_walk.pos
+			pilot_walk.set_tool_slot(pilot_walk.tool_slot)
+			flash("Waded ashore onto %s." % pilot_walk.surface_name)
+		elif shore != null:
+			var sw_hit: Dictionary = shore.aircraft_motion(pilot_walk.pos, Vector3.ZERO, 0.65, 0.2)
+			if bool(sw_hit.get("hit", false)):
+				pilot_walk.pos = sw_hit.get("pos", pilot_walk.pos)
+				pilot_walk.pos.y = PilotWalk.SWIM_SURFACE_Y
+				pilot_walk.position = pilot_walk.pos
+	elif pilot_walk.travel_state == "ground":
+		if prev_state == "climb":
+			return
+		# Keep the aviator on real walkable surfaces — UNLESS wading off beach slope or jumping intentionally over cove water!
+		if not walkable_at(pilot_walk.pos):
+			var in_bay_cove: bool = (pilot_walk.pos as Vector3).distance_to(FirstLightBay.CENTER) < 180.0
+			var beach_wade := FirstLightBay.beach_swim_exit(prev) or FirstLightBay.beach_swim_exit(pilot_walk.pos)
+			var jumped_into_water: bool = (not bool(pilot_walk.grounded)) and in_bay_cove and float(pilot_walk.pos.y) <= 1.25
+			if (beach_wade and in_bay_cove) or jumped_into_water:
+				pilot_walk.enter_swim(pilot_walk.pos)
+				audio_cues.sound("smooth_splash")
+				flash("Swimming in First Light Cove (Shift fast swim · E board nearby skiff/plane · F climb sea ladder).")
+			else:
+				pilot_walk.pos = Vector3(prev.x, pilot_walk.pos.y, prev.z)
+				pilot_walk.position = pilot_walk.pos
+		var floor_here := _walk_floor_query(pilot_walk.pos, pilot_walk.floor_y)
+		if floor_here > -100.0:
+			pilot_walk.floor_y = floor_here
+			pilot_walk.surface_name = FirstLightBay.surface_name(pilot_walk.pos)
+
+func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
+	if pressed.has(KEY_E):
+		if step_ashore():
+			return
+	var power := float(input.get("walk", input.get("power", 0.0)))
+	var turn := float(input.get("walk_turn", input.get("turn", 0.0)))
+	var surge := bool(input.get("sprint", false)) or bool(input.get("keys", {}).get(KEY_SHIFT, false))
+	skiff.tick(dt, power, turn, surge, shore.aircraft_motion if shore != null else Callable())
+	skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
+	pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, skiff.speed, dt)
 
 func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_E) and step_ashore():
@@ -603,7 +893,11 @@ func _update_presentation(dt: float) -> void:
 	var wave_pitch: float = slope.y * 0.25 if sim.wet else 0.0
 	var wave_roll: float = slope.x * 0.25 if sim.wet else 0.0
 	plane.rotation = Vector3(sim.pitch + sim.plow_pitch + wave_pitch, -sim.yaw, sim.roll + wave_roll)
-	var spin: float = 1.8 if mode == "foot" else (9.5 + sim.throttle * 48.0)
+	if skiff != null:
+		skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
+		if mode == "boat":
+			pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, skiff.speed, dt)
+	var spin: float = 1.8 if mode != "craft" else (9.5 + sim.throttle * 48.0)
 	for prop in propellers:
 		prop.rotation.z += dt * spin
 	var forward := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
@@ -622,19 +916,26 @@ func _update_camera(dt: float, forward: Vector3) -> void:
 	var look: Vector3
 	if mode == "foot":
 		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
-		goal = pilot_walk.pos - wf * 6.4 + Vector3.UP * 3.1
-		look = pilot_walk.pos + wf * 2.5 + Vector3.UP * 1.45
+		var dist := 7.2 if pilot_walk.travel_state == "climb" else 6.4
+		var height := 2.4 if pilot_walk.travel_state == "swim" else 3.1
+		goal = pilot_walk.pos - wf * dist + Vector3.UP * height
+		look = pilot_walk.pos + wf * 2.5 + Vector3.UP * (0.95 if pilot_walk.travel_state == "swim" else 1.45)
+	elif mode == "boat" and skiff != null:
+		var bf := Vector3(sin(skiff.yaw), 0.0, -cos(skiff.yaw))
+		goal = skiff.pos - bf * 9.2 + Vector3.UP * 4.1
+		look = skiff.pos + bf * 4.0 + Vector3.UP * 1.15
 	else:
 		var side := Vector3(cos(sim.yaw), 0.0, sin(sim.yaw))
 		goal = sim.pos - forward * (18.2 - sim.dive_ratio * 1.8) + side * (5.3 - sim.roll * 4.2) + Vector3.UP * (6.2 + sim.dive_ratio * 1.35)
 		look = sim.pos + forward * 9.0 + Vector3.UP * (0.75 + sim.pitch * 3.5)
-	goal.y = maxf(goal.y, 2.2)
-	var anchor: Vector3 = (pilot_walk.pos if mode == "foot" else sim.pos) + Vector3.UP * 1.25
-	cam.position = shore.camera_clear(anchor, cam.position.lerp(goal, 1.0 - exp(-dt * (5.0 if mode == "foot" else 3.1))))
+	goal.y = maxf(goal.y, 1.8)
+	var anchor: Vector3 = (skiff.pos if mode == "boat" and skiff != null else (pilot_walk.pos if mode == "foot" else sim.pos)) + Vector3.UP * 1.25
+	var stiffness := 5.0 if mode != "craft" else 3.1
+	cam.position = shore.camera_clear(anchor, cam.position.lerp(goal, 1.0 - exp(-dt * stiffness)))
 	cam.look_at(look)
 	if mode == "craft":
 		cam.rotation.z += sim.roll * 0.13
-	var target_fov: float = 60.0 if mode == "foot" else 58.0 + clampf(sim.speed / 55.0, 0.0, 1.0) * 4.5 + sim.dive_ratio * 7.8
+	var target_fov: float = (62.0 if pilot_walk.sprinting else 60.0) if mode != "craft" else 58.0 + clampf(sim.speed / 55.0, 0.0, 1.0) * 4.5 + sim.dive_ratio * 7.8
 	cam.fov = lerpf(cam.fov, target_fov, 1.0 - exp(-dt * 4.5))
 
 func _snap_camera() -> void:
@@ -643,7 +944,11 @@ func _snap_camera() -> void:
 	if mode == "foot":
 		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 		cam.position = pilot_walk.pos - wf * 6.4 + Vector3.UP * 3.1
-		cam.look_at(pilot_walk.pos + wf * 2.5 + Vector3.UP * 1.20)
+		cam.look_at(pilot_walk.pos + wf * 2.5 + Vector3.UP * 1.45)
+	elif mode == "boat" and skiff != null:
+		var bf := Vector3(sin(skiff.yaw), 0.0, -cos(skiff.yaw))
+		cam.position = skiff.pos - bf * 9.2 + Vector3.UP * 4.1
+		cam.look_at(skiff.pos + bf * 4.0 + Vector3.UP * 1.15)
 	else:
 		var f := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
 		cam.position = sim.pos - f * 18.2 + Vector3.UP * 6.2
@@ -727,29 +1032,94 @@ func _sync_world_views(dt: float) -> void:
 
 func _update_hud(dt: float) -> void:
 	var fp := focus_pos()
-	cockpit_hud.update_header(CRAFT_NAME if mode == "craft" else "On foot", save.scrip, 0.0, sky_clock.report_at(clock), flash_time > 0.0,
+	var mode_lbl := "On foot"
+	if mode == "craft":
+		mode_lbl = CRAFT_NAME
+	elif mode == "boat":
+		mode_lbl = SKIFF_NAME
+	elif pilot_walk.surface_kind == "carrier":
+		mode_lbl = "Sovereign Dawn Deck"
+	cockpit_hud.update_header(mode_lbl, save.scrip, 0.0, sky_clock.report_at(clock), flash_time > 0.0,
 		str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
-	var heading: float = sim.yaw if mode == "craft" else pilot_walk.yaw
+	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
 	var home := FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)
 	var home_range := Vector2(fp.x - home.x, fp.z - home.z).length()
 	var bearing := wrapf(atan2(home.x - fp.x, -(home.z - fp.z)) - heading, -PI, PI)
 	cockpit_hud.update_compass(heading, bearing, "First Light Bay", home_range, home_range > 60.0)
 	var phase := "On foot"
+	var spd := 0.0
 	if mode == "craft":
-		phase = "On runway" if sim.on_deck else ("On the step" if sim.on_step else ("Afloat" if sim.wet else "Airborne"))
-	cockpit_hud.update_flight_instruments(phase, sim.speed if mode == "craft" else 0.0, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle, 1.0, false, sim.on_step and mode == "craft")
+		phase = "On deck" if sim.on_deck else ("On the step" if sim.on_step else ("Afloat" if sim.wet else "Airborne"))
+		spd = sim.speed
+	elif mode == "boat" and skiff != null:
+		phase = "Underway" if absf(skiff.speed) > 0.5 else "Skiff Moored"
+		spd = absf(skiff.speed)
+	elif mode == "foot":
+		spd = pilot_walk.last_speed
+		if pilot_walk.travel_state == "climb":
+			phase = "Climbing"
+		elif pilot_walk.travel_state == "swim":
+			phase = "Swimming"
+		elif pilot_walk.is_carrying():
+			phase = "Carrying Crate"
+		elif pilot_walk.sprinting:
+			phase = "Sprinting"
+		elif pilot_walk.surface_kind == "carrier":
+			phase = "Carrier Deck"
+	cockpit_hud.update_flight_instruments(phase, spd, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle if mode == "craft" else 0.0, 1.0, false, (sim.on_step and mode == "craft"))
+	cockpit_hud.update_belt(mode == "foot", pilot_walk.tool_slot, [
+		ControlSettings.key_label(control_settings.key_for("tool_1")),
+		ControlSettings.key_label(control_settings.key_for("tool_2")),
+		ControlSettings.key_label(control_settings.key_for("tool_3")),
+	])
 	var primary := {}
+	var secondary: Array = []
 	var coach := ""
 	if mode == "foot":
-		if near_craft():
-			primary = {"key": KEY_E, "key_label": "E", "verb": "Board the %s" % CRAFT_NAME}
+		if pilot_walk.travel_state == "climb":
+			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Let go of %s" % str(pilot_walk.active_climbable.get("label", "Ladder"))}
+		elif near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
+			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % SKIFF_NAME}
+		elif near_craft():
+			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % CRAFT_NAME}
+		if pilot_walk.is_carrying():
+			var item := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Set down %s" % pilot_walk.carrying_label}
+			if primary.is_empty():
+				primary = item
+			else:
+				secondary.append(item)
 		else:
-			coach = "Walk to the %s at the end of the wharf (W/S walk · A/D turn · Space hop)" % CRAFT_NAME
+			var crate := _nearest_crate()
+			if not crate.is_empty():
+				var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}
+				if primary.is_empty():
+					primary = p_crate
+				else:
+					secondary.append(p_crate)
+			if pilot_walk.travel_state != "climb":
+				var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
+				if not climb.is_empty():
+					var p_climb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Climb %s" % str(climb["label"])}
+					if primary.is_empty():
+						primary = p_climb
+					else:
+						secondary.append(p_climb)
+		if primary.is_empty():
+			coach = "W/S move · Shift sprint · Space jump · 1-3 tool belt · Board %s (west) or %s (east)" % [SKIFF_NAME, CRAFT_NAME]
+	elif mode == "boat":
+		if boat_near_craft():
+			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % CRAFT_NAME}
+		else:
+			var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
+			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:
+				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step ashore at %s" % str(spot.get("name", "Barnacle Jack’s"))}
+			else:
+				coach = "Motor to %s or back to First Light Wharf (E step ashore / swim)" % CRAFT_NAME
 	elif can_step_ashore():
-		primary = {"key": KEY_E, "key_label": "E", "verb": "Step ashore"}
+		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step onto Sovereign Dawn Deck" if sim.on_deck else "Step ashore"}
 	elif sim.wet and sim.speed < 9.0:
 		coach = "Taxi alongside a dock or beach, then slow below %d km/h to step ashore" % roundi(STEP_ASHORE_SPEED * 3.6)
-	cockpit_hud.update_prompts(primary, [], coach, dt)
+	cockpit_hud.update_prompts(primary, secondary, coach, dt)
 	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · derelict cove" if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])
 	cockpit_hud.tick_radio(dt)
 
@@ -757,9 +1127,12 @@ func _update_hud(dt: float) -> void:
 func capture_state() -> void:
 	save.clock = clock
 	save.mode = mode
+	save.tool_slot = pilot_walk.tool_slot
 	if mode == "foot":
 		save.foot_pos = pilot_walk.pos
 		save.foot_yaw = pilot_walk.yaw
+	if skiff != null:
+		save.skiff = skiff.snapshot()
 	save.craft = sim.snapshot()
 
 func _save_now() -> void:

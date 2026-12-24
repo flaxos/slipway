@@ -930,3 +930,35 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Bent Prop & Jack's harbour dusk showpiece with dirigible & cloud towers: [g2-04-harbour-dusk-showpiece.png](evidence/g2-sea-and-sky/g2-04-harbour-dusk-showpiece.png) ([--low](evidence/g2-sea-and-sky/low_g2-04-harbour-dusk-showpiece.png))
 
 **Deferred human validation and next dependency** — Interactive human playtest of water touchdown spray, open-channel Gerstner takeoff feel, dusk flight transitions, and `F1` preset switching remains deferred to human playtest. **Next ready dependency:** Sprint **P1 · The aviator on foot** (rigged CC0 character, sprint, jump, ladders & nets, swim, crate carry, seamless boarding, tool belt).
+
+## Sprint P1 · The aviator on foot (2026-12-24)
+
+**Version / files** — Stylized *Porco Rosso / TaleSpin* Aviator rigged onto the CC0 Quaternius Universal Animation Library (`Skeleton3D` + 21 animations), sprint/jump/climb/swim/carry locomotion, Wharf Sea Ladder + Beach Cliff Cargo Rope Net + Lookout Deck, playable moored Harbour Skiff (`dock -> boat -> plane -> deck`), 3-slot Tool Belt (`[1] Hammer`, `[2] Hook`, `[3] Lantern` + `[Q]` cycle), and moving `CSS Sovereign Dawn` flight-deck foot traversal on `feat/p1-aviator-on-foot`:
+- Asset pipeline & CC0 source: [art/aviator/build.py](../art/aviator/build.py), [art/aviator/quaternius/](../art/aviator/quaternius/), [game/assets/aviator/aviator.glb](../game/assets/aviator/aviator.glb), [docs/ASSET_LICENCES.md](ASSET_LICENCES.md)
+- Character, traversal & skiff: [game/pilot_walk.gd](../game/pilot_walk.gd), [game/world/bay_skiff.gd](../game/world/bay_skiff.gd), [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd)
+- Runtime, HUD, controls & persistence: [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd), [game/control_settings.gd](../game/control_settings.gd), [game/settings_panel.gd](../game/settings_panel.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [START_HERE.md](../START_HERE.md)
+- Verification suite: [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p1-aviator-on-foot`), and native `--low` Compatibility 1280×720 (verifies `Skeleton3D` + 21 animations, walk vs sprint speed delta, jump velocity/landing, crate pick up + slower carry + drop, Wharf Sea Ladder climb, Beach Cliff Cargo Net climb to 10.6 m Lookout Deck, Cove open-water swim & ladder climb-back, `[1/2/3/Q]` Tool Belt, full `dock -> boat (HarbourSkiff) -> plane (Albatross) -> 310 m carrier deck (CSS Sovereign Dawn)` traversal + re-board, and `BaySave` cold-reload persistence).
+- [tests/bay_boot_test.gd](../tests/bay_boot_test.gd): **PASS** headless (`0 scrip`, wharf edge guard, corrupt save rejection).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd): **PASS** headless (clock, biomes, swell, controls, bay save, carrier deck, bay surfaces, combat, rigging, fortress, shaders).
+- [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd): **PASS** headless (`renderer=forward_plus, preset=high, converted=3103`).
+- [tests/g2_sea_sky_test.gd](../tests/g2_sea_sky_test.gd): **PASS** headless (`gerstner=true, gpu_spray=true, clouds=30, vol_fog=true, low=false`).
+- [tests/flight_test.gd](../tests/flight_test.gd): **PASS** headless (`Empty climb 10.48s; loaded climb 12.85s; touchdown 40.7m/s; failures 0.`).
+- Startup smoke (`--audio-driver Dummy --resolution 1280x720 --quit-after 25 -- --no-save`): **PASS** (`rc=0`) on both Forward+ High and `--low` Compatibility.
+- **Uncapped RTX 3060 GPU Benchmarks ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):**
+  - **Vulkan Forward+ (High):** First Light Bay median **3.26 ms** (p95 **5.35 ms**, 2,680 calls, 406,560 primitives) · Kiln Bay median **2.33 ms** (p95 **3.52 ms**, 2,280 calls, 282,150 primitives) · Chase sweep median **2.98 ms** (p95 **3.31 ms**, 2,721 calls, 406,201 primitives).
+  - **OpenGL Compatibility (`--low`):** First Light Bay median **5.06 ms** (p95 **5.83 ms**, 2,690 calls, 406,238 primitives) · Kiln Bay median **3.66 ms** (p95 **4.27 ms**, 2,419 calls, 281,828 primitives) · Chase sweep median **4.58 ms** (p95 **5.29 ms**, 2,729 calls, 405,879 primitives).
+- **Loop-metric baseline:** `aviator_traversal_test` & `bay_boot_test` confirm `0 scrip` awarded during on-foot, skiff, plane, and carrier-deck traversal.
+- **Visually inspected native 1280×720 captures (`docs/evidence/p1-aviator-on-foot/`):**
+  - Wharf T-Head + rigged Aviator & Tool Belt (`Idle_Torch_Loop`, glowing Brass Lantern): [p1-01-wharf-aviator-belt.png](evidence/p1-aviator-on-foot/p1-01-wharf-aviator-belt.png)
+  - Physical Timber Supply Crate two-handed carry (`Carry_Walk`, reduced pace `15 km/h`): [p1-02-crate-carry-on-wharf.png](evidence/p1-aviator-on-foot/p1-02-crate-carry-on-wharf.png)
+  - Beach Cliff Cargo Rope Net climb toward 10.6 m Lookout Deck (`Climb_Loop`): [p1-03-cliff-cargo-net-climb.png](evidence/p1-aviator-on-foot/p1-03-cliff-cargo-net-climb.png)
+  - Cove open-water swimming beside Wharf Sea Ladder & moored skiff (`Swim_Fwd_Loop`): [p1-04-cove-swim-beside-skiff.png](evidence/p1-aviator-on-foot/p1-04-cove-swim-beside-skiff.png)
+  - Weathered timber Harbour Skiff seated rowing/motor transit toward Albatross (`Row_Loop`): [p1-05-harbour-skiff-to-albatross.png](evidence/p1-aviator-on-foot/p1-05-harbour-skiff-to-albatross.png)
+  - Sprinting on foot across cruising 310 m `CSS Sovereign Dawn` flight deck beside Albatross (`Sprint_Loop`, `41 km/h`, `298 m`): [p1-06-carrier-deck-on-foot.png](evidence/p1-aviator-on-foot/p1-06-carrier-deck-on-foot.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of feel, climb snap tolerances, Harbour Skiff handling around pilings, swimming transitions off First Light Beach, and deck walking aboard cruising `CSS Sovereign Dawn` remains deferred to human validation. **Next ready dependency:** Sprint **G3 · Buildings, kit & world polish** (textured wood & weathered metal, detailed harbour silhouettes, and interior cabin warm lighting).

@@ -16,9 +16,11 @@ const CRAFT_IDS := ["albatross"]
 const WORLD_LIMIT := 12000.0
 
 var clock := 150.0
-var mode := "foot"          # "foot" or "craft"
+var mode := "foot"          # "foot", "boat", or "craft"
 var foot_pos := Vector3.ZERO
 var foot_yaw := 0.0
+var tool_slot := 0          # 0 = Hammer, 1 = Hook, 2 = Lantern
+var skiff := {}             # BaySkiff snapshot {"x", "z", "yaw"}
 var craft_id := "albatross"
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
@@ -38,7 +40,8 @@ func record() -> Dictionary:
 		"version": VERSION,
 		"clock": clock,
 		"mode": mode,
-		"foot": {"pos": [foot_pos.x, foot_pos.y, foot_pos.z], "yaw": foot_yaw},
+		"foot": {"pos": [foot_pos.x, foot_pos.y, foot_pos.z], "yaw": foot_yaw, "tool_slot": tool_slot},
+		"skiff": skiff.duplicate(true),
 		"craft_id": craft_id,
 		"craft": craft.duplicate(true),
 		"bay": {
@@ -77,7 +80,7 @@ func restore(data: Variant) -> bool:
 		return false
 	if not _is_num(d.get("clock")) or float(d["clock"]) < 0.0:
 		return false
-	if not d.get("mode") in ["foot", "craft"]:
+	if not d.get("mode") in ["foot", "boat", "craft"]:
 		return false
 	var foot: Variant = d.get("foot")
 	if not foot is Dictionary or not _is_num((foot as Dictionary).get("yaw")):
@@ -85,6 +88,24 @@ func restore(data: Variant) -> bool:
 	var fp: Variant = _vec3((foot as Dictionary).get("pos"))
 	if fp == null:
 		return false
+	var ts_val := 0
+	if (foot as Dictionary).has("tool_slot"):
+		var raw_ts: Variant = (foot as Dictionary).get("tool_slot")
+		if not _is_whole(raw_ts) or int(raw_ts) < 0 or int(raw_ts) > 2:
+			return false
+		ts_val = int(raw_ts)
+	var sk_val := {}
+	if d.has("skiff"):
+		var raw_sk: Variant = d.get("skiff")
+		if not raw_sk is Dictionary:
+			return false
+		var sd: Dictionary = raw_sk
+		if not sd.is_empty():
+			if not _is_num(sd.get("x")) or not _is_num(sd.get("z")) or not _is_num(sd.get("yaw")):
+				return false
+			if absf(float(sd["x"])) > WORLD_LIMIT or absf(float(sd["z"])) > WORLD_LIMIT:
+				return false
+			sk_val = {"x": float(sd["x"]), "z": float(sd["z"]), "yaw": wrapf(float(sd["yaw"]), -PI, PI)}
 	if not d.get("craft_id") in CRAFT_IDS:
 		return false
 	var craft_v: Variant = d.get("craft")
@@ -120,6 +141,8 @@ func restore(data: Variant) -> bool:
 	mode = str(d["mode"])
 	foot_pos = fp
 	foot_yaw = wrapf(float((foot as Dictionary)["yaw"]), -PI, PI)
+	tool_slot = ts_val
+	skiff = sk_val
 	craft_id = str(d["craft_id"])
 	craft = (craft_v as Dictionary).duplicate(true)
 	tier = str(b["tier"])

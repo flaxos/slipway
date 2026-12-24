@@ -22,3 +22,5 @@ Rules: download at the smallest resolution that works (1K maps by default), keep
 | Rusty metal sheet normal + roughness (1K) | Poly Haven `rusty_metal_sheet` | Poly Haven | CC0 | `game/assets/textures/polyhaven/rusty_metal_sheet_*` | No |
 | Albatross, Moth, Gannet, Sovereign aircraft | Project Blender pipeline | Project | Original | `game/assets/aircraft/*.glb` | No |
 | Wren's Grotto and Kiln expansion models | Project Blender pipeline | Project | Original | `game/assets/wrens-grotto/`, `game/assets/kiln-expansion/` | No |
+| Universal Animation Library (Godot Standard humanoid base rig + 46 animations) | Quaternius (`J-Ponzo/gltf-universal-animation-library`) | Quaternius | CC0 | `art/aviator/quaternius/AnimationLibrary_Godot_Standard.gltf` (source only) | No |
+| Stylized Aviator character + bespoke Ghibli outfit & 21 clips | Project Blender pipeline (`art/aviator/build.py`) + Quaternius base rig | Project / Quaternius | CC0 + Original | `game/assets/aviator/aviator.glb` | No |

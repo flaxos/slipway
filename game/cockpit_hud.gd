@@ -47,6 +47,9 @@ var reticle: _BrassReticle
 
 var controls_panel: PanelContainer
 var controls_btn: Button
+var belt_panel: PanelContainer
+var _belt_buttons: Array[Button] = []
+var _belt_visible := false
 var radio_card: RadioCard
 var cable_spools := 0
 var cable_cap := 4
@@ -73,6 +76,7 @@ func _ready() -> void:
 	_build_action_tray()
 	_build_instruments()
 	_build_controls_footer()
+	_build_belt()
 	reticle = _BrassReticle.new()
 	reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -214,7 +218,7 @@ func _build_action_tray() -> void:
 	action_tray.anchor_bottom = 1.0
 	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	action_tray.offset_left = 20
+	action_tray.offset_left = 326
 	action_tray.offset_right = -312
 	action_tray.offset_top = -132
 	action_tray.offset_bottom = -50
@@ -413,11 +417,65 @@ func _sync_visibility() -> void:
 	compass_panel.visible = shown
 	instruments_panel.visible = shown
 	controls_panel.visible = shown
+	if belt_panel != null:
+		belt_panel.visible = shown and _belt_visible
 	action_tray.visible = shown and not _board_open
 	if not shown and radio_card != null:
 		radio_card.visible = false
 	if not shown and reticle != null:
 		reticle.visible = false
+
+func _build_belt() -> void:
+	belt_panel = PanelContainer.new()
+	belt_panel.anchor_top = 1.0
+	belt_panel.anchor_bottom = 1.0
+	belt_panel.offset_left = 20
+	belt_panel.offset_right = 312
+	belt_panel.offset_top = -86
+	belt_panel.offset_bottom = -50
+	belt_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	belt_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 8, 5, false))
+	add_child(belt_panel)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	belt_panel.add_child(row)
+
+	var labels := ["1 Hammer", "2 Hook", "3 Lantern"]
+	for i in 3:
+		var b := Button.new()
+		b.text = labels[i]
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 11)
+		b.add_theme_color_override("font_color", Palette.PARCHMENT)
+		b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+		b.add_theme_stylebox_override("normal", _secondary_normal)
+		b.add_theme_stylebox_override("hover", _secondary_hover)
+		b.add_theme_stylebox_override("pressed", _primary_hover)
+		var slot_key := KEY_1 + i
+		b.pressed.connect(func() -> void: action_requested.emit(slot_key))
+		row.add_child(b)
+		_belt_buttons.append(b)
+	belt_panel.visible = false
+
+func update_belt(shown: bool, active_slot: int, key_labels := ["1", "2", "3"]) -> void:
+	_belt_visible = shown
+	if belt_panel == null:
+		return
+	belt_panel.visible = hud_panel.visible and _belt_visible
+	if not belt_panel.visible:
+		return
+	var names := ["Hammer", "Hook", "Lantern"]
+	for i in _belt_buttons.size():
+		var b := _belt_buttons[i]
+		var on := (i == active_slot)
+		var kl := str(key_labels[i]) if i < key_labels.size() else str(i + 1)
+		b.text = "[%s] %s" % [kl, names[i]]
+		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
+		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
 
 func show_radio(speaker_id: String, line: String, channel := "RADIO", duration := 8.5) -> void:
 	if radio_card != null:
