@@ -29,10 +29,10 @@ func _ready() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -450
-	offset_right = 450
-	offset_top = -244
-	offset_bottom = 264
+	offset_left = -460
+	offset_right = 460
+	offset_top = -270
+	offset_bottom = 286
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 20, 16, true))

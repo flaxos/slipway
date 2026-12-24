@@ -15,19 +15,53 @@ const CENTER := Vector3(-320.0, 0.0, 620.0)
 ## Battered seaplane moors on the east side of the wharf's T-head, nose out to sea (yaw 0 = north).
 const MOORING := CENTER + Vector3(15.2, 0.9, 9.5)
 const MOORING_YAW := 0.0
+## Weathered utility Harbour Skiff moors on the sheltered west flank of the wharf.
+const SKIFF_MOORING := CENTER + Vector3(-5.2, 0.0, 17.5)
+const SKIFF_MOORING_YAW := 0.0
 ## New saves start on foot at the head of the wharf, looking out over the cove at the seaplane.
 const FOOT_SPAWN := CENTER + Vector3(-0.6, 1.05, 31.0)
 const FOOT_SPAWN_YAW := 0.34
 const BEACH_Y := 1.25
 const DECK_Y := 1.05
+const LOOKOUT_Y := 10.6
 ## Walkable surfaces in local XZ: [min_x, max_x, min_z, max_z, floor_y, name, is_ellipse].
 const SURFACES := [
 	[-42.0, 42.0, 56.0, 88.0, BEACH_Y, "First Light Beach", true],
 	[-2.2, 2.2, 8.0, 52.0, DECK_Y, "Old Wharf", false],
 	[-6.5, 6.5, 5.5, 13.5, DECK_Y, "Wharf T-Head", false],
+	[7.5, 16.5, 85.4, 92.8, LOOKOUT_Y, "Cliff Lookout", false],
+]
+
+## Physical ladders and cargo rope nets: world-space specs queried by PilotWalk.
+const CLIMBABLES := [
+	{
+		"id": "wharf_sea_ladder",
+		"kind": "ladder",
+		"label": "Wharf Sea Ladder",
+		"pos": CENTER + Vector3(-6.62, 0.0, 9.5),
+		"facing_yaw": -PI * 0.5,
+		"bottom_y": -0.35,
+		"top_y": DECK_Y,
+		"top_exit": CENTER + Vector3(-5.3, DECK_Y, 9.5),
+		"bottom_exit": CENTER + Vector3(-7.7, -0.35, 9.5),
+		"reach": 2.4,
+	},
+	{
+		"id": "cliff_rope_net",
+		"kind": "net",
+		"label": "Cliff Cargo Net",
+		"pos": CENTER + Vector3(12.0, 0.0, 84.95),
+		"facing_yaw": PI,
+		"bottom_y": BEACH_Y,
+		"top_y": LOOKOUT_Y,
+		"top_exit": CENTER + Vector3(12.0, LOOKOUT_Y, 86.4),
+		"bottom_exit": CENTER + Vector3(12.0, BEACH_Y, 83.2),
+		"reach": 2.8,
+	},
 ]
 
 var salvage_piles: Array[Node3D] = []
+var carry_crates: Array[Dictionary] = []
 var _builder: Node3D
 var _timber: ShaderMaterial
 var _timber_dark: ShaderMaterial
@@ -70,6 +104,8 @@ static func nearest_step_ashore(craft_pos: Vector3, reach := 16.0) -> Dictionary
 	var best := {}
 	var best_d := reach
 	for s in SURFACES:
+		if float(s[4]) > 3.0:
+			continue
 		var lp := craft_pos - CENTER
 		var cx := clampf(lp.x, float(s[0]) + 0.6, float(s[1]) - 0.6)
 		var cz := clampf(lp.z, float(s[2]) + 0.6, float(s[3]) - 0.6)
@@ -78,6 +114,40 @@ static func nearest_step_ashore(craft_pos: Vector3, reach := 16.0) -> Dictionary
 		if d < best_d:
 			best_d = d
 			best = {"pos": p, "name": str(s[5]), "distance": d}
+	return best
+
+## Returns true when wading off the sandy shorefront (never off narrow wharf planks) should enter water swim.
+static func beach_swim_exit(world_pos: Vector3) -> bool:
+	var lp := world_pos - CENTER
+	# Front curve of First Light Beach meets open cove water around z ~ 56..63, outside Old Wharf width.
+	return absf(lp.x) >= 4.2 and absf(lp.x) <= 44.0 and lp.z >= 49.0 and lp.z <= 63.0
+
+## Checks if a floor height matches current player altitude so standing on the ground beneath Lookout doesn't snap up onto the 10.6m deck.
+static func walkable_floor_near(world_pos: Vector3, player_y: float) -> float:
+	var lp := world_pos - CENTER
+	var best := -1000.0
+	for s in SURFACES:
+		var sy := float(s[4])
+		if absf(sy - player_y) > 3.2:
+			continue
+		if _inside_surface(lp, s):
+			best = maxf(best, sy)
+	return best
+
+## Nearest climbable ladder/net within reach at bottom or top platform.
+static func nearest_climbable(world_pos: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := 999.0
+	for c in CLIMBABLES:
+		var p: Vector3 = c["pos"]
+		var by := float(c["bottom_y"])
+		var ty := float(c["top_y"])
+		if world_pos.y < by - 1.4 or world_pos.y > ty + 1.6:
+			continue
+		var d := Vector2(world_pos.x - p.x, world_pos.z - p.z).length()
+		if d <= float(c["reach"]) and d < best_d:
+			best_d = d
+			best = c
 	return best
 
 func _ready() -> void:
@@ -95,6 +165,9 @@ func _ready() -> void:
 	_build_ruins()
 	_build_salvage_piles()
 	_build_drowned_pilings()
+	_build_sea_ladder()
+	_build_cliff_lookout_and_net()
+	_build_carry_crates()
 	_build_sign()
 
 func _std(col: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
@@ -352,3 +425,85 @@ func _build_sign() -> void:
 	label.position = Vector3(0, 2.82, 0.08)
 	label.rotation.z = -0.06
 	post.add_child(label)
+
+func _build_sea_ladder() -> void:
+	# Rusted iron & oak Sea Ladder bolted to west side of Wharf T-Head down into swim water.
+	var lad := Node3D.new()
+	lad.name = "WharfSeaLadder"
+	lad.position = Vector3(-6.55, 0.0, 9.5)
+	add_child(lad)
+	for sz in [-0.32, 0.32]:
+		_cyl(lad, 0.045, 0.045, 2.45, Vector3(-0.08, 0.55, sz), _rust, 6)
+		_box(lad, Vector3(0.32, 0.06, 0.06), Vector3(0.08, DECK_Y + 0.72, sz), _rust)
+	for ri in 7:
+		var ry := -0.30 + float(ri) * 0.32
+		_cyl(lad, 0.032, 0.032, 0.68, Vector3(-0.08, ry, 0.0), _timber, 6, Vector3(PI * 0.5, 0.0, 0.0))
+
+func _build_cliff_lookout_and_net() -> void:
+	# Elevated cliffside timber Lookout Deck + hempen Cargo Rope Net rising from First Light Beach.
+	var tower := Node3D.new()
+	tower.name = "CliffLookoutDeck"
+	add_child(tower)
+	# Heavy timber stilt posts anchored into the slope at rear edge of First Light Beach.
+	for cx in [7.8, 12.0, 16.2]:
+		for cz in [85.6, 89.2, 92.6]:
+			_cyl(tower, 0.24, 0.29, LOOKOUT_Y + 2.2, Vector3(cx, (LOOKOUT_Y - 1.2) * 0.5, cz), _timber_dark, 7)
+	# Cross-bracing X-timbers for industrial Ghibli rigging character.
+	for cx in [7.8, 16.2]:
+		_box(tower, Vector3(0.18, 9.8, 0.18), Vector3(cx, LOOKOUT_Y * 0.5, 89.0), _timber, Vector3(0.62, 0.0, 0.0))
+		_box(tower, Vector3(0.18, 9.8, 0.18), Vector3(cx, LOOKOUT_Y * 0.5, 89.0), _timber, Vector3(-0.62, 0.0, 0.0))
+	# Lookout platform deck (x: 7.5..16.5, z: 85.4..92.8, y: LOOKOUT_Y)
+	for pi in 8:
+		_box(tower, Vector3(9.2, 0.22, 0.88), Vector3(12.0, LOOKOUT_Y - 0.11, 85.8 + float(pi) * 0.96), _timber if pi % 2 == 0 else _timber_dark)
+	# Perimeter railings leaving center cargo-net opening (x: 10.6..13.4 at z = 85.5) clear!
+	for rx in [7.7, 10.5, 13.5, 16.3]:
+		_box(tower, Vector3(0.16, 1.05, 0.16), Vector3(rx, LOOKOUT_Y + 0.52, 85.55), _timber_dark)
+	_box(tower, Vector3(2.9, 0.10, 0.12), Vector3(9.1, LOOKOUT_Y + 0.98, 85.55), _timber)
+	_box(tower, Vector3(2.9, 0.10, 0.12), Vector3(14.9, LOOKOUT_Y + 0.98, 85.55), _timber)
+	# Small weatherproof pulley davit & warm brass watch lantern on top corner of Lookout.
+	_cyl(tower, 0.09, 0.11, 2.8, Vector3(15.6, LOOKOUT_Y + 1.4, 86.2), _rust, 8)
+	var watch_glow := _std(Palette.AMBER_GLOW, 0.35, 0.0)
+	watch_glow.emission_enabled = true
+	watch_glow.emission = Palette.AMBER_GLOW
+	watch_glow.emission_energy_multiplier = 2.0
+	_box(tower, Vector3(0.32, 0.40, 0.32), Vector3(15.6, LOOKOUT_Y + 2.65, 86.2), watch_glow)
+	# Woven Cargo Rope Net running from beach up to LOOKOUT_Y at x = 12.0, z = 85.2
+	var net := Node3D.new()
+	net.name = "CliffCargoNet"
+	net.position = Vector3(12.0, 0.0, 85.18)
+	add_child(net)
+	for vx in [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25]:
+		_cyl(net, 0.042, 0.045, LOOKOUT_Y - BEACH_Y + 0.8, Vector3(vx, (LOOKOUT_Y + BEACH_Y) * 0.5, 0.0), _rope, 6)
+	var rungs := 16
+	for ri in rungs + 1:
+		var ry := BEACH_Y + 0.2 + (LOOKOUT_Y - BEACH_Y) * (float(ri) / float(rungs))
+		_cyl(net, 0.040, 0.040, 2.65, Vector3(0.0, ry, 0.0), _rope, 6, Vector3(0.0, 0.0, PI * 0.5))
+	# Aircraft solid for main lookout pilings
+	_solid(Vector3(9.4, LOOKOUT_Y, 7.6), Vector3(12.0, LOOKOUT_Y * 0.5, 89.2))
+
+func _build_carry_crates() -> void:
+	carry_crates.clear()
+	var specs := [
+		{"id": "wharf_crate", "label": "Timber Supply Crate", "pos": Vector3(3.8, DECK_Y, 10.2), "col": Color("#8b633c")},
+		{"id": "beach_crate", "label": "Copper Salvage Crate", "pos": Vector3(-8.5, BEACH_Y, 64.5), "col": Color("#7c4e36")},
+		{"id": "lookout_crate", "label": "Lantern Oil Crate", "pos": Vector3(14.0, LOOKOUT_Y, 89.2), "col": Color("#5d6a49")},
+	]
+	for sp in specs:
+		var cr := Node3D.new()
+		cr.name = str(sp["id"])
+		cr.position = sp["pos"]
+		add_child(cr)
+		var wood := _std(sp["col"], 0.78)
+		_box(cr, Vector3(0.76, 0.64, 0.76), Vector3(0, 0.32, 0), wood)
+		_box(cr, Vector3(0.80, 0.09, 0.80), Vector3(0, 0.60, 0), _rust)
+		_box(cr, Vector3(0.80, 0.09, 0.80), Vector3(0, 0.06, 0), _rust)
+		for cx in [-0.36, 0.36]:
+			for cz in [-0.36, 0.36]:
+				_box(cr, Vector3(0.08, 0.66, 0.08), Vector3(cx, 0.33, cz), _rust)
+		carry_crates.append({
+			"id": str(sp["id"]),
+			"label": str(sp["label"]),
+			"node": cr,
+			"world_pos": CENTER + (sp["pos"] as Vector3),
+			"held": false,
+		})

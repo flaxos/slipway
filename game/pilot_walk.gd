@@ -1,253 +1,602 @@
 extends Node3D
-## Milestone R3 · Hybrid On-Foot Pilot Walk Controller & 3D Stylized Aviator Avatar.
-## Lets the player hop out of their cockpit (E) onto Barnacle Jack's wooden pontoon village,
-## hot-spring balloon sky-hubs, Crown plateaus, or the moving 310 m flight deck of CSS Sovereign Dawn!
+## Rigged CC0 Quaternius Aviator on-foot / boat-helm controller (Sprint P1).
+## Drives Skeleton3D + AnimationPlayer across idle, walk, sprint, jump, ladder/rope-net climbing,
+## bay swimming, two-handed crate carrying, Harbour Skiff rowing, and tool belt gear.
 
 const Palette = preload("res://game/palette.gd")
+const OceanSwell = preload("res://game/ocean_swell.gd")
+
+const WALK_SPEED := 6.8
+const SPRINT_SPEED := 11.4
+const CARRY_FACTOR := 0.62
+const CLIMB_SPEED := 4.4
+const SWIM_SPEED := 4.8
+const SWIM_SPRINT := 6.6
+const TURN_SPEED := 2.85
+const GRAVITY := 24.0
+const JUMP_SPEED := 8.8
+const SWIM_SURFACE_Y := -0.35
 
 var active := false
 var pos := Vector3.ZERO
 var yaw := 0.0
 var vy := 0.0
 var grounded := true
-var walk_phase := 0.0
-var surface_kind := ""     # "pontoon", "carrier", "sky_hub", "plateau"
-var surface_name := ""
+var surface_kind := "pontoon"
+var surface_name := "Old Wharf"
 var bounds_center := Vector3.ZERO
-var bounds_half := Vector2(60.0, 60.0)
-var floor_y := 1.05
+var bounds_half := Vector2(18.0, 12.0)
+var floor_y := 0.0
 var craft_ref_pos := Vector3.ZERO
-## Optional host callback `func(pos: Vector3, current_floor: float) -> float` returning the walkable
-## surface height under the aviator (or a value below -100 when there is no special surface).
-var floor_query := Callable()
+var floor_query: Callable
+
+# P1 traversal state: "ground", "climb", "swim"
+var travel_state := "ground"
+var sprinting := false
+var carrying_id := ""
+var carrying_label := ""
+var active_climbable: Dictionary = {}
+var tool_slot := 0 # 0 = Hammer, 1 = Hook, 2 = Lantern
+var tool_swing_timer := 0.0
+var last_speed := 0.0
+
+# Zipline transit across tower spans (legacy hook preserved cleanly)
 var zip_active := false
 var zip_from := Vector3.ZERO
 var zip_to := Vector3.ZERO
 var zip_t := 0.0
-var zip_speed := 18.0
-var zip_span := 1.0
-var zip_dest_label := ""
-var zip_dest_kind := "pontoon"
-var zip_dest_center := Vector3.ZERO
-var zip_dest_half := Vector2(36.0, 36.0)
-var zip_dest_floor_y := 1.05
+var zip_duration := 1.0
+var zip_on_finish := Callable()
 
-var _avatar: Node3D
-var _leg_l: Node3D
-var _leg_r: Node3D
-var _arm_l: Node3D
-var _arm_r: Node3D
-var _scarf: Node3D
-var _trolley: Node3D
+var _rig_pivot: Node3D
+var _skeleton: Skeleton3D
+var _anim_player: AnimationPlayer
+var _hand_attach: BoneAttachment3D
+var _lantern_attach: BoneAttachment3D
+var _tool_meshes: Array[Node3D] = []
+var _lantern_light: OmniLight3D
+var _held_crate_prop: Node3D
+var _procedural_fallback: Node3D
+
+var _current_anim := ""
+var _walk_factor := 0.0
+var _step_phase := 0.0
+var _swim_phase := 0.0
+var _jump_air_timer := 0.0
+var _swing_visual := 0.0
+
+const TOOL_NAMES := ["Hammer", "Hook", "Lantern"]
+const LOOPING_CLIPS := [
+	"Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Sprint_Loop", "Jump_Loop",
+	"Swim_Idle_Loop", "Swim_Fwd_Loop", "Idle_Torch_Loop",
+	"Climb_Idle", "Climb_Loop", "Carry_Idle", "Carry_Walk",
+	"Row_Loop", "Driving_Loop", "Sitting_Idle_Loop", "Fixing_Kneeling",
+]
 
 func _ready() -> void:
-	_build_avatar()
-	visible = false
+	_build_aviator()
+	set_tool_slot(tool_slot)
+	visible = active
 
-func _mat(col: Color, rough := 0.82, metal := 0.0) -> StandardMaterial3D:
+func _mat(col: Color, rough := 0.78, metal := 0.0, glow := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = metal
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = col
+		m.emission_energy_multiplier = glow
 	return m
 
-func _box(parent: Node3D, sz: Vector3, p: Vector3, m: Material) -> MeshInstance3D:
+func _box(parent: Node3D, sz: Vector3, p: Vector3, m: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var b := BoxMesh.new()
 	b.size = sz
 	var mi := MeshInstance3D.new()
 	mi.mesh = b
 	mi.material_override = m
 	mi.position = p
+	mi.rotation = rot
 	parent.add_child(mi)
 	return mi
 
-func _build_avatar() -> void:
-	_avatar = Node3D.new()
-	add_child(_avatar)
-	var jacket := _mat(Color("#6e4429"), 0.82)
-	var pants := _mat(Color("#2d3942"), 0.86)
-	var boots := _mat(Color("#2a1e16"), 0.85)
-	var skin := _mat(Color("#e6bc96"), 0.78)
-	var scarf_m := _mat(Palette.PARCHMENT, 0.88)
-	var cap := _mat(Color("#473021"), 0.84)
-	var brass := _mat(Palette.BRASS_BRIGHT, 0.35, 0.65)
+func _cyl(parent: Node3D, rt: float, rb: float, h: float, p: Vector3, m: Material, sides := 8, rot := Vector3.ZERO) -> MeshInstance3D:
+	var c := CylinderMesh.new()
+	c.top_radius = rt
+	c.bottom_radius = rb
+	c.height = h
+	c.radial_segments = sides
+	var mi := MeshInstance3D.new()
+	mi.mesh = c
+	mi.material_override = m
+	mi.position = p
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
 
-	# Torso & flight jacket
-	_box(_avatar, Vector3(0.56, 0.72, 0.32), Vector3(0, 1.12, 0), jacket)
-	# Head, leather aviator helmet & brass goggles
-	_box(_avatar, Vector3(0.36, 0.38, 0.36), Vector3(0, 1.68, 0), skin)
-	_box(_avatar, Vector3(0.40, 0.24, 0.40), Vector3(0, 1.80, 0.02), cap)
-	_box(_avatar, Vector3(0.38, 0.11, 0.08), Vector3(0, 1.72, -0.19), brass)
-	# Trailing cream aviator scarf
-	_scarf = Node3D.new()
-	_scarf.position = Vector3(0.14, 1.46, 0.16)
-	_avatar.add_child(_scarf)
-	_box(_scarf, Vector3(0.16, 0.10, 0.78), Vector3(0, -0.06, 0.36), scarf_m)
-	# Articulated limbs
-	_leg_l = Node3D.new()
-	_leg_l.position = Vector3(-0.15, 0.76, 0)
-	_avatar.add_child(_leg_l)
-	_box(_leg_l, Vector3(0.20, 0.56, 0.22), Vector3(0, -0.28, 0), pants)
-	_box(_leg_l, Vector3(0.22, 0.24, 0.30), Vector3(0, -0.64, -0.04), boots)
+func _build_aviator() -> void:
+	_rig_pivot = Node3D.new()
+	_rig_pivot.name = "AviatorModelPivot"
+	# Quaternius rig faces +Z in Godot; rotating PI points aviator nose/toes along -Z forward.
+	_rig_pivot.rotation.y = PI
+	add_child(_rig_pivot)
 
-	_leg_r = Node3D.new()
-	_leg_r.position = Vector3(0.15, 0.76, 0)
-	_avatar.add_child(_leg_r)
-	_box(_leg_r, Vector3(0.20, 0.56, 0.22), Vector3(0, -0.28, 0), pants)
-	_box(_leg_r, Vector3(0.22, 0.24, 0.30), Vector3(0, -0.64, -0.04), boots)
+	var loaded := false
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	if doc.append_from_file("res://game/assets/aviator/aviator.glb", st) == OK:
+		var inst := doc.generate_scene(st) as Node3D
+		if inst != null:
+			inst.name = "AviatorGLTF"
+			_rig_pivot.add_child(inst)
+			_skeleton = _find_skeleton(inst)
+			_anim_player = _find_anim_player(inst)
+			if _anim_player != null:
+				_configure_animations(_anim_player)
+			if _skeleton != null:
+				_attach_hand_tools(_skeleton)
+				loaded = true
 
-	_arm_l = Node3D.new()
-	_arm_l.position = Vector3(-0.37, 1.40, 0)
-	_avatar.add_child(_arm_l)
-	_box(_arm_l, Vector3(0.18, 0.62, 0.20), Vector3(0, -0.28, 0), jacket)
+	if not loaded:
+		_build_fallback_pilot()
 
-	_arm_r = Node3D.new()
-	_arm_r.position = Vector3(0.37, 1.40, 0)
-	_avatar.add_child(_arm_r)
-	_box(_arm_r, Vector3(0.18, 0.62, 0.20), Vector3(0, -0.28, 0), jacket)
+	# Physical timber supply crate shown between both hands when carrying (aligned to Carry_Idle/Walk palms).
+	_held_crate_prop = Node3D.new()
+	_held_crate_prop.name = "HeldCarryCrate"
+	_held_crate_prop.position = Vector3(0.0, 1.32, -0.38)
+	_held_crate_prop.visible = false
+	add_child(_held_crate_prop)
+	var wood := _mat(Color("#8c6239"), 0.80)
+	var iron := _mat(Color("#4e3628"), 0.65, 0.35)
+	_box(_held_crate_prop, Vector3(0.56, 0.44, 0.56), Vector3.ZERO, wood)
+	_box(_held_crate_prop, Vector3(0.60, 0.06, 0.60), Vector3(0, 0.19, 0), iron)
+	_box(_held_crate_prop, Vector3(0.60, 0.06, 0.60), Vector3(0, -0.19, 0), iron)
 
-	# Overhead brass zip-line pulley trolley (shown only while riding a rigged cable)
-	_trolley = Node3D.new()
-	_trolley.position = Vector3(0, 2.05, 0)
-	_trolley.visible = false
-	_avatar.add_child(_trolley)
-	_box(_trolley, Vector3(0.18, 0.55, 0.18), Vector3(0, -0.1, 0), brass)
-	_box(_trolley, Vector3(0.95, 0.14, 0.14), Vector3(0, -0.35, 0), brass)
-	_box(_trolley, Vector3(0.36, 0.36, 0.52), Vector3(0, 0.22, 0), _mat(Color("#2a2f36"), 0.55, 0.6))
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for c in node.get_children():
+		var found := _find_skeleton(c)
+		if found != null:
+			return found
+	return null
 
-func enter(spawn_pos: Vector3, start_yaw: float, kind: String, sname: String, center: Vector3, half: Vector2, deck_y: float, craft_pos: Vector3) -> void:
+func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for c in node.get_children():
+		var found := _find_anim_player(c)
+		if found != null:
+			return found
+	return null
+
+func _configure_animations(ap: AnimationPlayer) -> void:
+	ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	for anim_name in LOOPING_CLIPS:
+		if ap.has_animation(anim_name):
+			var anim := ap.get_animation(anim_name)
+			if anim != null:
+				anim.loop_mode = Animation.LOOP_LINEAR
+
+func _attach_hand_tools(skel: Skeleton3D) -> void:
+	_hand_attach = BoneAttachment3D.new()
+	_hand_attach.name = "RightHandToolSocket"
+	_hand_attach.bone_name = "DEF-hand.R"
+	skel.add_child(_hand_attach)
+
+	_lantern_attach = BoneAttachment3D.new()
+	_lantern_attach.name = "LeftHandLanternSocket"
+	_lantern_attach.bone_name = "DEF-hand.L"
+	skel.add_child(_lantern_attach)
+
+	var handle_mat := _mat(Color("#6f4729"), 0.78)
+	var iron_mat := _mat(Color("#434b54"), 0.45, 0.65)
+	var brass_mat := _mat(Palette.BRASS, 0.32, 0.76)
+	var glass_glow := _mat(Palette.AMBER_GLOW, 0.25, 0.0, 2.2)
+
+	# 0: Shipwright's Hammer
+	var hammer := Node3D.new()
+	hammer.name = "ToolHammer"
+	hammer.position = Vector3(-0.04, 0.02, -0.02)
+	hammer.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	_cyl(hammer, 0.022, 0.026, 0.46, Vector3(0, 0.16, 0), handle_mat, 8)
+	_box(hammer, Vector3(0.22, 0.075, 0.075), Vector3(0.02, 0.39, 0), iron_mat)
+	_box(hammer, Vector3(0.06, 0.082, 0.082), Vector3(-0.08, 0.39, 0), brass_mat)
+	_hand_attach.add_child(hammer)
+	_tool_meshes.append(hammer)
+
+	# 1: Forged Salvage Hook
+	var hook := Node3D.new()
+	hook.name = "ToolHook"
+	hook.position = Vector3(-0.04, 0.02, -0.02)
+	hook.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	_cyl(hook, 0.020, 0.024, 0.68, Vector3(0, 0.26, 0), handle_mat, 8)
+	_cyl(hook, 0.028, 0.026, 0.12, Vector3(0, 0.58, 0), brass_mat, 8)
+	_box(hook, Vector3(0.04, 0.16, 0.04), Vector3(0.03, 0.68, 0), iron_mat, Vector3(0, 0, -0.25))
+	_box(hook, Vector3(0.14, 0.04, 0.04), Vector3(0.09, 0.72, 0), iron_mat, Vector3(0, 0, 0.55))
+	_hand_attach.add_child(hook)
+	_tool_meshes.append(hook)
+
+	# 2: Warm Brass Oil Lantern in left hand (matches Idle_Torch_Loop!)
+	var lantern := Node3D.new()
+	lantern.name = "ToolLantern"
+	lantern.position = Vector3(0.05, 0.0, 0.04)
+	lantern.rotation = Vector3(-0.12, 0.0, PI * 0.48)
+	_cyl(lantern, 0.095, 0.11, 0.05, Vector3(0, -0.18, 0), brass_mat, 10)
+	_cyl(lantern, 0.068, 0.072, 0.17, Vector3(0, -0.08, 0), glass_glow, 10)
+	_cyl(lantern, 0.105, 0.05, 0.06, Vector3(0, 0.03, 0), brass_mat, 10)
+	for sx in [-0.08, 0.08]:
+		_cyl(lantern, 0.008, 0.008, 0.22, Vector3(sx, -0.08, 0), iron_mat, 6)
+	_lantern_light = OmniLight3D.new()
+	_lantern_light.light_color = Palette.AMBER_GLOW
+	_lantern_light.light_energy = 1.9
+	_lantern_light.omni_range = 10.5
+	_lantern_light.position = Vector3(0.0, -0.08, 0.0)
+	lantern.add_child(_lantern_light)
+	_lantern_attach.add_child(lantern)
+	_tool_meshes.append(lantern)
+
+func _build_fallback_pilot() -> void:
+	_procedural_fallback = Node3D.new()
+	_procedural_fallback.rotation.y = PI
+	_rig_pivot.add_child(_procedural_fallback)
+	var jacket := _mat(Color("#7a4124"), 0.65)
+	var trousers := _mat(Color("#c4ab82"), 0.85)
+	var skin := _mat(Color("#ebb994"), 0.82)
+	var scarf := _mat(Color("#cf422f"), 0.78)
+	var boot := _mat(Color("#322017"), 0.65)
+	_cyl(_procedural_fallback, 0.24, 0.20, 0.66, Vector3(0, 1.18, 0), jacket, 10)
+	_cyl(_procedural_fallback, 0.16, 0.16, 0.30, Vector3(0, 1.62, 0), skin, 10)
+	_box(_procedural_fallback, Vector3(0.28, 0.10, 0.28), Vector3(0, 1.48, 0.0), scarf)
+	for sx in [-0.11, 0.11]:
+		_cyl(_procedural_fallback, 0.08, 0.07, 0.75, Vector3(sx, 0.42, 0), trousers if sx > 0 else boot, 8)
+
+func has_skeleton_and_animations() -> bool:
+	return _skeleton != null and _anim_player != null and _anim_player.get_animation_list().size() >= 15
+
+func has_animation(clip: String) -> bool:
+	return _anim_player != null and _anim_player.has_animation(clip)
+
+func active_tool_name() -> String:
+	return TOOL_NAMES[clampi(tool_slot, 0, TOOL_NAMES.size() - 1)]
+
+func set_tool_slot(slot: int) -> void:
+	tool_slot = clampi(slot, 0, 2)
+	var show_tools := not is_carrying() and travel_state == "ground"
+	for i in _tool_meshes.size():
+		_tool_meshes[i].visible = show_tools and (i == tool_slot)
+	if _lantern_light != null:
+		_lantern_light.visible = (tool_slot == 2) and active and visible
+
+func cycle_tool(step := 1) -> int:
+	set_tool_slot((tool_slot + step + 3) % 3)
+	return tool_slot
+
+func swing_tool() -> void:
+	if is_carrying() or travel_state != "ground":
+		return
+	tool_swing_timer = 0.48
+	_play_anim("Swing_Tool", 1.15, true)
+
+func is_carrying() -> bool:
+	return not carrying_id.is_empty()
+
+func start_carry(id: String, label: String) -> void:
+	carrying_id = id
+	carrying_label = label
+	if _held_crate_prop != null:
+		_held_crate_prop.visible = true
+	set_tool_slot(tool_slot)
+
+func drop_carry() -> Dictionary:
+	var out := {"id": carrying_id, "label": carrying_label}
+	carrying_id = ""
+	carrying_label = ""
+	if _held_crate_prop != null:
+		_held_crate_prop.visible = false
+	set_tool_slot(tool_slot)
+	return out
+
+func enter(world_pos: Vector3, heading_yaw: float, kind: String, s_name: String, center: Vector3, half: Vector2, ground_y: float, craft_pos: Vector3) -> void:
 	active = true
-	pos = Vector3(spawn_pos.x, deck_y, spawn_pos.z)
-	yaw = start_yaw
+	visible = true
+	travel_state = "ground"
+	active_climbable = {}
+	pos = Vector3(world_pos.x, ground_y, world_pos.z)
+	yaw = wrapf(heading_yaw, -PI, PI)
 	vy = 0.0
 	grounded = true
-	walk_phase = 0.0
+	zip_active = false
 	surface_kind = kind
-	surface_name = sname
+	surface_name = s_name
 	bounds_center = center
 	bounds_half = half
-	floor_y = deck_y
+	floor_y = ground_y
 	craft_ref_pos = craft_pos
-	visible = true
+	_walk_factor = 0.0
+	_jump_air_timer = 0.0
+	_rig_pivot.position = Vector3.ZERO
+	_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
 	position = pos
-	rotation.y = -yaw
+	rotation = Vector3(0.0, -yaw, 0.0)
+	set_tool_slot(tool_slot)
+	_play_anim("Idle_Loop", 1.0, true)
+	if _anim_player != null:
+		_anim_player.advance(0.04)
 
 func exit() -> void:
 	active = false
-	zip_active = false
-	if _trolley != null:
-		_trolley.visible = false
 	visible = false
+	zip_active = false
+	active_climbable = {}
+	if _lantern_light != null:
+		_lantern_light.visible = false
 
-func start_zip(from_p: Vector3, to_p: Vector3, dest_label: String, dest_kind: String, dest_center: Vector3, dest_half: Vector2, dest_floor_y: float) -> void:
+func start_climb(climb_spec: Dictionary) -> void:
+	if is_carrying() or climb_spec.is_empty():
+		return
+	active_climbable = climb_spec.duplicate(true)
+	travel_state = "climb"
+	grounded = false
+	vy = 0.0
+	sprinting = false
+	var cpos: Vector3 = active_climbable["pos"]
+	var cyaw := float(active_climbable["facing_yaw"])
+	var back := Vector3(-sin(cyaw), 0.0, cos(cyaw))
+	pos.x = cpos.x + back.x * 0.44
+	pos.z = cpos.z + back.z * 0.44
+	pos.y = clampf(pos.y, float(active_climbable["bottom_y"]) + 0.05, float(active_climbable["top_y"]) - 0.12)
+	yaw = wrapf(cyaw, -PI, PI)
+	position = pos
+	rotation = Vector3(0.0, -yaw, 0.0)
+	set_tool_slot(tool_slot)
+	_play_anim("Climb_Idle", 1.0, true)
+
+func enter_swim(water_pos: Vector3) -> void:
+	travel_state = "swim"
+	active_climbable = {}
+	grounded = false
+	vy = 0.0
+	if is_carrying():
+		drop_carry()
+	pos = Vector3(water_pos.x, SWIM_SURFACE_Y, water_pos.z)
+	floor_y = SWIM_SURFACE_Y
+	surface_kind = "water"
+	surface_name = "Cove Water"
+	set_tool_slot(tool_slot)
+	_play_anim("Swim_Idle_Loop", 1.0, true)
+
+func release_climb(prefer_top: bool) -> void:
+	if travel_state != "climb" or active_climbable.is_empty():
+		return
+	var dest: Vector3 = active_climbable["top_exit"] if prefer_top else active_climbable["bottom_exit"]
+	var by := float(active_climbable["bottom_y"])
+	if not prefer_top and by < 0.0:
+		enter_swim(dest)
+		return
+	travel_state = "ground"
+	active_climbable = {}
+	pos = dest
+	floor_y = dest.y
+	grounded = true
+	vy = 0.0
+	surface_kind = "pontoon"
+	set_tool_slot(tool_slot)
+	_play_anim("Idle_Loop", 1.0, true)
+	if _anim_player != null:
+		_anim_player.advance(0.04)
+
+func start_zip(from_pos: Vector3, to_pos: Vector3, duration: float, on_finish: Callable) -> void:
 	zip_active = true
-	zip_from = from_p
-	zip_to = to_p
+	zip_from = from_pos
+	zip_to = to_pos
 	zip_t = 0.0
-	zip_span = maxf(4.0, from_p.distance_to(to_p))
-	var drop := from_p.y - to_p.y
-	zip_speed = clampf(18.0 + drop * 0.14, 15.0, 32.0) if drop > 2.0 else 16.5
-	zip_dest_label = dest_label
-	zip_dest_kind = dest_kind
-	zip_dest_center = dest_center
-	zip_dest_half = dest_half
-	zip_dest_floor_y = dest_floor_y
-	var d := to_p - from_p
-	if Vector2(d.x, d.z).length() > 0.2:
-		yaw = atan2(d.x, -d.z)
-	if _trolley != null:
-		_trolley.visible = true
+	zip_duration = maxf(0.4, duration)
+	zip_on_finish = on_finish
+	grounded = false
+	vy = 0.0
 
 func finish_zip() -> void:
 	zip_active = false
-	if _trolley != null:
-		_trolley.visible = false
-	surface_kind = zip_dest_kind
-	surface_name = zip_dest_label
-	bounds_center = zip_dest_center
-	bounds_half = zip_dest_half
-	floor_y = zip_dest_floor_y
-	pos = Vector3(zip_dest_center.x, zip_dest_floor_y, zip_dest_center.z)
-	vy = 0.0
+	pos = zip_to
+	floor_y = zip_to.y
 	grounded = true
+	vy = 0.0
 	position = pos
-	rotation.y = -yaw
+	if zip_on_finish.is_valid():
+		zip_on_finish.call()
+		zip_on_finish = Callable()
 
-func near_craft() -> bool:
-	return pos.distance_to(craft_ref_pos) <= 18.0
+func near_craft(range_m := 9.0) -> bool:
+	return active and pos.distance_to(craft_ref_pos) <= range_m
 
-func tick(dt: float, move_fwd: float, move_turn: float, jump: bool, clock: float, carrier = null) -> void:
+func tick(dt: float, walk: float, turn: float, jump: bool, clock: float, sprint := false) -> void:
 	if not active:
 		return
+	if tool_swing_timer > 0.0:
+		tool_swing_timer = maxf(0.0, tool_swing_timer - dt)
+
 	if zip_active:
-		zip_t = minf(1.0, zip_t + (zip_speed / zip_span) * dt)
-		var sag := minf(zip_span * 0.06, 8.0)
-		var cable_pt := zip_from.lerp(zip_to, zip_t) - Vector3.UP * (4.0 * sag * zip_t * (1.0 - zip_t))
-		pos = cable_pt - Vector3.UP * 2.15
+		zip_t = minf(1.0, zip_t + dt / zip_duration)
+		var eased := smoothstep(0.0, 1.0, zip_t)
+		pos = zip_from.lerp(zip_to, eased)
+		pos.y += sin(eased * PI) * 2.2
+		var dir := zip_to - zip_from
+		if Vector2(dir.x, dir.z).length() > 0.05:
+			yaw = atan2(dir.x, -dir.z)
 		position = pos
-		rotation.y = -yaw
-		_arm_l.rotation.x = -2.55
-		_arm_r.rotation.x = -2.55
-		_leg_l.rotation.x = 0.35 + sin(clock * 8.0) * 0.12
-		_leg_r.rotation.x = 0.55 - sin(clock * 8.0) * 0.12
-		_scarf.rotation.x = 0.65 + sin(clock * 14.0) * 0.18
-		_scarf.rotation.y = sin(clock * 11.0) * 0.25
+		rotation = Vector3(0.0, -yaw, 0.0)
+		_play_anim("Jump_Loop", 1.0)
 		if zip_t >= 1.0:
 			finish_zip()
 		return
-	# Follow moving 310 m carrier deck seamlessly!
-	if surface_kind == "carrier" and carrier != null:
-		pos = carrier.carry_point(pos)
-		craft_ref_pos = carrier.carry_point(craft_ref_pos)
-		yaw = wrapf(yaw + float(carrier.last_yaw_delta), -PI, PI)
-		floor_y = carrier.deck_world_y()
-	yaw = wrapf(yaw + move_turn * dt * 2.1, -PI, PI)
-	var fwd := Vector3(sin(yaw), 0.0, -cos(yaw))
-	var walk_speed := 7.8
-	var moving := absf(move_fwd) > 0.05
-	pos += fwd * move_fwd * walk_speed * dt
 
-	# Keep aviator safely within walkable pontoon/platform/carrier deck bounds
-	if surface_kind == "carrier" and carrier != null:
-		var lp: Vector3 = carrier.world_to_local(pos)
-		lp.x = clampf(lp.x, -15.5, 19.0)
-		lp.z = clampf(lp.z, -84.0, 84.0)
-		pos = carrier.local_to_world(Vector3(lp.x, lp.y, lp.z))
+	if travel_state == "climb":
+		_tick_climb(dt, walk, jump, clock)
+		_advance_anim(dt)
+		return
+
+	if travel_state == "swim":
+		_tick_swim(dt, walk, turn, sprint, clock)
+		_advance_anim(dt)
+		return
+
+	# Standard Ground Traversal ("ground"): walk, sprint, jump, carry
+	yaw = wrapf(yaw + turn * TURN_SPEED * dt, -PI, PI)
+	sprinting = sprint and not is_carrying() and absf(walk) > 0.1 and grounded
+	var base_spd := SPRINT_SPEED if sprinting else WALK_SPEED
+	if is_carrying():
+		base_spd *= CARRY_FACTOR
+	last_speed = absf(walk) * base_spd if absf(walk) > 0.05 else 0.0
+	var forward := Vector3(sin(yaw), 0.0, -cos(yaw))
+	var cand := pos + forward * clampf(walk, -1.0, 1.0) * base_spd * dt
+
+	var query_y: float = floor_query.call(cand, pos.y) if floor_query.is_valid() else floor_y
+	if query_y > -100.0:
+		floor_y = query_y
 	else:
-		pos.x = clampf(pos.x, bounds_center.x - bounds_half.x, bounds_center.x + bounds_half.x)
-		pos.z = clampf(pos.z, bounds_center.z - bounds_half.y, bounds_center.z + bounds_half.y)
+		floor_y = lerpf(floor_y, bounds_center.y, minf(1.0, dt * 8.0)) if surface_kind != "pontoon" else floor_y
+	var rel := cand - bounds_center
+	pos.x = bounds_center.x + clampf(rel.x, -bounds_half.x, bounds_half.x)
+	pos.z = bounds_center.z + clampf(rel.z, -bounds_half.y, bounds_half.y)
 
 	if jump and grounded:
-		vy = 6.2
+		vy = JUMP_SPEED
 		grounded = false
-	var target_floor := floor_y
-	if floor_query.is_valid():
-		var qf: float = float(floor_query.call(pos, floor_y))
-		if qf > -100.0:
-			target_floor = qf
-	vy -= 18.0 * dt
-	pos.y += vy * dt
-	if grounded and target_floor > pos.y and (target_floor - pos.y) <= 1.25:
-		# Smoothly climb exterior timber stairs up to The Bent Prop's 2nd-story lantern deck!
-		pos.y = target_floor
-		vy = 0.0
-	elif pos.y <= target_floor:
-		pos.y = target_floor
-		vy = 0.0
-		grounded = true
-
-	# Animate walking stride & wind-blown aviator scarf
-	if moving and grounded:
-		walk_phase += dt * 10.5
+		_jump_air_timer = 0.0
+		_play_anim("Jump_Start", 1.15, true)
+	if not grounded:
+		_jump_air_timer += dt
+		vy -= GRAVITY * dt
+		pos.y += vy * dt
+		if query_y > -100.0 and pos.y <= query_y:
+			pos.y = query_y
+			vy = 0.0
+			grounded = true
+			if _jump_air_timer > 0.18:
+				_play_anim("Jump_Land", 1.1, true)
 	else:
-		walk_phase = move_toward(walk_phase, 0.0, dt * 8.0)
-	var swing := sin(walk_phase) * (0.58 if moving else 0.0)
-	_leg_l.rotation.x = swing
-	_leg_r.rotation.x = -swing
-	_arm_l.rotation.x = -swing * 0.75
-	_arm_r.rotation.x = swing * 0.75
-	_scarf.rotation.x = 0.18 + sin(clock * 7.0) * 0.16 + (0.28 if moving else 0.0)
-	_scarf.rotation.y = sin(clock * 5.2) * 0.22
+		pos.y = lerpf(pos.y, floor_y, minf(1.0, dt * 16.0))
+
+	_walk_factor = lerpf(_walk_factor, absf(walk), minf(1.0, dt * 10.0))
+	if grounded and _walk_factor > 0.05:
+		_step_phase += dt * (11.5 if sprinting else 8.2) * _walk_factor
 
 	position = pos
-	rotation.y = -yaw
+	rotation = Vector3(0.0, -yaw, 0.0)
+	_rig_pivot.position = Vector3(0.0, absf(sin(_step_phase)) * 0.025 if grounded else 0.0, 0.0)
+	_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
+	_sync_ground_anim(walk)
+	_advance_anim(dt)
+
+func _tick_climb(dt: float, walk: float, jump: bool, _clock: float) -> void:
+	if active_climbable.is_empty():
+		travel_state = "ground"
+		grounded = true
+		return
+	if jump:
+		var mid_y := (float(active_climbable["bottom_y"]) + float(active_climbable["top_y"])) * 0.5
+		release_climb(pos.y >= mid_y)
+		return
+	var climb_dir := clampf(walk, -1.0, 1.0)
+	last_speed = absf(climb_dir) * CLIMB_SPEED if absf(climb_dir) > 0.05 else 0.0
+	pos.y += climb_dir * CLIMB_SPEED * dt
+	var by := float(active_climbable["bottom_y"])
+	var ty := float(active_climbable["top_y"])
+	if pos.y >= ty - 0.10 and climb_dir > 0.05:
+		release_climb(true)
+		return
+	if pos.y <= by + 0.08 and climb_dir < -0.05:
+		release_climb(false)
+		return
+	pos.y = clampf(pos.y, by, ty)
+	position = pos
+	rotation = Vector3(0.0, -yaw, 0.0)
+	_rig_pivot.position = Vector3.ZERO
+	_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
+	if absf(climb_dir) > 0.1:
+		_play_anim("Climb_Loop", 1.15 if climb_dir > 0.0 else -1.15)
+	else:
+		_play_anim("Climb_Idle", 1.0)
+
+func _tick_swim(dt: float, walk: float, turn: float, sprint: bool, clock: float) -> void:
+	yaw = wrapf(yaw + turn * TURN_SPEED * 0.85 * dt, -PI, PI)
+	sprinting = sprint and absf(walk) > 0.1
+	var spd := SWIM_SPRINT if sprinting else SWIM_SPEED
+	last_speed = absf(walk) * spd if absf(walk) > 0.05 else 0.0
+	var fwd := Vector3(sin(yaw), 0.0, -cos(yaw))
+	pos += fwd * clampf(walk, -1.0, 1.0) * spd * dt
+	var sw: Dictionary = OceanSwell.sample(Vector2(pos.x, pos.z), clock)
+	pos.y = SWIM_SURFACE_Y + float(sw["height"]) * 0.45
+	floor_y = pos.y
+	position = pos
+	rotation = Vector3(0.0, -yaw, 0.0)
+
+	var moving := absf(walk) > 0.1
+	if moving:
+		_swim_phase += dt * (6.8 if sprinting else 4.8)
+		# Horizontal Swim_Fwd_Loop has torso/head around y_local = +0.97: position pivot so cap/goggles/scarf crest waterline!
+		_rig_pivot.position = Vector3(0.0, -0.50, 0.0)
+		_rig_pivot.rotation = Vector3(0.0, PI, sin(_swim_phase) * 0.06)
+		_play_anim("Swim_Fwd_Loop", 1.25 if sprinting else 0.95)
+	else:
+		_rig_pivot.position = Vector3(0.0, -0.78, 0.0)
+		_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
+		_play_anim("Swim_Idle_Loop", 1.0)
+
+func sync_seated_boat(seat_transform: Transform3D, boat_speed: float, dt: float) -> void:
+	active = false
+	visible = true
+	last_speed = absf(boat_speed)
+	global_transform = seat_transform
+	_rig_pivot.position = Vector3(0.0, -0.44, 0.0)
+	_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
+	if _held_crate_prop != null:
+		_held_crate_prop.visible = is_carrying()
+	if _lantern_light != null:
+		_lantern_light.visible = (tool_slot == 2)
+	for i in _tool_meshes.size():
+		_tool_meshes[i].visible = false
+	if absf(boat_speed) > 0.45:
+		_play_anim("Row_Loop", clampf(0.85 + absf(boat_speed) * 0.08, 0.85, 1.45))
+	else:
+		_play_anim("Row_Loop", 0.35)
+	_advance_anim(dt)
+
+func _advance_anim(dt: float) -> void:
+	if _anim_player != null and dt > 0.0:
+		_anim_player.advance(dt)
+
+func _sync_ground_anim(walk: float) -> void:
+	if tool_swing_timer > 0.0:
+		_play_anim("Swing_Tool", 1.2)
+		return
+	if not grounded:
+		if vy > 2.2 and _jump_air_timer < 0.22:
+			_play_anim("Jump_Start", 1.1)
+		else:
+			_play_anim("Jump_Loop", 1.0)
+		return
+	var moving := absf(walk) > 0.1
+	if is_carrying():
+		_play_anim("Carry_Walk" if moving else "Carry_Idle", 1.05 if walk >= -0.05 else -0.95)
+	elif moving:
+		if sprinting and walk > 0.1:
+			_play_anim("Sprint_Loop", 1.15)
+		else:
+			_play_anim("Walk_Loop", 1.1 if walk >= 0.0 else -1.0)
+	else:
+		if tool_slot == 2:
+			_play_anim("Idle_Torch_Loop", 1.0)
+		else:
+			_play_anim("Idle_Loop", 1.0)
+
+func _play_anim(clip: String, speed_scale := 1.0, force_restart := false) -> void:
+	if _anim_player == null or not _anim_player.has_animation(clip):
+		return
+	if _current_anim == clip and not force_restart:
+		if _anim_player.speed_scale != speed_scale:
+			_anim_player.speed_scale = speed_scale
+		return
+	_current_anim = clip
+	_anim_player.play(clip, 0.12, speed_scale)
