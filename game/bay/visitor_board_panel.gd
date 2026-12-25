@@ -102,12 +102,14 @@ func sync_from(save, visitors, bay_builder) -> void:
 	if save == null or visitors == null:
 		return
 	var berths: int = visitors.max_berths(bay_builder)
-	var v_lbl := "Docked: %s" % visitors.current_captain_name() if visitors.visitor_state == "docked" else ("Inbound: %s" % visitors.current_captain_name() if visitors.visitor_state == "approaching" else "Build Fuel Dock or Tavern to summon visitors")
+	var hold_txt := " · Hold %d/%d" % [visitors.visitor_trades_done, BayVisitors.VISITOR_HOLD_TRADES] if visitors.visitor_state == "docked" else ""
+	var v_lbl := "Docked: %s%s" % [visitors.current_captain_name(), hold_txt] if visitors.visitor_state == "docked" else ("Inbound: %s" % visitors.current_captain_name() if visitors.visitor_state == "approaching" else "Build Fuel Dock or Tavern to summon visitors")
 	_head_lbl.text = "%s  ·  Scrip: %d  ·  Crew: %d/%d  ·  %s" % [
 		BayVisitors.tier_label(save.tier), save.scrip, save.residents.size(), berths, v_lbl,
 	]
-	for i in BayVisitors.TRADES.size():
-		var tr: Dictionary = BayVisitors.TRADES[i]
+	var live_trades: Array = visitors.active_trades(bay_builder)
+	for i in live_trades.size():
+		var tr: Dictionary = live_trades[i]
 		var tid := str(tr["id"])
 		var btn: Button = _rows[tid]
 		var can: bool = (visitors.visitor_state == "docked")

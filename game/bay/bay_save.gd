@@ -32,6 +32,7 @@ var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
 var rig_links: Array = []   # rigging haul cableways (P4+)
+var node_buffers: Dictionary = {}  # persisted discrete logistics node crate buffers (D2+)
 var unlocked_blueprints: Array[String] = []
 var claimed_outposts: Array[String] = []
 var frontier_claims: Array[String] = []
@@ -65,6 +66,7 @@ func record() -> Dictionary:
 			"cable_spools": cable_spools,
 			"pieces": pieces.duplicate(true),
 			"rig_links": rig_links.duplicate(true),
+			"node_buffers": node_buffers.duplicate(true),
 			"unlocked_blueprints": unlocked_blueprints.duplicate(),
 			"claimed_outposts": claimed_outposts.duplicate(),
 			"frontier_claims": frontier_claims.duplicate(),
@@ -200,6 +202,23 @@ func restore(data: Variant) -> bool:
 				"to_id": str(ld["to_id"]),
 				"progress": clampf(float(ld.get("progress", 0.0)), 0.0, 1.0),
 			})
+	var nb_val: Dictionary = {}
+	if b.has("node_buffers"):
+		if not b["node_buffers"] is Dictionary:
+			return false
+		var raw_nb: Dictionary = b["node_buffers"]
+		for eid_k in raw_nb:
+			if not eid_k is String or str(eid_k).is_empty():
+				return false
+			var arr_v: Variant = raw_nb[eid_k]
+			if not arr_v is Array or (arr_v as Array).size() > 16:
+				return false
+			var clean_arr: Array[String] = []
+			for it in arr_v:
+				if not it is String or not str(it) in RESOURCES:
+					return false
+				clean_arr.append(str(it))
+			nb_val[str(eid_k)] = clean_arr
 	var bp_val: Array[String] = []
 	if b.has("unlocked_blueprints"):
 		if not b["unlocked_blueprints"] is Array:
@@ -307,6 +326,7 @@ func restore(data: Variant) -> bool:
 	cable_spools = sp_val
 	pieces = (b["pieces"] as Array).duplicate(true)
 	rig_links = rl_val
+	node_buffers = nb_val
 	unlocked_blueprints = bp_val
 	claimed_outposts = op_val
 	frontier_claims = fc_val

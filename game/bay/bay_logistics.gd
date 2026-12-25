@@ -9,7 +9,9 @@ const Palette = preload("res://game/palette.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 
-const CYCLE_SECONDS := 7.0      ## Full transit duration per cable span (well under 60 s metric)
+const CYCLE_SECONDS := 3.0      ## One hop transit duration per cable span
+const SOURCE_CADENCE_S := 5.0   ## Discrete crate production cadence per connected source node
+const NODE_BUFFER_CAP := 6      ## Per-node crate buffer limit (drives real backpressure)
 const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay endpoints
 const MAX_OUTPOST_SPAN_M := 420.0 ## Long-span inter-island & cliff-top aerial cableways
 const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
@@ -17,16 +19,24 @@ const ROPE_SEGMENTS := 12
 
 var links: Array[Dictionary] = []
 var endpoints: Dictionary = {}  ## endpoint_id -> {id, kind, kit_id, label, pos, anchor, yield}
+var node_buffers: Dictionary = {}    ## eid -> Array[String] of discrete buffered crates
+var source_timers: Dictionary = {}   ## eid -> float production timer
+var produced_total := 0
+var deposited_manual_total := 0
+var discarded_total := 0
 var delivered_total := 0
 var delivered_counts: Dictionary = {}
 var last_delivery_text := ""
 var last_delivery_clock := -99.0
 
 var _visual_root: Node3D
+var _stockpile_root: Node3D
 var _bollard_root: Node3D
 var _preview_root: Node3D
 var _preview_segs: Array[MeshInstance3D] = []
 var _link_nodes: Dictionary = {}  ## link_id -> {root, segs, pulleys, crate, lantern, p0, p1, sag}
+var _stockpile_nodes: Dictionary = {} ## depot_eid -> Array[MeshInstance3D]
+var _last_stock_count := -1
 var _next_seq := 1
 var _npr = null
 var _bay_save = null
@@ -52,6 +62,9 @@ func setup(npr_pipeline) -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "LogisticsCables"
 	add_child(_visual_root)
+	_stockpile_root = Node3D.new()
+	_stockpile_root.name = "DepotStockpiles"
+	add_child(_stockpile_root)
 	_bollard_root = Node3D.new()
 	_bollard_root.name = "SalvageBollards"
 	add_child(_bollard_root)
@@ -217,14 +230,168 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null) 
 			endpoints[str(ep["id"])] = ep
 	if _npr != null and _bollard_root != null:
 		_npr.convert_subtree(_bollard_root)
+	_ensure_buffers_for_endpoints()
+	_rebuild_stockpiles()
 	_prune_orphaned_links()
 	recompute_network()
+
+func _enqueue_yield_interleaved(buf: Array, sy: Dictionary) -> void:
+	if sy.is_empty():
+		if buf.size() < NODE_BUFFER_CAP:
+			buf.append("driftwood")
+			produced_total += 1
+		return
+	var rem: Dictionary = {}
+	var max_amt := 0
+	for rk in sy:
+		var a := maxi(1, int(sy[rk]))
+		rem[str(rk)] = a
+		max_amt = maxi(max_amt, a)
+	for _round in max_amt:
+		for rk in rem.keys():
+			if int(rem[rk]) > 0 and buf.size() < NODE_BUFFER_CAP:
+				buf.append(str(rk))
+				produced_total += 1
+				rem[rk] = int(rem[rk]) - 1
+
+func _ensure_buffers_for_endpoints() -> void:
+	for eid in endpoints:
+		if not node_buffers.has(eid):
+			var init_arr: Array[String] = []
+			var ep: Dictionary = endpoints[eid]
+			if str(ep.get("role", "")) == "source":
+				_enqueue_yield_interleaved(init_arr, ep.get("yield", {}) as Dictionary)
+			node_buffers[eid] = init_arr
+		if not source_timers.has(eid):
+			source_timers[eid] = 0.0
+	for old_id in node_buffers.keys():
+		if not endpoints.has(old_id):
+			discarded_total += (node_buffers[old_id] as Array).size()
+			node_buffers.erase(old_id)
+			source_timers.erase(old_id)
+
+func _rebuild_stockpiles() -> void:
+	if _stockpile_root == null:
+		return
+	for c in _stockpile_root.get_children():
+		c.queue_free()
+	_stockpile_nodes.clear()
+	_last_stock_count = -1
+	var cr_m := BoxMesh.new()
+	cr_m.size = Vector3(0.58, 0.48, 0.58)
+	for eid in endpoints:
+		var ep: Dictionary = endpoints[eid]
+		if str(ep.get("role", "")) != "depot":
+			continue
+		var base_p: Vector3 = ep["pos"]
+		var crates: Array[MeshInstance3D] = []
+		for ci in 12:
+			var layer := ci / 4
+			var idx := ci % 4
+			var ox := -1.45 + float(idx % 2) * 0.66
+			var oz := 1.45 + float(idx / 2) * 0.66
+			var mi := MeshInstance3D.new()
+			mi.mesh = cr_m
+			mi.material_override = _crate_mat if (ci % 2 == 0) else _brass_mat
+			mi.position = base_p + Vector3(ox, 0.25 + float(layer) * 0.50, oz)
+			mi.rotation.y = float(ci) * 0.17
+			mi.visible = false
+			_stockpile_root.add_child(mi)
+			crates.append(mi)
+		_stockpile_nodes[eid] = crates
+	if _npr != null:
+		_npr.convert_subtree(_stockpile_root)
+
+func _sync_stockpile_visuals(save) -> void:
+	if save == null or _stockpile_nodes.is_empty():
+		return
+	var tot := 0
+	for k in save.resources:
+		tot += int(save.resources[k])
+	var show_n := clampi(tot / 4, 0, 12)
+	if show_n == _last_stock_count:
+		return
+	_last_stock_count = show_n
+	for eid in _stockpile_nodes:
+		var arr: Array = _stockpile_nodes[eid]
+		for i in arr.size():
+			(arr[i] as MeshInstance3D).visible = (i < show_n)
+
+func total_buffered_and_in_transit() -> int:
+	var n := 0
+	for eid in node_buffers:
+		n += (node_buffers[eid] as Array).size()
+	for l in links:
+		if not str(l.get("carrying", "")).is_empty():
+			n += 1
+	return n
+
+func sync_stockpiles(save) -> void:
+	_sync_stockpile_visuals(save)
+
+func has_any_link(eid: String) -> bool:
+	for l in links:
+		if str(l["from_id"]) == eid or str(l["to_id"]) == eid:
+			return true
+	return false
+
+func deposit_manual_crate(world_pos: Vector3, res_id: String, amount: int, save, reach := 6.0) -> Dictionary:
+	var best_depot := {}
+	var best_depot_d := reach
+	var best_hopper := {}
+	var best_hopper_d := reach
+	for eid_k in endpoints:
+		var cand: Dictionary = endpoints[eid_k]
+		var p: Vector3 = cand["pos"]
+		if absf(p.y - world_pos.y) > 4.5:
+			continue
+		var d := Vector2(p.x - world_pos.x, p.z - world_pos.z).length()
+		if d >= reach:
+			continue
+		var r := str(cand.get("role", ""))
+		if r == "depot" and d < best_depot_d:
+			best_depot_d = d
+			best_depot = cand
+		elif (r == "relay" or (r == "source" and has_any_link(str(eid_k)))) and d < best_hopper_d:
+			best_hopper_d = d
+			best_hopper = cand
+	var ep: Dictionary = best_depot if not best_depot.is_empty() else best_hopper
+	if ep.is_empty():
+		return {"ok": false, "reason": "No Workbench, Warehouse, or Rigging Hopper nearby"}
+	var eid := str(ep["id"])
+	var role := str(ep.get("role", ""))
+	var rk := res_id if (save != null and save.resources.has(res_id)) else "driftwood"
+	var amt := maxi(1, amount)
+	if role == "depot":
+		if save != null:
+			save.resources[rk] = mini(99999, int(save.resources[rk]) + amt)
+		delivered_total += amt
+		deposited_manual_total += amt
+		delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + amt
+		_sync_stockpile_visuals(save)
+		return {"ok": true, "mode": "depot", "label": str(ep["label"]), "msg": "Deposited +%d %s directly into %s stockpile!" % [amt, rk.capitalize(), str(ep["label"])]}
+	if not node_buffers.has(eid):
+		node_buffers[eid] = []
+	var buf: Array = node_buffers[eid]
+	var added := 0
+	for _i in amt:
+		if buf.size() < NODE_BUFFER_CAP:
+			buf.append(rk)
+			added += 1
+			deposited_manual_total += 1
+	if added == 0:
+		return {"ok": false, "reason": "%s hopper buffer full (%d/%d)" % [str(ep["label"]), buf.size(), NODE_BUFFER_CAP]}
+	recompute_network()
+	_sync_save_links()
+	return {"ok": true, "mode": "hopper", "label": str(ep["label"]), "msg": "Loaded +%d %s crate%s into %s rigging hopper!" % [added, rk.capitalize(), "s" if added > 1 else "", str(ep["label"])]}
 
 func _prune_orphaned_links() -> void:
 	var kept: Array[Dictionary] = []
 	for l in links:
 		if endpoints.has(str(l["from_id"])) and endpoints.has(str(l["to_id"])):
 			kept.append(l)
+		elif not str(l.get("carrying", "")).is_empty():
+			discarded_total += 1
 	if kept.size() != links.size():
 		links = kept
 		_sync_save_links()
@@ -233,7 +400,21 @@ func _prune_orphaned_links() -> void:
 func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 	_bay_save = save
 	links.clear()
+	node_buffers.clear()
+	source_timers.clear()
+	produced_total = 0
+	deposited_manual_total = 0
+	discarded_total = 0
+	delivered_total = 0
+	delivered_counts.clear()
 	_next_seq = 1
+	if save != null and save.get("node_buffers") is Dictionary and not (save.node_buffers as Dictionary).is_empty():
+		for eid in save.node_buffers:
+			var copied: Array[String] = []
+			for it in save.node_buffers[eid]:
+				copied.append(str(it))
+				produced_total += 1
+			node_buffers[str(eid)] = copied
 	refresh_endpoints(bay_node, bay_builder, bay_outposts, save)
 	if save != null:
 		for raw_l in save.rig_links:
@@ -249,12 +430,14 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 					"active": false,
 					"flow_forward": true,
 					"haul_res": "driftwood",
+					"carrying": "",
 					"idle_reason": "",
 				})
 				if lid.begins_with("rig_"):
 					_next_seq = maxi(_next_seq, int(lid.trim_prefix("rig_")) + 1)
 	recompute_network()
 	_rebuild_visuals()
+	_sync_stockpile_visuals(save)
 
 func _sync_save_links() -> void:
 	if _bay_save == null:
@@ -268,6 +451,12 @@ func _sync_save_links() -> void:
 			"progress": snappedf(float(l.get("progress", 0.0)), 0.001),
 		})
 	_bay_save.rig_links = arr
+	var nb_out: Dictionary = {}
+	for eid in node_buffers:
+		var buf: Array = node_buffers[eid]
+		if not buf.is_empty():
+			nb_out[str(eid)] = buf.duplicate()
+	_bay_save.node_buffers = nb_out
 
 func nearest_endpoint(world_pos: Vector3, reach := ENDPOINT_REACH_M, v_tol := 4.8) -> Dictionary:
 	var best := {}
@@ -372,6 +561,7 @@ func add_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 		"active": false,
 		"flow_forward": true,
 		"haul_res": "driftwood",
+		"carrying": "",
 		"idle_reason": "",
 	}
 	links.append(link)
@@ -392,6 +582,8 @@ func unlink_nearest(world_pos: Vector3, reach: float, save, free_author := false
 				str(endpoints.get(str(l["from_id"]), {}).get("label", "?")),
 				str(endpoints.get(str(l["to_id"]), {}).get("label", "?")),
 			]
+			if not str(l.get("carrying", "")).is_empty():
+				discarded_total += 1
 			links.remove_at(i)
 			if not free_author and save != null:
 				save.cable_spools = mini(999, int(save.cable_spools) + 1)
@@ -407,6 +599,8 @@ func remove_links_for_piece(piece_id: String, save, free_author := false) -> int
 	for i in range(links.size() - 1, -1, -1):
 		var l: Dictionary = links[i]
 		if str(l["from_id"]) == target or str(l["to_id"]) == target:
+			if not str(l.get("carrying", "")).is_empty():
+				discarded_total += 1
 			links.remove_at(i)
 			removed += 1
 	if removed > 0:
@@ -454,7 +648,13 @@ func recompute_network() -> void:
 					q.append(nb)
 
 		var dist_src := _bfs_distances(sources, adj)
-		var hauls: bool = not sources.is_empty() and not depots.is_empty()
+		var dist_dep := _bfs_distances(depots, adj)
+		var has_hopper_cargo := false
+		for n in nodes:
+			if str(endpoints.get(n, {}).get("role", "")) != "depot" and not (node_buffers.get(n, []) as Array).is_empty():
+				has_hopper_cargo = true
+				break
+		var hauls: bool = not depots.is_empty() and (not sources.is_empty() or has_hopper_cargo)
 		var res_pick := "driftwood"
 		if not sources.is_empty():
 			var y: Dictionary = endpoints[sources[0]].get("yield", {})
@@ -470,6 +670,7 @@ func recompute_network() -> void:
 				"has_source": not sources.is_empty(),
 				"has_depot": not depots.is_empty(),
 				"dist_src": dist_src,
+				"dist_dep": dist_dep,
 				"res": res_pick,
 			}
 
@@ -480,10 +681,14 @@ func recompute_network() -> void:
 		if bool(ci.get("hauls", false)):
 			l["active"] = true
 			l["idle_reason"] = ""
-			var dmap: Dictionary = ci.get("dist_src", {})
-			var du := int(dmap.get(u, 99))
-			var dv := int(dmap.get(v, 99))
-			l["flow_forward"] = du <= dv
+			var ddep: Dictionary = ci.get("dist_dep", {})
+			var dsrc: Dictionary = ci.get("dist_src", {})
+			var ddu := int(ddep.get(u, 99))
+			var ddv := int(ddep.get(v, 99))
+			if ddu != ddv:
+				l["flow_forward"] = ddu > ddv
+			else:
+				l["flow_forward"] = int(dsrc.get(u, 99)) <= int(dsrc.get(v, 99))
 			var src_ep: Dictionary = endpoints.get(u if l["flow_forward"] else v, {})
 			var sy: Dictionary = src_ep.get("yield", {})
 			if not sy.is_empty():
@@ -492,6 +697,7 @@ func recompute_network() -> void:
 				l["haul_res"] = str(ci.get("res", "driftwood"))
 		else:
 			l["active"] = false
+			l["status"] = "NO DEPOT ROUTE" if not bool(ci.get("has_depot", false)) else "STARVED"
 			if not bool(ci.get("has_source", false)) and not bool(ci.get("has_depot", false)):
 				l["idle_reason"] = "Connect Salvage Node <-> Workbench/Pier"
 			elif not bool(ci.get("has_source", false)):
@@ -622,19 +828,82 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	_bay_save = save
 	var active_count := 0
 	var idle_count := 0
+	var buffer_full_count := 0
+	var starved_count := 0
 	var first_idle_msg := ""
+	var connected_sources := {}
+	for l in links:
+		if bool(l.get("active", false)):
+			for k in ["from_id", "to_id"]:
+				var eid := str(l[k])
+				if str(endpoints.get(eid, {}).get("role", "")) == "source":
+					connected_sources[eid] = true
 
+	# 1. Connected Sources generate discrete crates into local buffers (capped at NODE_BUFFER_CAP)
+	for sid in connected_sources:
+		var buf: Array = node_buffers.get(sid, [])
+		if buf.size() >= NODE_BUFFER_CAP:
+			continue
+		var t_s := float(source_timers.get(sid, 0.0)) + dt * maxf(0.25, speed_mult)
+		if t_s >= SOURCE_CADENCE_S:
+			t_s = fmod(t_s, SOURCE_CADENCE_S)
+			var ep: Dictionary = endpoints[sid]
+			_enqueue_yield_interleaved(buf, ep.get("yield", {}) as Dictionary)
+			node_buffers[sid] = buf
+		source_timers[sid] = t_s
+
+	# 2. Each active cableway pulls 1 discrete crate upstream & delivers downstream (strict conservation of mass!)
 	for l in links:
 		var lid := str(l["id"])
 		var is_active := bool(l.get("active", false))
+		var hauling_now := false
 		if is_active:
 			active_count += 1
-			var prev_p := float(l.get("progress", 0.0))
-			var next_p := prev_p + (dt * maxf(0.25, speed_mult)) / CYCLE_SECONDS
-			if next_p >= 1.0:
-				next_p = fmod(next_p, 1.0)
-				_credit_delivery(l, save, clock)
-			l["progress"] = next_p
+			var up_id := str(l["from_id"] if bool(l.get("flow_forward", true)) else l["to_id"])
+			var dn_id := str(l["to_id"] if bool(l.get("flow_forward", true)) else l["from_id"])
+			var up_ep: Dictionary = endpoints.get(up_id, {})
+			var dn_ep: Dictionary = endpoints.get(dn_id, {})
+			var up_buf: Array = node_buffers.get(up_id, [])
+			var dn_buf: Array = node_buffers.get(dn_id, [])
+			var dn_is_depot := (str(dn_ep.get("role", "")) == "depot")
+			var carry := str(l.get("carrying", ""))
+
+			if carry.is_empty() and not up_buf.is_empty() and (dn_is_depot or dn_buf.size() < NODE_BUFFER_CAP):
+				carry = str(up_buf.pop_front())
+				l["carrying"] = carry
+				l["haul_res"] = carry
+				l["progress"] = 0.0
+
+			if not carry.is_empty():
+				hauling_now = true
+				l["status"] = "HAULING"
+				var up_k := str(up_ep.get("kit_id", ""))
+				var dn_k := str(dn_ep.get("kit_id", ""))
+				var powered_boost := 1.4 if (up_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"] or dn_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"]) else 1.0
+				var next_p := float(l.get("progress", 0.0)) + (dt * maxf(0.25, speed_mult) * powered_boost) / CYCLE_SECONDS
+				if next_p >= 1.0:
+					if dn_is_depot:
+						_deposit_at_depot(carry, dn_ep, save, clock)
+						l["carrying"] = ""
+						l["progress"] = 0.0
+					elif dn_buf.size() < NODE_BUFFER_CAP:
+						dn_buf.append(carry)
+						node_buffers[dn_id] = dn_buf
+						l["carrying"] = ""
+						l["progress"] = 0.0
+					else:
+						l["progress"] = 0.99
+						l["status"] = "BUFFER FULL"
+						buffer_full_count += 1
+				else:
+					l["progress"] = next_p
+			else:
+				if not dn_is_depot and dn_buf.size() >= NODE_BUFFER_CAP:
+					l["status"] = "BUFFER FULL"
+					buffer_full_count += 1
+				else:
+					l["status"] = "STARVED"
+					starved_count += 1
 		else:
 			idle_count += 1
 			if first_idle_msg.is_empty():
@@ -653,21 +922,22 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			for p in vn["pulleys"]:
 				var pm: MeshInstance3D = p
 				pm.look_at(p1 if p == vn["pulleys"][0] else p0, Vector3.UP)
-				if is_active:
+				if hauling_now:
 					pm.rotate_object_local(Vector3.RIGHT, clock * 3.4)
 			var lcol_mat := _active_lamp_mat if is_active else _idle_lamp_mat
 			for lm in vn["lanterns"]:
 				var lmm: MeshInstance3D = lm
 				lmm.material_override = lcol_mat
 			var crate: Node3D = vn["crate"]
-			crate.visible = is_active
-			if is_active:
+			crate.visible = hauling_now
+			if hauling_now:
 				var u := float(l["progress"])
 				if not bool(l.get("flow_forward", true)):
 					u = 1.0 - u
 				crate.position = _curve_point(p0, p1, sag, u, clock)
 				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
 
+	_sync_stockpile_visuals(save)
 	var show_prev := not preview_from_id.is_empty() and endpoints.has(preview_from_id)
 	for i in ROPE_SEGMENTS:
 		if i < _preview_segs.size():
@@ -680,7 +950,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			else:
 				seg.visible = false
 
-	var rate_pm := roundi(float(active_count) * (60.0 / CYCLE_SECONDS))
+	var rate_pm := roundi(float(connected_sources.size()) * (60.0 / SOURCE_CADENCE_S) * maxf(0.25, speed_mult))
 	var warn := ""
 	if idle_count > 0:
 		warn = "IDLE LINE (%d): %s" % [idle_count, first_idle_msg]
@@ -688,51 +958,39 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 		"total": links.size(),
 		"active": active_count,
 		"idle": idle_count,
+		"buffer_full": buffer_full_count,
+		"starved": starved_count,
 		"throughput_per_min": rate_pm,
 		"delivered_total": delivered_total,
+		"produced_total": produced_total,
+		"deposited_manual_total": deposited_manual_total,
+		"discarded_total": discarded_total,
+		"buffered_total": total_buffered_and_in_transit(),
 		"last_delivery": last_delivery_text,
 		"warning": warn,
 	}
 
-func _credit_delivery(l: Dictionary, save, clock: float) -> void:
+func _deposit_at_depot(res_id: String, depot_ep: Dictionary, save, clock: float) -> void:
 	if save == null:
 		return
-	var eid := str(l["from_id"] if bool(l.get("flow_forward", true)) else l["to_id"])
-	var ep: Dictionary = endpoints.get(eid, {})
-	if str(ep.get("role", "")) != "source":
-		return
-	var sy: Dictionary = ep.get("yield", {})
-	if str(ep.get("kit_id", "")) == "outpost_site" and not sy.is_empty():
-		var parts: Array[String] = []
-		for k in sy:
-			var rk := str(k)
-			var amt := int(sy[k])
-			if amt <= 0 or not save.resources.has(rk):
-				continue
-			save.resources[rk] = mini(99999, int(save.resources[rk]) + amt)
-			delivered_total += amt
-			delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + amt
-			parts.append("+%d %s" % [amt, rk.capitalize().replace("_", " ")])
-		if not parts.is_empty():
-			last_delivery_text = "%s: %s" % [str(ep.get("label", "Outpost")), ", ".join(parts)]
-			last_delivery_clock = clock
-		return
-	var rname := str(l.get("haul_res", "driftwood"))
-	if not save.resources.has(rname):
-		rname = "driftwood"
+	var rname := res_id if save.resources.has(res_id) else "driftwood"
 	save.resources[rname] = mini(99999, int(save.resources[rname]) + 1)
 	delivered_total += 1
 	delivered_counts[rname] = int(delivered_counts.get(rname, 0)) + 1
-	last_delivery_text = "+1 %s hauled" % rname.capitalize()
+	last_delivery_text = "+1 %s -> %s" % [rname.capitalize().replace("_", " "), str(depot_ep.get("label", "Depot"))]
 	last_delivery_clock = clock
 
 func hud_summary() -> Dictionary:
 	var active_c := 0
 	var idle_c := 0
 	var first_idle := ""
+	var src_c := 0
 	for l in links:
 		if bool(l.get("active", false)):
 			active_c += 1
+			for k in ["from_id", "to_id"]:
+				if str(endpoints.get(str(l[k]), {}).get("role", "")) == "source":
+					src_c += 1
 		else:
 			idle_c += 1
 			if first_idle.is_empty():
@@ -741,8 +999,10 @@ func hud_summary() -> Dictionary:
 		"total": links.size(),
 		"active": active_c,
 		"idle": idle_c,
-		"throughput_per_min": roundi(float(active_c) * (60.0 / CYCLE_SECONDS)),
+		"throughput_per_min": roundi(float(maxi(src_c, 1 if active_c > 0 else 0)) * (60.0 / SOURCE_CADENCE_S)),
 		"delivered_total": delivered_total,
+		"produced_total": produced_total,
+		"buffered_total": total_buffered_and_in_transit(),
 		"last_delivery": last_delivery_text,
 		"warning": "IDLE LINE (%d): %s" % [idle_c, first_idle] if idle_c > 0 else "",
 	}
