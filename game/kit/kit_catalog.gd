@@ -199,6 +199,19 @@ static func _specs() -> Array[Dictionary]:
 			"function_tags": ["dock", "market_stall", "building"],
 			"sockets": _cardinal_sockets(2.0, 2.0, 0.0, deck_links),
 		},
+		{
+			"id": "cliff_cargo_lift",
+			"display_name": "Timber Cliff Hoist",
+			"category": "rigging",
+			"summary": "Counterweighted dock-and-cliff hoist relay for aerial rigging lines & cargo lifts.",
+			"cost": {"planks": 2, "rope": 1, "fittings": 1},
+			"footprint": Vector3(3.6, 5.4, 3.6),
+			"walkable_half": Vector2(1.8, 1.8),
+			"walkable_top_y": 0.0,
+			"max_hp": 155,
+			"function_tags": ["lift", "rig_node", "rig_mount", "building"],
+			"sockets": _cardinal_sockets(1.8, 1.8, 0.0, deck_links),
+		},
 	]
 
 static func all_pieces() -> Array:

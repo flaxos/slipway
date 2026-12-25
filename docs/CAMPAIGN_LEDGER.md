@@ -1008,3 +1008,25 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Paginated `[Tab]` crafted `Covered Timber Pier` on First Light Beach beside beach salvage boiler & `Brass Slipway Winch`: [p3-04-crafted-winch-and-covered-pier.png](evidence/p3-salvage-workbench/p3-04-crafted-winch-and-covered-pier.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of `Albatross` low-pass Aero-Grapple timing over waves and Harbour Skiff gunwale crate handling remains deferred to human validation. **Next ready dependency:** Sprint **P4 · Rigging as logistics** (connecting salvage nodes, lifts, cranes, and workbench with moving crates & zero idle lines).
+
+## Sprint P4 · Rigging as logistics (2026-12-25)
+
+**Version / files** — Grounded `BayLogistics` catenary cableway network (`Salvage Bollards` ↔ `Rigging Winch Pylon` ↔ `Wharf Slewing Crane` ↔ crafted `Timber Cliff Hoist` `cliff_cargo_lift` ↔ `Shipwright Workbench` / `Covered Pier`), Cable Spool spending & unlink/deconstruct 100% refunds, BFS source-to-depot solver with rotating brass pulleys, swaying hemp lines, animated hanging crates (`CYCLE_SECONDS = 7.0 s` << `60 s` loop gate), live HUD throughput + explicit `⚠ IDLE LINE` warning badge, live `CABLE` spool gauge sync, and persisted `BaySave.bay.rig_links` on `feat/phase-a-bay-slice`:
+- Logistics engine & Kit piece #13: [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd)
+- Runtime, priority UX fix, HUD & persistence: [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd)
+- Verification suite: [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p4-rigging-logistics`), and native `--low` Compatibility 1280×720 (verifies `IDLE LINE` warning on stub `Pylon <-> Crane`, `5 active / 0 idle` multi-hop haul across Beach Salvage Bollards ↔ Pylon ↔ Crane ↔ `Timber Cliff Hoist` ↔ Workbench, `5` automated deliveries crediting real Driftwood/Scrap `< 60 s`, `Watch Shack` built purely from automated haul, cold save reload preservation of active cableways, `[2] Hook + [X]` spool refund, and `0 scrip` without trade).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd), [tests/kit_build_test.gd](../tests/kit_build_test.gd), [tests/salvage_workbench_test.gd](../tests/salvage_workbench_test.gd), [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd) (`converted=3152`): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.81 ms**, Kiln Bay p95 **4.23 ms**, Chase sweep median **3.85 ms** (p95 **3.98 ms**, 2,860 calls, 418,527 primitives); OpenGL `--low` Compatibility First Light Bay median **5.73 ms**, Kiln Bay p95 **4.26 ms**, Chase sweep p95 **5.07 ms**.
+- **Loop-metric baseline:** **Zero idle lines** verified (`idle == 0`, all 5 cableways hauling crates continuously every `7.0 s < 60 s`), `Salvage -> Automated Haul -> Build` loop proven (`scrip == 0`).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p4-rigging-logistics/`):**
+  - Live cyan preview cable & explicit `⚠ IDLE LINE (1)` amber HUD alert on unconnected Wharf Crane stub: [p4-01-idle-warning-preview.png](evidence/p4-rigging-logistics/p4-01-idle-warning-preview.png)
+  - Active 5-line catenary cableway network hauling moving cargo crates (`+43/min · 0 idle`) across First Light Beach: [p4-02-active-cableways-hauling.png](evidence/p4-rigging-logistics/p4-02-active-cableways-hauling.png)
+  - Dusk view of `Timber Cliff Hoist`, hanging cable crates, Workbench & `Harbour Watch Shack` built from automated haul: [p4-03-cliff-hoist-to-workbench-haul.png](evidence/p4-rigging-logistics/p4-03-cliff-hoist-to-workbench-haul.png)
+  - Cold save reload preserving rebuilt First Light Bay structures & live active haul lines: [p4-04-cold-reload-persisted-rig.png](evidence/p4-rigging-logistics/p4-04-cold-reload-persisted-rig.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of catenary preview feel with `[2] Hook` and manual anchor linking across wharf piers remains deferred to human validation. **Next ready dependency:** Sprint **P5 · Visitors & residents (Tiers 1–2)** (NPC seaplanes landing on Fuel/Tavern, trade-only scrip + blueprints, and harbour tier upgrades).

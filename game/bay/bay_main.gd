@@ -31,6 +31,7 @@ const BaySkiff = preload("res://game/world/bay_skiff.gd")
 const WreckField = preload("res://game/world/wreck_field.gd")
 const Workbench = preload("res://game/kit/workbench.gd")
 const WorkbenchPanel = preload("res://game/kit/workbench_panel.gd")
+const BayLogistics = preload("res://game/bay/bay_logistics.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -83,6 +84,9 @@ var hub_views := {}
 var pilot_walk: PilotWalk
 var skiff: BaySkiff
 var bay_builder: BayBuilder
+var logistics: BayLogistics
+var rig_anchor_id := ""
+var _logistics_summary := {}
 var wreck_field: WreckField
 var workbench_panel: WorkbenchPanel
 var workbench_open := false
@@ -277,6 +281,10 @@ func _make_world() -> void:
 	bay_builder = BayBuilder.new()
 	bay_builder.name = "BayBuilder"
 	add_child(bay_builder)
+	logistics = BayLogistics.new()
+	logistics.name = "BayLogistics"
+	add_child(logistics)
+	logistics.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -473,6 +481,9 @@ func _start_session(args: PackedStringArray) -> void:
 	mode = save.mode
 	if bay_builder != null:
 		bay_builder.restore_from_save(save.pieces, save)
+	if logistics != null:
+		logistics.load_from_save(save, bay, bay_builder)
+		_logistics_summary = logistics.hud_summary()
 	pilot_walk.set_tool_slot(save.tool_slot)
 	if mode == "foot":
 		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
@@ -761,6 +772,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_3] = Input.is_physical_key_pressed(control_settings.key_for("tool_3"))
 	keys[KEY_Q] = Input.is_physical_key_pressed(control_settings.key_for("tool_next"))
 	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
+	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
 	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
 	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
@@ -1001,6 +1013,8 @@ func _try_place_active_piece() -> bool:
 	if rec.is_empty():
 		return false
 	npr.convert_subtree(rec.get("node"))
+	if logistics != null:
+		logistics.refresh_endpoints(bay, bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -1023,6 +1037,11 @@ func _try_deconstruct_nearest() -> bool:
 	var res := bay_builder.deconstruct_piece(str(rec["id"]), save, not town_author)
 	if res.is_empty():
 		return false
+	if logistics != null:
+		logistics.remove_links_for_piece(str(rec["id"]), save, town_author)
+		logistics.refresh_endpoints(bay, bay_builder)
+		if rig_anchor_id == "piece:" + str(rec["id"]):
+			rig_anchor_id = ""
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("radio_click")
@@ -1030,6 +1049,58 @@ func _try_deconstruct_nearest() -> bool:
 	flash("Deconstructed %s · %s." % [kp.display_name if kp != null else str(rec["kit_id"]), tag])
 	_save_now()
 	return true
+
+func _try_rig_interact() -> bool:
+	if logistics == null or pilot_walk.travel_state != "ground":
+		return false
+	var ep: Dictionary = logistics.nearest_endpoint(pilot_walk.pos)
+	if ep.is_empty():
+		if not rig_anchor_id.is_empty():
+			rig_anchor_id = ""
+			flash("Cleared cableway anchor.")
+			audio_cues.sound("radio_click")
+		else:
+			flash("Stand near a Salvage Bollard, Pylon, Crane, Lift, or Workbench to anchor a line.")
+		return false
+	var eid := str(ep["id"])
+	if rig_anchor_id.is_empty():
+		rig_anchor_id = eid
+		pilot_walk.set_tool_slot(1)
+		audio_cues.sound("radio_click")
+		flash("Anchored cable at %s — walk to Pylon, Lift, Crane, or Workbench and press R/F." % str(ep["label"]))
+		return true
+	if rig_anchor_id == eid:
+		rig_anchor_id = ""
+		audio_cues.sound("radio_click")
+		flash("Cancelled cable anchor at %s." % str(ep["label"]))
+		return false
+	var res: Dictionary = logistics.add_link(rig_anchor_id, eid, save, town_author)
+	if bool(res.get("ok", false)):
+		var from_lbl := str(logistics.endpoints.get(rig_anchor_id, {}).get("label", rig_anchor_id))
+		rig_anchor_id = ""
+		_logistics_summary = logistics.hud_summary()
+		var warn := str(_logistics_summary.get("warning", ""))
+		audio_cues.sound("mooring")
+		if warn.is_empty():
+			flash("Rigged live cableway %s <-> %s! Moving crates active." % [from_lbl, str(ep["label"])])
+		else:
+			flash("Linked %s <-> %s (%s)." % [from_lbl, str(ep["label"]), warn])
+		_save_now()
+		return true
+	flash(str(res.get("reason", "Cannot string cable here.")))
+	return false
+
+func _try_rig_unlink() -> bool:
+	if logistics == null or pilot_walk.travel_state != "ground":
+		return false
+	var res: Dictionary = logistics.unlink_nearest(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, save, town_author)
+	if bool(res.get("ok", false)):
+		_logistics_summary = logistics.hud_summary()
+		audio_cues.sound("radio_click")
+		flash("Unlinked cableway %s (Cable Spool refunded)." % str(res.get("label", "")))
+		_save_now()
+		return true
+	return false
 
 func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_F9):
@@ -1073,6 +1144,16 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			pilot_walk.set_tool_slot(2)
 		elif pressed.has(KEY_Q):
 			pilot_walk.cycle_tool(1)
+		elif pressed.has(KEY_R):
+			_try_rig_interact()
+			return
+		elif pressed.has(KEY_ESCAPE) and not rig_anchor_id.is_empty():
+			rig_anchor_id = ""
+			flash("Cleared cableway anchor.")
+			return
+		elif pressed.has(KEY_X) and pilot_walk.tool_slot == 1:
+			if _try_rig_unlink():
+				return
 
 		if pressed.has(KEY_E):
 			if near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
@@ -1089,17 +1170,20 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if pilot_walk.is_carrying():
 				_drop_held_crate()
 				return
-			var crate := _nearest_crate()
-			if not crate.is_empty() and pilot_walk.travel_state == "ground":
-				_pickup_crate(crate)
+			if pilot_walk.tool_slot == 1 and pilot_walk.travel_state == "ground" and logistics != null and not logistics.nearest_endpoint(pilot_walk.pos).is_empty():
+				_try_rig_interact()
+				return
+			var wb := _near_workbench()
+			if not wb.is_empty() and pilot_walk.travel_state == "ground":
+				_set_workbench_open(true)
 				return
 			var salv := _nearest_salvage_node()
 			if not salv.is_empty() and pilot_walk.travel_state == "ground":
 				_harvest_salvage_node(salv)
 				return
-			var wb := _near_workbench()
-			if not wb.is_empty() and pilot_walk.travel_state == "ground":
-				_set_workbench_open(true)
+			var crate := _nearest_crate()
+			if not crate.is_empty() and pilot_walk.travel_state == "ground":
+				_pickup_crate(crate)
 				return
 			var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 			if not climb.is_empty():
@@ -1261,6 +1345,8 @@ func _step_world(dt: float) -> void:
 	slipway_ambience.tick(dt)
 	if wreck_field != null:
 		wreck_field.tick(clock, dt)
+	if logistics != null:
+		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id if mode == "foot" else "", pilot_walk.pos + Vector3(0.0, 1.35, 0.0))
 
 # ------------------------------------------------------------------------------------------------
 func _update_presentation(dt: float) -> void:
@@ -1457,6 +1543,8 @@ func _update_hud(dt: float) -> void:
 			phase = "Sprinting"
 		elif pilot_walk.surface_kind == "carrier":
 			phase = "Carrier Deck"
+	cockpit_hud.set_cable_gauge(save.cable_spools, maxi(4, save.cable_spools))
+	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools)
 	cockpit_hud.update_flight_instruments(phase, spd, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle if mode == "craft" else 0.0, 1.0, false, (sim.on_step and mode == "craft"))
 	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
 		ControlSettings.key_label(control_settings.key_for("tool_1")),
@@ -1497,20 +1585,6 @@ func _update_hud(dt: float) -> void:
 				else:
 					secondary.append(item)
 			else:
-				var crate := _nearest_crate()
-				if not crate.is_empty():
-					var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}
-					if primary.is_empty():
-						primary = p_crate
-					else:
-						secondary.append(p_crate)
-				var salv := _nearest_salvage_node()
-				if not salv.is_empty():
-					var p_salv := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Salvage %s" % str(salv["label"])}
-					if primary.is_empty():
-						primary = p_salv
-					else:
-						secondary.append(p_salv)
 				var wb := _near_workbench()
 				if not wb.is_empty():
 					var p_wb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Open Shipwright Workbench"}
@@ -1518,6 +1592,39 @@ func _update_hud(dt: float) -> void:
 						primary = p_wb
 					else:
 						secondary.append(p_wb)
+				var salv := _nearest_salvage_node()
+				if not salv.is_empty():
+					var p_salv := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Salvage %s" % str(salv["label"])}
+					if primary.is_empty():
+						primary = p_salv
+					else:
+						secondary.append(p_salv)
+				var crate := _nearest_crate()
+				if not crate.is_empty():
+					var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}
+					if primary.is_empty():
+						primary = p_crate
+					else:
+						secondary.append(p_crate)
+				if logistics != null and pilot_walk.travel_state == "ground":
+					var ep := logistics.nearest_endpoint(pilot_walk.pos)
+					if not ep.is_empty():
+						var r_verb := ""
+						if rig_anchor_id.is_empty():
+							r_verb = "Anchor Cable at %s (%d spools)" % [str(ep["label"]), save.cable_spools]
+						elif rig_anchor_id == str(ep["id"]):
+							r_verb = "Cancel Cable Anchor"
+						else:
+							r_verb = "Link Cableway to %s (1 Spool)" % str(ep["label"])
+						var p_rig := {"key": KEY_R, "key_label": "R", "verb": r_verb}
+						if pilot_walk.tool_slot == 1:
+							p_rig["key"] = KEY_F
+							p_rig["key_label"] = ControlSettings.key_label(control_settings.key_for("interact"))
+							primary = p_rig
+						elif primary.is_empty():
+							primary = p_rig
+						else:
+							secondary.append(p_rig)
 				if pilot_walk.travel_state != "climb":
 					var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 					if not climb.is_empty():

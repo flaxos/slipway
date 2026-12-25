@@ -15,6 +15,7 @@ var control_hint: Label
 
 var craft_badge: Label
 var region_badge: Label
+var logistics_badge: Label
 var weather_badge: Label
 var scrip_badge: Label
 var cargo_badge: Label
@@ -187,6 +188,12 @@ func _build_top_left() -> void:
 	weather_badge.add_theme_font_size_override("font_size", 11)
 	weather_badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	meta_row.add_child(weather_badge)
+
+	logistics_badge = Label.new()
+	logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	logistics_badge.add_theme_font_size_override("font_size", 11)
+	logistics_badge.visible = false
+	stack.add_child(logistics_badge)
 
 func _build_compass() -> void:
 	compass_panel = PanelContainer.new()
@@ -565,6 +572,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"rope_bridge": "Bridge", "stairs_flight": "Stairs", "pylon_post": "Pylon",
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
+		"cliff_cargo_lift": "Cliff Hoist",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -657,6 +665,25 @@ func set_tow_gauge(tension: float, caption_txt: String) -> void:
 	tow_override_active = true
 	tow_override_val = clampf(tension, 0.0, 1.0)
 	tow_override_label = caption_txt
+
+func update_logistics_hud(summary: Dictionary, spools: int) -> void:
+	if logistics_badge == null:
+		return
+	var total := int(summary.get("total", 0))
+	if total <= 0:
+		logistics_badge.visible = false
+		return
+	logistics_badge.visible = true
+	var active := int(summary.get("active", 0))
+	var idle := int(summary.get("idle", 0))
+	var rate := int(summary.get("throughput_per_min", 0))
+	var warn := str(summary.get("warning", ""))
+	if idle > 0 and not warn.is_empty():
+		logistics_badge.text = "⚠ %s" % warn
+		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	else:
+		logistics_badge.text = "RIGGING  ·  %d/%d HAULING (+%d/min · 0 idle)  ·  %d spools" % [active, total, rate, spools]
+		logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship

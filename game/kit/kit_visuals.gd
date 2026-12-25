@@ -230,6 +230,23 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 				_box(root, Vector3(2.35, 0.16, 4.15), Vector3(side * 1.0, 3.05, 0), roof, Vector3(0, 0, -side * 0.36))
 			_box(root, Vector3(0.34, 0.42, 0.34), Vector3(0, 2.6, -1.65), glow)
 
+		"cliff_cargo_lift":
+			for cx in [-1.55, 1.55]:
+				for cz in [-1.55, 1.55]:
+					_cyl(root, 0.15, 0.18, 3.6, Vector3(cx, -1.8, cz), timber_dark, 7)
+					_box(root, Vector3(0.24, 5.1, 0.24), Vector3(cx, 2.55, cz), timber)
+			_box(root, Vector3(3.56, 0.18, 3.56), Vector3(0, -0.09, 0), timber_dark)
+			_box(root, Vector3(3.5, 0.26, 0.38), Vector3(0, 4.85, 0), brass)
+			_box(root, Vector3(0.38, 0.26, 3.5), Vector3(0, 4.85, 0), iron)
+			_cyl(root, 0.52, 0.52, 0.32, Vector3(0, 4.92, 0), brass, 12, Vector3(PI * 0.5, 0, 0))
+			_box(root, Vector3(1.85, 0.14, 1.85), Vector3(0, 1.35, 0), timber)
+			for rz in [-0.88, 0.88]:
+				_box(root, Vector3(1.85, 0.72, 0.08), Vector3(0, 1.72, rz), timber_dark)
+			for sx in [-0.72, 0.72]:
+				_cyl(root, 0.05, 0.05, 3.4, Vector3(sx, 3.1, 0), rope, 6)
+			_cyl(root, 0.35, 0.35, 0.8, Vector3(-1.35, 2.2, 1.35), copper, 10)
+			_box(root, Vector3(0.30, 0.34, 0.30), Vector3(1.42, 4.45, -1.42), glow)
+
 		_:
 			_box(root, Vector3(3.0, 1.0, 3.0), Vector3(0, 0.5, 0), timber)
 

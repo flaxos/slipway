@@ -29,6 +29,7 @@ var resources := {}
 var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
+var rig_links: Array = []   # rigging haul cableways (P4+)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -52,6 +53,7 @@ func record() -> Dictionary:
 			"trade_income": trade_income,
 			"cable_spools": cable_spools,
 			"pieces": pieces.duplicate(true),
+			"rig_links": rig_links.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -149,6 +151,24 @@ func restore(data: Variant) -> bool:
 		var ppos: Variant = _vec3(pd.get("pos"))
 		if ppos == null or not _is_num(pd.get("yaw", 0.0)):
 			return false
+	var rl_val := []
+	if b.has("rig_links"):
+		if not b["rig_links"] is Array:
+			return false
+		for raw_l in b["rig_links"]:
+			if not raw_l is Dictionary:
+				return false
+			var ld: Dictionary = raw_l
+			if not ld.get("id") is String or not ld.get("from_id") is String or not ld.get("to_id") is String:
+				return false
+			if str(ld["from_id"]).is_empty() or str(ld["to_id"]).is_empty() or str(ld["from_id"]) == str(ld["to_id"]):
+				return false
+			rl_val.append({
+				"id": str(ld["id"]),
+				"from_id": str(ld["from_id"]),
+				"to_id": str(ld["to_id"]),
+				"progress": clampf(float(ld.get("progress", 0.0)), 0.0, 1.0),
+			})
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -168,6 +188,7 @@ func restore(data: Variant) -> bool:
 	trade_income = int(b["trade_income"])
 	cable_spools = sp_val
 	pieces = (b["pieces"] as Array).duplicate(true)
+	rig_links = rl_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 
