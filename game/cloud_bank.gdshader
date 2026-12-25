@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, cull_back;
+render_mode unshaded, cull_back, depth_draw_always;
 
 uniform float daylight : hint_range(0.0, 1.0) = 0.72;
 uniform float golden : hint_range(0.0, 1.0) = 0.0;
@@ -66,19 +66,19 @@ void fragment() {
 	float ndl = dot(n, l) * 0.5 + 0.5 + lobe_relief * 0.28 + puff_detail * 0.18;
 	float up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
 	float shade_val = ndl * 0.66 + up * 0.34;
-	float mid_band = smoothstep(0.26, 0.42, shade_val);
-	float lit_band = smoothstep(0.56, 0.74, shade_val);
-	float under_glow = smoothstep(0.18, 0.68, (1.0 - up) * 0.58 + ndl * 0.42);
-	float back_scatter = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.4);
-	float rim = pow(1.0 - max(dot(n, v), 0.0), 2.1) * smoothstep(0.18, 0.90, back_scatter * 0.75 + ndl * 0.25);
+	float mid_band = smoothstep(0.18, 0.44, shade_val);
+	float lit_band = smoothstep(0.54, 0.76, shade_val);
+	float under_glow = smoothstep(0.16, 0.68, (1.0 - up) * 0.62 + ndl * 0.38);
+	float back_scatter = pow(clamp(dot(-v, l) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+	float rim = pow(1.0 - max(dot(n, v), 0.0), 2.0) * smoothstep(0.15, 0.90, back_scatter * 0.75 + ndl * 0.25);
 
 	float warm_arc = clamp(max(golden, smoothstep(0.06, 0.44, daylight) * (1.0 - smoothstep(0.56, 0.94, daylight))), 0.0, 1.0);
-	float twi_arc = clamp(max(twilight, warm_arc * 0.65), 0.0, 1.0);
+	float twi_arc = clamp(max(twilight, warm_arc * 0.68), 0.0, 1.0);
 
 	// Rich apricot-peach cloud bellies & dusty plum-lavender backs matching the concept video!
-	vec3 dusk_shadow = _lin(mix(vec3(0.42, 0.36, 0.55), vec3(0.29, 0.23, 0.44), twi_arc * 0.72));
-	vec3 dusk_lit = _lin(vec3(1.00, 0.72, 0.44));
-	vec3 dusk_belly = _lin(vec3(0.94, 0.55, 0.42));
+	vec3 dusk_shadow = _lin(mix(vec3(0.46, 0.38, 0.58), vec3(0.32, 0.24, 0.46), twi_arc * 0.75));
+	vec3 dusk_lit = _lin(vec3(1.00, 0.71, 0.42));
+	vec3 dusk_belly = _lin(vec3(0.96, 0.54, 0.40));
 	vec3 night_shadow = _lin(vec3(0.09, 0.13, 0.24));
 	vec3 night_lit = _lin(vec3(0.19, 0.26, 0.42));
 
@@ -98,4 +98,5 @@ void fragment() {
 	float dist_fade = smoothstep(1400.0, 10500.0, distance(CAMERA_POSITION_WORLD, world_pos));
 	vec3 out_col = mix(col, haze, clamp(dist_fade * 0.42 + sea_mist * 0.24, 0.0, 0.72));
 	ALBEDO = out_col;
+	ALPHA = 1.0;
 }

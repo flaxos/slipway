@@ -21,10 +21,11 @@ uniform float roughness_val : hint_range(0.0, 1.0) = 0.80;
 uniform float metallic_val : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 emission_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float emission_energy : hint_range(0.0, 8.0) = 0.0;
-uniform float rim_strength : hint_range(0.0, 1.0) = 0.22;
-uniform float toon_shadow_floor : hint_range(0.0, 1.0) = 0.38;
+uniform float rim_strength : hint_range(0.0, 1.0) = 0.26;
+uniform float toon_shadow_floor : hint_range(0.0, 1.0) = 0.56;
 
 varying vec3 v_world;
+varying vec3 v_world_n;
 varying vec3 v_local_m;
 varying vec3 v_local_n;
 
@@ -37,6 +38,7 @@ float cloud_shadow_mask(vec2 xz, float t) {
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_n = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	vec3 obj_scale = vec3(
 		length(MODEL_MATRIX[0].xyz),
 		length(MODEL_MATRIX[1].xyz),
@@ -87,14 +89,15 @@ void light() {
 		float csh = cloud_shadow_mask(v_world.xz, TIME);
 		float lit_band = smoothstep(0.01, 0.11, ndl) * smoothstep(0.18, 0.46, att) * mix(1.0, 0.72, csh);
 		float crown = smoothstep(0.64, 0.74, ndl) * smoothstep(0.45, 0.85, att) * (1.0 - csh * 0.65);
-		// Shift shaded turns toward cool Mediterranean indigo rather than murky grey.
-		vec3 shadow_col = ALBEDO * vec3(0.44, 0.53, 0.74) * toon_shadow_floor;
+		// Luminous Mediterranean twilight shadow bounce with subtle sky hemisphere lift (never crushes to pitch black!)
+		float sky_lift = mix(0.86, 1.14, smoothstep(-0.4, 0.65, v_world_n.y));
+		vec3 shadow_col = ALBEDO * vec3(0.56, 0.58, 0.78) * toon_shadow_floor * sky_lift;
 		vec3 lit_col = ALBEDO * (1.0 + crown * 0.10);
-		DIFFUSE_LIGHT += mix(shadow_col, lit_col, lit_band) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+		DIFFUSE_LIGHT += mix(shadow_col, lit_col, lit_band) * LIGHT_COLOR * 0.36 * (0.76 + 0.24 * att);
 
 		// Crisp warm grazing rim on sun-facing silhouettes.
 		float rim = pow(1.0 - ndv, 3.0) * smoothstep(-0.1, 0.35, ndl) * att * rim_strength;
-		DIFFUSE_LIGHT += vec3(1.0, 0.92, 0.78) * rim * LIGHT_COLOR * 0.28;
+		DIFFUSE_LIGHT += vec3(1.0, 0.92, 0.78) * rim * LIGHT_COLOR * 0.30;
 
 		// Hard anime specular glint on metals and gloss surfaces.
 		vec3 half_v = normalize(LIGHT + VIEW);
@@ -103,7 +106,7 @@ void light() {
 		float spec_amt = max(metallic_val * 0.60, (1.0 - roughness_val) * 0.32);
 		SPECULAR_LIGHT += LIGHT_COLOR * spec_dot * spec_amt * 0.34 * att;
 	} else {
-		float pt_band = smoothstep(-0.08, 0.28, ndl);
-		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * pt_band * 0.34 * att;
+		float pt_band = smoothstep(-0.20, 0.34, ndl);
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * pt_band * 0.64 * att;
 	}
 }

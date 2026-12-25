@@ -76,9 +76,9 @@ void light() {
 	float att = clamp(ATTENUATION, 0.0, 1.0);
 	if (LIGHT_IS_DIRECTIONAL) {
 		float lit = smoothstep(0.02, 0.13, ndl) * smoothstep(0.16, 0.46, att);
-		vec3 shadow_col = ALBEDO * vec3(0.42, 0.50, 0.72) * 0.42;
-		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+		vec3 shadow_col = ALBEDO * vec3(0.54, 0.56, 0.75) * 0.60;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.36 * (0.76 + 0.24 * att);
 	} else {
-		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.18, 0.34, ndl) * 0.64 * att;
 	}
 }

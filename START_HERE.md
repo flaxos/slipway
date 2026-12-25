@@ -29,7 +29,7 @@ Always use an isolated user-data folder so your real bay save is never touched:
              kit_build_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
              raids_defense_test g3_bay_showcase_test terrain_stamps_test neighbour_hubs_test \
              trading_port_fleet_test outposts_rigging_test sky_harbour_test g4_regional_art_test \
-             procgen_frontier_test frontier_content_test scale_perf_g5_test gfx_uplift_g6_test; do
+             procgen_frontier_test frontier_content_test scale_perf_g5_test gfx_uplift_g6_test gfx_uplift_g7_test; do
       ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

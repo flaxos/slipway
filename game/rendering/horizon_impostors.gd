@@ -99,11 +99,11 @@ func _build_cloud_impostors(cloud_mat: Material) -> void:
 	rng.seed = 261226
 	for i in 48:
 		var ang := float(i) * (TAU / 48.0) + rng.randf_range(-0.08, 0.08)
-		var rad := rng.randf_range(2950.0, 6800.0)
-		var sx := rng.randf_range(260.0, 520.0)
-		var sy := rng.randf_range(42.0, 88.0)
-		var sz := rng.randf_range(210.0, 440.0)
-		var pos := Vector3(cos(ang) * rad, rng.randf_range(220.0, 390.0), sin(ang) * rad)
+		var rad := rng.randf_range(3750.0, 7400.0)
+		var sx := rng.randf_range(280.0, 560.0)
+		var sy := rng.randf_range(46.0, 96.0)
+		var sz := rng.randf_range(220.0, 460.0)
+		var pos := Vector3(cos(ang) * rad, rng.randf_range(345.0, 520.0), sin(ang) * rad)
 		var b := Basis(Vector3.UP, ang).scaled(Vector3(sx, sy, sz))
 		mm.set_instance_transform(i, Transform3D(b, pos))
 
