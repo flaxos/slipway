@@ -482,8 +482,15 @@ func _make_plane() -> void:
 	_slung_pod_node.visible = false
 	plane.add_child(_slung_pod_node)
 	barrel(_slung_pod_node, 0.03, 0.03, 2.4, Vector3(0, -1.2, 0.0), Palette.BRASS, 6)
-	box(_slung_pod_node, Vector3(1.45, 1.15, 1.45), Vector3(0, -2.6, 0.0), Color("#8c5e36"))
-	box(_slung_pod_node, Vector3(1.55, 0.18, 1.55), Vector3(0, -2.1, 0.0), Palette.BRASS)
+	var sling_relic := KitVisuals.build_hero_prop("wreck_relic_engine")
+	if sling_relic != null:
+		sling_relic.position = Vector3(0.0, -3.55, 0.0)
+		sling_relic.scale = Vector3.ONE * 0.78
+		sling_relic.rotation = Vector3(0.10, 0.45, -0.08)
+		_slung_pod_node.add_child(sling_relic)
+	else:
+		box(_slung_pod_node, Vector3(1.45, 1.15, 1.45), Vector3(0, -2.6, 0.0), Color("#8c5e36"))
+		box(_slung_pod_node, Vector3(1.55, 0.18, 1.55), Vector3(0, -2.1, 0.0), Palette.BRASS)
 
 func _swap_craft_visual(craft_id: String) -> void:
 	if plane == null:
@@ -512,6 +519,7 @@ func _make_fx() -> void:
 	wake = fx["wake"]
 	spray = fx["spray"]
 	touchdown = fx["touchdown"]
+	sea_sky.build_aircraft_flight_fx(self)
 
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -1872,6 +1880,7 @@ func _update_presentation(dt: float) -> void:
 		prop.rotation.z += dt * spin
 	var forward := Vector3(sin(sim.yaw), 0.0, -cos(sim.yaw))
 	sea_sky.update_wake_and_spray(sim.pos, sim.yaw, sim.speed, sim.roll, sim.wet, sim.on_step)
+	sea_sky.update_aircraft_flight_fx(plane.global_transform, sim.speed, sim.roll, sim.throttle, sim.wet, sim.dive_ratio, save.craft_id, mode == "craft")
 	_update_camera(dt, forward)
 	var snap_xz := Vector2(cam.global_position.x, cam.global_position.z) if cam != null else Vector2(focus_pos().x, focus_pos().z)
 	sea_sky.snap_sea(snap_xz)
@@ -1906,9 +1915,14 @@ func _update_camera(dt: float, forward: Vector3) -> void:
 	var anchor: Vector3 = (skiff.pos if mode == "boat" and skiff != null else (pilot_walk.pos if mode == "foot" else sim.pos)) + Vector3.UP * 1.25
 	var stiffness := 5.0 if mode != "craft" else 3.1
 	cam.position = shore.camera_clear(anchor, cam.position.lerp(goal, 1.0 - exp(-dt * stiffness)))
+	if mode == "craft" and not sim.wet:
+		var buffet := clampf(sim.dive_ratio * 0.85 + maxf(0.0, (sim.speed - 38.0) / 36.0) * 0.50 + absf(sim.roll) * 0.24, 0.0, 1.0)
+		if buffet > 0.05:
+			cam.position += Vector3(sin(clock * 23.0) * 0.07, cos(clock * 29.0) * 0.06, sin(clock * 19.0) * 0.05) * buffet
 	cam.look_at(look)
 	if mode == "craft":
-		cam.rotation.z += sim.roll * 0.13
+		var roll_buf := sin(clock * 21.0) * 0.004 * clampf(sim.dive_ratio + maxf(0.0, (sim.speed - 42.0) / 34.0), 0.0, 1.0) if not sim.wet else 0.0
+		cam.rotation.z += sim.roll * 0.13 + roll_buf
 	var target_fov: float = (62.0 if pilot_walk.sprinting else 60.0) if mode != "craft" else 58.0 + clampf(sim.speed / 55.0, 0.0, 1.0) * 4.5 + sim.dive_ratio * 7.8
 	cam.fov = lerpf(cam.fov, target_fov, 1.0 - exp(-dt * 4.5))
 
@@ -1989,6 +2003,10 @@ func _update_conditions(force: bool) -> void:
 	sea_sky.sync_atmosphere(use_vol, sky_env, sunlight, sun_dir, day, gold, twi, mist, squall, biome, fog_dusk)
 	if bay_ambience != null:
 		bay_ambience.sync_atmosphere(day, gold, twi)
+	if grand_regions != null:
+		grand_regions.sync_atmosphere(day, gold, twi)
+	if wreck_field != null:
+		wreck_field.sync_atmosphere(day, gold, twi)
 	for lamp in lamps:
 		lamp.light_energy = lerpf(1.65, 0.62, clampf(day - gold * 0.45, 0.0, 1.0))
 	npr.update_biome_lut(fp, force)

@@ -8,6 +8,7 @@ const CLOUD_IMPOSTOR_SHADER := preload("res://game/shaders/cloud_impostor.gdshad
 const WAKE_SHADER := preload("res://game/shaders/hull_wake.gdshader")
 const SPRAY_SHADER := preload("res://game/shaders/spray_foam.gdshader")
 const GOD_RAY_SHADER := preload("res://game/shaders/god_rays.gdshader")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const GRID_HALF := 180.0
 const GRID_STEP := 2.5
@@ -23,6 +24,12 @@ var wake_mat: ShaderMaterial
 var step_spray: GPUParticles3D
 var touchdown_spray: GPUParticles3D
 var spray_mat: ShaderMaterial
+
+var wingtip_vapor_l: GPUParticles3D
+var wingtip_vapor_r: GPUParticles3D
+var diesel_exhaust_l: GPUParticles3D
+var diesel_exhaust_r: GPUParticles3D
+var flight_fx_mat: ShaderMaterial
 
 var cloud_impostors: MultiMeshInstance3D
 var cloud_impostor_mat: ShaderMaterial
@@ -313,6 +320,132 @@ func trigger_touchdown_burst(pos: Vector3) -> void:
 	touchdown_spray.restart()
 	touchdown_spray.emitting = true
 
+func _make_flight_trail(parent: Node3D, node_name: String, count: int, life: float, quad_sz: float, col_grad: Gradient, speed_min: float, speed_max: float, spread_deg: float, grav: Vector3) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.name = node_name
+	p.amount = count
+	p.lifetime = life
+	p.local_coords = false
+	p.emitting = false
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-90.0, -70.0, -90.0), Vector3(180.0, 140.0, 180.0))
+
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+	proc.direction = Vector3(0.0, 0.0, 1.0)
+	proc.spread = spread_deg
+	proc.initial_velocity_min = speed_min
+	proc.initial_velocity_max = speed_max
+	proc.gravity = grav
+	proc.damping_min = 0.85
+	proc.damping_max = 1.65
+	proc.scale_min = 0.72
+	proc.scale_max = 1.24
+	var sc_curve := Curve.new()
+	sc_curve.add_point(Vector2(0.0, 0.42))
+	sc_curve.add_point(Vector2(0.45, 1.18))
+	sc_curve.add_point(Vector2(1.0, 1.85))
+	var sc_tex := CurveTexture.new()
+	sc_tex.curve = sc_curve
+	proc.scale_curve = sc_tex
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = col_grad
+	proc.color_ramp = gtex
+	p.process_material = proc
+
+	var q := QuadMesh.new()
+	q.size = Vector2(quad_sz, quad_sz)
+	q.material = flight_fx_mat
+	p.draw_pass_1 = q
+	parent.add_child(p)
+	return p
+
+func build_aircraft_flight_fx(parent: Node3D) -> Dictionary:
+	flight_fx_mat = ShaderMaterial.new()
+	flight_fx_mat.shader = STEAM_PUFF_SHADER
+	flight_fx_mat.render_priority = 2
+
+	var vapor_grad := Gradient.new()
+	vapor_grad.set_color(0, Color(1.0, 1.0, 1.0, 0.58))
+	vapor_grad.add_point(0.45, Color(0.95, 0.98, 1.0, 0.30))
+	vapor_grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+
+	var exhaust_grad := Gradient.new()
+	exhaust_grad.set_color(0, Color(0.20, 0.18, 0.22, 0.64))
+	exhaust_grad.add_point(0.48, Color(0.30, 0.28, 0.32, 0.34))
+	exhaust_grad.set_color(1, Color(0.46, 0.44, 0.48, 0.0))
+
+	wingtip_vapor_l = _make_flight_trail(parent, "WingtipVaporL", 160, 0.56, 0.78, vapor_grad, 0.8, 1.8, 4.5, Vector3(0.0, -0.18, 0.0))
+	wingtip_vapor_r = _make_flight_trail(parent, "WingtipVaporR", 160, 0.56, 0.78, vapor_grad, 0.8, 1.8, 4.5, Vector3(0.0, -0.18, 0.0))
+	wingtip_vapor_l.fixed_fps = 120
+	wingtip_vapor_r.fixed_fps = 120
+	diesel_exhaust_l = _make_flight_trail(parent, "DieselExhaustL", 72, 0.74, 1.08, exhaust_grad, 3.2, 6.2, 13.0, Vector3(0.0, 0.42, 0.0))
+	diesel_exhaust_r = _make_flight_trail(parent, "DieselExhaustR", 72, 0.74, 1.08, exhaust_grad, 3.2, 6.2, 13.0, Vector3(0.0, 0.42, 0.0))
+	diesel_exhaust_l.fixed_fps = 90
+	diesel_exhaust_r.fixed_fps = 90
+
+	return {
+		"vapor_l": wingtip_vapor_l,
+		"vapor_r": wingtip_vapor_r,
+		"exhaust_l": diesel_exhaust_l,
+		"exhaust_r": diesel_exhaust_r,
+	}
+
+func update_aircraft_flight_fx(
+	plane_xform: Transform3D,
+	sim_speed: float,
+	sim_roll: float,
+	sim_throttle: float,
+	sim_wet: bool,
+	sim_dive: float,
+	craft_id: String,
+	active_flight: bool
+) -> void:
+	var half_span := 6.78
+	var wing_y := 1.33
+	var wing_z := -0.45
+	var eng_x := 3.05
+	var eng_y := 1.28
+	var eng_z := 0.38
+	if craft_id == "moth":
+		half_span = 5.38
+		wing_y = 1.08
+		wing_z = -0.34
+		eng_x = 0.0
+		eng_y = 1.56
+		eng_z = 0.55
+	elif craft_id == "gannet":
+		half_span = 5.85
+		wing_y = 1.12
+		wing_z = -0.40
+		eng_x = 2.25
+		eng_y = 1.15
+		eng_z = 0.25
+
+	var vapor_strength := 0.0
+	if active_flight and not sim_wet:
+		vapor_strength = clampf(maxf((absf(sim_roll) - 0.18) / 0.34, maxf(sim_dive * 1.18, (sim_speed - 38.0) / 22.0)), 0.0, 1.0)
+	var vapor_on := vapor_strength > 0.08
+	if wingtip_vapor_l != null:
+		wingtip_vapor_l.global_transform = Transform3D(plane_xform.basis, plane_xform * Vector3(-half_span, wing_y, wing_z))
+		wingtip_vapor_l.emitting = vapor_on
+		wingtip_vapor_l.amount_ratio = clampf(vapor_strength, 0.22, 1.0) if vapor_on else 0.0
+	if wingtip_vapor_r != null:
+		wingtip_vapor_r.global_transform = Transform3D(plane_xform.basis, plane_xform * Vector3(half_span, wing_y, wing_z))
+		wingtip_vapor_r.emitting = vapor_on
+		wingtip_vapor_r.amount_ratio = clampf(vapor_strength, 0.22, 1.0) if vapor_on else 0.0
+
+	var exhaust_on := active_flight and sim_throttle > 0.22
+	var exhaust_ratio := clampf((sim_throttle - 0.18) * 1.22, 0.18, 1.0) if exhaust_on else 0.0
+	if diesel_exhaust_l != null:
+		diesel_exhaust_l.global_transform = Transform3D(plane_xform.basis, plane_xform * Vector3(-eng_x, eng_y, eng_z))
+		diesel_exhaust_l.emitting = exhaust_on
+		diesel_exhaust_l.amount_ratio = exhaust_ratio
+	if diesel_exhaust_r != null:
+		diesel_exhaust_r.global_transform = Transform3D(plane_xform.basis, plane_xform * Vector3(eng_x, eng_y, eng_z))
+		diesel_exhaust_r.emitting = exhaust_on and eng_x > 0.1
+		diesel_exhaust_r.amount_ratio = exhaust_ratio if eng_x > 0.1 else 0.0
+
 func build_volumetric_atmosphere(parent: Node3D, allow_volumetric_fog := true) -> void:
 	# Local coastal sea-mist Volumetric FogVolumes catching golden sun shafts in Forward+
 	if allow_volumetric_fog:
@@ -409,6 +542,11 @@ func sync_atmosphere(
 	if spray_mat != null:
 		spray_mat.set_shader_parameter("daylight", day)
 		spray_mat.set_shader_parameter("golden", gold)
+
+	if flight_fx_mat != null:
+		flight_fx_mat.set_shader_parameter("daylight", day)
+		flight_fx_mat.set_shader_parameter("golden", gold)
+		flight_fx_mat.set_shader_parameter("twilight", twi)
 
 	# Forward+ hardware volumetric fog & shadowed directional god rays (sky_affect=0 avoids coarse sky froxel diamonds)
 	if sky_env != null:

@@ -16,6 +16,8 @@ const HERO_GLB_IDS := [
 	"tavern_hall", "hangar_slip", "warehouse_depot", "flak_turret_dock", "airship_mast",
 	"crane_davit", "fuel_pump_dock", "workbench_shed", "market_hall", "watch_lantern_shack",
 	"brass_slip_winch",
+	"piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight",
+	"pylon_post", "covered_pier", "cliff_cargo_lift", "crew_bunkhouse", "outpost_beacon",
 ]
 
 static var _atlas_tex: Texture2D
@@ -132,11 +134,14 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 	var timber_dark := _mat("k_timber_dk", Color("#bca07a") if _get_atlas() != null else Color("#4b3829"), 0.86, 0.0, 0.0, 0)
 	var rope := _mat("k_rope", Color("#e6d1a4") if _get_atlas() != null else Color("#9a7e53"), 0.90, 0.0, 0.0, 1)
 	var iron := _mat("k_iron", Color("#a2acb6") if _get_atlas() != null else Color("#46505a"), 0.56, 0.14, 0.0, 2)
-	var brass := _mat("k_brass", Color("#ebae4a"), 0.36, 0.22, 0.0, 2)
+	var brass := _mat("k_brass", Color("#ffd070"), 0.36, 0.18, 0.0, 2)
 	var roof := _mat("k_roof", Color("#e09878") if _get_atlas() != null else Color("#b6543d"), 0.84, 0.0, 0.0, 3, 0.42)
-	var copper := _mat("k_copper", Color("#dc7446"), 0.45, 0.18, 0.0, 2, 0.40)
+	var copper := _mat("k_copper", Color("#e28252"), 0.45, 0.16, 0.0, 2, 0.40)
 	var glow := _mat("k_glow", Palette.AMBER_GLOW, 0.3, 0.0, 1.9)
 	var warn := _mat("k_warn", Color("#ff5238"), 0.5, 0.0, 1.4, -1)
+	var float_drum := _mat("k_float", Color("#3b647d"), 0.54, 0.24, 0.0, 2, 0.42)
+	var coral_glow := _mat("k_coral", Color("#56f2d8"), 0.26, 0.0, 1.85)
+	var coral_crust := _mat("k_coral_crust", Color("#46b09c"), 0.82, 0.04, 0.0, 1, 0.44)
 
 	if kit_id in HERO_GLB_IDS:
 		var hero_slots := {
@@ -149,6 +154,9 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			"Roof": roof,
 			"Glow": glow,
 			"Warn": warn,
+			"Float": float_drum,
+			"Coral": coral_glow,
+			"CoralCrust": coral_crust,
 		}
 		var hero := _build_hero_glb(kit_id, hero_slots)
 		if hero != null:
@@ -424,6 +432,25 @@ static func _apply_ghost_recursive(node: Node, gm: Material) -> void:
 		(node as MeshInstance3D).material_override = gm
 	for c in node.get_children():
 		_apply_ghost_recursive(c, gm)
+
+static func build_hero_prop(glb_id: String) -> Node3D:
+	var timber := _mat("k_timber", Color("#f2dcb8") if _get_atlas() != null else Color("#7d5b3e"), 0.78, 0.0, 0.0, 0)
+	var timber_dark := _mat("k_timber_dk", Color("#bca07a") if _get_atlas() != null else Color("#4b3829"), 0.86, 0.0, 0.0, 0)
+	var rope := _mat("k_rope", Color("#e6d1a4") if _get_atlas() != null else Color("#9a7e53"), 0.90, 0.0, 0.0, 1)
+	var iron := _mat("k_iron", Color("#a2acb6") if _get_atlas() != null else Color("#46505a"), 0.56, 0.14, 0.0, 2)
+	var brass := _mat("k_brass", Color("#ffd070"), 0.36, 0.18, 0.0, 2)
+	var roof := _mat("k_roof", Color("#e09878") if _get_atlas() != null else Color("#b6543d"), 0.84, 0.0, 0.0, 3, 0.42)
+	var copper := _mat("k_copper", Color("#e28252"), 0.45, 0.16, 0.0, 2, 0.40)
+	var glow := _mat("k_glow", Palette.AMBER_GLOW, 0.3, 0.0, 1.9)
+	var warn := _mat("k_warn", Color("#ff5238"), 0.5, 0.0, 1.4, -1)
+	var float_drum := _mat("k_float", Color("#3b647d"), 0.54, 0.24, 0.0, 2, 0.42)
+	var coral_glow := _mat("k_coral", Color("#56f2d8"), 0.26, 0.0, 1.85)
+	var coral_crust := _mat("k_coral_crust", Color("#46b09c"), 0.82, 0.04, 0.0, 1, 0.44)
+	return _build_hero_glb(glb_id, {
+		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "Iron": iron,
+		"Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
+		"Float": float_drum, "Coral": coral_glow, "CoralCrust": coral_crust,
+	})
 
 static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:
 	var tmpl: PackedScene = _hero_templates.get(kit_id, null) as PackedScene

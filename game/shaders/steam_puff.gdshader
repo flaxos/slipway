@@ -63,6 +63,6 @@ void fragment() {
 	vec3 top_c = mix(day_top, dusk_top, warm * 0.85);
 	vec3 bot_c = mix(day_bot, dusk_bot, warm * 0.88);
 	vec3 col = mix(night_col, mix(bot_c, top_c, top_lit), smoothstep(0.05, 0.52, daylight));
-	ALBEDO = col;
+	ALBEDO = col * COLOR.rgb;
 	ALPHA = mask * COLOR.a * 0.84;
 }

@@ -6,6 +6,11 @@ const Palette = preload("res://game/palette.gd")
 const BaySave = preload("res://game/bay/bay_save.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
+const BayFleet = preload("res://game/bay/bay_fleet.gd")
+
+const AVIATOR_GLB_PATH := "res://game/assets/aviator/aviator.glb"
+static var _aviator_tmpl: PackedScene = null
+static var _aviator_checked := false
 
 const VISITOR_DOCK_POS := FirstLightBay.CENTER + Vector3(-16.5, 0.85, -4.0)
 const VISITOR_BOARD_REACH_M := 8.5
@@ -50,6 +55,7 @@ var tier_just_promoted := ""
 var _plane_root: Node3D
 var _plane_props: Array[Node3D] = []
 var _hull_mat: StandardMaterial3D
+var _livery_slots: Array[Dictionary] = []
 var _crew_root: Node3D
 var _crew_nodes: Array[Dictionary] = []
 var _npr = null
@@ -74,7 +80,26 @@ func _build_visitor_plane() -> void:
 	_plane_root.name = "VisitingTraderPlane"
 	_plane_root.visible = false
 	add_child(_plane_root)
-	_hull_mat = _std(Color("#d96a3b"), 0.58)
+	_plane_props.clear()
+	_livery_slots.clear()
+	_hull_mat = _std(Color("#d96a3b"), 0.50)
+
+	var loaded := BayFleet.load_craft_model("moth", _plane_props)
+	if loaded != null and loaded.get_child_count() > 0:
+		loaded.name = "VisitorMothGLB"
+		_plane_root.add_child(loaded)
+		_bind_livery_slots(loaded, "CourierSage", _hull_mat)
+		if _npr != null:
+			_npr.convert_subtree(_plane_root)
+		for slot in _livery_slots:
+			var mi: MeshInstance3D = slot["mi"]
+			var si: int = int(slot["surface"])
+			var cur := mi.get_surface_override_material(si)
+			if cur != null:
+				mi.set_surface_override_material(si, cur.duplicate())
+		return
+
+	# Procedural fallback if moth.glb is absent
 	var wing_mat := _std(Palette.SAIL, 0.65)
 	var float_mat := _std(Color("#6b4932"), 0.8)
 	var brass_mat := _std(Palette.BRASS_BRIGHT, 0.3, 0.7)
@@ -87,6 +112,7 @@ func _build_visitor_plane() -> void:
 	body.material_override = _hull_mat
 	body.position = Vector3(0, 1.0, 0)
 	_plane_root.add_child(body)
+	_livery_slots.append({"mi": body, "surface": -1})
 
 	var wing := MeshInstance3D.new()
 	var wm := BoxMesh.new()
@@ -103,6 +129,7 @@ func _build_visitor_plane() -> void:
 	tail.material_override = _hull_mat
 	tail.position = Vector3(0, 1.38, 2.85)
 	_plane_root.add_child(tail)
+	_livery_slots.append({"mi": tail, "surface": -1})
 
 	var fin := MeshInstance3D.new()
 	var fm := BoxMesh.new()
@@ -111,6 +138,7 @@ func _build_visitor_plane() -> void:
 	fin.material_override = _hull_mat
 	fin.position = Vector3(0, 1.95, 2.8)
 	_plane_root.add_child(fin)
+	_livery_slots.append({"mi": fin, "surface": -1})
 
 	var canopy := MeshInstance3D.new()
 	var cm := BoxMesh.new()
@@ -151,6 +179,32 @@ func _build_visitor_plane() -> void:
 	_plane_props = [spinner]
 	if _npr != null:
 		_npr.convert_subtree(_plane_root)
+
+func _bind_livery_slots(node: Node, target_mat_name: String, mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null and sm.resource_name == target_mat_name:
+					mi.set_surface_override_material(si, mat)
+					_livery_slots.append({"mi": mi, "surface": si})
+	for c in node.get_children():
+		_bind_livery_slots(c, target_mat_name, mat)
+
+func _apply_visitor_livery(col: Color) -> void:
+	if _hull_mat != null:
+		_hull_mat.albedo_color = col
+	for slot in _livery_slots:
+		var mi: MeshInstance3D = slot["mi"]
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var si: int = int(slot["surface"])
+		var m: Material = mi.material_override if si < 0 else mi.get_surface_override_material(si)
+		if m is ShaderMaterial:
+			(m as ShaderMaterial).set_shader_parameter("albedo_color", col)
+		elif m is StandardMaterial3D:
+			(m as StandardMaterial3D).albedo_color = col
 
 func max_berths(bay_builder) -> int:
 	if bay_builder == null:
@@ -203,6 +257,52 @@ func haul_speed_multiplier(save) -> float:
 			rig_hands += 1
 	return 1.0 + float(rig_hands) * 0.35 + float(maxi(0, save.residents.size() - rig_hands)) * 0.12
 
+static func _set_owner_recursive(node: Node, owner: Node) -> void:
+	for c in node.get_children():
+		c.owner = owner
+		_set_owner_recursive(c, owner)
+
+static func _get_aviator_template() -> PackedScene:
+	if _aviator_checked:
+		return _aviator_tmpl
+	_aviator_checked = true
+	var abs_p := ProjectSettings.globalize_path(AVIATOR_GLB_PATH)
+	if FileAccess.file_exists(abs_p):
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(AVIATOR_GLB_PATH, st) == OK:
+			var gen := doc.generate_scene(st)
+			if gen is Node3D:
+				_set_owner_recursive(gen, gen)
+				var ps := PackedScene.new()
+				if ps.pack(gen) == OK:
+					_aviator_tmpl = ps
+				gen.free()
+	return _aviator_tmpl
+
+static func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for c in node.get_children():
+		var f := _find_anim_player(c)
+		if f != null:
+			return f
+	return null
+
+func _tint_resident_garments(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_resident_garments(c, coat_mat, scarf_mat)
+
 func sync_residents(save, bay_builder) -> void:
 	if _crew_root == null:
 		return
@@ -211,52 +311,76 @@ func sync_residents(save, bay_builder) -> void:
 	_crew_nodes.clear()
 	if save == null:
 		return
+	var av_tmpl := _get_aviator_template()
 	for i in save.residents.size():
 		var r: Dictionary = save.residents[i]
 		var rig := Node3D.new()
 		rig.name = "Resident_" + str(r["id"])
 		_crew_root.add_child(rig)
-		var coat_col := Color("#3b6482") if i % 3 == 0 else (Color("#8a4f38") if i % 3 == 1 else Color("#46755d"))
-		var torso := MeshInstance3D.new()
-		var tm := CapsuleMesh.new()
-		tm.radius = 0.24
-		tm.height = 0.85
-		torso.mesh = tm
-		torso.material_override = _std(coat_col, 0.78)
-		torso.position = Vector3(0, 1.05, 0)
-		rig.add_child(torso)
-		var head := MeshInstance3D.new()
-		var hm := SphereMesh.new()
-		hm.radius = 0.19
-		head.mesh = hm
-		head.material_override = _std(Color("#e8be96"), 0.72)
-		head.position = Vector3(0, 1.62, 0)
-		rig.add_child(head)
-		var cap := MeshInstance3D.new()
-		var cmm := CylinderMesh.new()
-		cmm.top_radius = 0.21
-		cmm.bottom_radius = 0.24
-		cmm.height = 0.16
-		cap.mesh = cmm
-		cap.material_override = _std(Palette.BRASS, 0.5)
-		cap.position = Vector3(0, 1.78, 0)
-		rig.add_child(cap)
-		for lx in [-0.11, 0.11]:
-			var leg := MeshInstance3D.new()
-			var lm := CylinderMesh.new()
-			lm.top_radius = 0.08
-			lm.bottom_radius = 0.08
-			lm.height = 0.75
-			leg.mesh = lm
-			leg.material_override = _std(Color("#2d3238"), 0.86)
-			leg.position = Vector3(lx, 0.38, 0)
-			rig.add_child(leg)
-		var wp_a := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 10.0 + float(i % 2) * 3.0)
-		var wp_b := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 44.0)
+		var coat_col := Color("#3b6482") if i % 3 == 0 else (Color("#8a4f38") if i % 3 == 1 else Color("#3e6d56"))
+		var scarf_col := Color("#e6a64c") if i % 3 == 0 else (Color("#48a69e") if i % 3 == 1 else Color("#d95a42"))
+		var anim_player: AnimationPlayer = null
+		if av_tmpl != null:
+			var inst := av_tmpl.instantiate() as Node3D
+			if inst != null:
+				inst.name = "ResidentAviatorGLB"
+				rig.add_child(inst)
+				_tint_resident_garments(inst, _std(coat_col, 0.62, 0.05), _std(scarf_col, 0.78, 0.0))
+				anim_player = _find_anim_player(inst)
+				if anim_player != null:
+					anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+					for clip in ["Walk_Loop", "Idle_Loop"]:
+						if anim_player.has_animation(clip):
+							var a := anim_player.get_animation(clip)
+							if a != null:
+								a.loop_mode = Animation.LOOP_LINEAR
+					if anim_player.has_animation("Walk_Loop"):
+						anim_player.play("Walk_Loop")
+						anim_player.advance(float(i) * 0.65)
+		if anim_player == null and rig.get_child_count() == 0:
+			var torso := MeshInstance3D.new()
+			var tm := CapsuleMesh.new()
+			tm.radius = 0.24
+			tm.height = 0.85
+			torso.mesh = tm
+			torso.material_override = _std(coat_col, 0.78)
+			torso.position = Vector3(0, 1.05, 0)
+			rig.add_child(torso)
+			var head := MeshInstance3D.new()
+			var hm := SphereMesh.new()
+			hm.radius = 0.19
+			head.mesh = hm
+			head.material_override = _std(Color("#e8be96"), 0.72)
+			head.position = Vector3(0, 1.62, 0)
+			rig.add_child(head)
+			var cap := MeshInstance3D.new()
+			var cmm := CylinderMesh.new()
+			cmm.top_radius = 0.21
+			cmm.bottom_radius = 0.24
+			cmm.height = 0.16
+			cap.mesh = cmm
+			cap.material_override = _std(Palette.BRASS, 0.5)
+			cap.position = Vector3(0, 1.78, 0)
+			rig.add_child(cap)
+			for lx in [-0.11, 0.11]:
+				var leg := MeshInstance3D.new()
+				var lm := CylinderMesh.new()
+				lm.top_radius = 0.08
+				lm.bottom_radius = 0.08
+				lm.height = 0.75
+				leg.mesh = lm
+				leg.material_override = _std(Color("#2d3238"), 0.86)
+				leg.position = Vector3(lx, 0.38, 0)
+				rig.add_child(leg)
+		var wp_a := FirstLightBay.CENTER + Vector3(-0.7 + float(i % 2) * 1.4, FirstLightBay.DECK_Y, 10.0 + float(i % 2) * 3.0)
+		var wp_b := FirstLightBay.CENTER + Vector3(-0.7 + float(i % 2) * 1.4, FirstLightBay.DECK_Y, 42.0)
 		if bay_builder != null and not bay_builder.placed.is_empty():
 			var idx: int = i % bay_builder.placed.size()
-			wp_b = bay_builder.placed[idx]["pos"]
-		_crew_nodes.append({"node": rig, "a": wp_a, "b": wp_b, "phase": float(i) * 1.7})
+			var bp: Vector3 = bay_builder.placed[idx]["pos"]
+			# Patrol along the placed deck/shoreline footprint so crew never walk across open water gaps!
+			wp_a = bp + Vector3(-1.35, 0.0, -0.6)
+			wp_b = bp + Vector3(1.35, 0.0, 0.6)
+		_crew_nodes.append({"node": rig, "anim": anim_player, "a": wp_a, "b": wp_b, "phase": float(i) * 1.7})
 	if _npr != null:
 		_npr.convert_subtree(_crew_root)
 
@@ -276,8 +400,7 @@ func step(dt: float, clock: float, save, bay_builder, bay_node) -> void:
 			visitor_state = "approaching"
 			visitor_progress = 0.0
 			var cap: Dictionary = VISITORS[visitor_idx % VISITORS.size()]
-			if _hull_mat != null:
-				_hull_mat.albedo_color = cap["hull_color"]
+			_apply_visitor_livery(cap["hull_color"] as Color)
 			if _plane_root != null:
 				_plane_root.visible = true
 	elif visitor_state == "approaching":
@@ -325,6 +448,9 @@ func step(dt: float, clock: float, save, bay_builder, bay_node) -> void:
 		var dir := (b - a) * (1.0 if cos(clock * 0.38 + float(cn["phase"])) >= 0.0 else -1.0)
 		if dir.length_squared() > 0.01:
 			rig.rotation.y = atan2(dir.x, dir.z)
+		var ap: AnimationPlayer = cn.get("anim", null) as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.95)
 
 func execute_trade(trade_id: String, save) -> Dictionary:
 	if save == null:

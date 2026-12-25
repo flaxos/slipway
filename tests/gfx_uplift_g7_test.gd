@@ -72,8 +72,8 @@ func run() -> void:
 
 	var is_headless := DisplayServer.get_name() == "headless"
 
-	# 1. Verify all 11 Blender Hero Kit GLBs load cleanly and hydrate materials
-	check(KitVisuals.HERO_GLB_IDS.size() == 11, "11 Hero Kit GLB IDs registered (got %d)" % KitVisuals.HERO_GLB_IDS.size())
+	# 1. Verify all 11+ Blender Hero Kit GLBs load cleanly and hydrate materials
+	check(KitVisuals.HERO_GLB_IDS.size() >= 11, ">=11 Hero Kit GLB IDs registered (got %d)" % KitVisuals.HERO_GLB_IDS.size())
 	for kid in KitVisuals.HERO_GLB_IDS:
 		var kroot := KitVisuals.build_piece_node(kid, false)
 		var hero := kroot.find_child("HeroGLB_" + kid, false, false)

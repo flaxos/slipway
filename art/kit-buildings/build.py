@@ -1,4 +1,4 @@
-"""Studio Ghibli bevelled hero kit landmarks for Slipway & Spire (11 Hero GLBs).
+"""Studio Ghibli bevelled hero kit landmarks & Beat-1 salvage relic for Slipway & Spire (21 Kit GLBs + 1 Relic GLB).
 Run headless via Blender 4.x:
   /home/flax/bin/blender --background --python art/kit-buildings/build.py
 Exports GLB prefabs into game/assets/kit/ using material slot names matched by
@@ -37,6 +37,9 @@ COPPER = make_mat("Copper", (0.68, 0.34, 0.19), 0.44, 0.52)
 ROOF = make_mat("Roof", (0.70, 0.32, 0.24), 0.84, 0.0)
 GLOW = make_mat("Glow", (1.0, 0.74, 0.30), 0.28, 0.0, 1.9)
 WARN = make_mat("Warn", (1.0, 0.32, 0.22), 0.40, 0.0, 1.5)
+FLOAT = make_mat("Float", (0.23, 0.40, 0.50), 0.54, 0.34)
+CORAL = make_mat("Coral", (0.29, 0.90, 0.78), 0.28, 0.0, 1.85)
+CORAL_CRUST = make_mat("CoralCrust", (0.20, 0.48, 0.46), 0.84, 0.05)
 
 
 def clear_scene():
@@ -362,6 +365,266 @@ add_cyl("Flywheel", (0.62, 0.78, -0.84), 0.66, 0.66, 0.10, BRASS, 14, (90.0, 0.0
 add_box("WinchLamp", (-1.58, 1.85, -1.58), (0.30, 0.36, 0.30), GLOW, bevel=0.03)
 export_glb("brass_slip_winch")
 
+# ---------------------------------------------------------------------------
+# 12. piling_post: Chamfered timber piling cluster with diagonal bracing & hemp lashings
+# ---------------------------------------------------------------------------
+clear_scene()
+for sx in (-0.78, 0.78):
+    for sz in (-0.78, 0.78):
+        add_cyl("Piling", (sx, -1.78, sz), 0.16, 0.21, 3.85, TIMBER_DK, 10, bevel=0.02)
+        add_cyl("Lashing", (sx, -0.02, sz), 0.21, 0.21, 0.24, ROPE, 10, bevel=0.02)
+        add_cyl("CapBolt", (sx, 0.12, sz), 0.08, 0.09, 0.08, IRON, 8)
+add_box("CapDeck", (0.0, -0.09, 0.0), (2.28, 0.18, 2.28), TIMBER, bevel=0.04)
+add_box("CapRimF", (0.0, -0.10, -1.16), (2.34, 0.22, 0.10), TIMBER_DK, bevel=0.02)
+add_box("CapRimB", (0.0, -0.10, 1.16), (2.34, 0.22, 0.10), TIMBER_DK, bevel=0.02)
+add_box("BraceF", (0.0, -1.05, 0.78), (2.05, 0.15, 0.15), TIMBER_DK, (0.0, 0.0, 36.0), bevel=0.02)
+add_box("BraceB", (0.0, -1.05, -0.78), (2.05, 0.15, 0.15), TIMBER_DK, (0.0, 0.0, -36.0), bevel=0.02)
+add_box("BraceL", (-0.78, -1.05, 0.0), (0.15, 0.15, 2.05), TIMBER_DK, (36.0, 0.0, 0.0), bevel=0.02)
+add_box("BraceR", (0.78, -1.05, 0.0), (0.15, 0.15, 2.05), TIMBER_DK, (-36.0, 0.0, 0.0), bevel=0.02)
+export_glb("piling_post")
+
+# ---------------------------------------------------------------------------
+# 13. wharf_deck: Weathered timber pontoon deck with steel float drums, bollards & rope coil
+# ---------------------------------------------------------------------------
+clear_scene()
+for cx in (-1.74, 1.74):
+    for cz in (-1.74, 1.74):
+        add_cyl("WharfPiling", (cx, -1.82, cz), 0.15, 0.20, 3.68, TIMBER_DK, 8)
+        add_cyl("PilingWrap", (cx, -0.25, cz), 0.19, 0.19, 0.20, ROPE, 8)
+for sx in (-1.52, 0.0, 1.52):
+    add_box("Stringer", (sx, -0.23, 0.0), (0.22, 0.24, 3.96), TIMBER_DK, bevel=0.02)
+for pi in range(6):
+    pz = -1.66 + pi * 0.664
+    mat_p = TIMBER if pi % 2 == 0 else TIMBER_DK
+    add_box(f"Plank{pi}", (0.0, -0.07 + (0.008 if pi % 3 == 0 else 0.0), pz), (3.96, 0.14, 0.60), mat_p, bevel=0.025)
+add_box("EdgeCurbL", (-1.94, 0.04, 0.0), (0.14, 0.12, 3.96), TIMBER_DK, bevel=0.02)
+add_box("EdgeCurbR", (1.94, 0.04, 0.0), (0.14, 0.12, 3.96), TIMBER_DK, bevel=0.02)
+# Mooring bollard with collar & coiled hawser rope
+add_cyl("Bollard", (1.68, 0.30, -1.68), 0.14, 0.18, 0.64, IRON, 10, bevel=0.02)
+add_cyl("BollardCap", (1.68, 0.64, -1.68), 0.19, 0.16, 0.10, BRASS, 10, bevel=0.02)
+add_cyl("BollardRope", (1.68, 0.24, -1.68), 0.20, 0.20, 0.18, ROPE, 10)
+add_cyl("DeckCoil", (-1.28, 0.07, 1.28), 0.36, 0.40, 0.14, ROPE, 12, bevel=0.02)
+# Twin painted pontoon float drums strapped under joists
+for fx in (-1.36, 1.36):
+    add_cyl("FloatDrum", (fx, -0.48, 0.0), 0.30, 0.30, 1.35, FLOAT, 12, (90.0, 0.0, 0.0), bevel=0.03)
+    for fz in (-0.42, 0.42):
+        add_cyl("DrumStrap", (fx, -0.48, fz), 0.32, 0.32, 0.09, IRON, 12, (90.0, 0.0, 0.0))
+export_glb("wharf_deck")
+
+# ---------------------------------------------------------------------------
+# 14. walkway_ramp: Timber pier walkway with bevelled planks, stanchions & sagging rope rails
+# ---------------------------------------------------------------------------
+clear_scene()
+for cz in (-1.72, 1.72):
+    for sx in (-1.28, 1.28):
+        add_cyl("RampPiling", (sx, -1.72, cz), 0.13, 0.17, 3.48, TIMBER_DK, 8)
+        add_cyl("RailPost", (sx, 0.56, cz), 0.085, 0.10, 1.15, TIMBER, 8, bevel=0.015)
+        add_cyl("PostCap", (sx, 1.14, cz), 0.10, 0.10, 0.08, BRASS, 8)
+for sx in (-1.04, 1.04):
+    add_box("WalkStringer", (sx, -0.20, 0.0), (0.18, 0.20, 3.96), TIMBER_DK, bevel=0.02)
+for pi in range(6):
+    add_box(f"WalkPlank{pi}", (0.0, -0.06, -1.65 + pi * 0.66), (2.96, 0.12, 0.57), TIMBER if pi % 2 == 0 else TIMBER_DK, bevel=0.02)
+# Sagging segmented hemp handrails on both sides
+for sx in (-1.28, 1.28):
+    for seg in range(4):
+        z0 = -1.72 + seg * (3.44 / 4.0)
+        z1 = z0 + (3.44 / 4.0)
+        zm = 0.5 * (z0 + z1)
+        t0 = abs((z0) / 1.72)
+        t1 = abs((z1) / 1.72)
+        y0 = 1.00 - 0.12 * (1.0 - t0 * t0)
+        y1 = 1.00 - 0.12 * (1.0 - t1 * t1)
+        ym = 0.5 * (y0 + y1)
+        pitch = math.degrees(math.atan2(y1 - y0, z1 - z0))
+        add_cyl("RopeRail", (sx, ym, zm), 0.036, 0.036, 0.92, ROPE, 6, (90.0 - pitch, 0.0, 0.0), bevel=0.0)
+        add_cyl("RopeMid", (sx, ym - 0.42, zm), 0.028, 0.028, 0.92, ROPE, 6, (90.0 - pitch, 0.0, 0.0), bevel=0.0)
+export_glb("walkway_ramp")
+
+# ---------------------------------------------------------------------------
+# 15. rope_bridge: Coastal catenary suspension footbridge with timber portal frames & hemp nets
+# ---------------------------------------------------------------------------
+clear_scene()
+for cz in (-2.80, 2.80):
+    for sx in (-1.08, 1.08):
+        add_cyl("BridgePiling", (sx, -1.45, cz), 0.13, 0.16, 3.85, TIMBER_DK, 8)
+        add_cyl("PortalPost", (sx, 0.78, cz), 0.10, 0.12, 1.60, TIMBER, 8, bevel=0.015)
+        add_cyl("PortalKnot", (sx, 1.40, cz), 0.14, 0.14, 0.16, ROPE, 8)
+    add_box("PortalSill", (0.0, -0.06, cz), (2.38, 0.18, 0.24), TIMBER_DK, bevel=0.02)
+for pi in range(11):
+    t = (pi / 10.0) - 0.5
+    sag = -0.22 * (1.0 - 4.0 * t * t)
+    add_box(f"BridgeSlat{pi}", (0.0, sag - 0.05, t * 5.25), (2.22, 0.11, 0.44), TIMBER if pi % 2 == 0 else TIMBER_DK, bevel=0.02)
+for sx in (-1.08, 1.08):
+    for seg in range(6):
+        t0 = (seg / 6.0) - 0.5
+        t1 = ((seg + 1) / 6.0) - 0.5
+        tm = 0.5 * (t0 + t1)
+        z0, z1 = t0 * 5.6, t1 * 5.6
+        sag0 = -0.22 * (1.0 - 4.0 * t0 * t0)
+        sag1 = -0.22 * (1.0 - 4.0 * t1 * t1)
+        sagm = 0.5 * (sag0 + sag1)
+        ang = math.degrees(math.atan2(sag1 - sag0, z1 - z0))
+        add_cyl("TopCable", (sx, 1.32 + sagm * 1.45, tm * 5.6), 0.042, 0.042, 0.98, ROPE, 6, (90.0 - ang, 0.0, 0.0), bevel=0.0)
+        add_cyl("DeckCable", (sx, 0.04 + sagm, tm * 5.6), 0.036, 0.036, 0.98, ROPE, 6, (90.0 - ang, 0.0, 0.0), bevel=0.0)
+        if seg > 0:
+            add_cyl("Dropper", (sx, 0.68 + sag0 * 1.15, z0), 0.020, 0.020, 1.24, ROPE, 6, bevel=0.0)
+export_glb("rope_bridge")
+
+# ---------------------------------------------------------------------------
+# 16. stairs_flight: Heavy timber coastal flight rising 2.4 m over 4.0 m with brass landing lamp
+# ---------------------------------------------------------------------------
+clear_scene()
+for sx in (-1.16, 1.16):
+    add_box("StairStringer", (sx, 1.16, 0.0), (0.20, 0.30, 4.72), TIMBER_DK, (31.0, 0.0, 0.0), bevel=0.025)
+    add_cyl("LowNewel", (sx, 0.58, 1.88), 0.09, 0.10, 1.18, TIMBER, 8, bevel=0.015)
+    add_cyl("HighNewel", (sx, 2.96, -1.88), 0.09, 0.10, 1.18, TIMBER, 8, bevel=0.015)
+    add_box("Handrail", (sx, 2.26, 0.0), (0.09, 0.09, 4.65), ROPE, (31.0, 0.0, 0.0), bevel=0.015)
+    add_box("MidRail", (sx, 1.82, 0.0), (0.06, 0.06, 4.65), TIMBER, (31.0, 0.0, 0.0), bevel=0.01)
+for si in range(8):
+    frac = (si + 0.5) / 8.0
+    add_box(f"Tread{si}", (0.0, frac * 2.40 - 0.05, 2.0 - frac * 4.0), (2.34, 0.14, 0.54), TIMBER if si % 2 == 0 else TIMBER_DK, bevel=0.02)
+add_box("TopLandingLamp", (1.16, 3.68, -1.88), (0.24, 0.30, 0.24), GLOW, bevel=0.03)
+export_glb("stairs_flight")
+
+# ---------------------------------------------------------------------------
+# 17. pylon_post: Timber A-frame cableway rigging pylon with iron yoke, brass sheave & beacon
+# ---------------------------------------------------------------------------
+clear_scene()
+add_box("PylonPlinth", (0.0, 0.09, 0.0), (1.72, 0.18, 1.72), TIMBER, bevel=0.04)
+add_box("IronFootL", (-0.64, 0.24, 0.0), (0.34, 0.18, 0.38), IRON, bevel=0.02)
+add_box("IronFootR", (0.64, 0.24, 0.0), (0.34, 0.18, 0.38), IRON, bevel=0.02)
+for sx in (-0.62, 0.62):
+    add_cyl("AFrameLeg", (sx, 2.12, 0.0), 0.11, 0.16, 4.25, TIMBER_DK, 8, (0.0, 0.0, -math.copysign(10.5, sx)), bevel=0.02)
+add_box("MidCrossTie", (0.0, 1.95, 0.0), (1.16, 0.16, 0.16), TIMBER, bevel=0.02)
+add_box("TopYoke", (0.0, 3.62, 0.0), (1.42, 0.22, 0.28), IRON, bevel=0.03)
+add_cyl("BrassSheave", (0.0, 3.86, 0.20), 0.36, 0.36, 0.16, BRASS, 14, (90.0, 0.0, 0.0), bevel=0.02)
+add_cyl("SheaveAxle", (0.0, 3.86, 0.16), 0.10, 0.10, 0.38, IRON, 8, (90.0, 0.0, 0.0))
+add_box("PylonLantern", (0.0, 4.28, 0.0), (0.28, 0.34, 0.28), GLOW, bevel=0.03)
+add_cyl("LanternHood", (0.0, 4.54, 0.0), 0.06, 0.28, 0.18, COPPER, 8)
+export_glb("pylon_post")
+
+# ---------------------------------------------------------------------------
+# 18. covered_pier: Sheltered waterfront pavilion pier with knee braces, tiled roof & lantern
+# ---------------------------------------------------------------------------
+clear_scene()
+for cx in (-1.74, 1.74):
+    for cz in (-1.74, 1.74):
+        add_cyl("PierPiling", (cx, -1.80, cz), 0.14, 0.19, 3.65, TIMBER_DK, 8)
+        add_cyl("RoofColumn", (cx, 1.44, cz), 0.11, 0.13, 2.90, TIMBER, 8, bevel=0.015)
+        add_box("KneeBrace", (cx, 2.52, cz * 0.80), (0.12, 0.12, 0.62), TIMBER_DK, (-math.copysign(42.0, cz), 0.0, 0.0), bevel=0.015)
+add_box("PierDeck", (0.0, -0.09, 0.0), (4.02, 0.18, 4.02), TIMBER, bevel=0.04)
+for sx in (-1.74, 1.74):
+    add_box("EaveBeam", (sx, 2.86, 0.0), (0.18, 0.20, 4.05), TIMBER_DK, bevel=0.02)
+for side in (-1.0, 1.0):
+    add_box("PierRoof", (side * 1.04, 3.16, 0.0), (2.48, 0.18, 4.35), ROOF, (0.0, 0.0, -side * 21.0), bevel=0.04)
+add_box("PierRidge", (0.0, 3.60, 0.0), (0.26, 0.24, 4.42), COPPER, bevel=0.03)
+add_cyl("PierRopeCoil", (1.28, 0.08, 1.25), 0.34, 0.38, 0.16, ROPE, 10)
+add_box("PierLantern", (0.0, 2.66, -1.72), (0.34, 0.42, 0.34), GLOW, bevel=0.03)
+export_glb("covered_pier")
+
+# ---------------------------------------------------------------------------
+# 19. cliff_cargo_lift: Vertical timber & brass hoist tower with pulley cage & copper steam winch
+# ---------------------------------------------------------------------------
+clear_scene()
+for cx in (-1.56, 1.56):
+    for cz in (-1.56, 1.56):
+        add_cyl("LiftPiling", (cx, -1.80, cz), 0.15, 0.19, 3.65, TIMBER_DK, 8)
+        add_box("TowerCol", (cx, 2.56, cz), (0.26, 5.15, 0.26), TIMBER, bevel=0.03)
+add_box("LiftBase", (0.0, -0.10, 0.0), (3.64, 0.20, 3.64), TIMBER_DK, bevel=0.04)
+for ly in (1.45, 3.45):
+    add_box("LiftBraceL", (-1.56, ly, 0.0), (0.12, 0.12, 3.25), TIMBER_DK, (28.0, 0.0, 0.0), bevel=0.015)
+    add_box("LiftBraceR", (1.56, ly, 0.0), (0.12, 0.12, 3.25), TIMBER_DK, (-28.0, 0.0, 0.0), bevel=0.015)
+add_box("GantryBrass", (0.0, 4.88, 0.0), (3.58, 0.28, 0.42), BRASS, bevel=0.04)
+add_box("GantryIron", (0.0, 4.88, 0.0), (0.42, 0.28, 3.58), IRON, bevel=0.04)
+add_cyl("HeadSheave", (0.0, 4.96, 0.0), 0.56, 0.56, 0.32, BRASS, 14, (90.0, 0.0, 0.0), bevel=0.03)
+# Suspended timber cargo cage + dual hoist ropes
+add_box("CageFloor", (0.0, 1.35, 0.0), (1.92, 0.16, 1.92), TIMBER, bevel=0.03)
+for rz in (-0.90, 0.90):
+    add_box("CageWall", (0.0, 1.76, rz), (1.92, 0.76, 0.10), TIMBER_DK, bevel=0.02)
+for sx in (-0.74, 0.74):
+    add_cyl("HoistRope", (sx, 3.16, 0.0), 0.048, 0.048, 3.45, ROPE, 6, bevel=0.0)
+# Side copper hoist winch + warm lift beacon
+add_cyl("LiftWinch", (-1.36, 2.20, 1.36), 0.38, 0.40, 0.88, COPPER, 12, bevel=0.03)
+add_box("LiftLamp", (1.44, 4.48, -1.44), (0.32, 0.38, 0.32), GLOW, bevel=0.03)
+export_glb("cliff_cargo_lift")
+
+# ---------------------------------------------------------------------------
+# 20. crew_bunkhouse: Cozy pitched-roof harbour sailors' bunkhouse with glowing windows & chimney
+# ---------------------------------------------------------------------------
+clear_scene()
+for cx in (-1.94, 1.94):
+    for cz in (-1.94, 1.94):
+        add_cyl("BunkPiling", (cx, -1.72, cz), 0.15, 0.19, 3.48, TIMBER_DK, 8)
+add_box("BunkDeck", (0.0, -0.10, 0.0), (4.42, 0.22, 4.42), TIMBER, bevel=0.04)
+add_box("BunkCabin", (0.0, 1.18, 0.18), (3.56, 2.36, 3.42), TIMBER, bevel=0.05)
+for cx in (-1.74, 1.74):
+    for cz in (-1.50, 1.86):
+        add_box("CabinTrim", (cx, 1.18, cz), (0.22, 2.40, 0.22), TIMBER_DK, bevel=0.02)
+add_box("BunkDoor", (0.0, 0.86, -1.56), (0.86, 1.72, 0.14), TIMBER_DK, bevel=0.03)
+for gx in (-1.05, 1.05):
+    add_box("BunkWindow", (gx, 1.38, -1.56), (0.76, 0.86, 0.14), GLOW, bevel=0.02)
+    add_box("BunkSill", (gx, 0.92, -1.60), (0.90, 0.10, 0.20), TIMBER_DK, bevel=0.02)
+for side in (-1.0, 1.0):
+    add_box("BunkRoof", (side * 1.16, 2.86, 0.12), (2.66, 0.18, 4.46), ROOF, (0.0, 0.0, -side * 23.0), bevel=0.04)
+add_box("BunkRidge", (0.0, 3.38, 0.12), (0.26, 0.24, 4.54), COPPER, bevel=0.03)
+add_cyl("StovePipe", (-1.10, 3.55, 0.95), 0.15, 0.18, 1.55, COPPER, 8)
+add_box("PorchBeacon", (0.0, 2.18, -1.96), (0.30, 0.36, 0.30), GLOW, bevel=0.03)
+export_glb("crew_bunkhouse")
+
+# ---------------------------------------------------------------------------
+# 21. outpost_beacon: Tapered iron lattice harbour lighthouse & relay beacon with Fresnel glass
+# ---------------------------------------------------------------------------
+clear_scene()
+add_box("BeaconDeck", (0.0, -0.11, 0.0), (2.82, 0.24, 2.82), TIMBER_DK, bevel=0.04)
+add_box("BeaconPlinth", (0.0, 0.14, 0.0), (2.15, 0.26, 2.15), IRON, bevel=0.03)
+for cx in (-0.82, 0.82):
+    for cz in (-0.82, 0.82):
+        add_box("BeaconLeg", (cx * 0.80, 2.66, cz * 0.80), (0.20, 5.25, 0.20), IRON, (math.copysign(3.6, cz), 0.0, -math.copysign(3.6, cx)), bevel=0.02)
+for ly in (1.45, 2.95, 4.35):
+    w = 1.58 - ly * 0.10
+    add_box("RingF", (0.0, ly, -w * 0.45), (w, 0.10, 0.10), IRON, (0.0, 0.0, 28.0), bevel=0.01)
+    add_box("RingB", (0.0, ly, w * 0.45), (w, 0.10, 0.10), IRON, (0.0, 0.0, -28.0), bevel=0.01)
+add_box("GalleryDeck", (0.0, 5.28, 0.0), (1.76, 0.24, 1.76), BRASS, bevel=0.04)
+add_cyl("VaneCollar", (0.0, 5.62, 0.0), 0.56, 0.62, 0.36, COPPER, 12, bevel=0.02)
+add_cyl("FresnelLamp", (0.0, 6.08, 0.0), 0.42, 0.42, 0.66, GLOW, 10)
+add_cyl("BeaconCap", (0.0, 6.62, 0.0), 0.08, 0.64, 0.46, COPPER, 10)
+export_glb("outpost_beacon")
+
+# ---------------------------------------------------------------------------
+# 22. wreck_relic_engine: Beat-1 Coral-Crusted Pre-Surge Brass Radial Engine Salvage Relic!
+# ---------------------------------------------------------------------------
+clear_scene()
+# Heavy riveted bronze-brass radial turbine crankcase canted slightly like a fished relic
+add_cyl("CrankCase", (0.0, 0.82, 0.0), 0.72, 0.76, 0.92, BRASS, 14, (90.0, 0.0, 0.0), bevel=0.05)
+add_cyl("FrontCollar", (0.0, 0.82, -0.52), 0.56, 0.66, 0.26, COPPER, 14, (90.0, 0.0, 0.0), bevel=0.03)
+add_cyl("RearNozzle", (0.0, 0.82, 0.56), 0.44, 0.58, 0.34, IRON, 12, (90.0, 0.0, 0.0), bevel=0.03)
+# Glowing turquoise sea-crystal relic core shining inside intake & core chambers!
+add_cyl("RelicCore", (0.0, 0.82, -0.58), 0.38, 0.40, 0.32, CORAL, 12, (90.0, 0.0, 0.0))
+add_cyl("CoreHeart", (0.0, 0.82, 0.0), 0.42, 0.42, 1.04, CORAL, 10, (90.0, 0.0, 0.0))
+# 7 radiating finned radial engine cylinders around crankcase perimeter
+for ci in range(7):
+    ang = (ci / 7.0) * math.tau
+    cx = math.sin(ang) * 0.88
+    cy = 0.82 + math.cos(ang) * 0.88
+    add_cyl(f"RadCyl{ci}", (cx, cy, 0.0), 0.17, 0.20, 0.58, IRON if ci % 2 == 0 else COPPER, 10, (0.0, 0.0, -math.degrees(ang)), bevel=0.02)
+    add_cyl(f"CylCap{ci}", (math.sin(ang) * 1.18, 0.82 + math.cos(ang) * 1.18, 0.0), 0.20, 0.18, 0.14, BRASS, 10, (0.0, 0.0, -math.degrees(ang)))
+# Asymmetric coral-encrusted clusters & copper exhaust ring clinging to the bronze hull
+for bi, (bx, by, bz, bw, bh, bd, rot) in enumerate([
+    (-0.62, 0.42, -0.34, 0.48, 0.42, 0.46, (18.0, 24.0, -14.0)),
+    (0.58, 0.38, 0.28, 0.54, 0.38, 0.48, (-12.0, -32.0, 16.0)),
+    (-0.22, 1.48, 0.26, 0.42, 0.34, 0.40, (24.0, 15.0, -22.0)),
+    (0.42, 1.25, -0.38, 0.32, 0.36, 0.34, (-16.0, 38.0, 12.0)),
+]):
+    add_box(f"CoralCrust{bi}", (bx, by, bz), (bw, bh, bd), CORAL_CRUST, rot, bevel=0.06)
+add_box("CrystalShardA", (-0.54, 0.66, -0.46), (0.16, 0.42, 0.16), CORAL, (14.0, 10.0, 26.0), bevel=0.02)
+add_box("CrystalShardB", (0.48, 0.58, -0.44), (0.14, 0.36, 0.14), CORAL, (-18.0, -12.0, -24.0), bevel=0.02)
+# Top iron hoist shackle & glowing amber recovery beacon pin
+add_box("HoistBailL", (-0.20, 1.82, 0.0), (0.10, 0.42, 0.12), IRON, bevel=0.02)
+add_box("HoistBailR", (0.20, 1.82, 0.0), (0.10, 0.42, 0.12), IRON, bevel=0.02)
+add_box("HoistPin", (0.0, 2.02, 0.0), (0.52, 0.12, 0.12), BRASS, bevel=0.02)
+add_box("BeaconSpark", (0.0, 2.22, 0.0), (0.22, 0.26, 0.22), GLOW, bevel=0.03)
+export_glb("wreck_relic_engine")
+
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(Path(__file__).with_name("kit_buildings.blend")))
-print("Exported 11 bevelled hero kit landmarks cleanly into", OUT)
+print("Exported 21 bevelled hero kit landmarks + wreck_relic_engine cleanly into", OUT)
