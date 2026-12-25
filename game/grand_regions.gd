@@ -7,6 +7,7 @@ extends "res://game/terrain/archipelago.gd"
 const Biomes = preload("res://game/biomes.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const SKY_HUBS := [
 	{
@@ -40,6 +41,8 @@ var _cloud_mat: Material
 var _solstice_float_root: Node3D
 var _moored_ships: Array[Dictionary] = []
 var _steam_puffs: Array[Dictionary] = []
+var caldera_steam_columns: Array[GPUParticles3D] = []
+var _steam_mat: ShaderMaterial
 var _windmills: Array[Node3D] = []
 var _sway_pontoons: Array[Dictionary] = []
 var _crowd_walkers: Array[Dictionary] = []
@@ -401,26 +404,13 @@ func _build_caldera_hot_springs() -> void:
 	for spec in caldera_mesas:
 		_add_mesa(root, str(spec[0]), spec[1], float(spec[2]), float(spec[3]), float(spec[4]), float(spec[5]), int(spec[6]), -999.0, true)
 
-	# Glowing brass anchor capstans around each of the 3 geothermal hot springs + soft wispy steam plumes
+	# Glowing brass anchor capstans around each of the 3 geothermal hot springs + monumental GPU steam columns
 	var brass_mat := _mat("brass_trim", Palette.BRASS, 0.40, 0.58)
 	var iron_mat := _mat("iron_dark", Color("#2a3038"), 0.62, 0.48)
-	var steam_shader := Shader.new()
-	steam_shader.code = """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_back;
-void fragment() {
-	float fres = pow(clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 1.85);
-	ALBEDO = mix(vec3(0.76, 0.94, 0.92), vec3(0.98, 0.96, 0.90), fres);
-	ALPHA = fres * 0.34;
-}
-"""
-	var steam_mat := ShaderMaterial.new()
-	steam_mat.shader = steam_shader
-	var puff_mesh := SphereMesh.new()
-	puff_mesh.radius = 1.0
-	puff_mesh.height = 1.75
-	puff_mesh.radial_segments = 20
-	puff_mesh.rings = 12
+	_steam_mat = ShaderMaterial.new()
+	_steam_mat.shader = STEAM_PUFF_SHADER
+	_steam_mat.render_priority = 1
+	caldera_steam_columns.clear()
 
 	for sp in HOT_SPRINGS:
 		var sp_pos: Vector3 = sp["pos"]
@@ -430,22 +420,54 @@ void fragment() {
 			var pier := Vector3(sp_pos.x + cos(ang) * r_ring, 0.0, sp_pos.z + sin(ang) * r_ring)
 			_cyl(root, 4.8, 7.0, 11.0, pier + Vector3.UP * 4.5, _masonry_mat, 8)
 			_cyl(root, 2.2, 2.6, 3.5, pier + Vector3.UP * 11.2, brass_mat, 8)
-		# Animated rising geothermal steam column puffs
-		var count := 9 if str(sp["id"]) == "solstice_spring" else 5
-		for i in count:
-			var puff := MeshInstance3D.new()
-			puff.mesh = puff_mesh
-			puff.material_override = steam_mat
-			puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(puff)
-			_steam_puffs.append({
-				"node": puff,
-				"origin": sp_pos,
-				"phase": float(i) / float(count),
-				"max_h": 272.0 if str(sp["id"]) == "solstice_spring" else 185.0,
-				"base_scale": 24.0 if str(sp["id"]) == "solstice_spring" else 17.0,
-				"angle": float(i) * 2.15,
-			})
+		# Monumental billowing GPUParticles3D geothermal steam column rising into Solstice's thermal throat!
+		var is_main := str(sp["id"]) == "solstice_spring"
+		var p := GPUParticles3D.new()
+		p.name = "CalderaSteamColumn_" + str(sp["id"])
+		p.position = sp_pos + Vector3(0.0, 4.0, 0.0)
+		p.amount = 64 if is_main else 32
+		p.lifetime = 12.0 if is_main else 9.0
+		p.preprocess = 9.0 if is_main else 6.0
+		p.emitting = true
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.visibility_aabb = AABB(Vector3(-110.0, -10.0, -110.0), Vector3(220.0, 360.0 if is_main else 260.0, 220.0))
+
+		var proc := ParticleProcessMaterial.new()
+		proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		proc.emission_sphere_radius = 18.0 if is_main else 11.0
+		proc.direction = Vector3(0.04, 1.0, -0.04).normalized()
+		proc.spread = 10.5 if is_main else 13.5
+		proc.initial_velocity_min = 27.0 if is_main else 17.5
+		proc.initial_velocity_max = 36.0 if is_main else 24.0
+		proc.gravity = Vector3(0.32, 0.45, -0.20)
+		proc.damping_min = 0.02
+		proc.damping_max = 0.08
+		proc.scale_min = 0.88
+		proc.scale_max = 1.38
+		var sc_curve := Curve.new()
+		sc_curve.add_point(Vector2(0.0, 0.56))
+		sc_curve.add_point(Vector2(0.45, 1.48))
+		sc_curve.add_point(Vector2(1.0, 2.35))
+		var sc_tex := CurveTexture.new()
+		sc_tex.curve = sc_curve
+		proc.scale_curve = sc_tex
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.80, 0.98, 0.95, 0.0))
+		grad.add_point(0.12, Color(0.84, 0.98, 0.95, 0.76))
+		grad.add_point(0.68, Color(0.96, 0.96, 0.92, 0.52))
+		grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+		var grad_tex := GradientTexture1D.new()
+		grad_tex.gradient = grad
+		proc.color_ramp = grad_tex
+		p.process_material = proc
+
+		var q := QuadMesh.new()
+		var qsz := 40.0 if is_main else 26.0
+		q.size = Vector2(qsz, qsz)
+		q.material = _steam_mat
+		p.draw_pass_1 = q
+		root.add_child(p)
+		caldera_steam_columns.append(p)
 
 	# === THE SHOWPIECE: COLOSSAL TETHERED HOT-SPRING BALLOON SKY-HUB (SOLSTICE) ===
 	var hub := Node3D.new()
@@ -836,3 +858,9 @@ func tick(clock: float, dt: float) -> void:
 		node.position = origin + Vector3(cos(ang) * swirl_r, 8.0 + frac * max_h, sin(ang) * swirl_r)
 		var s := base_s * (0.55 + sin(frac * PI) * 1.35)
 		node.scale = Vector3(s, s * 0.72, s)
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _steam_mat != null:
+		_steam_mat.set_shader_parameter("daylight", day)
+		_steam_mat.set_shader_parameter("golden", gold)
+		_steam_mat.set_shader_parameter("twilight", twi)
