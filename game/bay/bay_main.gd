@@ -404,16 +404,17 @@ func _make_world() -> void:
 func _make_clouds() -> void:
 	cloud_mat = ShaderMaterial.new()
 	cloud_mat.shader = preload("res://game/cloud_bank.gdshader")
+	cloud_mat.render_priority = -20
 	var shape := SphereMesh.new()
 	shape.radius = 1.0
 	shape.height = 2.0
 	shape.radial_segments = 24
 	shape.rings = 12
 	var banks := [
-		[Vector3(-360, 148, -680), 1.25], [Vector3(45, 188, -790), 1.48], [Vector3(420, 155, -720), 1.28],
-		[Vector3(-840, 205, -560), 1.55], [Vector3(960, 215, -540), 1.50], [Vector3(-420, 235, -1820), 1.75],
-		[Vector3(310, 195, -1620), 1.55], [Vector3(-760, 185, 1080), 1.42], [Vector3(120, 205, 1260), 1.62],
-		[Vector3(-920, 225, 160), 1.65], [Vector3(-580, 178, -220), 1.38], [Vector3(780, 210, 420), 1.45],
+		[Vector3(-360, 248, -680), 1.35], [Vector3(45, 295, -790), 1.55], [Vector3(420, 258, -720), 1.35],
+		[Vector3(-840, 315, -560), 1.65], [Vector3(960, 325, -540), 1.60], [Vector3(-420, 345, -1820), 1.85],
+		[Vector3(310, 305, -1620), 1.65], [Vector3(-760, 290, 1080), 1.50], [Vector3(120, 315, 1260), 1.70],
+		[Vector3(-920, 335, 160), 1.72], [Vector3(-580, 280, -220), 1.45], [Vector3(780, 315, 420), 1.52],
 	]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2026
@@ -1956,9 +1957,9 @@ func _update_conditions(force: bool) -> void:
 	sky_mat.set_shader_parameter("lower", biome["sky_lower"])
 	sky_mat.set_shader_parameter("sun_tint", biome["sun_tint"])
 	sky_mat.set_shader_parameter("haze_tint", biome["fog_color"])
-	var amb_day: Color = (biome["ambient_color"] as Color).lerp(Color("#7a6894"), clampf(gold * 0.72 + twi * 0.35, 0.0, 0.90))
-	sky_env.ambient_light_energy = lerpf(0.30, float(biome["ambient_energy"]) * lerpf(1.0, 0.88, gold), day)
-	sky_env.ambient_light_color = Color("#464b74").lerp(amb_day, day)
+	var amb_day: Color = (biome["ambient_color"] as Color).lerp(Color("#8c7ba8"), clampf(gold * 0.72 + twi * 0.35, 0.0, 0.90))
+	sky_env.ambient_light_energy = lerpf(0.42, float(biome["ambient_energy"]) * lerpf(1.0, 1.12, gold), day)
+	sky_env.ambient_light_color = Color("#545c88").lerp(amb_day, day)
 	sky_env.fog_density = float(biome["fog_density"]) + 0.0028 * mist
 	var fog_dusk: Color = (biome["fog_color"] as Color).lerp(Color("#c4846c"), gold * 0.65)
 	sky_env.fog_light_color = Color("#1e2440").lerp(fog_dusk, day)
@@ -1986,6 +1987,8 @@ func _update_conditions(force: bool) -> void:
 	cloud_mat.set_shader_parameter("haze_tint", fog_dusk)
 	var use_vol := (npr.preset == "high" and npr.is_forward_plus())
 	sea_sky.sync_atmosphere(use_vol, sky_env, sunlight, sun_dir, day, gold, twi, mist, squall, biome, fog_dusk)
+	if bay_ambience != null:
+		bay_ambience.sync_atmosphere(day, gold, twi)
 	for lamp in lamps:
 		lamp.light_energy = lerpf(1.65, 0.62, clampf(day - gold * 0.45, 0.0, 1.0))
 	npr.update_biome_lut(fp, force)

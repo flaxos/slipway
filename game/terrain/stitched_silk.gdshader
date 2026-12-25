@@ -43,11 +43,11 @@ void fragment() {
 	float alt_gore = mod(gore_idx, 2.0);
 	float eq_band = 1.0 - smoothstep(0.18, 0.34, abs(n.y));
 
-	vec3 cloth = mix(silk_base, silk_base * vec3(0.95, 0.91, 0.84), alt_gore * 0.55);
-	cloth = mix(cloth, silk_accent, smoothstep(0.65, 0.95, eq_band) * 0.35 * (1.0 - stripe_mix));
+	vec3 cloth = mix(silk_base * 0.88, silk_base * vec3(0.80, 0.77, 0.72), alt_gore * 0.62);
+	cloth = mix(cloth, silk_accent, smoothstep(0.65, 0.95, eq_band) * 0.38 * (1.0 - stripe_mix));
 	cloth = mix(cloth, silk_stripe, stripe_mix);
-	// Darken stitched seam valleys slightly for unmistakable quilted depth
-	cloth *= mix(0.74, 1.04, stitch);
+	// Darken stitched seam valleys for sculpted quilted gasbag depth (never blows out white!)
+	cloth *= mix(0.66, 1.02, stitch);
 
 	// Subtle canvas weave micro-texture
 	float weave = 0.5 + 0.5 * sin(local_pos.x * 1.8) * cos(local_pos.z * 1.8);
@@ -72,10 +72,10 @@ void light() {
 	float ndl = dot(NORMAL, LIGHT);
 	float att = clamp(ATTENUATION, 0.0, 1.0);
 	if (LIGHT_IS_DIRECTIONAL) {
-		float lit = smoothstep(0.02, 0.16, ndl) * smoothstep(0.16, 0.46, att);
-		vec3 shadow_col = ALBEDO * vec3(0.48, 0.54, 0.76) * 0.48;
-		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO, lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+		float lit = smoothstep(0.02, 0.18, ndl) * smoothstep(0.16, 0.46, att);
+		vec3 shadow_col = ALBEDO * vec3(0.54, 0.54, 0.76) * 0.56;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO * 0.94, lit) * LIGHT_COLOR * 0.34 * (0.74 + 0.26 * att);
 	} else {
-		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.15, 0.34, ndl) * 0.54 * att;
 	}
 }

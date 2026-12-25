@@ -10,12 +10,17 @@ const Palette = preload("res://game/palette.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const WreckField = preload("res://game/world/wreck_field.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
+const VOL_CONE_SHADER := preload("res://game/terrain/volumetric_cone.gdshader")
+const SILK_SHADER := preload("res://game/terrain/stitched_silk.gdshader")
 
 var weld_arcs: Array[Dictionary] = []
 var steam_plumes: Array[Dictionary] = []
 var lantern_festoons: Array[Node3D] = []
+var lantern_lights: Array[OmniLight3D] = []
 var dirigible_node: Node3D
 var dirigible_props: Array[Node3D] = []
+var dirigible_hawsers: Array[Node3D] = []
 var dirigible_pos := FirstLightBay.CENTER + Vector3(0.0, 96.0, -210.0)
 
 var _fx_root: Node3D
@@ -23,7 +28,7 @@ var _zeppelin_root: Node3D
 var _npr = null
 var _arc_mat: StandardMaterial3D
 var _spark_mat: StandardMaterial3D
-var _steam_mat: StandardMaterial3D
+var _steam_puff_mat: ShaderMaterial
 var _lantern_mat: StandardMaterial3D
 var _rope_mat: StandardMaterial3D
 var _allow_lights := true
@@ -38,10 +43,12 @@ func setup(npr_pipeline, allow_lights := true) -> void:
 	_zeppelin_root.name = "BayCourierDirigible"
 	add_child(_zeppelin_root)
 
-	_arc_mat = _emissive(Color("#7ff8ff"), 3.4)
-	_spark_mat = _emissive(Color("#54e6ff"), 2.8)
-	_steam_mat = _std(Color("#f4eee4", 0.86), 0.92)
-	_lantern_mat = _emissive(Color("#ffbc54"), 2.2)
+	_arc_mat = _emissive(Color("#88faff"), 3.8)
+	_spark_mat = _emissive(Color("#5ceeff"), 3.2)
+	_steam_puff_mat = ShaderMaterial.new()
+	_steam_puff_mat.shader = STEAM_PUFF_SHADER
+	_steam_puff_mat.render_priority = 1
+	_lantern_mat = _emissive(Color("#ffbc54"), 2.4)
 	_rope_mat = _std(Color("#5c4432"), 0.9)
 
 	_build_courier_dirigible()
@@ -67,11 +74,18 @@ func _build_courier_dirigible() -> void:
 	dirigible_node = Node3D.new()
 	dirigible_node.position = dirigible_pos
 	_zeppelin_root.add_child(dirigible_node)
-	var hull_m := _std(Color("#cfd8df"), 0.42, 0.35)
-	var rib_m := _std(Color("#8c99a6"), 0.48, 0.50)
-	var brass_m := _std(Palette.BRASS, 0.34, 0.65)
-	var gondola_m := _std(Color("#473528"), 0.78)
-	var lamp_m := _emissive(Color("#ffc466"), 2.2)
+	var hull_m := ShaderMaterial.new()
+	hull_m.shader = SILK_SHADER
+	hull_m.set_shader_parameter("silk_base", Color("#cbd4dc"))
+	hull_m.set_shader_parameter("silk_accent", Color("#b89558"))
+	hull_m.set_shader_parameter("gore_count", 18.0)
+	hull_m.set_shader_parameter("ring_count", 12.0)
+	hull_m.set_shader_parameter("inner_warmth", 0.24)
+	hull_m.set_shader_parameter("ripple_amp", 0.004)
+	var rib_m := _std(Color("#8c99a6"), 0.48, 0.22)
+	var brass_m := _std(Palette.BRASS, 0.36, 0.24)
+	var gondola_m := _std(Color("#523d2e"), 0.78)
+	var lamp_m := _emissive(Color("#ffc466"), 2.4)
 
 	var env_mesh := SphereMesh.new()
 	env_mesh.radius = 1.0
@@ -147,7 +161,11 @@ func _build_courier_dirigible() -> void:
 			bl.material_override = brass_m
 			prop.add_child(bl)
 		dirigible_props.append(prop)
+	dirigible_hawsers.clear()
 	for hz in [-24.0, 16.0]:
+		var piv := Node3D.new()
+		piv.position = Vector3(0, -15.5, hz)
+		dirigible_node.add_child(piv)
 		var line := MeshInstance3D.new()
 		var lm := CylinderMesh.new()
 		lm.top_radius = 0.09
@@ -156,25 +174,40 @@ func _build_courier_dirigible() -> void:
 		lm.radial_segments = 5
 		line.mesh = lm
 		line.material_override = _rope_mat
-		line.position = Vector3(0, -34.0, hz)
-		line.rotation = Vector3(0.14, 0.0, 0.06)
-		dirigible_node.add_child(line)
-	var beam_m := StandardMaterial3D.new()
-	beam_m.albedo_color = Color("#ffd584", 0.16)
-	beam_m.emission_enabled = true
-	beam_m.emission = Color("#ffc45c")
-	beam_m.emission_energy_multiplier = 1.4
-	beam_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		line.position = Vector3(0, -19.0, 0.0)
+		piv.add_child(line)
+		# Coiled mooring loop at bottom end of hawser (Concept Art Beat 4!)
+		var coil := MeshInstance3D.new()
+		var cm_loop := TorusMesh.new()
+		cm_loop.inner_radius = 0.45
+		cm_loop.outer_radius = 0.72
+		cm_loop.rings = 10
+		cm_loop.ring_segments = 6
+		coil.mesh = cm_loop
+		coil.material_override = _rope_mat
+		coil.position = Vector3(0, -37.5, 0.0)
+		coil.rotation.x = PI * 0.5
+		piv.add_child(coil)
+		dirigible_hawsers.append(piv)
+	var beam_m := ShaderMaterial.new()
+	beam_m.shader = VOL_CONE_SHADER
+	beam_m.set_shader_parameter("beam_color", Color("#ffdc96"))
+	beam_m.set_shader_parameter("intensity", 0.56)
+	beam_m.set_shader_parameter("mist_drift", 0.72)
+	beam_m.render_priority = 2
 	for bz in [-16.0, 8.0]:
 		var beam := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
-		cm.top_radius = 0.7
-		cm.bottom_radius = 6.2
-		cm.height = 46.0
-		cm.radial_segments = 12
+		cm.top_radius = 0.75
+		cm.bottom_radius = 7.4
+		cm.height = 54.0
+		cm.radial_segments = 16
+		cm.cap_top = false
+		cm.cap_bottom = false
 		beam.mesh = cm
 		beam.material_override = beam_m
-		beam.position = Vector3(0.0, -37.0, bz)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.position = Vector3(0.0, -40.0, bz)
 		beam.rotation = Vector3(0.12, 0.0, -0.10)
 		dirigible_node.add_child(beam)
 	if _npr != null:
@@ -188,30 +221,32 @@ func rebuild_bay_effects(bay_builder, save) -> void:
 	weld_arcs.clear()
 	steam_plumes.clear()
 	lantern_festoons.clear()
+	lantern_lights.clear()
 
 	# 1. Wreck Field thermal/boiler drifting steam plume (Beat 1 Reef Salvage atmosphere)
-	_spawn_steam_stack(WreckField.WRECK_CENTER + Vector3(-5.0, 4.2, 2.0), 1.35)
+	_spawn_steam_stack(WreckField.WRECK_CENTER + Vector3(-5.0, 4.2, 2.0), 1.45)
 
 	var lamp_positions: Array[Vector3] = []
 	if bay_builder != null:
 		for rec in bay_builder.placed:
 			var kid := str(rec["kit_id"])
 			var p: Vector3 = rec["pos"]
-			var rot := float(rec.get("yaw", 0.0))
 			if kid in ["workbench_shed", "brass_slip_winch"]:
-				_spawn_weld_arc(p + Vector3(0.4, 1.35, -0.3))
-				_spawn_steam_stack(p + Vector3(1.25, 2.8, -0.9), 0.78)
+				_spawn_weld_arc(p + Vector3(0.2, 1.32, -1.25))
+				_spawn_steam_stack(p + Vector3(1.25, 2.95, -0.9), 0.98)
 			elif kid == "fuel_pump_dock":
-				_spawn_steam_stack(p + Vector3(-0.7, 2.1, -0.7), 0.65)
-			if kid in ["tavern_hall", "covered_pier", "crew_bunkhouse", "workbench_shed", "watch_lantern_shack"]:
-				lamp_positions.append(p + Vector3(0.0, 2.9, 0.0))
-				if _allow_lights and kid in ["tavern_hall", "workbench_shed", "covered_pier"]:
+				_spawn_steam_stack(p + Vector3(-0.65, 3.15, -0.75), 0.85)
+			if kid in ["tavern_hall", "covered_pier", "crew_bunkhouse", "workbench_shed", "watch_lantern_shack", "market_hall", "fuel_pump_dock"]:
+				lamp_positions.append(p + Vector3(0.0, 3.1, 0.0))
+				if _allow_lights and kid in ["tavern_hall", "workbench_shed", "covered_pier", "market_hall", "fuel_pump_dock", "watch_lantern_shack"]:
 					var gl := OmniLight3D.new()
-					gl.position = p + Vector3(0.0, 2.5, -1.2)
+					gl.position = p + Vector3(0.0, 2.85, -1.6)
 					gl.light_color = Color("#ffba5c")
-					gl.light_energy = 1.9
-					gl.omni_range = 16.0
+					gl.light_energy = 1.55 if kid == "tavern_hall" else 1.20
+					gl.omni_range = 14.5 if kid == "tavern_hall" else 11.5
+					gl.omni_attenuation = 1.6
 					_fx_root.add_child(gl)
+					lantern_lights.append(gl)
 
 	# 2. Warm Amber String-Lantern Festoons connecting bustling Tier 1-2 waterfront docks & tavern!
 	var tier := str(save.tier) if save != null else "derelict_cove"
@@ -221,6 +256,15 @@ func rebuild_bay_effects(bay_builder, save) -> void:
 		var wharf_c := FirstLightBay.CENTER + Vector3(-1.95, FirstLightBay.DECK_Y + 3.0, 34.0)
 		_spawn_festoon(wharf_a, wharf_b)
 		_spawn_festoon(wharf_b, wharf_c)
+		if _allow_lights:
+			for wz in [16.0, 30.0, 48.0]:
+				var wl := OmniLight3D.new()
+				wl.position = FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y + 2.8, wz)
+				wl.light_color = Color("#ffba56")
+				wl.light_energy = 1.9
+				wl.omni_range = 16.0
+				_fx_root.add_child(wl)
+				lantern_lights.append(wl)
 	for i in range(lamp_positions.size() - 1):
 		if lamp_positions[i].distance_to(lamp_positions[i + 1]) <= 42.0:
 			_spawn_festoon(lamp_positions[i], lamp_positions[i + 1])
@@ -248,30 +292,99 @@ func _spawn_weld_arc(pos: Vector3) -> void:
 		sp.rotation = Vector3(float(si) * 0.6, float(si) * 1.1, float(si) * 0.4)
 		n.add_child(sp)
 		sparks.append(sp)
+	var spark_gpu := GPUParticles3D.new()
+	spark_gpu.name = "WeldSparkParticles"
+	spark_gpu.amount = 32
+	spark_gpu.lifetime = 0.65
+	spark_gpu.emitting = true
+	spark_gpu.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spark_gpu.visibility_aabb = AABB(Vector3(-4.0, -3.0, -4.0), Vector3(8.0, 6.0, 8.0))
+	var sp_proc := ParticleProcessMaterial.new()
+	sp_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+	sp_proc.direction = Vector3(0.0, 0.85, -0.45).normalized()
+	sp_proc.spread = 82.0
+	sp_proc.initial_velocity_min = 2.6
+	sp_proc.initial_velocity_max = 6.2
+	sp_proc.gravity = Vector3(0.0, -9.8, 0.0)
+	sp_proc.scale_min = 0.5
+	sp_proc.scale_max = 1.25
+	spark_gpu.process_material = sp_proc
+	var sp_q := QuadMesh.new()
+	sp_q.size = Vector2(0.11, 0.22)
+	var sp_mat := StandardMaterial3D.new()
+	sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sp_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sp_mat.albedo_color = Color("#88f6ff")
+	sp_q.material = sp_mat
+	spark_gpu.draw_pass_1 = sp_q
+	n.add_child(spark_gpu)
 	var light: OmniLight3D = null
 	if _allow_lights:
 		light = OmniLight3D.new()
-		light.light_color = Color("#5ceeff")
-		light.light_energy = 2.6
-		light.omni_range = 13.0
+		light.light_color = Color("#3cf0ff")
+		light.light_energy = 4.6
+		light.omni_range = 14.5
+		light.omni_attenuation = 1.4
 		n.add_child(light)
-	weld_arcs.append({"node": n, "core": core, "sparks": sparks, "light": light, "phase": float(weld_arcs.size()) * 1.3})
+	weld_arcs.append({"node": n, "core": core, "sparks": sparks, "gpu": spark_gpu, "light": light, "phase": float(weld_arcs.size()) * 1.3})
 
 func _spawn_steam_stack(origin: Vector3, scale_s := 1.0) -> void:
-	var puffs: Array[MeshInstance3D] = []
-	var pm := SphereMesh.new()
-	pm.radius = 0.55 * scale_s
-	pm.height = 0.95 * scale_s
-	pm.radial_segments = 10
-	pm.rings = 6
-	for pi in 6:
-		var m := MeshInstance3D.new()
-		m.mesh = pm
-		m.material_override = _steam_mat
-		m.position = origin + Vector3(0.0, float(pi) * 0.85 * scale_s, 0.0)
-		_fx_root.add_child(m)
-		puffs.append(m)
-	steam_plumes.append({"origin": origin, "puffs": puffs, "scale": scale_s, "seed": float(steam_plumes.size()) * 0.9})
+	var p := GPUParticles3D.new()
+	p.name = "SteamPlumeParticles"
+	p.position = origin
+	p.amount = 34
+	p.lifetime = 4.4
+	p.preprocess = 2.4
+	p.emitting = true
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-6.0, -2.0, -6.0), Vector3(16.0, 18.0, 16.0))
+
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc.emission_sphere_radius = 0.26 * scale_s
+	proc.direction = Vector3(0.38, 1.0, -0.22).normalized()
+	proc.spread = 18.0
+	proc.initial_velocity_min = 1.10 * scale_s
+	proc.initial_velocity_max = 1.85 * scale_s
+	proc.gravity = Vector3(0.24, 0.22, -0.12)
+	proc.damping_min = 0.25
+	proc.damping_max = 0.45
+	proc.scale_min = 0.85 * scale_s
+	proc.scale_max = 1.35 * scale_s
+	var sc_curve := Curve.new()
+	sc_curve.add_point(Vector2(0.0, 0.48))
+	sc_curve.add_point(Vector2(0.45, 1.35))
+	sc_curve.add_point(Vector2(1.0, 2.45))
+	var sc_tex := CurveTexture.new()
+	sc_tex.curve = sc_curve
+	proc.scale_curve = sc_tex
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 1.0, 1.0, 0.0))
+	grad.add_point(0.14, Color(1.0, 1.0, 1.0, 0.88))
+	grad.add_point(0.65, Color(1.0, 1.0, 1.0, 0.62))
+	grad.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var grad_tex := GradientTexture1D.new()
+	grad_tex.gradient = grad
+	proc.color_ramp = grad_tex
+	p.process_material = proc
+
+	var q := QuadMesh.new()
+	q.size = Vector2(1.85 * scale_s, 1.85 * scale_s)
+	q.material = _steam_puff_mat
+	p.draw_pass_1 = q
+	_fx_root.add_child(p)
+	steam_plumes.append({"origin": origin, "particles": p, "scale": scale_s, "seed": float(steam_plumes.size()) * 0.9})
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _steam_puff_mat != null:
+		_steam_puff_mat.set_shader_parameter("daylight", day)
+		_steam_puff_mat.set_shader_parameter("golden", gold)
+		_steam_puff_mat.set_shader_parameter("twilight", twi)
+	var dusk_boost := lerpf(1.30, 0.55, clampf(day - gold * 0.55, 0.0, 1.0))
+	for gl in lantern_lights:
+		if gl != null and is_instance_valid(gl):
+			gl.light_energy = 1.28 * dusk_boost
 
 func _spawn_festoon(a: Vector3, b: Vector3) -> void:
 	var f := Node3D.new()
@@ -324,18 +437,23 @@ func step(dt: float, clock: float, bay_node, skiff_node) -> void:
 		dirigible_node.rotation = Vector3(0.0, -z_ang + PI * 0.5, sin(clock * 0.4) * 0.025)
 	for pr in dirigible_props:
 		pr.rotation.z += dt * 16.0
+	for hi in dirigible_hawsers.size():
+		var hw: Node3D = dirigible_hawsers[hi]
+		hw.rotation = Vector3(0.12 + sin(clock * 0.85 + float(hi) * 1.7) * 0.06, 0.0, cos(clock * 0.72 + float(hi)) * 0.05)
 
 	# 2. Bright blue welding spark showers on Drydock Workbenches & Winches
 	var wi := weld_intensity(clock)
 	for wa in weld_arcs:
-		var pulse := fmod(wi + float(wa["phase"]), 1.0)
 		var burning := wi > 0.18
 		var core: MeshInstance3D = wa["core"]
 		core.visible = burning
 		core.scale = Vector3.ONE * (0.7 + 0.8 * sin(clock * 46.0))
+		var gpu_sp: GPUParticles3D = wa.get("gpu")
+		if gpu_sp != null:
+			gpu_sp.emitting = burning
 		var light: OmniLight3D = wa.get("light")
 		if light != null:
-			light.light_energy = (2.8 + 1.8 * sin(clock * 54.0)) if burning else 0.0
+			light.light_energy = (4.2 + 2.2 * sin(clock * 54.0)) if burning else 0.0
 		var sparks: Array = wa["sparks"]
 		for si in sparks.size():
 			var sp: MeshInstance3D = sparks[si]
@@ -345,17 +463,7 @@ func step(dt: float, clock: float, bay_node, skiff_node) -> void:
 				var ang := float(si) * 0.78 + float(wa["phase"])
 				sp.position = Vector3(cos(ang) * st * 1.45, 0.45 * sin(st * PI) - st * st * 0.7, sin(ang) * st * 1.45)
 
-	# 3. Drifting white copper-boiler steam plumes
-	for sp in steam_plumes:
-		var orig: Vector3 = sp["origin"]
-		var sc: float = sp["scale"]
-		var puffs: Array = sp["puffs"]
-		for pi in puffs.size():
-			var pm: MeshInstance3D = puffs[pi]
-			var u := fmod(clock * 0.34 + float(pi) / float(puffs.size()) + float(sp["seed"]) * 0.2, 1.0)
-			pm.position = orig + Vector3(u * 3.8 * sc, u * 5.2 * sc, -u * 2.1 * sc)
-			var sz := (0.45 + u * 1.35) * (1.0 - maxf(0.0, u - 0.7) * 2.4)
-			pm.scale = Vector3.ONE * maxf(0.08, sz)
+	# 3. Drifting GPU volumetric steam plumes (simulated autonomously by GPUParticles3D)
 
 	# 4. Subtle visual pontoon / moored dory swell bob (Tier 1+ living cove feel!)
 	if bay_node != null and bay_node.get("_tier1_group") != null:

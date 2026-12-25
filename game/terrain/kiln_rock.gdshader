@@ -174,9 +174,9 @@ void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
 		float lit = smoothstep(0.02, 0.14, ndl) * smoothstep(0.16, 0.48, att);
 		float crown = smoothstep(0.64, 0.76, ndl) * smoothstep(0.45, 0.85, att);
-		vec3 shadow_col = ALBEDO * vec3(0.42, 0.52, 0.74) * 0.44;
-		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO * (1.0 + crown * 0.08), lit) * LIGHT_COLOR * 0.34 * (0.72 + 0.28 * att);
+		vec3 shadow_col = ALBEDO * vec3(0.50, 0.55, 0.75) * 0.60;
+		DIFFUSE_LIGHT += mix(shadow_col, ALBEDO * (1.0 + crown * 0.08), lit) * LIGHT_COLOR * 0.35 * (0.74 + 0.26 * att);
 	} else {
-		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.08, 0.30, ndl) * 0.34 * att;
+		DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * smoothstep(-0.18, 0.34, ndl) * 0.58 * att;
 	}
 }

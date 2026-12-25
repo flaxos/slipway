@@ -84,7 +84,7 @@ var _builder: Node3D
 var _timber: ShaderMaterial
 var _timber_dark: ShaderMaterial
 var _rust: Material
-var _sand: StandardMaterial3D
+var _sand: Material
 var _glass_dead: StandardMaterial3D
 var _glass_lit: StandardMaterial3D
 var _rope: StandardMaterial3D
@@ -191,7 +191,7 @@ func _ready() -> void:
 	_timber = LivingWorld.make_timber_material(Color("#6b5340"), 0.74)
 	_timber_dark = LivingWorld.make_timber_material(Color("#4a3a2c"), 0.86)
 	_rust = _make_rust()
-	_sand = _std(Color("#d9c08c"), 0.95)
+	_sand = _make_sand()
 	_glass_dead = _std(Color("#3a4146"), 0.35)
 	_glass_lit = StandardMaterial3D.new()
 	_glass_lit.albedo_color = Color("#ffd479")
@@ -209,8 +209,20 @@ func _ready() -> void:
 	_build_cliff_lookout_and_net()
 	_build_carry_crates()
 	_build_sign()
+	_build_bay_flora_and_dressing()
 	_build_tier_props()
 	set_tier_state("derelict_cove")
+
+func _make_sand() -> Material:
+	var nor := Archipelago._load_shared_tex("res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg")
+	var rgh := Archipelago._load_shared_tex("res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg")
+	if nor != null and rgh != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = preload("res://game/shaders/coastal_sand.gdshader")
+		sm.set_shader_parameter("sand_normal", nor)
+		sm.set_shader_parameter("sand_roughness", rgh)
+		return sm
+	return _std(Color("#d9c08c"), 0.95)
 
 func _std(col: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -321,12 +333,6 @@ func _build_beach() -> void:
 	var cap := _cyl(self, 1.0, 1.06, 0.45, Vector3(0.0, BEACH_Y - 0.22, 72.0), _sand, 32)
 	cap.scale = Vector3(44.0, 1.0, 16.5)
 	_solid(Vector3(74.0, 3.0, 26.0), Vector3(0.0, -0.3, 72.0))
-	# Gentle wet sand shoal fringe and kelp wrack curve along the cove beach.
-	for i in 13:
-		var u := (float(i) - 6.0) / 6.0
-		var x := u * 36.0
-		var z_shore := 55.2 + u * u * 7.2
-		_box(self, Vector3(5.6, 0.08, 0.55), Vector3(x, BEACH_Y + 0.01, z_shore + 1.1), _std(Color("#3e4a2f"), 0.9), Vector3(0, -u * 0.28, 0))
 
 func _build_wharf() -> void:
 	var wharf := Node3D.new()
@@ -503,6 +509,136 @@ func _build_sign() -> void:
 	label.position = Vector3(0, 2.82, 0.08)
 	label.rotation.z = -0.06
 	post.add_child(label)
+
+func _build_bay_flora_and_dressing() -> void:
+	# 1) Stylized Mediterranean Ghibli umbrella pines perched along First Light Bay's cove cliffs & ridges (1 MultiMesh).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.22; trunk.bottom_radius = 0.36; trunk.height = 4.6; trunk.radial_segments = 7
+	var t_arr := trunk.get_mesh_arrays()
+	var t_v: PackedVector3Array = t_arr[Mesh.ARRAY_VERTEX]
+	var t_n: PackedVector3Array = t_arr[Mesh.ARRAY_NORMAL]
+	var t_i: PackedInt32Array = t_arr[Mesh.ARRAY_INDEX]
+	for idx in t_i:
+		st.set_color(Color("#5d412c"))
+		st.set_normal(t_n[idx])
+		# Extend root base -1.6 m below origin so trees seated on cliff edges never float!
+		st.add_vertex(t_v[idx] + Vector3(0.0, 0.7, 0.0))
+	var canopy_tiers := [
+		[Vector3(-0.6, 2.3, 0.35), Vector3(1.6, 0.85, 1.5), Color("#335c38")],
+		[Vector3(0.55, 2.5, -0.35), Vector3(1.5, 0.82, 1.45), Color("#3c6b3f")],
+		[Vector3(0.0, 3.2, 0.0), Vector3(2.35, 1.02, 2.25), Color("#477c45")],
+		[Vector3(-0.7, 3.7, 0.4), Vector3(1.85, 0.88, 1.75), Color("#588f4c")],
+		[Vector3(0.65, 3.8, -0.3), Vector3(1.75, 0.84, 1.65), Color("#67a052")],
+		[Vector3(0.0, 4.3, 0.0), Vector3(1.35, 0.68, 1.35), Color("#78b05c")],
+	]
+	for tier in canopy_tiers:
+		var sp := SphereMesh.new()
+		sp.radius = 1.0; sp.height = 1.7; sp.radial_segments = 8; sp.rings = 4
+		var s_arr := sp.get_mesh_arrays()
+		var s_v: PackedVector3Array = s_arr[Mesh.ARRAY_VERTEX]
+		var s_n: PackedVector3Array = s_arr[Mesh.ARRAY_NORMAL]
+		var s_i: PackedInt32Array = s_arr[Mesh.ARRAY_INDEX]
+		var off: Vector3 = tier[0] as Vector3
+		var sc: Vector3 = tier[1] as Vector3
+		var col: Color = tier[2] as Color
+		for idx in s_i:
+			var v := Vector3(s_v[idx].x * sc.x, s_v[idx].y * sc.y, s_v[idx].z * sc.z) + off
+			var g := clampf(0.76 + (s_v[idx].y + 0.8) * 0.22, 0.62, 1.16)
+			st.set_color(Color(col.r * g, col.g * g, col.b * g, 1.0))
+			st.set_normal(s_n[idx])
+			st.add_vertex(v)
+	var pine_mesh := st.commit()
+
+	var tree_spots := [
+		# Grounded cleanly on beach rear fringe (y = BEACH_Y - 0.1), Lookout/Overlook plateaus (y = 10.6 / 24.0), and Headland/Back-Cliff rims!
+		Vector3(-42.0, BEACH_Y - 0.1, 79.0), Vector3(-35.0, BEACH_Y - 0.1, 82.0), Vector3(-28.0, BEACH_Y - 0.1, 84.5),
+		Vector3(-18.0, BEACH_Y - 0.1, 85.5), Vector3(-6.0, BEACH_Y - 0.1, 86.0), Vector3(3.0, BEACH_Y - 0.1, 85.5),
+		Vector3(24.0, BEACH_Y - 0.1, 84.0), Vector3(33.0, BEACH_Y - 0.1, 81.5), Vector3(41.0, BEACH_Y - 0.1, 78.0),
+		Vector3(20.5, LOOKOUT_Y - 0.1, 95.5), Vector3(7.5, LOOKOUT_Y - 0.1, 96.5),
+		Vector3(-56.0, 23.8, 86.0), Vector3(-68.0, 23.8, 81.0), Vector3(-60.0, 23.8, 76.0),
+		Vector3(58.0, 23.8, 78.0), Vector3(70.0, 23.8, 77.0), Vector3(63.0, 23.8, 70.0),
+		Vector3(-106.0, 69.5, 10.0), Vector3(-118.0, 69.8, 32.0), Vector3(-128.0, 69.8, -14.0),
+		Vector3(-142.0, 69.8, 18.0), Vector3(-114.0, 69.5, -24.0),
+		Vector3(108.0, 83.5, 14.0), Vector3(122.0, 83.8, -16.0), Vector3(134.0, 83.8, 28.0),
+		Vector3(148.0, 83.8, 4.0), Vector3(118.0, 83.5, 42.0),
+		Vector3(-76.0, 106.5, 148.0), Vector3(-42.0, 106.8, 152.0), Vector3(-8.0, 106.8, 154.0),
+		Vector3(26.0, 106.8, 152.0), Vector3(60.0, 106.8, 148.0), Vector3(92.0, 106.5, 142.0),
+		Vector3(-68.0, 25.8, 18.0),
+	]
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = pine_mesh
+	mm.instance_count = tree_spots.size()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 251227
+	for i in tree_spots.size():
+		var p: Vector3 = tree_spots[i]
+		var sc := rng.randf_range(0.92, 1.75)
+		var tilt := Vector3(rng.randf_range(-0.08, 0.08), rng.randf_range(0.0, TAU), rng.randf_range(-0.08, 0.08))
+		var b := Basis.from_euler(tilt).scaled(Vector3(sc * rng.randf_range(0.9, 1.25), sc, sc * rng.randf_range(0.9, 1.25)))
+		mm.set_instance_transform(i, Transform3D(b, p))
+		var tint := rng.randf_range(0.84, 1.14)
+		mm.set_instance_color(i, Color(tint * 0.96, tint, tint * 0.92, 1.0))
+
+	var tmat := StandardMaterial3D.new()
+	tmat.vertex_color_use_as_albedo = true
+	tmat.roughness = 0.88
+	var pines := MultiMeshInstance3D.new()
+	pines.name = "BayCoastalPines"
+	pines.multimesh = mm
+	pines.material_override = tmat
+	pines.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(pines)
+
+	# 2) Weathered waterfront boulders & cargo barrels dotting the upper cove sand fringe (1 MultiMesh).
+	var b_st := SurfaceTool.new()
+	b_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b_cyl := CylinderMesh.new()
+	b_cyl.top_radius = 0.34; b_cyl.bottom_radius = 0.36; b_cyl.height = 0.88; b_cyl.radial_segments = 10
+	var b_arr := b_cyl.get_mesh_arrays()
+	var bv: PackedVector3Array = b_arr[Mesh.ARRAY_VERTEX]
+	var bn: PackedVector3Array = b_arr[Mesh.ARRAY_NORMAL]
+	var bi: PackedInt32Array = b_arr[Mesh.ARRAY_INDEX]
+	for idx in bi:
+		b_st.set_color(Color("#8c5636"))
+		b_st.set_normal(bn[idx])
+		b_st.add_vertex(bv[idx] + Vector3(0.0, 0.44, 0.0))
+	var barrel_mesh := b_st.commit()
+
+	var prop_spots := [
+		Vector3(-34.0, BEACH_Y, 66.0), Vector3(-33.1, BEACH_Y, 66.8), Vector3(-16.5, BEACH_Y, 69.5),
+		Vector3(-15.7, BEACH_Y, 70.1), Vector3(-4.8, BEACH_Y, 56.8), Vector3(5.6, BEACH_Y, 56.4),
+		Vector3(16.2, BEACH_Y, 67.2), Vector3(17.1, BEACH_Y, 67.8), Vector3(29.0, BEACH_Y, 69.0),
+		Vector3(30.1, BEACH_Y, 68.4), Vector3(-2.6, DECK_Y, 44.0), Vector3(2.4, DECK_Y, 32.0),
+		Vector3(-5.2, DECK_Y, 12.0), Vector3(4.8, DECK_Y, 11.8), Vector3(-19.0, BEACH_Y, 76.0),
+		Vector3(21.5, BEACH_Y, 76.5), Vector3(-8.0, BEACH_Y, 79.0), Vector3(6.5, BEACH_Y, 80.5),
+	]
+	var pmm := MultiMesh.new()
+	pmm.transform_format = MultiMesh.TRANSFORM_3D
+	pmm.use_colors = true
+	pmm.mesh = barrel_mesh
+	pmm.instance_count = prop_spots.size()
+	for i in prop_spots.size():
+		var pp: Vector3 = prop_spots[i]
+		var tilted := (i % 4 == 1)
+		var rot := Vector3(PI * 0.5, rng.randf_range(0.0, TAU), 0.0) if tilted else Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
+		var y_off := -0.10 if tilted else 0.0
+		var b := Basis.from_euler(rot).scaled(Vector3.ONE * rng.randf_range(0.88, 1.18))
+		pmm.set_instance_transform(i, Transform3D(b, pp + Vector3(0.0, y_off, 0.0)))
+		var pcol := Color("#9e5c36") if i % 3 == 0 else (Color("#48697c") if i % 3 == 1 else Color("#73533a"))
+		pmm.set_instance_color(i, pcol)
+
+	var pmat := StandardMaterial3D.new()
+	pmat.vertex_color_use_as_albedo = true
+	pmat.roughness = 0.72
+	var props := MultiMeshInstance3D.new()
+	props.name = "BayHarbourProps"
+	props.multimesh = pmm
+	props.material_override = pmat
+	add_child(props)
 
 func _build_tier_props() -> void:
 	_tier1_group = Node3D.new()

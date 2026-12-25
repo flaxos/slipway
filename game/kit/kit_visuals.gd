@@ -12,7 +12,11 @@ const METAL_ROUGH_PATH := "res://game/assets/textures/polyhaven/rusty_metal_shee
 const ROCK_NOR_PATH := "res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg"
 const ROCK_ROUGH_PATH := "res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg"
 const KIT_GLB_DIR := "res://game/assets/kit/"
-const HERO_GLB_IDS := ["tavern_hall", "hangar_slip", "warehouse_depot", "flak_turret_dock", "airship_mast"]
+const HERO_GLB_IDS := [
+	"tavern_hall", "hangar_slip", "warehouse_depot", "flak_turret_dock", "airship_mast",
+	"crane_davit", "fuel_pump_dock", "workbench_shed", "market_hall", "watch_lantern_shack",
+	"brass_slip_winch",
+]
 
 static var _atlas_tex: Texture2D
 static var _atlas_checked := false
