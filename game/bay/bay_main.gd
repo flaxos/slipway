@@ -46,6 +46,7 @@ const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
 const HangarPanel = preload("res://game/bay/hangar_panel.gd")
 const SkyHarbourPanel = preload("res://game/bay/sky_harbour_panel.gd")
+const BayMapPanel = preload("res://game/bay/bay_map_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -113,10 +114,15 @@ var visitor_panel: VisitorBoardPanel
 var hub_panel: HubPanel
 var hangar_panel: HangarPanel
 var sky_harbour_panel: SkyHarbourPanel
+var map_panel: BayMapPanel
 var visitor_open := false
 var hub_open := false
 var hangar_open := false
 var sky_harbour_open := false
+var map_open := false
+var compass_pin_custom := false
+var compass_pin_name := ""
+var compass_pin_pos := Vector3.ZERO
 var active_hub_id := ""
 var rig_anchor_id := ""
 var _logistics_summary := {}
@@ -551,6 +557,10 @@ func _make_hud() -> void:
 	layer.add_child(sky_harbour_panel)
 	sky_harbour_panel.action_chosen.connect(_on_sky_harbour_action)
 	sky_harbour_panel.close_requested.connect(func() -> void: _set_sky_harbour_open(false))
+	map_panel = BayMapPanel.new()
+	layer.add_child(map_panel)
+	map_panel.pin_chosen.connect(_on_map_pin_chosen)
+	map_panel.close_requested.connect(func() -> void: _set_map_open(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
@@ -636,6 +646,10 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 		var kf := bay_builder.walkable_floor_y(pos, current)
 		if kf > f:
 			f = kf
+	for s in BayOutposts.SITES:
+		var sp: Vector3 = s["pos"]
+		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= 7.8 and absf(sp.y - current) <= 4.5:
+			f = maxf(f, sp.y + 0.18)
 	if f > -100.0:
 		return f
 	var slip := Slipway.walkable_floor_y(pos, -1000.0)
@@ -643,7 +657,7 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 		return slip
 	return Blackwater.walkable_cave_floor_y(pos, current)
 
-## Any walkable surface the aviator can stand on (beach, wharf, built kit decks, lookout deck, carrier deck, Jack's, cave docks).
+## Any walkable surface the aviator can stand on (beach, wharf, built kit decks, lookout deck, outposts, carrier deck, Jack's, cave docks).
 func walkable_at(pos: Vector3) -> bool:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.is_on_deck(pos)
@@ -651,6 +665,10 @@ func walkable_at(pos: Vector3) -> bool:
 		return true
 	if bay_builder != null and bay_builder.has_walkable_at(pos):
 		return true
+	for s in BayOutposts.SITES:
+		var sp: Vector3 = s["pos"]
+		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= 7.8:
+			return true
 	if Blackwater.walkable_cave_floor_y(pos, 1.2) > -100.0:
 		return true
 	var jl := pos - Vector3(-9.0, 0.0, 6.0)
@@ -914,6 +932,40 @@ func _set_sky_harbour_open(opened: bool) -> void:
 			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, pilot_walk.surface_kind == "carrier")
 	audio_cues.sound("radio_click")
 
+func _active_compass_target() -> Dictionary:
+	if compass_pin_custom and not compass_pin_name.is_empty():
+		var pos_v := compass_pin_pos
+		if compass_pin_name == "CSS Sovereign Dawn" and carrier != null:
+			pos_v = carrier.pos
+		return {"name": compass_pin_name, "pos": pos_v}
+	return hubs.active_compass_target() if hubs != null else {"name": "First Light Bay", "pos": FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)}
+
+func _sync_map_panel() -> void:
+	if map_panel == null:
+		return
+	var ct := _active_compass_target()
+	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
+	map_panel.sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, focus_pos(), heading, str(ct["name"]), ct["pos"] as Vector3)
+
+func _set_map_open(opened: bool) -> void:
+	map_open = opened
+	if map_panel != null:
+		map_panel.visible = map_open
+		if map_open:
+			_update_hud(0.0)
+			_sync_map_panel()
+	audio_cues.sound("radio_click")
+
+func _on_map_pin_chosen(lbl: String, wp: Vector3) -> void:
+	compass_pin_custom = true
+	compass_pin_name = lbl
+	compass_pin_pos = wp
+	flash("Pinned Compass Beacon -> %s" % lbl)
+	audio_cues.sound("radio_click")
+	_update_hud(0.0)
+	if map_open:
+		_sync_map_panel()
+
 func _on_sky_harbour_action(action_id: String) -> void:
 	if sky_harbour == null:
 		return
@@ -968,6 +1020,9 @@ func _on_visitor_action(action_id: String) -> void:
 		res = visitors.buy_blueprint("bp_tier2_social", save)
 	elif action_id == "hire_crew":
 		res = visitors.hire_next_resident(save, bay_builder)
+	elif action_id.begins_with("job:"):
+		var ji := int(action_id.trim_prefix("job:"))
+		res = visitors.cycle_resident_job(ji, save, bay_builder)
 	else:
 		res = visitors.execute_trade(action_id, save)
 	if bool(res.get("ok", false)):
@@ -1067,6 +1122,8 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_K] = Input.is_physical_key_pressed(KEY_K)
 	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
 	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
+	keys[KEY_M] = Input.is_physical_key_pressed(control_settings.key_for("chart_table"))
+	keys[KEY_Z] = Input.is_physical_key_pressed(KEY_Z)
 	keys[KEY_CTRL] = Input.is_physical_key_pressed(control_settings.key_for("fire_guns"))
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
 	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
@@ -1113,6 +1170,17 @@ func step_input(dt: float, input: Dictionary) -> void:
 			_on_visitor_action("bp_tier2_social")
 		if pressed.has(KEY_5):
 			_on_visitor_action("hire_crew")
+		for ji in 3:
+			if pressed.has(KEY_6 + ji):
+				_on_visitor_action("job:%d" % ji)
+		return
+	if map_open:
+		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_M):
+			_set_map_open(false)
+			return
+		for mi in 9:
+			if pressed.has(KEY_1 + mi) and map_panel != null:
+				map_panel.trigger_pin_slot(mi)
 		return
 	if hub_open:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_F):
@@ -1141,7 +1209,11 @@ func step_input(dt: float, input: Dictionary) -> void:
 			if pressed.has(KEY_1 + i):
 				_on_sky_harbour_action(sh_map[i])
 		return
+	if pressed.has(KEY_M):
+		_set_map_open(not map_open)
+		return
 	if pressed.has(KEY_N) and hubs != null:
+		compass_pin_custom = false
 		var ct: Dictionary = hubs.cycle_compass_target()
 		flash("Compass Beacon -> %s" % str(ct["name"]))
 		audio_cues.sound("radio_click")
@@ -1484,6 +1556,56 @@ func _try_rig_unlink() -> bool:
 		return true
 	return false
 
+func _nearest_cliff_lift(reach := 5.2) -> Dictionary:
+	if bay_builder == null or mode != "foot":
+		return {}
+	var best := {}
+	var best_d := reach
+	for rec in bay_builder.pieces_with_tag("lift"):
+		var lp: Vector3 = rec["pos"]
+		var top_y := lp.y + 5.15
+		var d_xz := Vector2(lp.x - pilot_walk.pos.x, lp.z - pilot_walk.pos.z).length()
+		if d_xz > best_d:
+			continue
+		if absf(pilot_walk.pos.y - lp.y) <= 2.6:
+			best_d = d_xz
+			best = {"id": str(rec["id"]), "from_pos": Vector3(lp.x, lp.y, lp.z), "to_pos": Vector3(lp.x, top_y, lp.z), "dir_label": "Up to Hoist Deck"}
+		elif absf(pilot_walk.pos.y - top_y) <= 2.6:
+			best_d = d_xz
+			best = {"id": str(rec["id"]), "from_pos": Vector3(lp.x, top_y, lp.z), "to_pos": Vector3(lp.x, lp.y, lp.z), "dir_label": "Down to Base Wharf"}
+	return best
+
+func _try_ride_zipline_or_lift() -> bool:
+	if mode != "foot" or pilot_walk.travel_state != "ground" or pilot_walk.zip_active:
+		return false
+	if logistics != null:
+		var zl := logistics.nearest_zipline_from(pilot_walk.pos, 7.2)
+		if not zl.is_empty():
+			var dest_lbl := str(zl["to_label"])
+			var land_p: Vector3 = zl.get("land_pos", zl["to_pos"] as Vector3)
+			var sag_m := float(zl.get("sag", 2.0))
+			pilot_walk.start_zip(zl["from_pos"] as Vector3, zl["to_pos"] as Vector3, float(zl["duration"]), func() -> void:
+				pilot_walk.pos = land_p
+				pilot_walk.floor_y = land_p.y
+				pilot_walk.position = land_p
+				audio_cues.sound("mooring")
+				flash("Arrived via Zip-Line at %s!" % dest_lbl)
+			, -sag_m, "zipline")
+			audio_cues.sound("mooring")
+			flash("Zip-lining across cableway -> %s!" % dest_lbl)
+			return true
+	var lift := _nearest_cliff_lift(5.2)
+	if not lift.is_empty():
+		var dir_lbl := str(lift["dir_label"])
+		pilot_walk.start_zip(lift["from_pos"] as Vector3, lift["to_pos"] as Vector3, 1.35, func() -> void:
+			audio_cues.sound("mooring")
+			flash("Cliff Hoist arrived (%s)!" % dir_lbl)
+		, 0.0, "lift")
+		audio_cues.sound("mooring")
+		flash("Riding Timber Cliff Hoist (%s)..." % dir_lbl)
+		return true
+	return false
+
 func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_F9):
 		set_town_author(not town_author)
@@ -1547,6 +1669,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			return
 		elif pressed.has(KEY_X) and pilot_walk.tool_slot == 1:
 			if _try_rig_unlink():
+				return
+		elif pressed.has(KEY_Z) and pilot_walk.travel_state == "ground":
+			if _try_ride_zipline_or_lift():
 				return
 
 		if pressed.has(KEY_E):
@@ -1612,6 +1737,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				pilot_walk.start_climb(climb)
 				flash("Climbing %s (W/S climb, Space/F release)." % str(climb["label"]))
 				return
+			if _try_ride_zipline_or_lift():
+				return
 			if pilot_walk.travel_state == "ground":
 				pilot_walk.swing_tool()
 				audio_cues.sound("radio_click")
@@ -1619,6 +1746,7 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 
 	var prev: Vector3 = pilot_walk.pos
 	var prev_state: String = pilot_walk.travel_state
+	var prev_zip: bool = pilot_walk.zip_active
 	var walk_v := float(input.get("walk", 0.0))
 	var turn_v := float(input.get("walk_turn", 0.0))
 	var jump_b := bool(pressed.get(KEY_SPACE, false))
@@ -1667,7 +1795,7 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				pilot_walk.pos.y = PilotWalk.SWIM_SURFACE_Y
 				pilot_walk.position = pilot_walk.pos
 	elif pilot_walk.travel_state == "ground":
-		if prev_state == "climb":
+		if prev_state == "climb" or prev_zip or pilot_walk.zip_active:
 			return
 		# Keep the aviator on real walkable surfaces — UNLESS wading off beach slope or jumping intentionally over cove water!
 		if not walkable_at(pilot_walk.pos):
@@ -1827,11 +1955,13 @@ func _step_world(dt: float) -> void:
 		wreck_field.tick(clock, dt)
 	var haul_mult := 1.0
 	if visitors != null:
-		visitors.step(dt, clock, save, bay_builder, bay)
+		visitors.step(dt, clock, save, bay_builder, bay, raids)
 		haul_mult = visitors.haul_speed_multiplier(save)
 		if not visitors.tier_just_promoted.is_empty():
 			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(visitors.tier_just_promoted))
 			visitors.tier_just_promoted = ""
+		elif not visitors.last_job_msg.is_empty():
+			flash(visitors.last_job_msg)
 	if logistics != null:
 		var preview_end: Vector3 = pilot_walk.pos + Vector3(0.0, 1.35, 0.0)
 		if mode == "boat" and skiff != null:
@@ -2067,14 +2197,14 @@ func _update_hud(dt: float) -> void:
 	cockpit_hud.update_header(mode_lbl, save.scrip, cargo_kg, sky_clock.report_at(clock), flash_time > 0.0,
 		str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
 	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
-	var ct := hubs.active_compass_target() if hubs != null else {"name": "First Light Bay", "pos": FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)}
+	var ct := _active_compass_target()
 	var c_pos: Vector3 = ct["pos"]
 	var c_name: String = str(ct["name"])
 	var home := FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)
 	var home_range := Vector2(fp.x - home.x, fp.z - home.z).length()
 	var c_range := Vector2(fp.x - c_pos.x, fp.z - c_pos.z).length()
 	var bearing := wrapf(atan2(c_pos.x - fp.x, -(c_pos.z - fp.z)) - heading, -PI, PI)
-	cockpit_hud.update_compass(heading, bearing, c_name, c_range, c_range > 45.0 or hubs.compass_idx > 0)
+	cockpit_hud.update_compass(heading, bearing, c_name, c_range, c_range > 45.0 or compass_pin_custom or (hubs != null and hubs.compass_idx > 0))
 	var phase := "On foot"
 	var spd := 0.0
 	if mode == "craft":
@@ -2087,6 +2217,8 @@ func _update_hud(dt: float) -> void:
 		spd = pilot_walk.last_speed
 		if build_mode:
 			phase = "Town Author" if town_author else "Build Mode"
+		elif pilot_walk.zip_active:
+			phase = "Cliff Hoist" if pilot_walk.zip_kind == "lift" else "Zip-Line"
 		elif pilot_walk.travel_state == "climb":
 			phase = "Climbing"
 		elif pilot_walk.travel_state == "swim":
@@ -2219,6 +2351,22 @@ func _update_hud(dt: float) -> void:
 							primary = p_climb
 						else:
 							secondary.append(p_climb)
+				if pilot_walk.travel_state == "ground" and not pilot_walk.zip_active:
+					var zl_p := logistics.nearest_zipline_from(pilot_walk.pos, 7.2) if logistics != null else {}
+					if not zl_p.is_empty():
+						var p_zip := {"key": KEY_Z, "key_label": "Z", "verb": "Ride Zip-Line -> %s" % str(zl_p["to_label"])}
+						if primary.is_empty():
+							primary = p_zip
+						else:
+							secondary.append(p_zip)
+					else:
+						var lf_p := _nearest_cliff_lift(5.2)
+						if not lf_p.is_empty():
+							var p_lf := {"key": KEY_Z, "key_label": "Z", "verb": "Ride Cliff Hoist (%s)" % str(lf_p["dir_label"])}
+							if primary.is_empty():
+								primary = p_lf
+							else:
+								secondary.append(p_lf)
 			if primary.is_empty():
 				coach = "W/S move · Shift sprint · F salvage · B build kit · E board %s/%s" % [SKIFF_NAME, CRAFT_NAME]
 	elif mode == "boat":

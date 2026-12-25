@@ -32,10 +32,18 @@ const BLUEPRINTS := [
 ]
 
 const RECRUIT_POOL := [
-	{"id": "crew_maren", "name": "Maren", "role": "Rigging & Crane Hand", "cost_scrip": 20, "bonus": "+35% cable haul speed"},
-	{"id": "crew_tomas", "name": "Tomas", "role": "Harbour Shipwright", "cost_scrip": 20, "bonus": "Tends Wharf & repairs gear"},
-	{"id": "crew_kip", "name": "Kip", "role": "Lookout Watcher", "cost_scrip": 20, "bonus": "Early pirate scout warning"},
+	{"id": "crew_maren", "name": "Maren", "role": "Rigging & Crane Hand", "job": "rigging", "cost_scrip": 20, "bonus": "+35% cable haul speed"},
+	{"id": "crew_tomas", "name": "Tomas", "role": "Harbour Shipwright", "job": "mechanic", "cost_scrip": 20, "bonus": "Tends Wharf & repairs gear"},
+	{"id": "crew_kip", "name": "Kip", "role": "Lookout Watcher", "job": "gunner", "cost_scrip": 20, "bonus": "Early pirate scout warning & turret fire"},
 ]
+
+const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
+const CREW_JOB_LABELS := {
+	"rigging": "Rigging & Crane (+35% haul)",
+	"salvage": "Beach Salvage (+1 mat / 22s)",
+	"mechanic": "Shipwright (+8 HP repair / 10s)",
+	"gunner": "Turret & Lookout (+35% DPS, +12s bell)",
+}
 
 const VISITORS := [
 	{"name": "Capt. Mara", "origin": "Kiln Bay Ferry Co.", "hull_color": Color("#d96a3b")},
@@ -51,6 +59,10 @@ var visitor_pos := VISITOR_DOCK_POS
 var visitor_yaw := 0.0
 
 var tier_just_promoted := ""
+var last_job_msg := ""
+var _salvage_timer := 0.0
+var _repair_timer := 0.0
+var _salvage_toggle := 0
 
 var _plane_root: Node3D
 var _plane_props: Array[Node3D] = []
@@ -248,13 +260,45 @@ func evaluate_tier(save, bay_builder, bay_node) -> String:
 		bay_node.set_tier_state(save.tier)
 	return save.tier
 
+static func default_job_for(res_id: String) -> String:
+	if res_id in ["crew_tomas", "crew_bran"]:
+		return "mechanic"
+	if res_id in ["crew_kip", "crew_ivo", "crew_nadia"]:
+		return "gunner"
+	if res_id == "crew_lin":
+		return "salvage"
+	return "rigging"
+
+static func resident_job(r: Dictionary) -> String:
+	var j := str(r.get("job", ""))
+	if j in CREW_JOBS:
+		return j
+	return default_job_for(str(r.get("id", "")))
+
+static func count_job(save, job: String) -> int:
+	if save == null:
+		return 0
+	var c := 0
+	for r in save.residents:
+		if resident_job(r) == job:
+			c += 1
+	return c
+
+func cycle_resident_job(res_idx: int, save, bay_builder) -> Dictionary:
+	if save == null or res_idx < 0 or res_idx >= save.residents.size():
+		return {"ok": false, "reason": "No resident in slot %d" % (res_idx + 1)}
+	var r: Dictionary = save.residents[res_idx]
+	var cur := resident_job(r)
+	var next_idx := (CREW_JOBS.find(cur) + 1) % CREW_JOBS.size()
+	var nxt := str(CREW_JOBS[next_idx])
+	r["job"] = nxt
+	sync_residents(save, bay_builder)
+	return {"ok": true, "job": nxt, "msg": "Assigned %s -> %s" % [str(r["name"]), str(CREW_JOB_LABELS.get(nxt, nxt))]}
+
 func haul_speed_multiplier(save) -> float:
 	if save == null:
 		return 1.0
-	var rig_hands := 0
-	for r in save.residents:
-		if str(r.get("id", "")) == "crew_maren":
-			rig_hands += 1
+	var rig_hands := count_job(save, "rigging")
 	return 1.0 + float(rig_hands) * 0.35 + float(maxi(0, save.residents.size() - rig_hands)) * 0.12
 
 static func _set_owner_recursive(node: Node, owner: Node) -> void:
@@ -314,12 +358,14 @@ func sync_residents(save, bay_builder) -> void:
 	var av_tmpl := _get_aviator_template()
 	for i in save.residents.size():
 		var r: Dictionary = save.residents[i]
+		var job := resident_job(r)
 		var rig := Node3D.new()
 		rig.name = "Resident_" + str(r["id"])
 		_crew_root.add_child(rig)
-		var coat_col := Color("#3b6482") if i % 3 == 0 else (Color("#8a4f38") if i % 3 == 1 else Color("#3e6d56"))
+		var coat_col := Color("#3b6482") if job == "rigging" else (Color("#8a4f38") if job == "mechanic" else (Color("#8f3430") if job == "gunner" else Color("#3e6d56")))
 		var scarf_col := Color("#e6a64c") if i % 3 == 0 else (Color("#48a69e") if i % 3 == 1 else Color("#d95a42"))
 		var anim_player: AnimationPlayer = null
+		var want_clip := "Fixing_Kneeling" if job == "mechanic" else ("Idle_Loop" if job == "gunner" else "Walk_Loop")
 		if av_tmpl != null:
 			var inst := av_tmpl.instantiate() as Node3D
 			if inst != null:
@@ -329,13 +375,14 @@ func sync_residents(save, bay_builder) -> void:
 				anim_player = _find_anim_player(inst)
 				if anim_player != null:
 					anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-					for clip in ["Walk_Loop", "Idle_Loop"]:
+					for clip in ["Walk_Loop", "Idle_Loop", "Fixing_Kneeling"]:
 						if anim_player.has_animation(clip):
 							var a := anim_player.get_animation(clip)
 							if a != null:
 								a.loop_mode = Animation.LOOP_LINEAR
-					if anim_player.has_animation("Walk_Loop"):
-						anim_player.play("Walk_Loop")
+					var play_c := want_clip if anim_player.has_animation(want_clip) else "Walk_Loop"
+					if anim_player.has_animation(play_c):
+						anim_player.play(play_c)
 						anim_player.advance(float(i) * 0.65)
 		if anim_player == null and rig.get_child_count() == 0:
 			var torso := MeshInstance3D.new()
@@ -374,13 +421,38 @@ func sync_residents(save, bay_builder) -> void:
 				rig.add_child(leg)
 		var wp_a := FirstLightBay.CENTER + Vector3(-0.7 + float(i % 2) * 1.4, FirstLightBay.DECK_Y, 10.0 + float(i % 2) * 3.0)
 		var wp_b := FirstLightBay.CENTER + Vector3(-0.7 + float(i % 2) * 1.4, FirstLightBay.DECK_Y, 42.0)
-		if bay_builder != null and not bay_builder.placed.is_empty():
+		var station_tags: Array[String] = []
+		if job == "rigging":
+			station_tags = ["crane", "winch", "rig_mount"]
+		elif job == "mechanic":
+			station_tags = ["workbench", "hangar"]
+		elif job == "gunner":
+			station_tags = ["turret", "lookout"]
+		var stationed := false
+		if job == "salvage":
+			wp_a = FirstLightBay.CENTER + Vector3(-12.0 + float(i) * 2.5, FirstLightBay.BEACH_Y, 56.0)
+			wp_b = FirstLightBay.CENTER + Vector3(12.0 - float(i) * 2.0, FirstLightBay.BEACH_Y, 58.0)
+			stationed = true
+		elif bay_builder != null:
+			for st_tag in station_tags:
+				var matches: Array = bay_builder.pieces_with_tag(st_tag)
+				if not matches.is_empty():
+					var bp: Vector3 = matches[i % matches.size()]["pos"]
+					if job == "mechanic" or job == "gunner":
+						wp_a = bp + Vector3(1.15, 0.0, 0.75)
+						wp_b = wp_a
+					else:
+						wp_a = bp + Vector3(-1.35, 0.0, -0.6)
+						wp_b = bp + Vector3(1.35, 0.0, 0.6)
+					stationed = true
+					break
+		if not stationed and bay_builder != null and not bay_builder.placed.is_empty():
 			var idx: int = i % bay_builder.placed.size()
 			var bp: Vector3 = bay_builder.placed[idx]["pos"]
 			# Patrol along the placed deck/shoreline footprint so crew never walk across open water gaps!
 			wp_a = bp + Vector3(-1.35, 0.0, -0.6)
 			wp_b = bp + Vector3(1.35, 0.0, 0.6)
-		_crew_nodes.append({"node": rig, "anim": anim_player, "a": wp_a, "b": wp_b, "phase": float(i) * 1.7})
+		_crew_nodes.append({"node": rig, "anim": anim_player, "a": wp_a, "b": wp_b, "phase": float(i) * 1.7, "job": job})
 	if _npr != null:
 		_npr.convert_subtree(_crew_root)
 
@@ -389,10 +461,41 @@ func _visitor_called(bay_builder) -> bool:
 		return false
 	return bay_builder.count_with_tag("fuel") >= 1 or bay_builder.count_with_tag("tavern") >= 1
 
-func step(dt: float, clock: float, save, bay_builder, bay_node) -> void:
+func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null) -> void:
+	last_job_msg = ""
 	evaluate_tier(save, bay_builder, bay_node)
 	if save != null and _crew_nodes.size() != save.residents.size():
 		sync_residents(save, bay_builder)
+	# Passive Resident Crew Job Work (zero scrip awarded — only real materials & repairs!)
+	if save != null and not save.residents.is_empty():
+		var salvagers := count_job(save, "salvage")
+		if salvagers > 0:
+			_salvage_timer += dt * float(salvagers)
+			if _salvage_timer >= 22.0:
+				_salvage_timer = fmod(_salvage_timer, 22.0)
+				var mat_k := "driftwood" if (_salvage_toggle % 2 == 0) else "scrap"
+				_salvage_toggle += 1
+				save.resources[mat_k] = mini(99999, int(save.resources.get(mat_k, 0)) + 1)
+				last_job_msg = "Resident Beach Salvager brought in +1 %s." % mat_k.capitalize()
+		var mechanics := count_job(save, "mechanic")
+		if mechanics > 0 and bay_builder != null:
+			_repair_timer += dt * float(mechanics)
+			if _repair_timer >= 10.0:
+				_repair_timer = fmod(_repair_timer, 10.0)
+				for p in bay_builder.placed:
+					var cur_hp := int(p.get("hp", 100))
+					var max_hp := 120
+					var kc: GDScript = load("res://game/kit/kit_catalog.gd") as GDScript
+					var kp: Resource = kc.call("get_piece", str(p["kit_id"])) if kc != null else null
+					if kp != null:
+						max_hp = int(kp.max_hp)
+					if cur_hp < max_hp:
+						p["hp"] = mini(max_hp, cur_hp + 8)
+						bay_builder.sync_to_save(save)
+						if raids != null and raids.has_method("sync_damage_visuals"):
+							raids.sync_damage_visuals(bay_builder)
+						last_job_msg = "Resident Shipwright mended %s (%d/%d HP)." % [str(p["kit_id"]).replace("_", " ").capitalize(), int(p["hp"]), max_hp]
+						break
 
 	var attract := _visitor_called(bay_builder)
 	if visitor_state == "idle":
@@ -519,7 +622,7 @@ func hire_next_resident(save, bay_builder) -> Dictionary:
 	if int(save.scrip) < cost:
 		return {"ok": false, "reason": "Need %d scrip to hire %s" % [cost, str(cand["name"])]}
 	save.scrip -= cost
-	save.residents.append({"id": str(cand["id"]), "name": str(cand["name"]), "role": str(cand["role"])})
+	save.residents.append({"id": str(cand["id"]), "name": str(cand["name"]), "role": str(cand["role"]), "job": str(cand.get("job", default_job_for(str(cand["id"]))))})
 	sync_residents(save, bay_builder)
 	return {"ok": true, "msg": "Hired %s (%s)!" % [str(cand["name"]), str(cand["bonus"])]}
 

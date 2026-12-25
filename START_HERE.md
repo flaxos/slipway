@@ -12,11 +12,11 @@ You start **on foot** on the rotten wharf of **First Light Bay**, south-west of 
 
 | Where | Keys |
 |---|---|
-| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **B** Build Kit Mode (**Q/E** rot, **Tab** page, **X** refund), **R** rig cableway, **T** Visitors & Crew, **G** Fleet Hangar, **K** Sky Harbour Mast, **1/2/3/Q** tool belt, **F9** Town Author Mode, **E** board Skiff / Aircraft |
+| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (**Q/E** rot, **Tab** page, **X** refund), **R** rig cableway, **T** Visitors & Crew Job Board (**6–8** assign jobs), **G** Fleet Hangar, **K** Sky Harbour Mast, **1/2/3/Q** tool belt, **F9** Town Author Mode, **E** board Skiff / Aircraft |
 | Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **F** salvage/claim/trade, **R** aerial cable anchor, **E** board Albatross / step ashore |
 | Flying | **W/S** throttle, **↑/↓** pitch, **A/D** bank and turn, **Ctrl** guns (Corsairs & Frontier Havens), **F** salvage/wreck/trade/claim, **R** aerial cable anchor, **N** cycle compass hubs, **U** pirate tribute |
 | Afloat / On Carrier Deck | Taxi alongside a dock, or land on **CSS Sovereign Dawn** deck (`50 m` moored or airborne), slow down and press **E** to step ashore |
-| Anywhere | **F1** controls, axes, `Peaceful Harbour` toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
+| Anywhere | **M** Interactive Bay & Claims Map (**1–9** or click to pin compass), **F1** controls, axes, `Peaceful Harbour` toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
 
 Your bay saves to `user://slipway-bay-v1.json` when you board, step ashore, land, build, claim sites, every few seconds, and on a normal window close. Corrupted files are rejected untouched. Control preferences live separately in `user://slipway-controls-v1.json`.
 
@@ -30,7 +30,8 @@ Always use an isolated user-data folder so your real bay save is never touched:
              raids_defense_test g3_bay_showcase_test terrain_stamps_test neighbour_hubs_test \
              trading_port_fleet_test outposts_rigging_test sky_harbour_test g4_regional_art_test \
              procgen_frontier_test frontier_content_test scale_perf_g5_test gfx_uplift_g6_test \
-             gfx_uplift_g7_test gfx_uplift_g8_test gfx_uplift_g9_test gfx_uplift_g10_test; do
+             gfx_uplift_g7_test gfx_uplift_g8_test gfx_uplift_g9_test gfx_uplift_g10_test \
+             roadmap_systems_r11_test; do
       ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

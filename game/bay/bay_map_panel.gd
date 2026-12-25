@@ -1,0 +1,441 @@
+extends PanelContainer
+## Sprint R11 · Interactive Bay & Claims Map (Archipelago Chart Table, `M`).
+## Plots First Light Bay (tier, structures, rigging cableways), all 5 Neighbour Hubs,
+## all 4 Claimable Outpost Sites (unclaimed / claimed / rigged), 310 m CSS Sovereign Dawn,
+## active AI Supply Pilots, Corsair Scout / Raid threats, the Storm Wall (2,650 m), and
+## discovered Frontier POIs — with direct map click-to-pin & 1-9 compass targeting.
+
+signal pin_chosen(label: String, world_pos: Vector3)
+signal close_requested()
+
+const Palette = preload("res://game/palette.gd")
+const UiCraft = preload("res://game/ui_craft.gd")
+const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
+const BayOutposts = preload("res://game/bay/bay_outposts.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+
+const WORLD_SPAN := 3600.0  ## Half-extent in metres shown on chart (-3600..+3600)
+const STORM_WALL_M := 2650.0
+
+
+class _ChartCanvas extends Control:
+	signal marker_clicked(label: String, world_pos: Vector3)
+
+	var data: Dictionary = {}
+	var _hit_points: Array[Dictionary] = []
+
+	func _world_to_px(wp: Vector3) -> Vector2:
+		var sz := size
+		var c := sz * 0.5
+		var scale := minf(sz.x, sz.y) * 0.45 / WORLD_SPAN
+		return c + Vector2(wp.x * scale, wp.z * scale)
+
+	func _radius_px(meters: float) -> float:
+		var sz := size
+		return meters * minf(sz.x, sz.y) * 0.45 / WORLD_SPAN
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				var best_d := 28.0
+				var best: Dictionary = {}
+				for hp in _hit_points:
+					var d := (hp["px"] as Vector2).distance_to(mb.position)
+					if d < best_d:
+						best_d = d
+						best = hp
+				if not best.is_empty():
+					marker_clicked.emit(str(best["label"]), best["pos"] as Vector3)
+
+	func _draw() -> void:
+		_hit_points.clear()
+		var rect := Rect2(Vector2.ZERO, size)
+		var font := ThemeDB.fallback_font
+		# Deep chart sea glass backing
+		draw_rect(rect, Color("#13202a"), true)
+		draw_rect(rect, Palette.BRASS_DIM, false, 2.0)
+
+		var c := size * 0.5
+		# Soft 4-Biome quadrant washes
+		var half_w := size.x * 0.5
+		var half_h := size.y * 0.5
+		draw_rect(Rect2(Vector2(2, 2), Vector2(half_w - 2, half_h - 2)), Color("#243f66", 0.24), true)      # NW Cloud-Deck / Orlov
+		draw_rect(Rect2(Vector2(half_w, 2), Vector2(half_w - 2, half_h - 2)), Color("#6b4f2b", 0.24), true) # NE Caldera Hot Springs
+		draw_rect(Rect2(Vector2(2, half_h), Vector2(half_w - 2, half_h - 2)), Color("#6e3929", 0.22), true) # SW Red-Arch / Blackwater
+		draw_rect(Rect2(Vector2(half_w, half_h), Vector2(half_w - 2, half_h - 2)), Color("#1e5b54", 0.24), true) # SE Sunbreak Shoals
+
+		# Subtle nautical graticule grid
+		var step_px := size.x / 8.0
+		for gi in range(1, 8):
+			var gx := step_px * float(gi)
+			draw_line(Vector2(gx, 2), Vector2(gx, size.y - 2), Color(Palette.BRASS_DIM, 0.14), 1.0)
+		var step_y := size.y / 6.0
+		for gj in range(1, 6):
+			var gy := step_y * float(gj)
+			draw_line(Vector2(2, gy), Vector2(size.x - 2, gy), Color(Palette.BRASS_DIM, 0.14), 1.0)
+
+		# Storm Wall perimeter dashed ring (2,650 m)
+		var storm_r := _radius_px(STORM_WALL_M)
+		var segs := 64
+		for si in segs:
+			if si % 2 == 0:
+				var a0 := TAU * float(si) / float(segs)
+				var a1 := TAU * float(si + 1) / float(segs)
+				draw_line(c + Vector2(cos(a0), sin(a0)) * storm_r, c + Vector2(cos(a1), sin(a1)) * storm_r, Color("#7ec4cf", 0.55), 1.6)
+		if font != null:
+			draw_string(font, Vector2(12, 18), "CLOUD-DECK CITADEL (NW)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#8cb8dc", 0.78))
+			draw_string(font, Vector2(size.x - 168, 18), "CALDERA SPRINGS (NE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#e4be7a", 0.78))
+			draw_string(font, Vector2(12, size.y - 8), "RED-ARCH REEF (SW)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#df9376", 0.78))
+			draw_string(font, Vector2(size.x - 156, size.y - 8), "SUNBREAK SHOALS (SE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#7ed4c0", 0.78))
+			draw_string(font, c + Vector2(-46, -storm_r + 13), "STORM WALL · 2.65 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#96d4dc", 0.85))
+
+		var home_pos: Vector3 = FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)
+		var home_px := _world_to_px(home_pos)
+
+		# Active rigging links (drawn from First Light Bay to rigged outposts)
+		var rigged_outposts: Dictionary = data.get("rigged_outposts", {})
+		var claimed_outposts: Array = data.get("claimed_outposts", [])
+		for s in BayOutposts.SITES:
+			var sid := str(s["id"])
+			var sp: Vector3 = s["pos"]
+			var opx := _world_to_px(sp)
+			if rigged_outposts.has(sid):
+				draw_line(home_px, opx, Color("#54f0c8", 0.90), 2.2)
+			elif sid in claimed_outposts:
+				draw_line(home_px, opx, Color("#e8b04c", 0.55), 1.4)
+
+		# Frontier POIs beyond Storm Wall
+		for fp in data.get("frontier_pois", []):
+			var fpos: Vector3 = fp["pos"]
+			var fpx := _world_to_px(fpos)
+			if not rect.grow(-8.0).has_point(fpx):
+				fpx = Vector2(clampf(fpx.x, 14.0, size.x - 14.0), clampf(fpx.y, 24.0, size.y - 20.0))
+			var kind := str(fp.get("kind", "wreck"))
+			var fcol := Color("#54f0c8") if kind == "wreck" else (Color("#e05844") if kind == "haven" else Color("#d8c274"))
+			draw_circle(fpx, 4.5, fcol)
+			draw_arc(fpx, 6.5, 0.0, TAU, 14, Color(fcol, 0.7), 1.2)
+			var flbl := str(fp.get("label", kind.capitalize()))
+			_hit_points.append({"px": fpx, "label": flbl, "pos": fpos})
+			if font != null:
+				draw_string(font, fpx + Vector2(8, 3), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
+
+		# 5 Authored Neighbour Hubs
+		for h in NeighbourHubs.HUBS:
+			var hpos: Vector3 = h["pos"]
+			var hpx := _world_to_px(hpos)
+			var pts := PackedVector2Array([hpx + Vector2(0, -6), hpx + Vector2(6, 0), hpx + Vector2(0, 6), hpx + Vector2(-6, 0)])
+			draw_colored_polygon(pts, Palette.BRASS_BRIGHT)
+			draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Palette.INK, 1.2)
+			var hname := str(h["name"])
+			_hit_points.append({"px": hpx, "label": hname, "pos": hpos})
+			if font != null:
+				var lbl_off := Vector2(8, 3)
+				if str(h["id"]) == "wrens":
+					lbl_off = Vector2(-84, -5)
+				elif str(h["id"]) == "jacks":
+					lbl_off = Vector2(8, 8)
+				draw_string(font, hpx + lbl_off, hname, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Palette.PARCHMENT)
+
+		# 4 Claimable Outpost Sites
+		for s in BayOutposts.SITES:
+			var sid := str(s["id"])
+			var sp: Vector3 = s["pos"]
+			var opx := _world_to_px(sp)
+			var is_rigged := rigged_outposts.has(sid)
+			var is_claimed := sid in claimed_outposts
+			var ocol := Color("#54f0c8") if is_rigged else (Color("#f0b848") if is_claimed else Color("#8fa0ad"))
+			draw_rect(Rect2(opx - Vector2(4, 4), Vector2(8, 8)), ocol, true)
+			draw_rect(Rect2(opx - Vector2(4, 4), Vector2(8, 8)), Palette.INK, false, 1.0)
+			_hit_points.append({"px": opx, "label": str(s["name"]), "pos": sp})
+
+		# First Light Bay Home Cove Star
+		draw_circle(home_px, 7.5, Color("#ffd166"))
+		draw_arc(home_px, 11.5, 0.0, TAU, 20, Color("#54f0c8", 0.9), 1.8)
+		_hit_points.append({"px": home_px, "label": "First Light Bay", "pos": home_pos})
+		if font != null:
+			draw_string(font, home_px + Vector2(12, 4), "FIRST LIGHT BAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#ffe394"))
+
+		# 310 m CSS Sovereign Dawn Carrier
+		if data.has("carrier_pos"):
+			var cpos: Vector3 = data["carrier_pos"]
+			var cpx := _world_to_px(cpos)
+			var cyaw := float(data.get("carrier_yaw", 0.0))
+			var dir := Vector2(sin(cyaw), -cos(cyaw))
+			var side := Vector2(-dir.y, dir.x)
+			var hull := PackedVector2Array([
+				cpx + dir * 10.0,
+				cpx + side * 4.5,
+				cpx - dir * 10.0,
+				cpx - side * 4.5,
+			])
+			draw_colored_polygon(hull, Color("#dce6f0"))
+			draw_polyline(PackedVector2Array([hull[0], hull[1], hull[2], hull[3], hull[0]]), Palette.BRASS_BRIGHT, 1.3)
+			var clbl := "CSS Sovereign Dawn (%s)" % ("DOCKED" if str(data.get("dock_state", "patrol")) == "docked" else "AIRBORNE")
+			_hit_points.append({"px": cpx, "label": "CSS Sovereign Dawn", "pos": cpos})
+			if font != null:
+				draw_string(font, cpx + Vector2(10, -4), clbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#dce6f0"))
+
+		# AI Supply Pilots
+		for ap in data.get("ai_pilots", []):
+			var apx := _world_to_px(ap as Vector3)
+			draw_circle(apx, 3.5, Color("#f2d074"))
+
+		# Corsair Scout / Raid threat pulse
+		for rp in data.get("raiders", []):
+			var rpx := _world_to_px(rp as Vector3)
+			var tri := PackedVector2Array([rpx + Vector2(0, -6), rpx + Vector2(5.5, 4.5), rpx + Vector2(-5.5, 4.5)])
+			draw_colored_polygon(tri, Color("#ef4b3a"))
+			draw_arc(rpx, 9.5, 0.0, TAU, 16, Color("#ff6e54", 0.85), 1.4)
+
+		# Active Compass Pin Reticle
+		if data.has("pin_pos"):
+			var ppx := _world_to_px(data["pin_pos"] as Vector3)
+			draw_arc(ppx, 14.5, 0.0, TAU, 24, Palette.AMBER_GLOW, 2.0)
+			draw_line(ppx + Vector2(-18, 0), ppx + Vector2(-11, 0), Palette.AMBER_GLOW, 1.6)
+			draw_line(ppx + Vector2(11, 0), ppx + Vector2(18, 0), Palette.AMBER_GLOW, 1.6)
+			draw_line(ppx + Vector2(0, -18), ppx + Vector2(0, -11), Palette.AMBER_GLOW, 1.6)
+			draw_line(ppx + Vector2(0, 11), ppx + Vector2(0, 18), Palette.AMBER_GLOW, 1.6)
+
+		# Live Player Chevron
+		if data.has("player_pos"):
+			var ppos: Vector3 = data["player_pos"]
+			var ppx := _world_to_px(ppos)
+			var pyaw := float(data.get("player_yaw", 0.0))
+			var fwd := Vector2(sin(pyaw), -cos(pyaw))
+			var rt := Vector2(-fwd.y, fwd.x)
+			var arrow := PackedVector2Array([
+				ppx + fwd * 8.5,
+				ppx - fwd * 5.0 + rt * 5.2,
+				ppx - fwd * 2.5,
+				ppx - fwd * 5.0 - rt * 5.2,
+			])
+			draw_colored_polygon(arrow, Color("#54f0c8"))
+			draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Palette.INK, 1.2)
+
+
+var _canvas: _ChartCanvas
+var _bay_summary_lbl: Label
+var _outpost_summary_lbl: Label
+var _pin_status_lbl: Label
+var _pin_buttons: Array[Button] = []
+var _pin_entries: Array[Dictionary] = []
+var _plate_ok: StyleBoxFlat
+var _plate_off: StyleBoxFlat
+var _plate_hover: StyleBoxFlat
+
+func _ready() -> void:
+	name = "BayMapPanel"
+	anchor_left = 0.5
+	anchor_right = 0.5
+	anchor_top = 0.5
+	anchor_bottom = 0.5
+	offset_left = -520
+	offset_right = 520
+	offset_top = -292
+	offset_bottom = 292
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 12, true))
+
+	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 8, 5, true, false)
+	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 8, 5, false, false)
+	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 8, 5, false, false)
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 8)
+	add_child(root_v)
+
+	# Header bar
+	var head := HBoxContainer.new()
+	root_v.add_child(head)
+	var title := Label.new()
+	title.text = "ARCHIPELAGO, BAY & CLAIMS MAP  ·  CLICK CHART OR PRESS [1–9] TO PIN COMPASS"
+	title.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	title.add_theme_font_size_override("font_size", 14)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+
+	var close_b := Button.new()
+	close_b.text = "M / Esc · Close"
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.add_theme_font_size_override("font_size", 11)
+	close_b.add_theme_color_override("font_color", Palette.PARCHMENT)
+	close_b.add_theme_stylebox_override("normal", _plate_off)
+	close_b.add_theme_stylebox_override("hover", _plate_hover)
+	close_b.pressed.connect(func() -> void: close_requested.emit())
+	head.add_child(close_b)
+
+	# Main split: Chart Canvas (left) + Bay Ledger & Pin Selector (right)
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_v.add_child(body)
+
+	_canvas = _ChartCanvas.new()
+	_canvas.custom_minimum_size = Vector2(620, 490)
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas.marker_clicked.connect(func(lbl: String, wp: Vector3) -> void: pin_chosen.emit(lbl, wp))
+	body.add_child(_canvas)
+
+	var side := VBoxContainer.new()
+	side.custom_minimum_size = Vector2(362, 490)
+	side.add_theme_constant_override("separation", 6)
+	body.add_child(side)
+
+	_bay_summary_lbl = Label.new()
+	_bay_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bay_summary_lbl.add_theme_color_override("font_color", Color("#cdeee0"))
+	_bay_summary_lbl.add_theme_font_size_override("font_size", 11)
+	side.add_child(_bay_summary_lbl)
+
+	_outpost_summary_lbl = Label.new()
+	_outpost_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_outpost_summary_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	_outpost_summary_lbl.add_theme_font_size_override("font_size", 10)
+	side.add_child(_outpost_summary_lbl)
+
+	var sec_lbl := Label.new()
+	sec_lbl.text = "COMPASS WAYPOINTS [1–9]"
+	sec_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	sec_lbl.add_theme_font_size_override("font_size", 11)
+	side.add_child(sec_lbl)
+
+	for i in 9:
+		var idx := i
+		var btn := Button.new()
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_color_override("font_color", Palette.PARCHMENT)
+		btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+		btn.add_theme_stylebox_override("normal", _plate_off)
+		btn.add_theme_stylebox_override("hover", _plate_hover)
+		btn.pressed.connect(func() -> void: trigger_pin_slot(idx))
+		side.add_child(btn)
+		_pin_buttons.append(btn)
+
+	_pin_status_lbl = Label.new()
+	_pin_status_lbl.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	_pin_status_lbl.add_theme_font_size_override("font_size", 11)
+	root_v.add_child(_pin_status_lbl)
+	hide()
+
+func trigger_pin_slot(slot_idx: int) -> bool:
+	if slot_idx < 0 or slot_idx >= _pin_entries.size():
+		return false
+	var e: Dictionary = _pin_entries[slot_idx]
+	pin_chosen.emit(str(e["label"]), e["pos"] as Vector3)
+	return true
+
+func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, player_pos: Vector3, player_yaw: float, pin_name: String, pin_pos: Vector3) -> void:
+	if save == null:
+		return
+	var rigged_map := {}
+	if logistics != null:
+		for l in logistics.links:
+			for k in ["from_id", "to_id"]:
+				var eid := str(l.get(k, ""))
+				if eid.begins_with("outpost:"):
+					rigged_map[eid.trim_prefix("outpost:")] = true
+				elif eid.begins_with("outpost_"):
+					rigged_map[eid] = true
+
+	var fpois: Array[Dictionary] = []
+	if frontier_content != null and frontier_content.get("_pois") is Dictionary:
+		for cid in frontier_content._pois:
+			var p: Dictionary = frontier_content._pois[cid]
+			if p.has("pos"):
+				var kind := str(p.get("kind", "wreck"))
+				fpois.append({
+					"id": str(cid),
+					"kind": kind,
+					"label": "Frontier %s" % kind.capitalize(),
+					"pos": p["pos"] as Vector3,
+				})
+
+	var ai_pos: Array[Vector3] = []
+	if fleet != null:
+		for ap in fleet.ai_pilots:
+			var n: Node3D = ap.get("node")
+			if n != null and is_instance_valid(n):
+				ai_pos.append(n.position)
+
+	var raider_pos: Array[Vector3] = []
+	if raids != null:
+		if raids.state == "warning" and raids._scout_node != null and raids._scout_node.visible:
+			raider_pos.append(raids._scout_node.position)
+		for r in raids.raiders:
+			if r.has("pos"):
+				raider_pos.append(r["pos"] as Vector3)
+
+	_canvas.data = {
+		"player_pos": player_pos,
+		"player_yaw": player_yaw,
+		"pin_pos": pin_pos,
+		"claimed_outposts": save.claimed_outposts,
+		"rigged_outposts": rigged_map,
+		"carrier_pos": carrier.pos if carrier != null else Vector3(0, 260, -1400),
+		"carrier_yaw": carrier.yaw if carrier != null else 0.0,
+		"dock_state": sky_harbour.dock_state if sky_harbour != null else "patrol",
+		"ai_pilots": ai_pos,
+		"raiders": raider_pos,
+		"frontier_pois": fpois,
+	}
+	_canvas.queue_redraw()
+
+	var placed_n: int = bay_builder.placed.size() if bay_builder != null else 0
+	var log_sum: Dictionary = logistics.hud_summary() if logistics != null else {"total": 0, "active": 0, "idle": 0}
+	var links_n: int = logistics.links.size() if logistics != null else int(log_sum.get("total", 0))
+	var berths: int = visitors.max_berths(bay_builder) if visitors != null else 0
+	var raid_lbl := "PEACEFUL" if save.peaceful_harbour else (str(raids.state).to_upper() if raids != null else "CALM")
+	_bay_summary_lbl.text = "%s  ·  Scrip %d (Trade %d)\nStructures: %d  ·  Lines: %d (%d live)  ·  Crew: %d/%d  ·  %s\nStock: Dw %d · Pl %d · Sc %d · Rp %d · Br %d · Ft %d · Silk %d · Ore %d" % [
+		BayVisitors.tier_label(save.tier), save.scrip, save.trade_income,
+		placed_n, links_n, int(log_sum.get("active", 0)),
+		save.residents.size(), berths, raid_lbl,
+		int(save.resources.get("driftwood", 0)), int(save.resources.get("planks", 0)),
+		int(save.resources.get("scrap", 0)), int(save.resources.get("rope", 0)),
+		int(save.resources.get("brass", 0)), int(save.resources.get("fittings", 0)),
+		int(save.resources.get("caldera_silk", 0)), int(save.resources.get("volcanic_ore", 0)),
+	]
+
+	var op_lines: Array[String] = []
+	var target_outpost: Dictionary = BayOutposts.SITES[0]
+	for s in BayOutposts.SITES:
+		var sid := str(s["id"])
+		var st := "RIGGED" if rigged_map.has(sid) else ("CLAIMED" if sid in save.claimed_outposts else "OPEN")
+		if st == "OPEN" and target_outpost == BayOutposts.SITES[0] and str(BayOutposts.SITES[0]["id"]) in save.claimed_outposts:
+			target_outpost = s
+		op_lines.append("%s [%s]" % [str(s["name"]).get_slice(" ", 0) + " " + str(s["name"]).get_slice(" ", 1), st])
+	_outpost_summary_lbl.text = "Outposts (%d/4): %s" % [save.claimed_outposts.size(), " · ".join(op_lines)]
+
+	var frontier_pin_lbl := "Storm Wall Frontier (N)"
+	var frontier_pin_pos := Vector3(0.0, 24.0, -2800.0)
+	if not fpois.is_empty():
+		frontier_pin_lbl = str(fpois[0]["label"])
+		frontier_pin_pos = fpois[0]["pos"] as Vector3
+
+	_pin_entries = [
+		{"label": "First Light Bay", "pos": FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)},
+		{"label": str(NeighbourHubs.HUBS[0]["name"]), "pos": NeighbourHubs.HUBS[0]["pos"] as Vector3},
+		{"label": str(NeighbourHubs.HUBS[1]["name"]), "pos": NeighbourHubs.HUBS[1]["pos"] as Vector3},
+		{"label": str(NeighbourHubs.HUBS[2]["name"]), "pos": NeighbourHubs.HUBS[2]["pos"] as Vector3},
+		{"label": str(NeighbourHubs.HUBS[3]["name"]), "pos": NeighbourHubs.HUBS[3]["pos"] as Vector3},
+		{"label": str(NeighbourHubs.HUBS[4]["name"]), "pos": NeighbourHubs.HUBS[4]["pos"] as Vector3},
+		{"label": str(target_outpost["name"]), "pos": target_outpost["pos"] as Vector3},
+		{"label": "CSS Sovereign Dawn", "pos": carrier.pos if carrier != null else Vector3(0, 260, -1400)},
+		{"label": frontier_pin_lbl, "pos": frontier_pin_pos},
+	]
+	for i in _pin_buttons.size():
+		var e: Dictionary = _pin_entries[i]
+		var lbl := str(e["label"])
+		var d_m := roundi(Vector2((e["pos"] as Vector3).x - player_pos.x, (e["pos"] as Vector3).z - player_pos.z).length())
+		var is_sel := (lbl == pin_name)
+		_pin_buttons[i].text = "[%d] %s (%d m)%s" % [i + 1, lbl, d_m, "  ★" if is_sel else ""]
+		_pin_buttons[i].add_theme_stylebox_override("normal", _plate_ok if is_sel else _plate_off)
+
+	var pin_dist := roundi(Vector2(pin_pos.x - player_pos.x, pin_pos.z - player_pos.z).length())
+	_pin_status_lbl.text = "Pinned Compass Beacon: %s (%d m)  ·  Frontier Claims: %d  ·  Wrecks: %d  ·  Havens Cleared: %d" % [
+		pin_name, pin_dist, save.frontier_claims.size(), save.frontier_wrecks_looted.size(), save.frontier_havens_cleared.size(),
+	]

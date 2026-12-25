@@ -40,13 +40,16 @@ var tool_slot := 0 # 0 = Hammer, 1 = Hook, 2 = Lantern
 var tool_swing_timer := 0.0
 var last_speed := 0.0
 
-# Zipline transit across tower spans (legacy hook preserved cleanly)
+# Zipline & Cliff-Lift transit across aerial cables and vertical hoists
 var zip_active := false
+var zip_kind := "zipline"  ## "zipline" | "lift"
 var zip_from := Vector3.ZERO
 var zip_to := Vector3.ZERO
 var zip_t := 0.0
 var zip_duration := 1.0
+var zip_arc := 2.2
 var zip_on_finish := Callable()
+var _zip_trolley: Node3D
 
 var _rig_pivot: Node3D
 var _skeleton: Skeleton3D
@@ -151,6 +154,20 @@ func _build_aviator() -> void:
 	_box(_held_crate_prop, Vector3(0.56, 0.44, 0.56), Vector3.ZERO, wood)
 	_box(_held_crate_prop, Vector3(0.60, 0.06, 0.60), Vector3(0, 0.19, 0), iron)
 	_box(_held_crate_prop, Vector3(0.60, 0.06, 0.60), Vector3(0, -0.19, 0), iron)
+
+	# Overhead brass pulley trolley shown while riding an aerial cableway zip-line!
+	_zip_trolley = Node3D.new()
+	_zip_trolley.name = "ZiplinePulleyTrolley"
+	_zip_trolley.position = Vector3(0.0, 2.02, 0.0)
+	_zip_trolley.visible = false
+	add_child(_zip_trolley)
+	var z_brass := _mat(Palette.BRASS_BRIGHT, 0.30, 0.78)
+	var z_iron := _mat(Color("#363e48"), 0.50, 0.60)
+	_cyl(_zip_trolley, 0.14, 0.14, 0.09, Vector3(0.0, 0.24, -0.18), z_brass, 10, Vector3(0, 0, PI * 0.5))
+	_cyl(_zip_trolley, 0.14, 0.14, 0.09, Vector3(0.0, 0.24, 0.18), z_brass, 10, Vector3(0, 0, PI * 0.5))
+	_box(_zip_trolley, Vector3(0.14, 0.16, 0.58), Vector3(0.0, 0.22, 0.0), z_iron)
+	_box(_zip_trolley, Vector3(0.08, 0.32, 0.08), Vector3(0.0, 0.04, 0.0), z_iron)
+	_cyl(_zip_trolley, 0.032, 0.032, 0.72, Vector3(0.0, -0.12, 0.0), wood, 8, Vector3(0, 0, PI * 0.5))
 
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:
@@ -386,23 +403,30 @@ func release_climb(prefer_top: bool) -> void:
 	if _anim_player != null:
 		_anim_player.advance(0.04)
 
-func start_zip(from_pos: Vector3, to_pos: Vector3, duration: float, on_finish: Callable) -> void:
+func start_zip(from_pos: Vector3, to_pos: Vector3, duration: float, on_finish: Callable, arc_height := 2.2, kind := "zipline") -> void:
 	zip_active = true
+	zip_kind = kind
 	zip_from = from_pos
 	zip_to = to_pos
 	zip_t = 0.0
 	zip_duration = maxf(0.4, duration)
+	zip_arc = arc_height
 	zip_on_finish = on_finish
 	grounded = false
 	vy = 0.0
+	if _zip_trolley != null:
+		_zip_trolley.visible = (kind == "zipline")
 
 func finish_zip() -> void:
 	zip_active = false
+	if _zip_trolley != null:
+		_zip_trolley.visible = false
 	pos = zip_to
 	floor_y = zip_to.y
 	grounded = true
 	vy = 0.0
 	position = pos
+	_play_anim("Idle_Loop", 1.0, true)
 	if zip_on_finish.is_valid():
 		zip_on_finish.call()
 		zip_on_finish = Callable()
@@ -420,13 +444,14 @@ func tick(dt: float, walk: float, turn: float, jump: bool, clock: float, sprint 
 		zip_t = minf(1.0, zip_t + dt / zip_duration)
 		var eased := smoothstep(0.0, 1.0, zip_t)
 		pos = zip_from.lerp(zip_to, eased)
-		pos.y += sin(eased * PI) * 2.2
+		pos.y += sin(eased * PI) * zip_arc
 		var dir := zip_to - zip_from
 		if Vector2(dir.x, dir.z).length() > 0.05:
 			yaw = atan2(dir.x, -dir.z)
 		position = pos
 		rotation = Vector3(0.0, -yaw, 0.0)
-		_play_anim("Jump_Loop", 1.0)
+		_play_anim("Idle_Loop" if zip_kind == "lift" else "Jump_Loop", 1.0)
+		_advance_anim(dt)
 		if zip_t >= 1.0:
 			finish_zip()
 		return
