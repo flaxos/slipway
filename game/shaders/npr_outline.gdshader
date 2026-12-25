@@ -13,6 +13,7 @@ uniform float depth_threshold = 0.048;
 uniform float normal_threshold = 0.38;
 uniform float fade_near = 32.0;
 uniform float fade_far = 390.0;
+uniform float sil_far = 1280.0;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
@@ -33,7 +34,15 @@ void fragment() {
 	vec2 px = 1.0 / VIEWPORT_SIZE;
 	float dc_raw;
 	float dc = linear_view_z(SCREEN_UV, INV_PROJECTION_MATRIX, dc_raw);
-	if (dc_raw <= 0.00008 || dc > fade_far) {
+	if (dc_raw <= 0.00008 || dc > sil_far) {
+		discard;
+	}
+	// Suppress outlines beneath water surface (so transparent depth-water never exposes submerged skirt edges).
+	vec4 vp_c = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dc_raw, 1.0);
+	vp_c.xyz /= max(abs(vp_c.w), 1e-5) * sign(vp_c.w);
+	vec3 wpos_c = (INV_VIEW_MATRIX * vec4(vp_c.xyz, 1.0)).xyz;
+	float above_water = smoothstep(-0.34, 0.04, wpos_c.y);
+	if (above_water <= 0.02) {
 		discard;
 	}
 
@@ -55,10 +64,11 @@ void fragment() {
 	float n_grad = max(length(n11.rgb - n00.rgb), length(n10.rgb - n01.rgb));
 	float norm_edge = smoothstep(normal_threshold, normal_threshold * 1.85, n_grad);
 
-	// Distant sky silhouettes still need crisp depth lines, whereas interior normal creases fade with range.
+	// Distant cliff peaks and dirigibles retain soft ink silhouettes out to sil_far (1280 m),
+	// while interior normal creases cleanly fade out inside fade_far (390 m).
 	float dist_fade = 1.0 - smoothstep(fade_near, fade_far, dc);
-	float sil_fade = 1.0 - smoothstep(fade_far * 0.65, fade_far, dc);
-	float edge = clamp(max(depth_edge * sil_fade, norm_edge * dist_fade * 0.85), 0.0, 1.0);
+	float sil_fade = (1.0 - smoothstep(460.0, sil_far, dc)) * mix(1.0, 0.42, smoothstep(260.0, sil_far, dc));
+	float edge = clamp(max(depth_edge * sil_fade, norm_edge * dist_fade * 0.85), 0.0, 1.0) * above_water;
 	if (edge <= 0.02) {
 		discard;
 	}

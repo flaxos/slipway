@@ -58,10 +58,15 @@ void fragment() {
 	float cel_band = smoothstep(0.34, 0.39, ndl) * 0.55 + smoothstep(0.64, 0.70, ndl) * 0.45;
 	vec3 rock_col = mix(shadow_color.rgb, lit_color.rgb, cel_band);
 
-	// Lush emerald-olive moss & cliff-top canopy cap on upward-facing outdoor ledges
+	// Lush emerald-olive moss & cliff-top canopy cap on upward-facing outdoor ledges + cloud shadows
 	float up_mask = smoothstep(0.56, 0.84, wn.y) * (1.0 - cave_warmth) * moss_amount * smoothstep(3.5, 14.0, wp.y);
 	vec3 moss_cel = mix(moss_color.rgb * 0.68, moss_color.rgb * 1.18, cel_band);
 	rock_col = mix(rock_col, moss_cel, up_mask);
+	if (cave_warmth < 0.25) {
+		vec2 cuv = wp.xz * 0.00145 + vec2(TIME * 0.0052, TIME * 0.0034);
+		float cloud_sh = smoothstep(0.58, 0.84, (sin(cuv.x * 2.1 + sin(cuv.y * 1.7) * 0.9) * 0.5 + 0.5) * 0.58 + (cos(cuv.y * 2.9 - cuv.x * 1.3 + cos(cuv.x * 0.8)) * 0.5 + 0.5) * 0.42);
+		rock_col *= mix(1.0, 0.80, cloud_sh * (1.0 - cave_warmth));
+	}
 
 	// Wet dark waterline band at sea level (y = 0..2.8 m)
 	float wet_band = 1.0 - smoothstep(0.2, 2.8, wp.y);

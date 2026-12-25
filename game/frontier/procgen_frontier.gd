@@ -232,37 +232,24 @@ func _load_chunk(key: Vector2i) -> void:
 				mesa_mi.material_override = rmat
 				if mesa_mi.get_parent() != null:
 					mesa_mi.reparent(root, false)
-				var crown_c := CylinderMesh.new()
-				crown_c.top_radius = hvec.x * 0.62
-				crown_c.bottom_radius = hvec.x * 0.66
-				crown_c.height = 0.8
-				crown_c.radial_segments = 16
-				var cmi := MeshInstance3D.new()
-				cmi.mesh = crown_c
-				var cm_mat := StandardMaterial3D.new()
-				cm_mat.albedo_color = crown_col
-				cm_mat.roughness = 0.88
-				cmi.material_override = cm_mat
-				cmi.position = spos + Vector3(0, mh + 0.1, 0)
-				root.add_child(cmi)
+				var bushes := TerrainStamp.add_rim_bushes(root, spos, hvec.x * 0.56, hvec.y * 0.56, mh - 0.1, crown_col, int(spec.get("seed", 7)) + i * 19, 10)
+				_tag_chunk_lod(bushes, 1450.0)
 			"sea_arch":
 				TerrainStamp.build_sea_arch(root, lbl, spos, float(st["span"]), float(st["height"]), float(st["yaw"]), rmat)
 			"sea_stack":
 				TerrainStamp.build_sea_stack(self, root, lbl, spos, float(st["radius"]), float(st["height"]), float(st["phase"]), rmat)
 
-	# Coastal sandbar apron at dock base so Kit wharf ties naturally into shoreline
+	# Contoured coastal rock/sand shoal dome tying Kit wharf cleanly into shore & depth-water foam
 	var sand := MeshInstance3D.new()
-	var smesh := CylinderMesh.new()
-	smesh.top_radius = 18.0
-	smesh.bottom_radius = 28.0
-	smesh.height = 3.2
+	var smesh := SphereMesh.new()
+	smesh.radius = 1.0
+	smesh.height = 1.8
 	smesh.radial_segments = 16
+	smesh.rings = 8
 	sand.mesh = smesh
-	var sand_m := StandardMaterial3D.new()
-	sand_m.albedo_color = Palette.SAND_GOLD
-	sand_m.roughness = 0.94
-	sand.material_override = sand_m
-	sand.position = (spec["dock_pos"] as Vector3) * Vector3(1, 0, 1) + Vector3(0, -0.8, 0)
+	sand.scale = Vector3(26.0, 2.35, 22.0)
+	sand.material_override = rmat
+	sand.position = (spec["dock_pos"] as Vector3) * Vector3(1, 0, 1) + Vector3(0, -1.35, 0)
 	_tag_chunk_lod(sand, 1900.0)
 	root.add_child(sand)
 

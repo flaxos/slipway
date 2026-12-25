@@ -4,6 +4,7 @@ extends Node3D
 ## 2 GPU MultiMesh draw calls, and enforces distance-based HLOD culling across distant port clutter.
 
 const Palette = preload("res://game/palette.gd")
+const Archipelago = preload("res://game/terrain/archipelago.gd")
 
 var isle_impostors: MultiMeshInstance3D
 var cloud_impostors: MultiMeshInstance3D
@@ -13,16 +14,51 @@ func setup(cloud_mat: Material = null) -> void:
 	_build_isle_impostors()
 	_build_cloud_impostors(cloud_mat)
 
+func _build_craggy_horizon_mesh() -> ArrayMesh:
+	var sides := 12
+	var rings := [
+		[-0.50, 1.00, 0.00],
+		[-0.20, 0.80, 0.05],
+		[ 0.08, 0.56, 0.10],
+		[ 0.30, 0.34, 0.04],
+		[ 0.52, 0.08, 0.12],
+	]
+	var pts := PackedVector3Array()
+	for r_idx in rings.size():
+		var spec: Array = rings[r_idx]
+		var y := float(spec[0])
+		var rad := float(spec[1])
+		var jit := float(spec[2])
+		for c in sides:
+			var ang := TAU * float(c) / float(sides)
+			var crag := 1.0 + sin(ang * 3.0 + float(r_idx) * 1.4) * jit + cos(ang * 5.0 - float(r_idx)) * (jit * 0.55)
+			var top_skew := 0.14 if r_idx == rings.size() - 1 else 0.0
+			pts.append(Vector3(cos(ang) * rad * crag + top_skew, y + (sin(ang * 2.0) * 0.06 if r_idx >= 3 else 0.0), sin(ang) * rad * crag))
+	pts.append(Vector3(0.12, 0.58, 0.02))
+	var apex_idx := pts.size() - 1
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for r_idx in rings.size() - 1:
+		for c in sides:
+			var cn := (c + 1) % sides
+			var i0 := r_idx * sides + c
+			var i1 := r_idx * sides + cn
+			var i2 := (r_idx + 1) * sides + c
+			var i3 := (r_idx + 1) * sides + cn
+			st.add_vertex(pts[i0]); st.add_vertex(pts[i2]); st.add_vertex(pts[i1])
+			st.add_vertex(pts[i1]); st.add_vertex(pts[i2]); st.add_vertex(pts[i3])
+	var top_ring := (rings.size() - 1) * sides
+	for c in sides:
+		var cn := (c + 1) % sides
+		st.add_vertex(pts[top_ring + c]); st.add_vertex(pts[apex_idx]); st.add_vertex(pts[top_ring + cn])
+	st.generate_normals()
+	return st.commit()
+
 func _build_isle_impostors() -> void:
 	var mm := MultiMesh.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.62
-	cm.bottom_radius = 1.0
-	cm.height = 1.0
-	cm.radial_segments = 10
-	cm.rings = 1
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = cm
+	mm.mesh = _build_craggy_horizon_mesh()
 	mm.instance_count = 32
 
 	var rng := RandomNumberGenerator.new()
@@ -30,17 +66,14 @@ func _build_isle_impostors() -> void:
 	for i in 32:
 		var ang := float(i) * (TAU / 32.0) + rng.randf_range(-0.06, 0.06)
 		var rad := rng.randf_range(5850.0, 8200.0)
-		var sx := rng.randf_range(190.0, 410.0)
-		var sy := rng.randf_range(240.0, 510.0)
-		var sz := rng.randf_range(170.0, 360.0)
-		var pos := Vector3(cos(ang) * rad, sy * 0.44 - 18.0, sin(ang) * rad)
+		var sx := rng.randf_range(210.0, 440.0)
+		var sy := rng.randf_range(260.0, 560.0)
+		var sz := rng.randf_range(190.0, 390.0)
+		var pos := Vector3(cos(ang) * rad, sy * 0.42 - 18.0, sin(ang) * rad)
 		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sx, sy, sz))
 		mm.set_instance_transform(i, Transform3D(b, pos))
 
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("#596e7d")
-	mat.roughness = 0.96
-	mat.metallic = 0.0
+	var mat: Material = Archipelago.shared_rock_material()
 
 	isle_impostors = MultiMeshInstance3D.new()
 	isle_impostors.name = "HorizonIsleImpostors"

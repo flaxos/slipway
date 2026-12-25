@@ -24,6 +24,67 @@ static func _moss_mat(col := Palette.SAGE) -> StandardMaterial3D:
 	m.roughness = 0.88
 	return m
 
+static func add_rim_bushes(parent: Node3D, center: Vector3, radius_x: float, radius_z: float, top_y: float, bush_col := Palette.SAGE, seed_val := 101, count := 10) -> MultiMeshInstance3D:
+	# Stylized multi-lobe Ghibli cliff foliage clusters along cliff rims (1 MultiMesh draw call).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lobes := [
+		[Vector3(0.0, 0.24, 0.0), 0.72, Color(1.06, 1.08, 1.02)],
+		[Vector3(-0.48, 0.08, 0.22), 0.56, Color(0.84, 0.90, 0.82)],
+		[Vector3(0.46, 0.05, -0.24), 0.54, Color(0.76, 0.84, 0.76)],
+	]
+	for lobe in lobes:
+		var offset: Vector3 = lobe[0] as Vector3
+		var rad: float = float(lobe[1])
+		var tint: Color = lobe[2] as Color
+		var sp := SphereMesh.new()
+		sp.radius = rad
+		sp.height = rad * 1.48
+		sp.radial_segments = 7
+		sp.rings = 3
+		var arrays := sp.get_mesh_arrays()
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for ii in idxs:
+			var v := verts[ii] + offset
+			var grad := clampf(0.74 + v.y * 0.42, 0.52, 1.15)
+			st.set_color(Color(tint.r * grad, tint.g * grad, tint.b * grad, 1.0))
+			st.set_normal(norms[ii])
+			st.add_vertex(v)
+	var bush_mesh := st.commit()
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = bush_mesh
+	mm.instance_count = maxi(count, 1)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	for i in mm.instance_count:
+		var ang := (float(i) / float(mm.instance_count)) * TAU + rng.randf_range(-0.24, 0.24)
+		var r_frac := rng.randf_range(0.55, 0.95)
+		var pos := center + Vector3(cos(ang) * radius_x * r_frac, top_y + rng.randf_range(-0.22, 0.14), sin(ang) * radius_z * r_frac)
+		var sc := rng.randf_range(0.95, 2.25)
+		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.4), sc * rng.randf_range(0.72, 1.08), sc * rng.randf_range(0.95, 1.4)))
+		mm.set_instance_transform(i, Transform3D(b, pos))
+		var warm := rng.randf_range(0.72, 1.12)
+		mm.set_instance_color(i, Color(0.74 * warm, 0.92 * warm, 0.72 * warm, 1.0))
+
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = bush_col
+	bmat.vertex_color_use_as_albedo = true
+	bmat.roughness = 0.90
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "CliffBushes"
+	mmi.multimesh = mm
+	mmi.material_override = bmat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
+	return mmi
+
 static func _glow_mat(col: Color, energy := 1.6) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
@@ -87,11 +148,12 @@ static func build_plateau(parent: Node3D, world_origin: Vector3, label: String, 
 	var w := half_xz.x * 2.0
 	var d := half_xz.y * 2.0
 	var rx := maxf(w, d) * 0.68
-	# Sculpted octagonal basalt cliff base + tapered terrace shoulder + lush meadow crown
+	# Sculpted octagonal basalt cliff base + tapered terrace shoulder + bevelled meadow rim & bush clusters
 	_faceted_cylinder(n, rx * 0.92, rx * 1.12, height + 4.0, Vector3(0, height * 0.5 - 2.0, 0), rmat, 10, Vector3(0, 0.25, 0))
 	_faceted_cylinder(n, rx * 1.04, rx * 0.88, height * 0.42, Vector3(0, height * 0.72, 0), rmat, 10, Vector3(0, 0.65, 0))
-	var moss_cap := _faceted_cylinder(n, rx * 0.96, rx * 0.98, 0.75, Vector3(0, height - 0.36, 0), _moss_mat(moss_col), 10, Vector3(0, 0.25, 0))
-	moss_cap.scale = Vector3(w / (rx * 1.6), 1.0, d / (rx * 1.6))
+	var crown_shoulder := _faceted_cylinder(n, rx * 0.84, rx * 0.99, 1.4, Vector3(0, height - 0.68, 0), rmat, 12, Vector3(0, 0.25, 0))
+	crown_shoulder.scale = Vector3(w / (rx * 1.65), 1.0, d / (rx * 1.65))
+	add_rim_bushes(n, Vector3.ZERO, half_xz.x * 0.82, half_xz.y * 0.82, height - 0.05, moss_col, int(absf(local_pos.x * 13.0 + local_pos.z * 7.0)) + 17, 18)
 
 	var s := BoxShape3D.new()
 	s.size = Vector3(w + 1.8, height + 1.0, d + 1.8)
@@ -142,7 +204,8 @@ static func build_cave_mesa(parent: Node3D, label: String, local_pos: Vector3, h
 
 	var roof_h := maxf(4.0, height - arch_h)
 	_box(n, Vector3(w, roof_h, d), Vector3(0, arch_h + roof_h * 0.5, 0), rmat)
-	_box(n, Vector3(w * 0.92, 0.7, d * 0.92), Vector3(0, height + 0.2, 0), _moss_mat())
+	_faceted_cylinder(n, maxf(w, d) * 0.44, maxf(w, d) * 0.52, 1.1, Vector3(0, height + 0.15, 0), rmat, 10)
+	add_rim_bushes(n, Vector3.ZERO, half_xz.x * 0.78, half_xz.y * 0.78, height + 0.45, Palette.SAGE, int(absf(local_pos.x * 17.0 + local_pos.z)) + 31, 14)
 	var rsh := BoxShape3D.new()
 	rsh.size = Vector3(w, roof_h, d)
 	Contact.solid(n, rsh, Vector3(0, arch_h + roof_h * 0.5, 0), Contact.TERRAIN)
@@ -177,13 +240,14 @@ static func build_sea_arch(parent: Node3D, label: String, local_pos: Vector3, sp
 		lsh.size = Vector3(leg_w, arch_height + 6.0, leg_d)
 		Contact.solid(n, lsh, lp, Contact.TERRAIN)
 
-	# Vaulted tapered arch crown with mossy top cap
+	# Vaulted tapered arch crown with bevelled rock parapet & cliff bush clusters
 	var bridge_h := 9.5
 	var bridge_y := arch_height + bridge_h * 0.5
 	var arch_top := _faceted_cylinder(n, (span_width + leg_w * 1.9) * 0.54, (span_width + leg_w * 2.3) * 0.56, bridge_h, Vector3(0, bridge_y, 0), rmat, 10)
 	arch_top.scale = Vector3(1.0, 1.0, leg_d / (span_width * 0.65))
-	var moss_top := _faceted_cylinder(n, (span_width + leg_w * 1.6) * 0.50, (span_width + leg_w * 1.8) * 0.52, 0.9, Vector3(0, arch_height + bridge_h + 0.3, 0), _moss_mat(), 10)
-	moss_top.scale = Vector3(1.0, 1.0, (leg_d * 0.85) / (span_width * 0.65))
+	var crown_rock := _faceted_cylinder(n, (span_width + leg_w * 1.35) * 0.48, (span_width + leg_w * 1.75) * 0.52, 1.5, Vector3(0, arch_height + bridge_h + 0.4, 0), rmat, 10)
+	crown_rock.scale = Vector3(1.0, 1.0, (leg_d * 0.85) / (span_width * 0.65))
+	add_rim_bushes(n, Vector3.ZERO, (span_width + leg_w) * 0.42, leg_d * 0.36, arch_height + bridge_h + 0.8, Color("#497543"), int(absf(local_pos.x * 19.0 + local_pos.z)) + 53, 8)
 	var bsh := BoxShape3D.new()
 	bsh.size = Vector3(span_width + leg_w * 2.2, bridge_h, leg_d * 0.86)
 	Contact.solid(n, bsh, Vector3(0, bridge_y, 0), Contact.TERRAIN)

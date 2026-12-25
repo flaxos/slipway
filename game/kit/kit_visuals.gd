@@ -7,24 +7,34 @@ const LivingWorld = preload("res://game/living_world.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
 
 const ATLAS_PATH := "res://game/assets/textures/kit_atlas_painted.png"
+const METAL_NOR_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
+const METAL_ROUGH_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
+const ROCK_NOR_PATH := "res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg"
+const ROCK_ROUGH_PATH := "res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg"
+const KIT_GLB_DIR := "res://game/assets/kit/"
+const HERO_GLB_IDS := ["tavern_hall", "hangar_slip", "warehouse_depot", "flak_turret_dock", "airship_mast"]
 
 static var _atlas_tex: Texture2D
 static var _atlas_checked := false
+static var _tex_cache: Dictionary = {}
+static var _hero_templates: Dictionary = {}
 static var _mats: Dictionary = {}
+
+static func _get_tex(path: String) -> Texture2D:
+	if _tex_cache.has(path):
+		return _tex_cache[path] as Texture2D
+	var t: Texture2D = Archipelago._load_shared_tex(path)
+	_tex_cache[path] = t
+	return t
 
 static func _get_atlas() -> Texture2D:
 	if _atlas_checked:
 		return _atlas_tex
 	_atlas_checked = true
-	var abs_p := ProjectSettings.globalize_path(ATLAS_PATH)
-	if FileAccess.file_exists(abs_p):
-		var img := Image.new()
-		if img.load(abs_p) == OK:
-			img.generate_mipmaps()
-			_atlas_tex = ImageTexture.create_from_image(img)
+	_atlas_tex = _get_tex(ATLAS_PATH)
 	return _atlas_tex
 
-static func _mat(key: String, col: Color, rough := 0.80, metal := 0.0, glow := 0.0, use_atlas_quad := -1) -> Material:
+static func _mat(key: String, col: Color, rough := 0.80, metal := 0.0, glow := 0.0, use_atlas_quad := -1, world_tile := 0.36) -> Material:
 	if _mats.has(key):
 		return _mats[key] as Material
 	var tex := _get_atlas() if use_atlas_quad >= 0 else null
@@ -41,6 +51,27 @@ static func _mat(key: String, col: Color, rough := 0.80, metal := 0.0, glow := 0
 		var qy := float(use_atlas_quad / 2) * 0.5
 		m.uv1_scale = Vector3(0.46, 0.46, 0.46)
 		m.uv1_offset = Vector3(qx + 0.02, qy + 0.02, 0.0)
+		m.set_meta("_npr_world_tile", world_tile)
+	# Pair painted Ghibli swatches with tactile CC0 Poly Haven normal & roughness maps in Forward+!
+	if glow <= 0.0:
+		if metal >= 0.28 or use_atlas_quad in [2, 3]:
+			var mnor := _get_tex(METAL_NOR_PATH)
+			var mrgh := _get_tex(METAL_ROUGH_PATH)
+			if mnor != null:
+				m.normal_enabled = true
+				m.normal_texture = mnor
+				m.normal_scale = 0.68
+			if mrgh != null:
+				m.roughness_texture = mrgh
+		elif use_atlas_quad in [0, 1]:
+			var rnor := _get_tex(ROCK_NOR_PATH)
+			var rrgh := _get_tex(ROCK_ROUGH_PATH)
+			if rnor != null:
+				m.normal_enabled = true
+				m.normal_texture = rnor
+				m.normal_scale = 0.42
+			if rrgh != null:
+				m.roughness_texture = rrgh
 	m.roughness = rough
 	m.metallic = metal
 	if glow > 0.0:
@@ -93,14 +124,34 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 	var root := Node3D.new()
 	root.name = "Kit_" + kit_id
 
-	var timber := _mat("k_timber", Color("#e5cca8") if _get_atlas() != null else Color("#7d5b3e"), 0.78, 0.0, 0.0, 0)
-	var timber_dark := _mat("k_timber_dk", Color("#aa8c68") if _get_atlas() != null else Color("#4b3829"), 0.86, 0.0, 0.0, 0)
-	var rope := _mat("k_rope", Color("#dac396") if _get_atlas() != null else Color("#9a7e53"), 0.90, 0.0, 0.0, 1)
-	var iron := _mat("k_iron", Color("#7b8187") if _get_atlas() != null else Color("#343c44"), 0.56, 0.45, 0.0, 2)
-	var brass := _mat("k_brass", Palette.BRASS, 0.34, 0.72, 0.0, 2)
-	var roof := _mat("k_roof", Color("#d89476") if _get_atlas() != null else Color("#b6543d"), 0.84, 0.0, 0.0, 3)
-	var copper := _mat("k_copper", Color("#c76238"), 0.45, 0.52)
+	var timber := _mat("k_timber", Color("#f2dcb8") if _get_atlas() != null else Color("#7d5b3e"), 0.78, 0.0, 0.0, 0)
+	var timber_dark := _mat("k_timber_dk", Color("#bca07a") if _get_atlas() != null else Color("#4b3829"), 0.86, 0.0, 0.0, 0)
+	var rope := _mat("k_rope", Color("#e6d1a4") if _get_atlas() != null else Color("#9a7e53"), 0.90, 0.0, 0.0, 1)
+	var iron := _mat("k_iron", Color("#a2acb6") if _get_atlas() != null else Color("#46505a"), 0.56, 0.14, 0.0, 2)
+	var brass := _mat("k_brass", Color("#ebae4a"), 0.36, 0.22, 0.0, 2)
+	var roof := _mat("k_roof", Color("#e09878") if _get_atlas() != null else Color("#b6543d"), 0.84, 0.0, 0.0, 3, 0.42)
+	var copper := _mat("k_copper", Color("#dc7446"), 0.45, 0.18, 0.0, 2, 0.40)
 	var glow := _mat("k_glow", Palette.AMBER_GLOW, 0.3, 0.0, 1.9)
+	var warn := _mat("k_warn", Color("#ff5238"), 0.5, 0.0, 1.4, -1)
+
+	if kit_id in HERO_GLB_IDS:
+		var hero_slots := {
+			"Timber": timber,
+			"TimberDark": timber_dark,
+			"Rope": rope,
+			"Iron": iron,
+			"Brass": brass,
+			"Copper": copper,
+			"Roof": roof,
+			"Glow": glow,
+			"Warn": warn,
+		}
+		var hero := _build_hero_glb(kit_id, hero_slots)
+		if hero != null:
+			root.add_child(hero)
+			if as_ghost:
+				_apply_ghost_recursive(root, ghost_material(ghost_valid))
+			return root
 
 	match kit_id:
 		"piling_post":
@@ -369,6 +420,49 @@ static func _apply_ghost_recursive(node: Node, gm: Material) -> void:
 		(node as MeshInstance3D).material_override = gm
 	for c in node.get_children():
 		_apply_ghost_recursive(c, gm)
+
+static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:
+	var tmpl: PackedScene = _hero_templates.get(kit_id, null) as PackedScene
+	if tmpl == null and not _hero_templates.has(kit_id):
+		var path := KIT_GLB_DIR + kit_id + ".glb"
+		var abs_p := ProjectSettings.globalize_path(path)
+		if FileAccess.file_exists(abs_p):
+			var doc := GLTFDocument.new()
+			var st := GLTFState.new()
+			if doc.append_from_file(path, st) == OK:
+				var gen := doc.generate_scene(st)
+				if gen is Node3D:
+					_hydrate_hero_materials(gen, hero_slots)
+					_set_owner_recursive(gen, gen)
+					var ps := PackedScene.new()
+					if ps.pack(gen) == OK:
+						tmpl = ps
+					gen.free()
+		_hero_templates[kit_id] = tmpl
+	if tmpl == null:
+		return null
+	var dup := tmpl.instantiate() as Node3D
+	if dup != null:
+		dup.name = "HeroGLB_" + kit_id
+	return dup
+
+static func _set_owner_recursive(node: Node, owner: Node) -> void:
+	for c in node.get_children():
+		c.owner = owner
+		_set_owner_recursive(c, owner)
+
+static func _hydrate_hero_materials(node: Node, hero_slots: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					var mname := sm.resource_name
+					if hero_slots.has(mname):
+						mi.set_surface_override_material(si, hero_slots[mname] as Material)
+	for c in node.get_children():
+		_hydrate_hero_materials(c, hero_slots)
 
 static func update_ghost_tint(ghost: Node3D, valid: bool) -> void:
 	if ghost != null:

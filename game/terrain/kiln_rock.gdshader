@@ -126,9 +126,10 @@ void fragment() {
 	// Dressed masonry override for viaducts/piers (grass_amount == 0)
 	rock_col = mix(masonry_tint * mix(0.84, 1.12, band_b), rock_col, clamp(grass_amount, 0.0, 1.0));
 
-	// Warm yellow-gold sandy beach band on low coastal skirts in Sunbreak Shoals & Pirate Reef!
-	float beach_slope = smoothstep(0.26, 0.68, wn.y);
-	float beach_height = smoothstep(-0.8, 2.2, p.y) * (1.0 - smoothstep(6.5, 13.5, p.y));
+	// Warm yellow-gold sandy beach band with organically warped coastal shoreline height
+	float beach_warp = sin(p.x * 0.075 + p.z * 0.065) * 2.4 + cos(p.z * 0.14 - p.x * 0.09) * 1.1;
+	float beach_slope = smoothstep(0.24, 0.68, wn.y);
+	float beach_height = smoothstep(-0.8, 2.2, p.y) * (1.0 - smoothstep(5.5 + beach_warp, 12.5 + beach_warp, p.y));
 	float beach_mask = beach_slope * beach_height * grass_amount * (w_sunbreak * 0.96 + w_pirate * 0.85 + w_caldera * 0.35);
 	rock_col = mix(rock_col, sand_col, clamp(beach_mask, 0.0, 0.96));
 
@@ -137,7 +138,7 @@ void fragment() {
 	vec3 wet_rock = mix(vec3(0.06, 0.11, 0.14), vec3(0.22, 0.10, 0.08), w_pirate);
 	rock_col = mix(rock_col, wet_rock, surf_wet * 0.72);
 
-	// Sculpted sky-catch & deep crevice relief from scanned normal map
+	// Sculpted sky-catch & deep crevice relief from scanned normal map + drifting cloud shadows
 	float up_catch = clamp((n_world.y - wn.y) * 1.15, -0.34, 0.36);
 	float crevice = clamp(1.0 - dot(n_world, wn), 0.0, 1.0);
 	rock_col *= 1.0 + up_catch * 0.42 * detail_fade;
@@ -145,12 +146,18 @@ void fragment() {
 
 	// Lush sunlit meadow on flat mesa plateaus & terraced ledges
 	float grass_patch = 0.5 + 0.5 * sin(p.x * 0.028 + cos(p.z * 0.023) * 1.8);
-	vec3 grass_col = mix(grass_deep, grass_sun, clamp(grass_patch * 0.68 + (1.0 - r_norm) * 0.22, 0.0, 1.0));
+	float grass_micro = 0.5 + 0.5 * cos(p.x * 0.14 - p.z * 0.12 + r_norm * 2.5);
+	vec3 grass_col = mix(grass_deep, grass_sun, clamp(grass_patch * 0.56 + grass_micro * 0.24 + (1.0 - r_norm) * 0.20, 0.0, 1.0));
 	// High-altitude alpine frost above 380 m in Cloud-Deck Citadel
 	float high_frost = smoothstep(370.0, 480.0, p.y) * w_citadel;
 	grass_col = mix(grass_col, vec3(0.84, 0.89, 0.94), high_frost * 0.65);
 
 	vec3 color = mix(rock_col, grass_col, flatness * smoothstep(10.0, 22.0, p.y));
+	vec2 cuv = p.xz * 0.00145 + vec2(TIME * 0.0052, TIME * 0.0034);
+	float c1 = sin(cuv.x * 2.1 + sin(cuv.y * 1.7) * 0.9) * 0.5 + 0.5;
+	float c2 = cos(cuv.y * 2.9 - cuv.x * 1.3 + cos(cuv.x * 0.8)) * 0.5 + 0.5;
+	float cloud_sh = smoothstep(0.58, 0.84, c1 * 0.58 + c2 * 0.42);
+	color *= mix(1.0, 0.78, cloud_sh * smoothstep(6.0, 45.0, cam_dist * 0.25 + p.y));
 	if (!OUTPUT_IS_SRGB) {
 		color = pow(max(color, vec3(0.0)), vec3(2.2));
 	}
