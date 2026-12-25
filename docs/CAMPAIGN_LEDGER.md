@@ -1203,3 +1203,24 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Cold save reload preserving Tier 5 `Sky Harbour` moored carrier, lit masts & clean zero-overlap HUD: [p10-04-cold-reload-tier5-harbour.png](evidence/p10-sky-harbour/p10-04-cold-reload-tier5-harbour.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of Mast lift boarding, Carrier takeoff/landing clearance while moored over First Light Bay, and Bulk Charter cadence remains deferred to human validation. **Next ready dependency:** Sprint **G4 · Regional art** (all 4 Grand Biomes upgraded with region towns, skyships/balloons, dock crowds, distance LODs & 4-biome concept showcase, followed by Phase B stacked PR).
+
+## Sprint G4 · Regional art & Phase B Milestone (2026-12-25)
+
+**Version / files** — Regional visual contrast, populated living settlements, terrain stamps, vessels & distance LOD budgets across ALL 4 Grand Biomes (`Sunbreak Shoals`, `Caldera Hot Springs`, `Red-Arch Pirate Reef`, `Cloud-Deck Citadel`): added `TerrainStamp` coastal/volcanic/sandstone stacks across outer hubs, animated boardwalk/sky-deck/pier dockhands (`10` regional crowd walkers), painted canvas market stalls, moored fishing dory, Corsair gun-brigantine & cliff watch-bridge at Deadman's Arch, `2` patrolling Admiralty Rigid Dirigibles & Admiralties colonnade around `550 m` Highspire Citadel, copper deck boilers on Solstice Balloon Hub, and per-node `visibility_range_end` distance LOD culling (`900–1700 m`) keeping frame pacing flat on `feat/phase-b-living-archipelago`:
+- Regional biome world builders & distance LODs: [game/grand_regions.gd](../game/grand_regions.gd)
+- Verification & 2×2 Showcase Sheet tools: [tests/g4_regional_art_test.gd](../tests/g4_regional_art_test.gd), [tools/make_g4_sheet.py](../tools/make_g4_sheet.py)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/g4_regional_art_test.gd](../tests/g4_regional_art_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/g4-regional-art`), and native `--low` Compatibility 1280×720 (verifies all 4 Grand Biomes with spatial palette & LUT switching, `10` animated dock/sky-deck crowd walkers, `4` moored skyships, `2` patrolling Citadel dirigibles, and active `visibility_range_end` distance LOD culling).
+- Full Phase B regression suite ([tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd), [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd), [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd), [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd), [tests/sky_harbour_test.gd](../tests/sky_harbour_test.gd)): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.92 ms** (p95 **4.06 ms**), Chase sweep median **3.86 ms** (p95 **6.36 ms**, 3,104 calls, 441,293 primitives); OpenGL `--low` Compatibility First Light Bay median **4.37 ms** (p95 **4.67 ms**), Chase sweep median **5.05 ms** (p95 **5.47 ms**).
+- **Visually inspected native 1280×720 captures & 2×2 Panorama Sheet (`docs/evidence/g4-regional-art/`):**
+  - 4-Biome Concept Panorama Showcase Sheet: [g4-4biome-showcase-sheet.png](evidence/g4-regional-art/g4-4biome-showcase-sheet.png)
+  - `Sunbreak Shoals` golden sandbar, bazaar stalls, dory & coastal sea stacks: [g4-01-sunbreak-shoals.png](evidence/g4-regional-art/g4-01-sunbreak-shoals.png)
+  - `Caldera Hot Springs` Solstice Balloon Sky-Hub, steam plumes, boilers & sky-riggers: [g4-02-caldera-hot-springs.png](evidence/g4-regional-art/g4-02-caldera-hot-springs.png)
+  - `Red-Arch Pirate Reef` Deadman's Arch, Corsair brigantine, watch bridge & crimson lanterns: [g4-03-red-arch-pirate-reef.png](evidence/g4-regional-art/g4-03-red-arch-pirate-reef.png)
+  - `Cloud-Deck Citadel` Highspire 550 m brass dome, patrolling dirigibles, colonnade & billowing cloud sea: [g4-04-cloud-deck-citadel.png](evidence/g4-regional-art/g4-04-cloud-deck-citadel.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest soaring across all 4 Grand Biomes (landing on Solstice Sky-Hub & Highspire Citadel decks, flying beneath Deadman's Arch) remains deferred to human validation. **Phase B Complete.** **Next ready dependency:** Sprint **W2 · Procgen frontier** on stacked branch `feat/phase-c-frontier`.
