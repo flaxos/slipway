@@ -34,6 +34,7 @@ const WorkbenchPanel = preload("res://game/kit/workbench_panel.gd")
 const BayLogistics = preload("res://game/bay/bay_logistics.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const BayRaids = preload("res://game/bay/bay_raids.gd")
+const BayAmbience = preload("res://game/bay/bay_ambience.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -90,6 +91,7 @@ var bay_builder: BayBuilder
 var logistics: BayLogistics
 var visitors: BayVisitors
 var raids: BayRaids
+var bay_ambience: BayAmbience
 var visitor_panel: VisitorBoardPanel
 var visitor_open := false
 var rig_anchor_id := ""
@@ -300,6 +302,10 @@ func _make_world() -> void:
 	raids.name = "BayRaids"
 	add_child(raids)
 	raids.setup(npr)
+	bay_ambience = BayAmbience.new()
+	bay_ambience.name = "BayAmbience"
+	add_child(bay_ambience)
+	bay_ambience.setup(npr, allow_vol)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -509,6 +515,8 @@ func _start_session(args: PackedStringArray) -> void:
 		visitors.sync_residents(save, bay_builder)
 	if raids != null:
 		raids.sync_damage_visuals(bay_builder)
+	if bay_ambience != null:
+		bay_ambience.rebuild_bay_effects(bay_builder, save)
 	if settings_panel != null:
 		settings_panel.sync_peaceful(save.peaceful_harbour)
 	pilot_walk.set_tool_slot(save.tool_slot)
@@ -1113,6 +1121,8 @@ func _try_place_active_piece() -> bool:
 		if new_tier != old_tier:
 			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(new_tier))
 		visitors.sync_residents(save, bay_builder)
+	if bay_ambience != null:
+		bay_ambience.rebuild_bay_effects(bay_builder, save)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -1474,6 +1484,8 @@ func _step_world(dt: float) -> void:
 			visitors.tier_just_promoted = ""
 	if logistics != null:
 		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id if mode == "foot" else "", pilot_walk.pos + Vector3(0.0, 1.35, 0.0), haul_mult)
+	if bay_ambience != null:
+		bay_ambience.step(dt, clock, bay, skiff)
 	if raids != null:
 		var prev_rst := raids.state
 		raids.step(dt, clock, save, bay_builder)
@@ -1632,7 +1644,10 @@ func _sync_world_views(dt: float) -> void:
 	(hub_views["BentProp"] as Node3D).call("sync", clock, dt)
 	(hub_views["LivingSlipway"] as Node3D).call("sync", slipway_ambience, clock, dt, sea_mat, false)
 	(hub_views["BlackwaterCove"] as Node3D).call("sync", clock, dt, fp)
-	audio_cues.sync_spatial_harbour(Slipway.zeppelin_pos(clock), slipway_ambience.weld_arc_intensity(clock), false, false, Blackwater.dreadnought_pos(clock))
+	var w_int: float = bay_ambience.weld_intensity(clock) if bay_ambience != null and not bay_ambience.weld_arcs.is_empty() else slipway_ambience.weld_arc_intensity(clock)
+	var zep_p: Vector3 = bay_ambience.dirigible_pos if bay_ambience != null and focus_pos().distance_to(FirstLightBay.CENTER) < 350.0 else Slipway.zeppelin_pos(clock)
+	var salv_on: bool = logistics != null and not logistics.links.is_empty()
+	audio_cues.sync_spatial_harbour(zep_p, w_int, salv_on, w_int > 0.1, Blackwater.dreadnought_pos(clock))
 
 func _update_hud(dt: float) -> void:
 	var fp := focus_pos()

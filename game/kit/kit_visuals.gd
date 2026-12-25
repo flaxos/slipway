@@ -121,9 +121,12 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			for pi in 5:
 				var pz := -1.6 + float(pi) * 0.8
 				_box(root, Vector3(3.96, 0.14, 0.72), Vector3(0, -0.07, pz), timber if pi % 2 == 0 else timber_dark)
-			# Corner mooring bollards & rope wraps
+			# Corner mooring bollards, coiled deck rope & blue oil-drum pontoon floats
 			_cyl(root, 0.14, 0.16, 0.62, Vector3(1.72, 0.30, -1.72), iron, 8)
 			_cyl(root, 0.17, 0.17, 0.16, Vector3(1.72, 0.24, -1.72), rope, 8)
+			_cyl(root, 0.30, 0.30, 0.12, Vector3(-1.3, 0.06, 1.3), rope, 10)
+			for fx in [-1.4, 1.4]:
+				_cyl(root, 0.28, 0.28, 1.15, Vector3(fx, -0.45, 0.0), _mat("k_float", Color("#3b647d"), 0.55, 0.35), 10, Vector3(PI * 0.5, 0, 0))
 
 		"walkway_ramp":
 			for cz in [-1.7, 1.7]:
@@ -188,6 +191,9 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			_box(root, Vector3(2.4, 0.95, 1.05), Vector3(0, 0.48, -0.9), timber_dark)
 			_box(root, Vector3(2.55, 0.12, 1.18), Vector3(0, 0.98, -0.9), timber)
 			_box(root, Vector3(0.45, 0.32, 0.26), Vector3(-0.65, 1.16, -0.9), iron)
+			# Copper boiler drum + steam chimney on starboard corner (vents live steam plume + weld sparks in G3!)
+			_cyl(root, 0.42, 0.46, 1.25, Vector3(1.25, 0.65, -0.9), copper, 10)
+			_cyl(root, 0.12, 0.14, 1.6, Vector3(1.25, 2.05, -0.9), iron, 8)
 			_box(root, Vector3(0.28, 0.34, 0.28), Vector3(1.5, 2.45, 1.5), glow)
 
 		"fuel_pump_dock":
@@ -198,6 +204,9 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 				_box(root, Vector3(0.22, 0.55, 1.35), Vector3(cx, 0.28, -0.7), timber_dark)
 			_box(root, Vector3(0.55, 1.55, 0.55), Vector3(1.15, 0.78, -0.6), iron)
 			_box(root, Vector3(0.36, 0.36, 0.36), Vector3(1.15, 1.72, -0.6), brass)
+			# Rolling ribbed fuel drums & copper boiler chimney
+			_cyl(root, 0.32, 0.32, 0.85, Vector3(-1.1, 0.34, 1.15), roof, 10, Vector3(PI * 0.5, 0.35, 0))
+			_cyl(root, 0.32, 0.32, 0.85, Vector3(-0.1, 0.34, 1.35), copper, 10, Vector3(0, 0, PI * 0.5))
 			_cyl(root, 0.09, 0.10, 2.8, Vector3(1.65, 1.4, 1.55), iron, 8)
 			_box(root, Vector3(0.34, 0.42, 0.34), Vector3(1.65, 2.88, 1.55), glow)
 
@@ -257,6 +266,8 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			for gx in [-1.2, 1.2]:
 				_box(root, Vector3(0.95, 1.05, 0.10), Vector3(gx, 1.55, -1.62), glow)
 			_box(root, Vector3(2.8, 0.9, 0.75), Vector3(0, 0.45, -2.05), timber)
+			for tx in [-1.5, 1.5]:
+				_cyl(root, 0.38, 0.42, 0.72, Vector3(tx, 0.36, -2.1), copper, 10)
 			for side in [-1.0, 1.0]:
 				_box(root, Vector3(3.15, 0.18, 5.5), Vector3(side * 1.45, 3.35, 0), roof, Vector3(0, 0, -side * 0.38))
 			_cyl(root, 0.18, 0.22, 1.7, Vector3(-1.4, 4.05, 1.2), copper, 8)

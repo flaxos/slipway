@@ -1078,3 +1078,24 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Repaired Shipwright Workbench & active `☮ PEACEFUL HARBOUR` state persisted: [p6-04-repaired-and-peaceful-toggle.png](evidence/p6-raids/p6-04-repaired-and-peaceful-toggle.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of Flak Watch Turret tracer pacing, airborne deflection shooting vs Corsair Float-Raiders, and raid sound bell cadence remains deferred to human validation. **Next ready dependency:** Sprint **G3 · Concept-quality bay pass** (swaying pontoons, blue welding arcs, venting steam plumes, glowing tavern/lantern docks, spatial bay soundscape & 2×4 concept comparison sheet, plus Phase A stacked PR).
+
+## Sprint G3 · Concept-quality bay pass & Phase A Milestone (2026-12-25)
+
+**Version / files** — Full concept-video visual & spatial-audio pass across First Light Bay (`BayAmbience`): live bright-blue electric welding arc flashes & sparks at `Shipwright Workbench` & `Brass Slipway Winch`, drifting coastal white steam plumes on copper boiler chimneys & `Brass Wreck Field`, warm amber string-lantern festoons draping Tier 1–2 docks & veranda trusses with pooled glow lights, blue oil-drum dock floats & weathered rolling fuel barrels (`KitVisuals`), subtle swell sway on moored dory pontoons, patrolling overhead silver Courier Rigid Dirigible with illuminated brass gondola, hanging mooring lines & searchlight beams, dynamic `LagoonAudio.sync_spatial_harbour` wiring (adriatic accordion, weld arcs, steam, derrick & zeppelin hum), and `2×4` Concept-Video Comparison Sheet on `feat/phase-a-bay-slice`:
+- Bay Ambience VFX, Kit visual polish & Main runtime wiring: [game/bay/bay_ambience.gd](../game/bay/bay_ambience.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Showcase & comparison sheet tooling: [tests/g3_bay_showcase_test.gd](../tests/g3_bay_showcase_test.gd), [tools/make_g3_sheet.py](../tools/make_g3_sheet.py)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/g3_bay_showcase_test.gd](../tests/g3_bay_showcase_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/g3-bay-showcase`), and native `--low` Compatibility 1280×720 (`weld_arcs=2, steam=4, festoons=4, dirigible=true`).
+- Full Phase A regression suite ([tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd), [tests/kit_build_test.gd](../tests/kit_build_test.gd), [tests/salvage_workbench_test.gd](../tests/salvage_workbench_test.gd), [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd), [tests/visitors_residents_test.gd](../tests/visitors_residents_test.gd), [tests/raids_defense_test.gd](../tests/raids_defense_test.gd)): all **PASS** headless (`0` errors).
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **5.24 ms** (p95 **7.42 ms**), Chase sweep median **3.84 ms** (p95 **4.01 ms**, 2,949 calls, 427,873 primitives); OpenGL `--low` Compatibility Chase sweep median **4.52 ms** (p95 **5.17 ms**).
+- **Visually inspected native 1280×720 captures & 2×4 Comparison Sheet (`docs/evidence/g3-bay-showcase/`):**
+  - 2×4 Side-by-Side Concept Video vs Live First Light Bay Sheet: [g3-concept-comparison-sheet.png](evidence/g3-bay-showcase/g3-concept-comparison-sheet.png)
+  - Beat 1 Reef Salvage (`g3-01-beat1-reef-salvage.png`): [g3-01-beat1-reef-salvage.png](evidence/g3-bay-showcase/g3-01-beat1-reef-salvage.png)
+  - Beat 2 Living Drydock (`g3-02-beat2-living-drydock.png`): [g3-02-beat2-living-drydock.png](evidence/g3-bay-showcase/g3-02-beat2-living-drydock.png)
+  - Beat 3 Aviator Tavern (`g3-03-beat3-aviator-tavern.png`): [g3-03-beat3-aviator-tavern.png](evidence/g3-bay-showcase/g3-03-beat3-aviator-tavern.png)
+  - Beat 4 Sky Dirigible & Twilight Cliffs (`g3-04-beat4-dirigible-sky-scale.png`): [g3-04-beat4-dirigible-sky-scale.png](evidence/g3-bay-showcase/g3-04-beat4-dirigible-sky-scale.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest across Phase A (`P2–P6 + G3`) in First Light Bay (dusk ambience, drydock sparks, spatial harbour audio mix, rig cable feel & raid defense cadence) remains deferred to human validation. **Phase A Complete.** **Next ready dependency:** Sprint **W1 · Terrain stamps & cliff rebuild** on stacked branch `feat/phase-b-living-archipelago`.
