@@ -32,6 +32,7 @@ var total_earned := 0
 
 var last_move_delta := Vector3.ZERO
 var last_yaw_delta := 0.0
+var external_control := false
 
 func forward() -> Vector3:
 	return Vector3(sin(yaw), 0.0, -cos(yaw))
@@ -92,6 +93,8 @@ func tick(dt: float, helm_power := 0.0, helm_alt := 0.0, helm_turn := 0.0) -> vo
 		target_alt = clampf(target_alt + helm_alt * dt * 28.0, 160.0, 450.0)
 		pos += forward() * speed * dt
 		pos.y = move_toward(pos.y, target_alt, dt * 14.0)
+	elif external_control:
+		speed = 0.0
 	else:
 		# Smooth autopilot circuit across all 4 grand regions!
 		var wp: Vector3 = ROUTE_WAYPOINTS[route_index % ROUTE_WAYPOINTS.size()]
@@ -150,7 +153,7 @@ func restore(data: Dictionary) -> bool:
 	var p = data.get("pos")
 	if not (p is Array) or p.size() != 3:
 		return false
-	pos = Vector3(float(p[0]), clampf(float(p[1]), 140.0, 500.0), float(p[2]))
+	pos = Vector3(float(p[0]), clampf(float(p[1]), 2.0, 500.0), float(p[2]))
 	yaw = wrapf(float(data.get("yaw", 1.48)), -PI, PI)
 	speed = clampf(float(data.get("speed", CRUISE_SPEED)), -10.0, 30.0)
 	target_alt = pos.y

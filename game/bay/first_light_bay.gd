@@ -7,6 +7,7 @@ extends Node3D
 ## so the on-foot controller can stand on the beach and wharf but never wander into the sea.
 
 const Archipelago = preload("res://game/terrain/archipelago.gd")
+const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const Palette = preload("res://game/palette.gd")
@@ -90,7 +91,12 @@ var _rope: StandardMaterial3D
 var _wharf_lanterns: Array[MeshInstance3D] = []
 var _tier1_group: Node3D
 var _tier2_group: Node3D
+var _tier3_group: Node3D
+var _tier4_group: Node3D
 var _active_tier := "derelict_cove"
+
+static var extra_surfaces: Array = []   ## Dynamically stamped clifftop / terrace walkable rectangles (W1+)
+static var extra_sockets: Array = []    ## Dynamically stamped clifftop / terrace build sockets (W1+)
 
 static func _inside_surface(lp: Vector3, s: Array) -> bool:
 	if lp.x < float(s[0]) or lp.x > float(s[1]) or lp.z < float(s[2]) or lp.z > float(s[3]):
@@ -112,11 +118,17 @@ static func walkable_floor(world_pos: Vector3) -> float:
 	for s in SURFACES:
 		if _inside_surface(lp, s):
 			best = maxf(best, float(s[4]))
+	for s in extra_surfaces:
+		if _inside_surface(lp, s):
+			best = maxf(best, float(s[4]))
 	return best
 
 static func surface_name(world_pos: Vector3) -> String:
 	var lp := world_pos - CENTER
 	for s in SURFACES:
+		if _inside_surface(lp, s):
+			return str(s[5])
+	for s in extra_surfaces:
 		if _inside_surface(lp, s):
 			return str(s[5])
 	return ""
@@ -148,12 +160,13 @@ static func beach_swim_exit(world_pos: Vector3) -> bool:
 static func walkable_floor_near(world_pos: Vector3, player_y: float) -> float:
 	var lp := world_pos - CENTER
 	var best := -1000.0
-	for s in SURFACES:
-		var sy := float(s[4])
-		if absf(sy - player_y) > 3.2:
-			continue
-		if _inside_surface(lp, s):
-			best = maxf(best, sy)
+	for arr in [SURFACES, extra_surfaces]:
+		for s in arr:
+			var sy := float(s[4])
+			if absf(sy - player_y) > 3.2:
+				continue
+			if _inside_surface(lp, s):
+				best = maxf(best, sy)
 	return best
 
 ## Nearest climbable ladder/net within reach at bottom or top platform.
@@ -255,19 +268,41 @@ func _solid(sz: Vector3, pos: Vector3) -> void:
 
 # ------------------------------------------------------------------------------------------------
 func _build_landmass() -> void:
+	extra_surfaces.clear()
+	extra_sockets.clear()
 	_builder = Archipelago.new()
 	_builder.build_default = false
 	_builder.name = "BayLandforms"
 	add_child(_builder)
 	var rock := Archipelago.shared_rock_material()
-	# West and east headlands with genuinely flat plateaus (future cliff-top builds, W1/P9).
-	_builder.mesa_landform("West Headland", Vector3(-132.0, -4.0, 18.0), Vector2(50.0, 74.0), 64.0, 0.9, 48, 20, 0.74, 0.36).material_override = rock
-	_builder.mesa_landform("East Headland", Vector3(134.0, -4.0, 8.0), Vector2(48.0, 68.0), 82.0, 3.1, 48, 20, 0.70, 0.34).material_override = rock
-	# Tall back cliff behind the beach with a sea-cave nook facing into the cove.
-	_builder.mesa_landform("Back Cliff", Vector3(0.0, -5.0, 150.0), Vector2(128.0, 46.0), 104.0, 1.7, 56, 22, 0.72, 0.34, -PI * 0.5, 0.32).material_override = rock
-	# Weathered sea stacks guarding the cove mouth.
-	_builder.mesa_landform("Mouth Stack West", Vector3(-78.0, -3.0, -58.0), Vector2(9.0, 8.0), 34.0, 4.4, 24, 12, 0.46, 0.42).material_override = rock
-	_builder.mesa_landform("Mouth Stack East", Vector3(86.0, -3.0, -72.0), Vector2(7.0, 7.0), 26.0, 2.2, 24, 12, 0.44, 0.42).material_override = rock
+	# Towering sculpted headlands & multi-stepped cove cliffs framing First Light Bay (W1).
+	_builder.mesa_landform("West Headland", Vector3(-136.0, -4.0, 18.0), Vector2(54.0, 76.0), 74.0, 0.9, 48, 20, 0.74, 0.36).material_override = rock
+	_builder.mesa_landform("East Headland", Vector3(138.0, -4.0, 8.0), Vector2(52.0, 72.0), 88.0, 3.1, 48, 20, 0.70, 0.34).material_override = rock
+	_builder.mesa_landform("Back Cliff", Vector3(0.0, -5.0, 152.0), Vector2(134.0, 48.0), 112.0, 1.7, 56, 22, 0.72, 0.34, -PI * 0.5, 0.32).material_override = rock
+
+	# W1 TerrainStamp Showcase: dramatic Sea Arch fly-through gate + faceted Sea Stacks guarding harbor mouth
+	TerrainStamp.build_sea_arch(self, "FirstLightArch", Vector3(92.0, 0.0, -108.0), 36.0, 28.0, 0.35, rock)
+	TerrainStamp.build_sea_stack(_builder, self, "MouthStackWest", Vector3(-80.0, -3.0, -62.0), 10.5, 38.0, 4.4, rock)
+	TerrainStamp.build_sea_stack(_builder, self, "MouthStackEast", Vector3(88.0, -3.0, -54.0), 8.5, 30.0, 2.2, rock)
+
+	# Carved smuggler sea-cave nook along West Cove cliff base (facing East into cove water!)
+	TerrainStamp.build_cave_mesa(self, "WestCoveGrotto", Vector3(-68.0, 0.0, 16.0), Vector2(16.0, 14.0), 26.0, PI * 0.5, rock)
+
+	# W1 Buildable Cliff Plateaus: expand Lookout Shelf at y=10.6 m AND stamp high East/West Outpost Plateaus (y=24 m)!
+	var shelf: Dictionary = TerrainStamp.build_cliff_shelf(self, "First Light Bluff Terrace", Vector3(13.5, 0.0, 92.5), Vector2(9.0, 7.5), LOOKOUT_Y, rock, true)
+	extra_surfaces.append(shelf["surface"])
+	for sk in shelf["sockets"]:
+		extra_sockets.append(sk)
+
+	var west_plat: Dictionary = TerrainStamp.build_plateau(self, CENTER, "West Overlook Plateau", Vector3(-62.0, 0.0, 82.0), Vector2(11.0, 10.0), 24.0, rock, Palette.SAGE, true)
+	extra_surfaces.append(west_plat["surface"])
+	for sk in west_plat["sockets"]:
+		extra_sockets.append(sk)
+
+	var east_plat: Dictionary = TerrainStamp.build_plateau(self, CENTER, "East Bluff Plateau", Vector3(64.0, 0.0, 76.0), Vector2(11.0, 10.0), 24.0, rock, Palette.SAGE, true)
+	extra_surfaces.append(east_plat["surface"])
+	for sk in east_plat["sockets"]:
+		extra_sockets.append(sk)
 
 func _build_beach() -> void:
 	var shelf := SphereMesh.new()
@@ -508,6 +543,32 @@ func _build_tier_props() -> void:
 		var zf := 12.0 + float(zi) * 6.0
 		_box(_tier2_group, Vector3(0.24, 0.28, 0.24), Vector3(-1.85, DECK_Y + 3.1, zf), _glass_lit)
 
+	_tier3_group = Node3D.new()
+	_tier3_group.name = "Tier3TradingPort"
+	_tier3_group.visible = false
+	add_child(_tier3_group)
+	# Moored Archipelago Cargo Barge + twin harbor entrance Lighthouse Beacons + Merchant Pennants!
+	var barge := _box(_tier3_group, Vector3(5.2, 1.8, 13.5), Vector3(26.0, 0.45, -10.0), _timber, Vector3(0, -0.22, 0))
+	_box(barge, Vector3(3.8, 1.4, 7.0), Vector3(0, 1.3, 1.0), _std(Palette.SAIL, 0.85))
+	_box(barge, Vector3(1.6, 1.4, 1.8), Vector3(0, 1.6, -4.2), _std(Palette.VERMILION, 0.8))
+	_box(barge, Vector3(0.36, 0.42, 0.36), Vector3(0, 2.75, -4.2), _glass_lit)
+	for lx in [-32.0, 32.0]:
+		_cyl(_tier3_group, 0.65, 0.95, 5.5, Vector3(lx, 2.5, -52.0), _rust, 8)
+		_box(_tier3_group, Vector3(0.75, 0.95, 0.75), Vector3(lx, 5.7, -52.0), _glass_lit)
+
+	_tier4_group = Node3D.new()
+	_tier4_group.name = "Tier5SkyHarbour"
+	_tier4_group.visible = false
+	add_child(_tier4_group)
+	# Twin illuminated Sky-Approach Channel Pylons & Admiralty Pennant Masts along Lookout Ridge
+	for cx in [-46.0, 46.0]:
+		_cyl(_tier4_group, 0.55, 0.92, 16.0, Vector3(cx, 7.6, -98.0), _rust, 8)
+		_box(_tier4_group, Vector3(1.1, 1.2, 1.1), Vector3(cx, 16.2, -98.0), _glass_lit)
+		_box(_tier4_group, Vector3(0.18, 0.9, 3.2), Vector3(cx, 14.5, -96.2), _std(Palette.VERMILION, 0.8))
+	for px in [8.2, 15.8]:
+		_cyl(_tier4_group, 0.14, 0.16, 4.5, Vector3(px, LOOKOUT_Y + 2.2, 91.5), _timber_dark, 6)
+		_box(_tier4_group, Vector3(0.10, 0.75, 1.9), Vector3(px, LOOKOUT_Y + 4.1, 90.4), _std(Palette.VERMILION, 0.8))
+
 func set_tier_state(tier: String) -> void:
 	_active_tier = tier
 	var lit := tier != "derelict_cove"
@@ -519,6 +580,10 @@ func set_tier_state(tier: String) -> void:
 		_tier1_group.visible = lit
 	if _tier2_group != null:
 		_tier2_group.visible = tier in ["seaplane_wharf", "trading_port", "sky_harbour"]
+	if _tier3_group != null:
+		_tier3_group.visible = tier in ["trading_port", "sky_harbour"]
+	if _tier4_group != null:
+		_tier4_group.visible = (tier == "sky_harbour")
 
 func _build_sea_ladder() -> void:
 	# Rusted iron & oak Sea Ladder bolted to west side of Wharf T-Head down into swim water.

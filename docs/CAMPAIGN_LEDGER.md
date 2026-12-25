@@ -1099,3 +1099,128 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Beat 4 Sky Dirigible & Twilight Cliffs (`g3-04-beat4-dirigible-sky-scale.png`): [g3-04-beat4-dirigible-sky-scale.png](evidence/g3-bay-showcase/g3-04-beat4-dirigible-sky-scale.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest across Phase A (`P2–P6 + G3`) in First Light Bay (dusk ambience, drydock sparks, spatial harbour audio mix, rig cable feel & raid defense cadence) remains deferred to human validation. **Phase A Complete.** **Next ready dependency:** Sprint **W1 · Terrain stamps & cliff rebuild** on stacked branch `feat/phase-b-living-archipelago`.
+
+## Sprint W1 · Terrain stamps & cliff rebuild (2026-12-25)
+
+**Version / files** — Reusable modular `TerrainStamp` kit (`build_sea_stack`, `build_cliff_shelf`, `build_plateau`, `build_cave_mesa`, `build_sea_arch`) with faceted decagonal basalt columns, Poly Haven rock normal/roughness material, lush sage cliff crowns, carved cave nooks with glowing crystal/lantern interior, fly-through sea arches, and dynamically registered walkable cliff-top build plateaus (`FirstLightBay.extra_surfaces` + `FirstLightBay.extra_sockets` wired into `BayBuilder`) on `feat/phase-b-living-archipelago`:
+- Stamp Kit & upgraded Bay cliffs: [game/terrain/terrain_stamp.gd](../game/terrain/terrain_stamp.gd), [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd), [game/kit/bay_builder.gd](../game/kit/bay_builder.gd)
+- Verification suite: [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run under isolated `XDG_DATA_HOME`):**
+- [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/w1-terrain-stamps`), and native `--low` Compatibility 1280×720 (verifies `>=3` stamped walkable cliff terraces & `>=6` clifftop sockets, Cliff Net climb to `First Light Bluff Terrace` `10.6 m` build, high `24 m` `West Overlook Plateau` Tavern build, Harbour Skiff entering east-facing `WestCoveGrotto` cavern, `0`-collision `Albatross` fly-through beneath `First Light Sea Arch`, and cold save reload).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd), [tests/kit_build_test.gd](../tests/kit_build_test.gd), [tests/g3_bay_showcase_test.gd](../tests/g3_bay_showcase_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ Chase sweep median **3.94 ms** (p95 **4.11 ms**, 3,051 calls, 433,441 primitives); OpenGL `--low` Compatibility Chase sweep median **5.06 ms** (p95 **5.60 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/w1-terrain-stamps/`):**
+  - Cliff Bluff Terrace (`10.6 m`) Watch Shack build behind Lookout railing: [w1-01-bluff-terrace-cliff-build.png](evidence/w1-terrain-stamps/w1-01-bluff-terrace-cliff-build.png)
+  - Tapered decagonal `24 m` `West Overlook Plateau` topped by Slipway Lantern Tavern: [w1-02-high-overlook-plateau-town.png](evidence/w1-terrain-stamps/w1-02-high-overlook-plateau-town.png)
+  - Illuminated `West Cove Grotto` sea-cave mouth entered cleanly by Harbour Skiff: [w1-03-west-cove-sea-cave-grotto.png](evidence/w1-terrain-stamps/w1-03-west-cove-sea-cave-grotto.png)
+  - Tapered basalt `First Light Sea Arch` threaded cleanly by `Albatross` at `148 km/h`: [w1-04-albatross-sea-arch-pass.png](evidence/w1-terrain-stamps/w1-04-albatross-sea-arch-pass.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of cliff-top socket snapping angles and West Cove sea-cave piloting remains deferred to human validation. **Next ready dependency:** Sprint **P7 · Neighbour hubs** (Barnacle Jack's, Kiln Bay, Wren's Grotto, Port Orlov & Blackwater interactive trade, crew recruitment & blueprint NPC hubs).
+
+## Sprint P7 · Neighbour hubs (2026-12-25)
+
+**Version / files** — Turned all 5 authored ports (`Barnacle Jack's Yard`, `Wren's Grotto`, `Kiln Bay Furnace Slip`, `Port Orlov Citadel`, `Blackwater Smuggler Cave`) into interactive archipelago commerce, specialty cargo (`Caldera Silk` & `Volcanic Ore`), specialist crew recruitment (`Ivo`, `Lin`, `Bran`, `Nadia`, `Bruno`), and Tier 3–5 blueprint hubs with `[N]` compass beacon cycling, forged brass `HubPanel` UI (`[1-4]`), Workbench `[6] Smelt Volcanic Ore -> +2 Brass + 3 Scrap`, and strictly trade-backed `BaySave.RESOURCES` validation on `feat/phase-b-living-archipelago`:
+- Hub runtime & UI: [game/bay/neighbour_hubs.gd](../game/bay/neighbour_hubs.gd), [game/bay/hub_panel.gd](../game/bay/hub_panel.gd)
+- Schema, Workbench, Main runtime: [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/kit/workbench.gd](../game/kit/workbench.gd), [game/kit/workbench_panel.gd](../game/kit/workbench_panel.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run under isolated `XDG_DATA_HOME`):**
+- [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p7-neighbour-hubs`), and native `--low` Compatibility 1280×720 (verifies `[N]` compass cycling across all 5 ports, loading `caldera_silk` at Wren's Grotto & `volcanic_ore` at Kiln Bay, exporting `caldera_silk` to Port Orlov for `+48 scrip`, fencing ore inside Blackwater Smuggler Cave, Barnacle Jack's warehouse blueprint, Workbench smelting `1 Volcanic Ore -> +2 Brass + 3 Scrap`, `4` hub blueprints unlocked, specialist recruitment, `scrip <= trade_income`, and cold save reload).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ Chase sweep median **3.92 ms** (p95 **4.65 ms**, 3,045 calls, 437,710 primitives); OpenGL `--low` Compatibility Chase sweep median **4.26 ms** (p95 **4.60 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p7-neighbour-hubs/`):**
+  - `Albatross` docked outside Wren's Grotto loading Caldera Silk (`1,030 m`): [p7-01-wrens-grotto-silk-run.png](evidence/p7-neighbour-hubs/p7-01-wrens-grotto-silk-run.png)
+  - Steaming `Kiln Bay Furnace Slip` loading Volcanic Ore & recruiting Stoker Bran (`1,722 m`): [p7-02-kiln-bay-volcanic-ore.png](evidence/p7-neighbour-hubs/p7-02-kiln-bay-volcanic-ore.png)
+  - `Port Orlov Citadel` commerce modal exporting Caldera Silk (`+48 scrip`, `2,194 m`): [p7-03-port-orlov-market-commerce.png](evidence/p7-neighbour-hubs/p7-03-port-orlov-market-commerce.png)
+  - Inside `Blackwater Smuggler Cave` glowing emerald cavern pier (`1,811 m`): [p7-04-blackwater-smuggler-cave.png](evidence/p7-neighbour-hubs/p7-04-blackwater-smuggler-cave.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of water-approach docking radii across all 5 ports and compass `[N]` hopping remains deferred to human validation. **Next ready dependency:** Sprint **P8 · Tiers 3–4 (`Trading Port`)** (hangar slip, market hall, warehouse depot, Moth/Gannet/Sovereign fleet ownable craft & hired AI supply-run pilots).
+
+## Sprint P8 · Tiers 3–4 (`Trading Port`) (2026-12-25)
+
+**Version / files** — Tier 3 `Trading Port` progression with `#17 Twin Seaplane Hangar` (`hangar_slip`), `#18 Trading Market Hall` (`market_hall`), `#19 Harbour Supply Warehouse` (`warehouse_depot`), moored Coastal Cargo Barge & dual harbor lighthouse beacons (`FirstLightBay._tier3_group`), commissionable 4-plane GLB fleet (`Albatross`, `Moth`, `Gannet Mk.II`, `Sovereign-6`) with live active slip mesh swapping & parked Hangar aircraft berths, forged brass `HangarPanel` (`[G]` / `[F]` at Hangar), hired AI Supply-Run Pilots (`BayFleet.dispatch_supply_route`) visually taking off & returning every `18.0 s` to deposit `Caldera Silk` / `Volcanic Ore` / `Driftwood`, and full cold reload persistence of `owned_craft` + `supply_routes` in `BaySave` on `feat/phase-b-living-archipelago`:
+- Fleet, AI Pilots & Hangar Modal: [game/bay/bay_fleet.gd](../game/bay/bay_fleet.gd), [game/bay/hangar_panel.gd](../game/bay/hangar_panel.gd), [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd)
+- Catalog, Logistics, Visitors, Main runtime & Persistence: [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/bay/bay_visitors.gd](../game/bay/bay_visitors.gd), [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd)
+- Verification suite: [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run under isolated `XDG_DATA_HOME`):**
+- [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p8-trading-port`), and native `--low` Compatibility 1280×720 (verifies Hangar + Market + Warehouse promotion to `trading_port`, Coastal Cargo Barge & beacons, commissioning `Moth`, `Gannet`, and 4-engine `Sovereign-6` with live active slip swap + 2 parked spare craft, dispatching hired AI Pilot `Moth <-> Wren's Grotto` yielding `+2 Caldera Silk` on flight return, and cold save reload resuming active aircraft & AI route).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd), [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ Chase sweep median **3.95 ms** (p95 **6.79 ms**, 3,045 calls, 437,710 primitives); OpenGL `--low` Compatibility Chase sweep median **4.55 ms** (p95 **4.91 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p8-trading-port/`):**
+  - Expanded Tier 3 Trading Port waterfront (Hangar Slip, Market Hall, Warehouse Depot & festoons): [p8-01-tier3-trading-port-skyline.png](evidence/p8-trading-port/p8-01-tier3-trading-port-skyline.png)
+  - Hangar Fleet Commission & AI Supply Dispatch modal (`4/4` fleet commissioned): [p8-02-hangar-fleet-modal.png](evidence/p8-trading-port/p8-02-hangar-fleet-modal.png)
+  - 4-engine `Sovereign-6` moored alongside Cargo Barge while AI Pilot `Moth` climbs toward Wren's Grotto: [p8-03-sovereign-slip-and-ai-moth.png](evidence/p8-trading-port/p8-03-sovereign-slip-and-ai-moth.png)
+  - Cold save reload preserving Trading Port docks, 3-ship moored fleet lineup & live route: [p8-04-cold-reload-port-and-fleet.png](evidence/p8-trading-port/p8-04-cold-reload-port-and-fleet.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest across `Moth`, `Gannet Mk.II`, and `Sovereign-6` dock taxi clearances remains deferred to human validation. **Next ready dependency:** Sprint **P9 · Outposts & inter-island rigging** (claimable cliff-top, vent & sea-stack outpost sites linked by long-span cableways & cliff hoists delivering regional goods home).
+
+## Sprint P9 · Outposts & inter-island rigging (2026-12-25)
+
+**Version / files** — Claimable cliff-top & offshore island outposts (`BayOutposts`: `West Overlook Outpost` `24 m`, `East Bluff Quarry Post` `24 m`, `North Sea-Stack Silk Extractor`, `Thermal Vent Ore Derrick`), buildable `#20 Outpost Signal Mast` (`outpost_beacon` unlocked via Blackwater `bp_smuggler_mast`), and extended long-span inter-island aerial cableways (`MAX_OUTPOST_SPAN_M = 420.0`, 12-segment catenary cables up to `7.5 m` sag, claim/anchor/complete `[F]`/`[R]` supported on foot, `Harbour Skiff`, and `Albatross` seaplane, crediting multi-resource outpost yields directly into `BaySave.resources`) on `feat/phase-b-living-archipelago`:
+- Outpost sites & stamps: [game/bay/bay_outposts.gd](../game/bay/bay_outposts.gd)
+- Long-span logistics, Kit #20, Persistence & HUD/Main wiring: [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p9-outposts`), and native `--low` Compatibility 1280×720 (verifies claiming `West Overlook Outpost` on foot, building `#20 Outpost Signal Mast`, stringing cliff-to-cliff cableway through `Cliff Cargo Lift` to `Harbour Supply Warehouse`, claiming `North Sea-Stack Silk Extractor` & stringing `>150 m` over-water aerial line from `Albatross`, claiming `Thermal Vent Ore Derrick` & stringing inter-island cableway from `Harbour Skiff`, `5/5` active lines with `0` idle, delivering `+1 Caldera Silk`, `+2 Volcanic Ore`, `+1 Scrap` inside `11.0 s`, and cold save reload preserving all `3` outposts & `5` active lines).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd), [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd), [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.95 ms** (p95 **6.04 ms**), Chase sweep median **3.94 ms** (p95 **4.95 ms**, 3,104 calls, 441,293 primitives); OpenGL `--low` Compatibility First Light Bay median **4.53 ms** (p95 **5.77 ms**), Chase sweep median **4.81 ms** (p95 **5.66 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p9-outposts/`):**
+  - `West Overlook Outpost` & `Outpost Signal Mast` catenary rigged to `Cliff Cargo Lift`: [p9-01-cliff-outpost-rigging.png](evidence/p9-outposts/p9-01-cliff-outpost-rigging.png)
+  - `North Sea-Stack Silk Extractor` (`>150 m` over-water aerial span) framed from `Albatross`: [p9-02-sea-stack-aerial-line.png](evidence/p9-outposts/p9-02-sea-stack-aerial-line.png)
+  - `Thermal Vent Ore Derrick` framed through `First Light Sea Arch` cableway: [p9-03-thermal-vent-cableway.png](evidence/p9-outposts/p9-03-thermal-vent-cableway.png)
+  - Full 5-line inter-island & cliff-top aerial cableway network over First Light Bay (`5/5 Hauling`, `0 idle`): [p9-04-inter-island-network-dusk.png](evidence/p9-outposts/p9-04-inter-island-network-dusk.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of mid-air & boat-side `[R]` aerial cable anchoring clearances remains deferred to human validation. **Next ready dependency:** Sprint **P10 · Tier 5 (`Sky Harbour`)** (Airship Mooring Mast docking colossal 310 m `CSS Sovereign Dawn` as mobile workshop & bulk regional freighter + walkable high sky-platform).
+
+## Sprint P10 · Tier 5 (`Sky Harbour`) (2026-12-25)
+
+**Version / files** — Monumental `48 m` riveted iron & burnished brass `#21 Airship Mooring Mast` (`airship_mast`, unlocked via Kiln Bay `bp_foundry_smelter`), Tier 5 `Sky Harbour` harbour promotion & lit channel pylons/admiralty pennants (`FirstLightBay._tier4_group`, `BayVisitors.tier_label = "Tier 5 · Sky Harbour"`), `BaySkyHarbour` calling down colossal `310 m CSS Sovereign Dawn` (`y = +26 m` over cove surf, dorsal flight deck kissing `48 m` mast boarding boom via lit hawser & gangway), forged brass `SkyHarbourPanel` (`[K]` / `[F]` at Mast) offering **Mobile Sky-Foundry Refit** (`2 Volcanic Ore + 1 Scrap -> +4 Fittings + 3 Planks`), **High-Altitude Silk Cordage** (`2 Caldera Silk -> +4 Cable Spools + 2 Rope`), **Bulk Archipelago Charter** (`7.5 s`, `+65 scrip` into `scrip <= trade_income`), direct **Mast Lift Carrier Deck Boarding/Disembarking**, cast-off patrol resume, concise `CockpitHud` two-pill clamping (`1280×720` zero overlap), and cold save reload persistence (`sky_harbour_docked`) on `feat/phase-b-living-archipelago`:
+- Sky Harbour ops & UI: [game/bay/bay_sky_harbour.gd](../game/bay/bay_sky_harbour.gd), [game/bay/sky_harbour_panel.gd](../game/bay/sky_harbour_panel.gd)
+- Catalog, Carrier, Bay Tier 5, Logistics, Persistence, HUD & Main: [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/leviathan_carrier.gd](../game/leviathan_carrier.gd), [game/bay/bay_visitors.gd](../game/bay/bay_visitors.gd), [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd), [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/sky_harbour_test.gd](../tests/sky_harbour_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/sky_harbour_test.gd](../tests/sky_harbour_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p10-sky-harbour`), and native `--low` Compatibility 1280×720 (verifies Build Page 3 `#21 Sky Mast`, Tier 5 `Sky Harbour` promotion & lit beacons, calling & mooring `310 m CSS Sovereign Dawn` clear above bay water with lit gangway, `+4 Fittings` Sky-Foundry refit, `+4 Cable Spools` cordage mill, `+65 scrip` Bulk Charter settlement backed by `trade_income`, walking moored flight deck at `50 m`, Mast lift disembark, patrol resume on cast-off, and cold save reload preserving moored Tier 5 state).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd): **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.92 ms** (p95 **4.06 ms**), Chase sweep median **4.00 ms** (p95 **7.03 ms**, 3,104 calls, 441,293 primitives); OpenGL `--low` Compatibility First Light Bay median **4.66 ms** (p95 **5.21 ms**), Chase sweep median **4.66 ms** (p95 **5.55 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p10-sky-harbour/`):**
+  - `SkyHarbourPanel` `[K]` over `48 m` Mooring Spire on Wharf T-Head: [p10-01-mast-and-sky-harbour-panel.png](evidence/p10-sky-harbour/p10-01-mast-and-sky-harbour-panel.png)
+  - Moored `310 m CSS Sovereign Dawn` hovering cleanly above turquoise bay surf alongside Mast: [p10-02-moored-sovereign-dawn-bay.png](evidence/p10-sky-harbour/p10-02-moored-sovereign-dawn-bay.png)
+  - Aviator standing directly aboard moored `50 m` flight deck looking back over bay cliffs: [p10-03-aboard-moored-carrier-deck.png](evidence/p10-sky-harbour/p10-03-aboard-moored-carrier-deck.png)
+  - Cold save reload preserving Tier 5 `Sky Harbour` moored carrier, lit masts & clean zero-overlap HUD: [p10-04-cold-reload-tier5-harbour.png](evidence/p10-sky-harbour/p10-04-cold-reload-tier5-harbour.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of Mast lift boarding, Carrier takeoff/landing clearance while moored over First Light Bay, and Bulk Charter cadence remains deferred to human validation. **Next ready dependency:** Sprint **G4 · Regional art** (all 4 Grand Biomes upgraded with region towns, skyships/balloons, dock crowds, distance LODs & 4-biome concept showcase, followed by Phase B stacked PR).
+
+## Sprint G4 · Regional art & Phase B Milestone (2026-12-25)
+
+**Version / files** — Regional visual contrast, populated living settlements, terrain stamps, vessels & distance LOD budgets across ALL 4 Grand Biomes (`Sunbreak Shoals`, `Caldera Hot Springs`, `Red-Arch Pirate Reef`, `Cloud-Deck Citadel`): added `TerrainStamp` coastal/volcanic/sandstone stacks across outer hubs, animated boardwalk/sky-deck/pier dockhands (`10` regional crowd walkers), painted canvas market stalls, moored fishing dory, Corsair gun-brigantine & cliff watch-bridge at Deadman's Arch, `2` patrolling Admiralty Rigid Dirigibles & Admiralties colonnade around `550 m` Highspire Citadel, copper deck boilers on Solstice Balloon Hub, and per-node `visibility_range_end` distance LOD culling (`900–1700 m`) keeping frame pacing flat on `feat/phase-b-living-archipelago`:
+- Regional biome world builders & distance LODs: [game/grand_regions.gd](../game/grand_regions.gd)
+- Verification & 2×2 Showcase Sheet tools: [tests/g4_regional_art_test.gd](../tests/g4_regional_art_test.gd), [tools/make_g4_sheet.py](../tools/make_g4_sheet.py)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/g4_regional_art_test.gd](../tests/g4_regional_art_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/g4-regional-art`), and native `--low` Compatibility 1280×720 (verifies all 4 Grand Biomes with spatial palette & LUT switching, `10` animated dock/sky-deck crowd walkers, `4` moored skyships, `2` patrolling Citadel dirigibles, and active `visibility_range_end` distance LOD culling).
+- Full Phase B regression suite ([tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd), [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd), [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd), [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd), [tests/sky_harbour_test.gd](../tests/sky_harbour_test.gd)): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.92 ms** (p95 **4.06 ms**), Chase sweep median **3.86 ms** (p95 **6.36 ms**, 3,104 calls, 441,293 primitives); OpenGL `--low` Compatibility First Light Bay median **4.37 ms** (p95 **4.67 ms**), Chase sweep median **5.05 ms** (p95 **5.47 ms**).
+- **Visually inspected native 1280×720 captures & 2×2 Panorama Sheet (`docs/evidence/g4-regional-art/`):**
+  - 4-Biome Concept Panorama Showcase Sheet: [g4-4biome-showcase-sheet.png](evidence/g4-regional-art/g4-4biome-showcase-sheet.png)
+  - `Sunbreak Shoals` golden sandbar, bazaar stalls, dory & coastal sea stacks: [g4-01-sunbreak-shoals.png](evidence/g4-regional-art/g4-01-sunbreak-shoals.png)
+  - `Caldera Hot Springs` Solstice Balloon Sky-Hub, steam plumes, boilers & sky-riggers: [g4-02-caldera-hot-springs.png](evidence/g4-regional-art/g4-02-caldera-hot-springs.png)
+  - `Red-Arch Pirate Reef` Deadman's Arch, Corsair brigantine, watch bridge & crimson lanterns: [g4-03-red-arch-pirate-reef.png](evidence/g4-regional-art/g4-03-red-arch-pirate-reef.png)
+  - `Cloud-Deck Citadel` Highspire 550 m brass dome, patrolling dirigibles, colonnade & billowing cloud sea: [g4-04-cloud-deck-citadel.png](evidence/g4-regional-art/g4-04-cloud-deck-citadel.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest soaring across all 4 Grand Biomes (landing on Solstice Sky-Hub & Highspire Citadel decks, flying beneath Deadman's Arch) remains deferred to human validation. **Phase B Complete.** **Next ready dependency:** Sprint **W2 · Procgen frontier** on stacked branch `feat/phase-c-frontier`.

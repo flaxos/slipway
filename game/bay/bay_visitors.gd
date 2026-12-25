@@ -164,7 +164,7 @@ static func tier_label(tier: String) -> String:
 		"fishing_slip": return "Tier 1 · Fishing Slip"
 		"seaplane_wharf": return "Tier 2 · Seaplane Wharf"
 		"trading_port": return "Tier 3 · Trading Port"
-		"sky_harbour": return "Tier 4 · Sky Harbour"
+		"sky_harbour": return "Tier 5 · Sky Harbour"
 		_: return "Tier 0 · Derelict Cove"
 
 static func _tier_rank(t: String) -> int:
@@ -181,6 +181,10 @@ func evaluate_tier(save, bay_builder, bay_node) -> String:
 	if want == "fishing_slip" and bay_builder.count_with_tag("fuel") >= 1 and (bay_builder.count_with_tag("tavern") >= 1 or (bay_builder.count_with_tag("bunkhouse") >= 1 and save.trade_income > 0)):
 		if save.trade_income > 0 or save.residents.size() >= 1:
 			want = "seaplane_wharf"
+	if want == "seaplane_wharf" and bay_builder.count_with_tag("hangar") >= 1 and (bay_builder.count_with_tag("market") >= 1 or bay_builder.count_with_tag("warehouse") >= 1):
+		want = "trading_port"
+	if want == "trading_port" and bay_builder.count_with_tag("airship_mast") >= 1:
+		want = "sky_harbour"
 	if _tier_rank(save.tier) > _tier_rank(want):
 		want = save.tier
 	if want != save.tier:

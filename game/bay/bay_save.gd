@@ -11,8 +11,8 @@ const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
-const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings"]
-const CRAFT_IDS := ["albatross"]
+const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const WORLD_LIMIT := 12000.0
 
 var clock := 150.0
@@ -23,6 +23,7 @@ var tool_slot := 0          # 0 = Hammer, 1 = Hook, 2 = Lantern
 var cable_spools := 0       # Crafted haul spools (P3/P4)
 var skiff := {}             # BaySkiff snapshot {"x", "z", "yaw", "cargo"}
 var craft_id := "albatross"
+var owned_craft: Array[String] = ["albatross"]
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
 var resources := {}
@@ -31,7 +32,10 @@ var trade_income := 0       # lifetime scrip earned from visitor trades (scrip c
 var pieces: Array = []      # placed kit pieces (P2+)
 var rig_links: Array = []   # rigging haul cableways (P4+)
 var unlocked_blueprints: Array[String] = []
+var claimed_outposts: Array[String] = []
 var residents: Array = []   # hired dock crew (P5+)
+var supply_routes: Array = [] # AI pilot supply runs (P8+)
+var sky_harbour_docked := false
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -47,6 +51,7 @@ func record() -> Dictionary:
 		"foot": {"pos": [foot_pos.x, foot_pos.y, foot_pos.z], "yaw": foot_yaw, "tool_slot": tool_slot},
 		"skiff": skiff.duplicate(true),
 		"craft_id": craft_id,
+		"owned_craft": owned_craft.duplicate(),
 		"craft": craft.duplicate(true),
 		"bay": {
 			"tier": tier,
@@ -57,7 +62,10 @@ func record() -> Dictionary:
 			"pieces": pieces.duplicate(true),
 			"rig_links": rig_links.duplicate(true),
 			"unlocked_blueprints": unlocked_blueprints.duplicate(),
+			"claimed_outposts": claimed_outposts.duplicate(),
 			"residents": residents.duplicate(true),
+			"supply_routes": supply_routes.duplicate(true),
+			"sky_harbour_docked": sky_harbour_docked,
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -114,6 +122,18 @@ func restore(data: Variant) -> bool:
 			if absf(float(sd["x"])) > WORLD_LIMIT or absf(float(sd["z"])) > WORLD_LIMIT:
 				return false
 			sk_val = {"x": float(sd["x"]), "z": float(sd["z"]), "yaw": wrapf(float(sd["yaw"]), -PI, PI)}
+	var owned_val: Array[String] = ["albatross"]
+	if d.has("owned_craft"):
+		if not d["owned_craft"] is Array:
+			return false
+		owned_val.clear()
+		for oc in d["owned_craft"]:
+			if not oc in CRAFT_IDS:
+				return false
+			if not str(oc) in owned_val:
+				owned_val.append(str(oc))
+		if owned_val.is_empty():
+			owned_val.append("albatross")
 	if not d.get("craft_id") in CRAFT_IDS:
 		return false
 	var craft_v: Variant = d.get("craft")
@@ -181,6 +201,14 @@ func restore(data: Variant) -> bool:
 			if not raw_bp is String or str(raw_bp).is_empty():
 				return false
 			bp_val.append(str(raw_bp))
+	var op_val: Array[String] = []
+	if b.has("claimed_outposts"):
+		if not b["claimed_outposts"] is Array:
+			return false
+		for raw_op in b["claimed_outposts"]:
+			if not raw_op is String or str(raw_op).is_empty():
+				return false
+			op_val.append(str(raw_op))
 	var res_val: Array = []
 	if b.has("residents"):
 		if not b["residents"] is Array:
@@ -192,6 +220,24 @@ func restore(data: Variant) -> bool:
 			if not rd.get("id") is String or not rd.get("name") is String or not rd.get("role") is String:
 				return false
 			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"])})
+	var sr_val: Array = []
+	if b.has("supply_routes"):
+		if not b["supply_routes"] is Array:
+			return false
+		for raw_sr in b["supply_routes"]:
+			if not raw_sr is Dictionary:
+				return false
+			var srd: Dictionary = raw_sr
+			if not srd.get("craft_id") in CRAFT_IDS or not srd.get("hub_id") is String:
+				return false
+			sr_val.append({
+				"id": str(srd.get("id", "sr_1")),
+				"craft_id": str(srd["craft_id"]),
+				"hub_id": str(srd["hub_id"]),
+				"progress": clampf(float(srd.get("progress", 0.0)), 0.0, 1.0),
+			})
+	if b.has("sky_harbour_docked") and typeof(b["sky_harbour_docked"]) != TYPE_BOOL:
+		return false
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -203,6 +249,9 @@ func restore(data: Variant) -> bool:
 	tool_slot = ts_val
 	skiff = sk_val
 	craft_id = str(d["craft_id"])
+	owned_craft = owned_val
+	if not craft_id in owned_craft:
+		owned_craft.append(craft_id)
 	craft = (craft_v as Dictionary).duplicate(true)
 	tier = str(b["tier"])
 	for r in RESOURCES:
@@ -213,7 +262,10 @@ func restore(data: Variant) -> bool:
 	pieces = (b["pieces"] as Array).duplicate(true)
 	rig_links = rl_val
 	unlocked_blueprints = bp_val
+	claimed_outposts = op_val
 	residents = res_val
+	supply_routes = sr_val
+	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

@@ -6,6 +6,7 @@ extends "res://game/terrain/archipelago.gd"
 
 const Biomes = preload("res://game/biomes.gd")
 const LivingWorld = preload("res://game/living_world.gd")
+const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 
 const SKY_HUBS := [
 	{
@@ -41,6 +42,49 @@ var _moored_ships: Array[Dictionary] = []
 var _steam_puffs: Array[Dictionary] = []
 var _windmills: Array[Node3D] = []
 var _sway_pontoons: Array[Dictionary] = []
+var _crowd_walkers: Array[Dictionary] = []
+var _citadel_patrols: Array[Dictionary] = []
+var _region_ships: Array[Dictionary] = []
+
+func _apply_distance_lod(node: Node, max_dist := 1150.0, fade_margin := 140.0) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.visibility_range_end = max_dist
+		gi.visibility_range_end_margin = fade_margin
+	for c in node.get_children():
+		_apply_distance_lod(c, max_dist, fade_margin)
+
+func _add_crowd_walker(parent: Node3D, a: Vector3, b: Vector3, coat_col: Color, hat_col: Color, speed_val: float, phase: float) -> void:
+	var rig := Node3D.new()
+	parent.add_child(rig)
+	var coat_m := _mat("crowd_coat_" + coat_col.to_html(false), coat_col, 0.80)
+	var hat_m := _mat("crowd_hat_" + hat_col.to_html(false), hat_col, 0.72)
+	var skin_m := _mat("crowd_skin", Color("#eab98e"), 0.75)
+	_cyl(rig, 0.24, 0.30, 0.92, Vector3(0, 0.95, 0), coat_m, 8)
+	var hm := SphereMesh.new()
+	hm.radius = 0.20
+	hm.height = 0.40
+	_mesh_node(rig, hm, Vector3(0, 1.56, 0), skin_m)
+	_cyl(rig, 0.22, 0.26, 0.14, Vector3(0, 1.74, 0), hat_m, 8)
+	_cyl(rig, 0.10, 0.12, 0.60, Vector3(-0.11, 0.30, 0), hat_m, 6)
+	_cyl(rig, 0.10, 0.12, 0.60, Vector3(0.11, 0.30, 0), hat_m, 6)
+	_apply_distance_lod(rig, 900.0, 90.0)
+	_crowd_walkers.append({"node": rig, "a": a, "b": b, "speed": speed_val, "phase": phase})
+
+func _add_market_stall(parent: Node3D, pos: Vector3, yaw: float, stripe_col: Color) -> void:
+	var stall := Node3D.new()
+	stall.position = pos
+	stall.rotation.y = yaw
+	parent.add_child(stall)
+	var timber_dark := _mat("timber_dark", Color("#493324"), 0.90)
+	var awning_m := _mat("stall_" + stripe_col.to_html(false), stripe_col, 0.86, 0.0, 0.0, true)
+	var glow := _mat("glow_win", Color("#ffb756"), 0.4, 0.0, 1.45)
+	_box(stall, Vector3(3.4, 0.95, 1.7), Vector3(0, 0.48, 0), timber_dark)
+	for sx in [-1.5, 1.5]:
+		_cyl(stall, 0.09, 0.10, 2.7, Vector3(sx, 1.35, -0.7), timber_dark, 6)
+	_box(stall, Vector3(3.8, 0.12, 2.4), Vector3(0, 2.65, 0.15), awning_m, Vector3(0.24, 0, 0))
+	_box(stall, Vector3(0.28, 0.34, 0.28), Vector3(1.4, 2.15, 0.6), glow)
+	_apply_distance_lod(stall, 1050.0, 120.0)
 
 func _ready() -> void:
 	pass
@@ -321,6 +365,18 @@ func _build_sunbreak_shoals() -> void:
 	_cyl(atoll, 0.25, 0.35, 12.0, Vector3(-96.0, 6.0, -18.0), brass_mat, 8)
 	_box(atoll, Vector3(0.9, 1.1, 0.9), Vector3(-96.0, 12.2, -18.0), lantern_mat)
 	_rope_span(atoll, Vector3(-48.0, 9.5, 12.0), Vector3(-62.0, 7.0, -24.0), 2.8, 0.08, rope_mat, 7)
+	# Sprint G4 · Sunbreak coastal sea stacks, market bazaar stalls, moored trading skiff & villagers
+	TerrainStamp.build_sea_stack(self, atoll, "SunbreakEastStack", Vector3(96.0, -2.0, -48.0), 24.0, 62.0, 1.2)
+	TerrainStamp.build_sea_stack(self, atoll, "SunbreakNorthSpire", Vector3(-44.0, -2.0, -82.0), 16.0, 44.0, 2.8)
+	_add_market_stall(atoll, Vector3(-34.0, 3.8, 2.0), 0.35, Color("#d4573b"))
+	_add_market_stall(atoll, Vector3(-46.0, 3.8, -6.0), -0.45, Color("#2f7e8a"))
+	var dory := _box(atoll, Vector3(3.4, 1.1, 8.8), Vector3(-94.0, 0.55, -2.0), wood_deck, Vector3(0, 0.28, 0))
+	_box(dory, Vector3(2.2, 0.9, 3.2), Vector3(0, 0.75, 0.5), lantern_mat)
+	_apply_distance_lod(dory, 1200.0, 120.0)
+	_region_ships.append({"node": dory, "base_y": 0.55, "phase": 0.9})
+	_add_crowd_walker(atoll, Vector3(-56.0, 3.8, 8.0), Vector3(-26.0, 3.8, 26.0), Color("#cf6041"), Color("#3e5456"), 0.42, 0.2)
+	_add_crowd_walker(atoll, Vector3(-76.0, 1.1, -18.0), Vector3(-94.0, 1.1, -18.0), Color("#3c737c"), Color("#c99c4d"), 0.38, 1.5)
+	_add_crowd_walker(atoll, Vector3(-32.0, 3.8, -8.0), Vector3(-48.0, 3.8, 8.0), Color("#467a57"), Color("#4f3827"), 0.35, 2.7)
 
 # ==============================================================================
 # 2) CALDERA HOT SPRINGS · Steaming Pools & Colossal SOLSTICE BALLOON SKY-HUB!
@@ -502,6 +558,17 @@ void fragment() {
 		hub.add_child(ship)
 		_rope_span(hub, b_pos + Vector3.UP * 1.5, s_pos + Vector3(0, -4.0, 0), 2.4, 0.24, rope_mat, 5)
 		_moored_ships.append({"node": ship, "base_y": s_pos.y, "phase": float(idx) * 2.1})
+	# Sprint G4 · Solstice geothermal rim stacks, sky-deck copper boilers, market stalls & sky-riggers
+	TerrainStamp.build_sea_stack(self, root, "SolsticeThermalStackW", Vector3(c.x - 310.0, -4.0, c.z + 240.0), 34.0, 118.0, 0.9)
+	TerrainStamp.build_sea_stack(self, root, "SolsticeThermalStackE", Vector3(c.x + 285.0, -4.0, c.z - 210.0), 38.0, 132.0, 2.3)
+	for bx in [-42.0, 42.0]:
+		var boiler := _cyl(hub, 2.2, 2.6, 5.2, Vector3(bx, 2.6, -26.0), brass_mat, 10)
+		_apply_distance_lod(boiler, 1300.0, 140.0)
+	_add_market_stall(hub, Vector3(-16.0, 0.0, -27.5), 0.0, Color("#e09c38"))
+	_add_market_stall(hub, Vector3(12.0, 0.0, -27.5), 0.0, Color("#b84333"))
+	_add_crowd_walker(hub, Vector3(-44.0, 0.0, -24.0), Vector3(36.0, 0.0, -24.0), Color("#b55b3c"), Color("#2c3844"), 0.45, 0.4)
+	_add_crowd_walker(hub, Vector3(-34.0, 0.0, 25.0), Vector3(28.0, 0.0, 25.0), Color("#387279"), Color("#d6a34a"), 0.40, 1.8)
+	_add_crowd_walker(hub, Vector3(-30.0, -8.6, -22.0), Vector3(30.0, -8.6, -22.0), Color("#634d39"), Color("#c45538"), 0.36, 3.1)
 
 func _build_npc_airship(length: float, bag_col: Color, stripe_col: Color) -> Node3D:
 	var ship := Node3D.new()
@@ -571,6 +638,22 @@ func _build_red_arch_pirate_reef() -> void:
 	for i in 7:
 		var rib_pos := Vector3(c.x + 75.0 + float(i) * 14.0, 3.5, c.z - 95.0 + float(i) * 8.0)
 		_box(root, Vector3(1.6, 18.0, 2.2), rib_pos, wood_deck, Vector3(0.32, 0.45, -0.45))
+	# Sprint G4 · Red-Arch sandstone stack silhouettes, cliff watch bridge, moored Corsair ship & crew
+	var terra_rock := _rock_mat
+	TerrainStamp.build_sea_stack(self, root, "RedArchReefNeedleW", Vector3(c.x - 295.0, -4.0, c.z - 220.0), 32.0, 148.0, 1.7, terra_rock)
+	TerrainStamp.build_sea_stack(self, root, "RedArchReefNeedleE", Vector3(c.x + 255.0, -4.0, c.z - 165.0), 28.0, 122.0, 3.1, terra_rock)
+	var cliff_walk := _box(root, Vector3(36.0, 0.85, 6.5), Vector3(c.x - 165.0, 42.0, c.z - 72.0), wood_deck, Vector3(0, 0.65, 0))
+	_apply_distance_lod(cliff_walk, 1300.0, 140.0)
+	_box(root, Vector3(1.4, 1.4, 1.4), Vector3(c.x - 150.0, 44.0, c.z - 64.0), pirate_red)
+	var corsair := _build_npc_airship(54.0, Color("#3e3136"), Color("#d64332"))
+	corsair.position = Vector3(c.x + 24.0, 26.0, c.z + 18.0)
+	corsair.rotation.y = -0.48
+	root.add_child(corsair)
+	_apply_distance_lod(corsair, 1700.0, 180.0)
+	_moored_ships.append({"node": corsair, "base_y": 26.0, "phase": 1.35})
+	_add_market_stall(root, cove_pier + Vector3(0.0, 0.6, -2.5), 0.35, Color("#9e312b"))
+	_add_crowd_walker(root, cove_pier + Vector3(-18.0, 0.6, 2.0), cove_pier + Vector3(18.0, 0.6, 2.0), Color("#7d2e29"), Color("#242930"), 0.44, 0.7)
+	_add_crowd_walker(root, cove_pier + Vector3(-12.0, 0.6, -2.0), cove_pier + Vector3(10.0, 0.6, -2.0), Color("#3b444f"), Color("#d14834"), 0.39, 2.2)
 
 # ==============================================================================
 # 4) CLOUD-DECK CITADEL · Billowing Cloud Sea & 550 m Brass Fortress Spires
@@ -638,6 +721,19 @@ func _build_cloud_deck_citadel() -> void:
 		_box(top, Vector3(58.0, 3.6, 6.4), Vector3(side * 68.0, 18.0, -44.0), brass_mat)
 		_box(top, Vector3(2.8, 3.2, 2.8), Vector3(side * 96.0, 21.5, -44.0), lantern_mat)
 		_add_windmill(top, Vector3(side * 42.0, 0.0, 38.0), 18.0, 9.0)
+	# Sprint G4 · Cloud-Deck Citadel Admiralty colonnades, orbiting Patrol Airships & Deck Officers
+	var crimson_flag := _mat("banner_red", Color("#c94b38"), 0.86, 0.0, 0.0, true)
+	for sx in [-45.0, -15.0, 15.0, 45.0]:
+		var col_p := _cyl(top, 0.45, 0.55, 8.5, Vector3(sx, 4.2, -26.0), brass_mat, 8)
+		_apply_distance_lod(col_p, 1450.0, 150.0)
+		var flg := _box(top, Vector3(0.20, 1.4, 3.4), Vector3(sx, 8.2, -27.5), crimson_flag)
+		_apply_distance_lod(flg, 1450.0, 150.0)
+	for pi in 2:
+		var pat := _build_npc_airship(68.0, Color("#e8edf2"), Color("#c8933c"))
+		root.add_child(pat)
+		_citadel_patrols.append({"node": pat, "center": c + Vector3(0.0, 58.0 + float(pi) * 26.0, -18.0), "radius": 185.0 + float(pi) * 70.0, "speed": 0.14 if pi == 0 else -0.11, "phase": float(pi) * PI})
+	_add_crowd_walker(top, Vector3(-52.0, 0.0, -21.0), Vector3(52.0, 0.0, -21.0), Color("#263f63"), Color("#e8c15d"), 0.42, 0.5)
+	_add_crowd_walker(top, Vector3(-28.0, 0.0, 22.0), Vector3(28.0, 0.0, 22.0), Color("#465d78"), Color("#c84638"), 0.38, 1.9)
 
 # ==============================================================================
 # 5) EPIC DISTANT FRAMING HORIZON MASSIFS (320–480 m silhouettes from frame 1!)
@@ -706,6 +802,28 @@ func tick(clock: float, dt: float) -> void:
 		p_node.rotation.z = sin(clock * 0.95 + ph) * 0.014
 	for mill in _windmills:
 		mill.rotation.z -= dt * 1.35
+	for rs in _region_ships:
+		var sn: Node3D = rs["node"]
+		var ph: float = float(rs["phase"])
+		sn.position.y = float(rs["base_y"]) + sin(clock * 1.15 + ph) * 0.22
+		sn.rotation.z = sin(clock * 0.9 + ph) * 0.05
+	for cw in _crowd_walkers:
+		var rig: Node3D = cw["node"]
+		var pa: Vector3 = cw["a"]
+		var pb: Vector3 = cw["b"]
+		var t: float = 0.5 + 0.5 * sin(clock * float(cw["speed"]) + float(cw["phase"]))
+		rig.position = pa.lerp(pb, t)
+		var dv: Vector3 = (pb - pa) * (1.0 if cos(clock * float(cw["speed"]) + float(cw["phase"])) >= 0.0 else -1.0)
+		if dv.length_squared() > 0.01:
+			rig.rotation.y = atan2(dv.x, dv.z)
+	for cp in _citadel_patrols:
+		var ship: Node3D = cp["node"]
+		var cen: Vector3 = cp["center"]
+		var rad: float = float(cp["radius"])
+		var ang: float = float(cp["phase"]) + clock * float(cp["speed"])
+		ship.position = cen + Vector3(cos(ang) * rad, sin(clock * 0.5 + float(cp["phase"])) * 4.5, sin(ang) * rad)
+		var tangent := Vector3(-sin(ang), 0.0, cos(ang)) * signf(float(cp["speed"]))
+		ship.rotation.y = atan2(tangent.x, -tangent.z)
 	# Animate rising billowing geothermal hot-spring steam columns!
 	for sp in _steam_puffs:
 		var node: MeshInstance3D = sp["node"]

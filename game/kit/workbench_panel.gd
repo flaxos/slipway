@@ -22,8 +22,8 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -360
 	offset_right = 360
-	offset_top = -195
-	offset_bottom = 195
+	offset_top = -225
+	offset_bottom = 225
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 
@@ -76,7 +76,7 @@ func _ready() -> void:
 		_buttons[rid] = btn
 
 	_status_lbl = Label.new()
-	_status_lbl.text = "Press [1-5] or click a recipe to mill planks, twine rope, or forge brass fittings."
+	_status_lbl.text = "Press [1-6] or click a recipe to craft, repair T1, or smelt Volcanic Ore."
 	_status_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	_status_lbl.add_theme_font_size_override("font_size", 11)
 	col.add_child(_status_lbl)
@@ -91,9 +91,10 @@ func sync_from(bay_save) -> void:
 	if bay_save == null:
 		return
 	var r: Dictionary = bay_save.resources
-	_stock_lbl.text = "Stockpile  ·  Driftwood: %d   Scrap: %d   Brass: %d   Planks: %d   Rope: %d   Fittings: %d   Spools: %d" % [
+	_stock_lbl.text = "Dw:%d  Sc:%d  Br:%d  Pl:%d  Rp:%d  Ft:%d  Silk:%d  Ore:%d  Spools:%d" % [
 		int(r.get("driftwood", 0)), int(r.get("scrap", 0)), int(r.get("brass", 0)),
-		int(r.get("planks", 0)), int(r.get("rope", 0)), int(r.get("fittings", 0)), int(bay_save.cable_spools),
+		int(r.get("planks", 0)), int(r.get("rope", 0)), int(r.get("fittings", 0)),
+		int(r.get("caldera_silk", 0)), int(r.get("volcanic_ore", 0)), int(bay_save.cable_spools),
 	]
 	for i in Workbench.RECIPES.size():
 		var rec: Dictionary = Workbench.RECIPES[i]
