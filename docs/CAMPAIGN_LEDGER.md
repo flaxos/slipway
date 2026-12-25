@@ -1099,3 +1099,23 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Beat 4 Sky Dirigible & Twilight Cliffs (`g3-04-beat4-dirigible-sky-scale.png`): [g3-04-beat4-dirigible-sky-scale.png](evidence/g3-bay-showcase/g3-04-beat4-dirigible-sky-scale.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest across Phase A (`P2–P6 + G3`) in First Light Bay (dusk ambience, drydock sparks, spatial harbour audio mix, rig cable feel & raid defense cadence) remains deferred to human validation. **Phase A Complete.** **Next ready dependency:** Sprint **W1 · Terrain stamps & cliff rebuild** on stacked branch `feat/phase-b-living-archipelago`.
+
+## Sprint W1 · Terrain stamps & cliff rebuild (2026-12-25)
+
+**Version / files** — Reusable modular `TerrainStamp` kit (`build_sea_stack`, `build_cliff_shelf`, `build_plateau`, `build_cave_mesa`, `build_sea_arch`) with faceted decagonal basalt columns, Poly Haven rock normal/roughness material, lush sage cliff crowns, carved cave nooks with glowing crystal/lantern interior, fly-through sea arches, and dynamically registered walkable cliff-top build plateaus (`FirstLightBay.extra_surfaces` + `FirstLightBay.extra_sockets` wired into `BayBuilder`) on `feat/phase-b-living-archipelago`:
+- Stamp Kit & upgraded Bay cliffs: [game/terrain/terrain_stamp.gd](../game/terrain/terrain_stamp.gd), [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd), [game/kit/bay_builder.gd](../game/kit/bay_builder.gd)
+- Verification suite: [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run under isolated `XDG_DATA_HOME`):**
+- [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/w1-terrain-stamps`), and native `--low` Compatibility 1280×720 (verifies `>=3` stamped walkable cliff terraces & `>=6` clifftop sockets, Cliff Net climb to `First Light Bluff Terrace` `10.6 m` build, high `24 m` `West Overlook Plateau` Tavern build, Harbour Skiff entering east-facing `WestCoveGrotto` cavern, `0`-collision `Albatross` fly-through beneath `First Light Sea Arch`, and cold save reload).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd), [tests/kit_build_test.gd](../tests/kit_build_test.gd), [tests/g3_bay_showcase_test.gd](../tests/g3_bay_showcase_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ Chase sweep median **3.94 ms** (p95 **4.11 ms**, 3,051 calls, 433,441 primitives); OpenGL `--low` Compatibility Chase sweep median **5.06 ms** (p95 **5.60 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/w1-terrain-stamps/`):**
+  - Cliff Bluff Terrace (`10.6 m`) Watch Shack build behind Lookout railing: [w1-01-bluff-terrace-cliff-build.png](evidence/w1-terrain-stamps/w1-01-bluff-terrace-cliff-build.png)
+  - Tapered decagonal `24 m` `West Overlook Plateau` topped by Slipway Lantern Tavern: [w1-02-high-overlook-plateau-town.png](evidence/w1-terrain-stamps/w1-02-high-overlook-plateau-town.png)
+  - Illuminated `West Cove Grotto` sea-cave mouth entered cleanly by Harbour Skiff: [w1-03-west-cove-sea-cave-grotto.png](evidence/w1-terrain-stamps/w1-03-west-cove-sea-cave-grotto.png)
+  - Tapered basalt `First Light Sea Arch` threaded cleanly by `Albatross` at `148 km/h`: [w1-04-albatross-sea-arch-pass.png](evidence/w1-terrain-stamps/w1-04-albatross-sea-arch-pass.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of cliff-top socket snapping angles and West Cove sea-cave piloting remains deferred to human validation. **Next ready dependency:** Sprint **P7 · Neighbour hubs** (Barnacle Jack's, Kiln Bay, Wren's Grotto, Port Orlov & Blackwater interactive trade, crew recruitment & blueprint NPC hubs).

@@ -89,6 +89,13 @@ func all_world_sockets() -> Array[Dictionary]:
 			"accepts": bs["accepts"],
 			"owner_id": "first_light_base",
 		})
+	for es in FirstLightBay.extra_sockets:
+		socks.append({
+			"world_pos": (es["offset"] as Vector3) + FirstLightBay.CENTER,
+			"world_dir": (es["dir"] as Vector3).normalized(),
+			"accepts": es["accepts"],
+			"owner_id": "first_light_plateau",
+		})
 	for p in placed:
 		var piece := KitCatalog.get_piece(str(p["kit_id"]))
 		if piece == null:
@@ -161,7 +168,7 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 		for k in piece.cost:
 			if int(resources.get(k, 0)) < int(piece.cost[k]):
 				return {"ok": false, "reason": "Need %s" % piece.cost_text()}
-		if pos.distance_to(FirstLightBay.CENTER) > 220.0:
+		if pos.distance_to(FirstLightBay.CENTER) > 280.0:
 			return {"ok": false, "reason": "Too far from First Light Bay"}
 	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on deck)
 	var is_mount: bool = piece.has_tag("rig_mount") or piece.has_tag("crane") or piece.has_tag("workbench") or piece.has_tag("fuel") or piece.has_tag("building")
