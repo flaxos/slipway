@@ -24,3 +24,4 @@ Rules: download at the smallest resolution that works (1K maps by default), keep
 | Wren's Grotto and Kiln expansion models | Project Blender pipeline | Project | Original | `game/assets/wrens-grotto/`, `game/assets/kiln-expansion/` | No |
 | Universal Animation Library (Godot Standard humanoid base rig + 46 animations) | Quaternius (`J-Ponzo/gltf-universal-animation-library`) | Quaternius | CC0 | `art/aviator/quaternius/AnimationLibrary_Godot_Standard.gltf` (source only) | No |
 | Stylized Aviator character + bespoke Ghibli outfit & 21 clips | Project Blender pipeline (`art/aviator/build.py`) + Quaternius base rig | Project / Quaternius | CC0 + Original | `game/assets/aviator/aviator.glb` | No |
+| Hand-painted Kit Texture Atlas (planks, rope, riveted brass, terracotta) | Nano Banana (`image-generator`) | Project (generated) | Original (generated) | `game/assets/textures/kit_atlas_painted.png` | No |

@@ -962,3 +962,25 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Sprinting on foot across cruising 310 m `CSS Sovereign Dawn` flight deck beside Albatross (`Sprint_Loop`, `41 km/h`, `298 m`): [p1-06-carrier-deck-on-foot.png](evidence/p1-aviator-on-foot/p1-06-carrier-deck-on-foot.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of feel, climb snap tolerances, Harbour Skiff handling around pilings, swimming transitions off First Light Beach, and deck walking aboard cruising `CSS Sovereign Dawn` remains deferred to human validation. **Next ready dependency:** Sprint **G3 · Buildings, kit & world polish** (textured wood & weathered metal, detailed harbour silhouettes, and interior cabin warm lighting).
+
+## Sprint P2 · Kit & build mode (2026-12-25)
+
+**Version / files** — Reusable snap-fit `KitPiece` catalog (10 starter pieces: `piling_post`, `wharf_deck`, `walkway_ramp`, `rope_bridge`, `stairs_flight`, `pylon_post`, `crane_davit`, `workbench_shed`, `fuel_pump_dock`, `watch_lantern_shack`), hand-painted Studio Ghibli 1024×1024 texture atlas under `npr_toon.gdshader` UV sub-quadrant crop, Build Mode (`[B]`) with magnetic socket snapping, green/red ghost placement, pull-back build camera, 100%-refund deconstruction (`[X]`), walkable built decks & stairs, beach/wharf salvage nodes, Dev Town Author Mode (`[F9]`) prefab JSON export/import round-trip, and strict `bay.pieces` save validation on `feat/phase-a-bay-slice`:
+- Kit catalog, builder & painted atlas: [game/kit/kit_piece.gd](../game/kit/kit_piece.gd), [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/kit/bay_builder.gd](../game/kit/bay_builder.gd), [game/assets/textures/kit_atlas_painted.png](../game/assets/textures/kit_atlas_painted.png), [docs/ASSET_LICENCES.md](ASSET_LICENCES.md)
+- Runtime, HUD, shaders & persistence: [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd), [game/control_settings.gd](../game/control_settings.gd), [game/settings_panel.gd](../game/settings_panel.gd), [game/shaders/npr_toon.gdshader](../game/shaders/npr_toon.gdshader), [game/rendering/npr_pipeline.gd](../game/rendering/npr_pipeline.gd)
+- Verification suite: [tests/kit_build_test.gd](../tests/kit_build_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/kit_build_test.gd](../tests/kit_build_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p2-kit-and-build-mode`), and native `--low` Compatibility 1280×720 (verifies 10+ `KitPiece` definitions, beach salvage harvest, socket snap & pull-back build camera, first piece placed in **10.3 s** from fresh save `< 180 s`, `100%` refund deconstruct, 12-piece walkable wharf + `+1.95 m` stairs ascent, Dev `[F9]` Town Author prefab JSON export/import round-trip, cold save reload, and `0 scrip`).
+- [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd) (`converted=3109`), [tests/g2_sea_sky_test.gd](../tests/g2_sea_sky_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** First Light Bay median **3.77 ms** (p95 **4.21 ms**), Kiln Bay median **4.03 ms** (p95 **4.12 ms**), Chase sweep median **3.69 ms** (p95 **3.83 ms**).
+- **Loop-metric baseline:** Time to first placed piece = **10.3 s** (`< 3 min` gate passed), `scrip == 0` with zero trades.
+- **Visually inspected native 1280×720 captures (`docs/evidence/p2-kit-and-build-mode/`):**
+  - Build mode pull-back camera, ghost snap preview & open socket markers: [p2-01-build-mode-ghost-snap.png](evidence/p2-kit-and-build-mode/p2-01-build-mode-ghost-snap.png)
+  - 12-piece snapped waterfront wharf with painted timber planks, rope bridge, crane & fuel pump dock: [p2-02-twelve-piece-wharf-built.png](evidence/p2-kit-and-build-mode/p2-02-twelve-piece-wharf-built.png)
+  - First Light Beach Shipwright Workbench shed: [p2-03-workbench-shed-beach.png](evidence/p2-kit-and-build-mode/p2-03-workbench-shed-beach.png)
+  - Dev Town Author `[F9]` free placement & Harbour Watch Shack: [p2-04-town-author-prefab.png](evidence/p2-kit-and-build-mode/p2-04-town-author-prefab.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of ghost snap comfort along diagonal piers and manual Town Author editing remains deferred to human validation. **Next ready dependency:** Sprint **P3 · Salvage & workbench** (wreck field, skiff/plane grapple salvage, workbench crafting recipes).

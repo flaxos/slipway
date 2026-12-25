@@ -21,6 +21,8 @@ const ACTION_DEFS := [
 	{"id": "tool_2", "label": "Tool 2 · Salvage Hook", "default": KEY_2, "group": "actions"},
 	{"id": "tool_3", "label": "Tool 3 · Oil Lantern", "default": KEY_3, "group": "actions"},
 	{"id": "tool_next", "label": "Cycle Belt Tool", "default": KEY_Q, "group": "actions"},
+	{"id": "build_mode", "label": "Build Kit Mode", "default": KEY_B, "group": "actions"},
+	{"id": "deconstruct", "label": "Deconstruct / Refund", "default": KEY_X, "group": "actions"},
 	{"id": "rigging_view", "label": "Aerial Rigging View", "default": KEY_I, "group": "actions"},
 	{"id": "carrier_helm", "label": "310m Carrier Helm", "default": KEY_H, "group": "actions"},
 	{"id": "chart_table", "label": "Archipelago Chart", "default": KEY_M, "group": "actions"},

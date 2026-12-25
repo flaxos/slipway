@@ -28,6 +28,9 @@ const LeviathanView = preload("res://game/leviathan_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const BaySkiff = preload("res://game/world/bay_skiff.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const BayBuilder = preload("res://game/kit/bay_builder.gd")
 const NprPipeline = preload("res://game/rendering/npr_pipeline.gd")
 const SeaSkyFx = preload("res://game/rendering/sea_sky_fx.gd")
 
@@ -76,8 +79,23 @@ var hub_views := {}
 # Player
 var pilot_walk: PilotWalk
 var skiff: BaySkiff
+var bay_builder: BayBuilder
 var plane: Node3D
 var _held_crate: Dictionary = {}
+
+# P2 Build Mode & Dev Town Author Mode
+var build_mode := false
+var town_author := false
+var build_idx := 1  # wharf_deck default
+var build_yaw := 0.0
+var _build_ghost: Node3D
+var _build_ghost_id := ""
+var _build_ghost_pos := Vector3.ZERO
+var _build_ghost_yaw := 0.0
+var _build_ghost_snapped := false
+var _build_ghost_valid := false
+var _build_ghost_reason := ""
+var _socket_markers: Node3D
 var propellers: Array[Node3D] = []
 var cam: Camera3D
 var audio_cues: Node
@@ -247,6 +265,12 @@ func _make_world() -> void:
 	skiff.pos = FirstLightBay.SKIFF_MOORING
 	skiff.yaw = FirstLightBay.SKIFF_MOORING_YAW
 	add_child(skiff)
+	bay_builder = BayBuilder.new()
+	bay_builder.name = "BayBuilder"
+	add_child(bay_builder)
+	_socket_markers = Node3D.new()
+	_socket_markers.name = "BuildSocketMarkers"
+	add_child(_socket_markers)
 	# Authored neighbour hubs (ambient NPC scenery until P7 turns them into trade/recruit hubs).
 	var grotto := preload("res://game/grotto_buildings.gd").new()
 	grotto.name = "WrensGrotto"
@@ -424,6 +448,8 @@ func _start_session(args: PackedStringArray) -> void:
 	if skiff != null and not save.skiff.is_empty():
 		skiff.restore(save.skiff)
 	mode = save.mode
+	if bay_builder != null:
+		bay_builder.restore_from_save(save.pieces, save)
 	pilot_walk.set_tool_slot(save.tool_slot)
 	if mode == "foot":
 		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
@@ -452,6 +478,10 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.pos.y + Leviathan.DECK_OFFSET_Y
 	var f := FirstLightBay.walkable_floor_near(pos, current)
+	if bay_builder != null:
+		var kf := bay_builder.walkable_floor_y(pos, current)
+		if kf > f:
+			f = kf
 	if f > -100.0:
 		return f
 	var slip := Slipway.walkable_floor_y(pos, -1000.0)
@@ -459,11 +489,13 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 		return slip
 	return Blackwater.walkable_cave_floor_y(pos, current)
 
-## Any walkable surface the aviator can stand on (beach, wharf, lookout deck, carrier deck, Jack's, cave docks).
+## Any walkable surface the aviator can stand on (beach, wharf, built kit decks, lookout deck, carrier deck, Jack's, cave docks).
 func walkable_at(pos: Vector3) -> bool:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.is_on_deck(pos)
 	if FirstLightBay.walkable_floor(pos) > -100.0:
+		return true
+	if bay_builder != null and bay_builder.has_walkable_at(pos):
 		return true
 	if Blackwater.walkable_cave_floor_y(pos, 1.2) > -100.0:
 		return true
@@ -498,6 +530,8 @@ func board() -> bool:
 		return board_from_boat()
 	if not near_craft():
 		return false
+	if build_mode:
+		set_build_mode(false)
 	mode = "craft"
 	if skiff != null:
 		skiff.seated = false
@@ -512,6 +546,8 @@ func board() -> bool:
 func board_skiff() -> bool:
 	if not near_skiff():
 		return false
+	if build_mode:
+		set_build_mode(false)
 	if pilot_walk.is_carrying():
 		_drop_held_crate()
 	mode = "boat"
@@ -644,6 +680,11 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_2] = Input.is_physical_key_pressed(control_settings.key_for("tool_2"))
 	keys[KEY_3] = Input.is_physical_key_pressed(control_settings.key_for("tool_3"))
 	keys[KEY_Q] = Input.is_physical_key_pressed(control_settings.key_for("tool_next"))
+	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
+	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
+	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
+	for kc in [KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]:
+		keys[kc] = Input.is_physical_key_pressed(kc)
 	step_input(dt, {
 		"power": float(axes["power"]), "nose": float(axes["nose"]), "turn": float(axes["turn"]),
 		"walk": raw_power, "walk_turn": raw_turn, "sprint": bool(keys[KEY_SHIFT]), "keys": keys,
@@ -728,44 +769,247 @@ func _drop_held_crate() -> void:
 	audio_cues.sound("mooring")
 	flash("Set down %s." % lbl)
 
+func _nearest_salvage_node(reach := 4.2) -> Dictionary:
+	if bay == null:
+		return {}
+	var best := {}
+	var best_d := reach
+	for sn in bay.salvage_nodes:
+		if int(sn.get("charges", 0)) <= 0:
+			continue
+		var wp: Vector3 = sn["world_pos"]
+		if absf(wp.y - pilot_walk.pos.y) > 2.4:
+			continue
+		var d := Vector2(wp.x - pilot_walk.pos.x, wp.z - pilot_walk.pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = sn
+	return best
+
+func _harvest_salvage_node(sn: Dictionary) -> void:
+	if sn.is_empty() or int(sn.get("charges", 0)) <= 0:
+		return
+	sn["charges"] = int(sn["charges"]) - 1
+	var yld: Dictionary = sn.get("yield", {})
+	var parts: Array[String] = []
+	for k in yld:
+		var amt := int(yld[k])
+		save.resources[k] = int(save.resources.get(k, 0)) + amt
+		parts.append("+%d %s" % [amt, str(k).capitalize()])
+	var n: Node3D = sn.get("node")
+	if n != null:
+		var sc := 0.35 + 0.65 * (float(sn["charges"]) / maxf(1.0, float(sn["max_charges"])))
+		n.scale = Vector3.ONE * sc
+		n.visible = int(sn["charges"]) > 0
+	pilot_walk.swing_tool()
+	audio_cues.sound("mooring")
+	flash("Salvaged %s (%s)." % [str(sn["label"]), ", ".join(parts)])
+
+func set_build_mode(enabled: bool) -> void:
+	build_mode = enabled and mode == "foot"
+	if not build_mode:
+		if _build_ghost != null and is_instance_valid(_build_ghost):
+			_build_ghost.queue_free()
+		_build_ghost = null
+		_build_ghost_id = ""
+		for c in _socket_markers.get_children():
+			c.queue_free()
+		return
+	_update_build_ghost()
+	_refresh_socket_markers()
+	flash("Build Mode ready (%s). [Q/E] Rotate · [F] Place · [X] Deconstruct (100%% Refund)." % ("TOWN AUTHOR" if town_author else "Standard"))
+
+func set_town_author(enabled: bool) -> void:
+	town_author = enabled
+	if enabled and not build_mode and mode == "foot":
+		set_build_mode(true)
+	elif build_mode:
+		_update_build_ghost()
+	flash("Town Author Mode: %s (unlimited free snap placement & prefab save/load)." % ("ON" if town_author else "OFF"))
+
+func save_town_prefab(prefab_name: String, path: String, origin := FirstLightBay.CENTER) -> Error:
+	if bay_builder == null:
+		return ERR_UNAVAILABLE
+	return bay_builder.save_prefab_file(prefab_name, path, origin)
+
+func load_town_prefab(path: String, origin := FirstLightBay.CENTER, rot_yaw := 0.0, replace := true) -> int:
+	if bay_builder == null:
+		return 0
+	var count: int = bay_builder.load_prefab_file(path, origin, rot_yaw, replace, save)
+	for rec in bay_builder.placed:
+		npr.convert_subtree(rec.get("node"))
+	if build_mode:
+		_refresh_socket_markers()
+	return count
+
+func _active_kit_piece() -> Resource:
+	var pieces: Array = KitCatalog.all_pieces()
+	if pieces.is_empty():
+		return null
+	return pieces[clampi(build_idx, 0, pieces.size() - 1)]
+
+func _update_build_ghost() -> void:
+	if not build_mode or bay_builder == null:
+		return
+	var kp: Resource = _active_kit_piece()
+	if kp == null:
+		return
+	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+	var cursor: Vector3 = pilot_walk.pos + wf * 4.8
+	cursor.y = pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y
+	var snap: Dictionary = bay_builder.resolve_snap(cursor, build_yaw, kp, 5.6)
+	_build_ghost_pos = snap["pos"]
+	_build_ghost_yaw = float(snap["yaw"])
+	_build_ghost_snapped = bool(snap["snapped"])
+	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources)
+	_build_ghost_valid = bool(chk["ok"])
+	_build_ghost_reason = str(chk["reason"])
+	if _build_ghost == null or not is_instance_valid(_build_ghost) or _build_ghost_id != str(kp.id):
+		if _build_ghost != null and is_instance_valid(_build_ghost):
+			_build_ghost.queue_free()
+		_build_ghost_id = str(kp.id)
+		_build_ghost = KitVisuals.build_piece_node(_build_ghost_id, true, _build_ghost_valid)
+		add_child(_build_ghost)
+	else:
+		KitVisuals.update_ghost_tint(_build_ghost, _build_ghost_valid)
+	_build_ghost.position = _build_ghost_pos
+	_build_ghost.rotation.y = -_build_ghost_yaw
+
+func _refresh_socket_markers() -> void:
+	if _socket_markers == null or bay_builder == null:
+		return
+	for c in _socket_markers.get_children():
+		c.queue_free()
+	if not build_mode:
+		return
+	var mat_ok := StandardMaterial3D.new()
+	mat_ok.albedo_color = Color("#46efc0", 0.72)
+	mat_ok.emission_enabled = true
+	mat_ok.emission = Color("#46efc0")
+	mat_ok.emission_energy_multiplier = 1.4
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.24
+	ring.outer_radius = 0.38
+	ring.rings = 14
+	ring.ring_segments = 6
+	for ws in bay_builder.all_world_sockets():
+		var wp: Vector3 = ws["world_pos"]
+		if wp.distance_to(pilot_walk.pos) > 36.0:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = ring
+		mi.material_override = mat_ok
+		mi.position = wp + Vector3.UP * 0.08
+		_socket_markers.add_child(mi)
+
+func _try_place_active_piece() -> bool:
+	_update_build_ghost()
+	var kp: Resource = _active_kit_piece()
+	if kp == null or not _build_ghost_valid:
+		flash(_build_ghost_reason if not _build_ghost_reason.is_empty() else "Cannot place here.")
+		return false
+	var rec: Dictionary = bay_builder.place_piece(str(kp.id), _build_ghost_pos, _build_ghost_yaw, town_author, save)
+	if rec.is_empty():
+		return false
+	npr.convert_subtree(rec.get("node"))
+	_refresh_socket_markers()
+	_update_build_ghost()
+	audio_cues.sound("mooring")
+	flash("Placed %s (%d total pieces)." % [str(kp.display_name), bay_builder.placed.size()])
+	_save_now()
+	return true
+
+func _try_deconstruct_nearest() -> bool:
+	if bay_builder == null:
+		return false
+	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+	var probe := pilot_walk.pos + wf * 3.8
+	var rec: Dictionary = bay_builder.nearest_placed(probe, 5.5)
+	if rec.is_empty():
+		rec = bay_builder.nearest_placed(pilot_walk.pos, 5.5)
+	if rec.is_empty():
+		flash("No built kit piece in reach to deconstruct.")
+		return false
+	var kp := KitCatalog.get_piece(str(rec["kit_id"]))
+	var res := bay_builder.deconstruct_piece(str(rec["id"]), save, not town_author)
+	if res.is_empty():
+		return false
+	_refresh_socket_markers()
+	_update_build_ghost()
+	audio_cues.sound("radio_click")
+	var tag := "100%% cost refunded (%s)" % kp.cost_text() if kp != null and not town_author else "Removed"
+	flash("Deconstructed %s · %s." % [kp.display_name if kp != null else str(rec["kit_id"]), tag])
+	_save_now()
+	return true
+
 func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
-	if pressed.has(KEY_1):
-		pilot_walk.set_tool_slot(0)
-	elif pressed.has(KEY_2):
-		pilot_walk.set_tool_slot(1)
-	elif pressed.has(KEY_3):
-		pilot_walk.set_tool_slot(2)
-	elif pressed.has(KEY_Q):
-		pilot_walk.cycle_tool(1)
+	if pressed.has(KEY_F9):
+		set_town_author(not town_author)
+		return
+	if pressed.has(KEY_B) and pilot_walk.travel_state == "ground":
+		set_build_mode(not build_mode)
+		return
 
-	if pressed.has(KEY_E):
-		if near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
-			if board_skiff():
+	if build_mode:
+		for i in 9:
+			if pressed.has(KEY_1 + i):
+				build_idx = i
+				_update_build_ghost()
+		if pressed.has(KEY_0):
+			build_idx = 9
+			_update_build_ghost()
+		if pressed.has(KEY_Q):
+			build_yaw = wrapf(build_yaw - PI * 0.5, -PI, PI)
+			_update_build_ghost()
+		elif pressed.has(KEY_E):
+			build_yaw = wrapf(build_yaw + PI * 0.5, -PI, PI)
+			_update_build_ghost()
+		if pressed.has(KEY_F):
+			_try_place_active_piece()
+		elif pressed.has(KEY_X):
+			_try_deconstruct_nearest()
+	else:
+		if pressed.has(KEY_1):
+			pilot_walk.set_tool_slot(0)
+		elif pressed.has(KEY_2):
+			pilot_walk.set_tool_slot(1)
+		elif pressed.has(KEY_3):
+			pilot_walk.set_tool_slot(2)
+		elif pressed.has(KEY_Q):
+			pilot_walk.cycle_tool(1)
+
+		if pressed.has(KEY_E):
+			if near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
+				if board_skiff():
+					return
+			if board():
 				return
-		if board():
-			return
 
-	if pressed.has(KEY_F):
-		if pilot_walk.travel_state == "climb":
-			var mid_y := (float(pilot_walk.active_climbable.get("bottom_y", 0.0)) + float(pilot_walk.active_climbable.get("top_y", 1.0))) * 0.5
-			pilot_walk.release_climb(pilot_walk.pos.y >= mid_y)
-			return
-		if pilot_walk.is_carrying():
-			_drop_held_crate()
-			return
-		var crate := _nearest_crate()
-		if not crate.is_empty() and pilot_walk.travel_state == "ground":
-			_pickup_crate(crate)
-			return
-		var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
-		if not climb.is_empty():
-			pilot_walk.start_climb(climb)
-			flash("Climbing %s (W/S climb, Space/F release)." % str(climb["label"]))
-			return
-		if pilot_walk.travel_state == "ground":
-			pilot_walk.swing_tool()
-			audio_cues.sound("radio_click")
-			flash("%s swing." % pilot_walk.active_tool_name())
+		if pressed.has(KEY_F):
+			if pilot_walk.travel_state == "climb":
+				var mid_y := (float(pilot_walk.active_climbable.get("bottom_y", 0.0)) + float(pilot_walk.active_climbable.get("top_y", 1.0))) * 0.5
+				pilot_walk.release_climb(pilot_walk.pos.y >= mid_y)
+				return
+			if pilot_walk.is_carrying():
+				_drop_held_crate()
+				return
+			var crate := _nearest_crate()
+			if not crate.is_empty() and pilot_walk.travel_state == "ground":
+				_pickup_crate(crate)
+				return
+			var salv := _nearest_salvage_node()
+			if not salv.is_empty() and pilot_walk.travel_state == "ground":
+				_harvest_salvage_node(salv)
+				return
+			var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
+			if not climb.is_empty():
+				pilot_walk.start_climb(climb)
+				flash("Climbing %s (W/S climb, Space/F release)." % str(climb["label"]))
+				return
+			if pilot_walk.travel_state == "ground":
+				pilot_walk.swing_tool()
+				audio_cues.sound("radio_click")
+				flash("%s swing." % pilot_walk.active_tool_name())
 
 	var prev: Vector3 = pilot_walk.pos
 	var prev_state: String = pilot_walk.travel_state
@@ -834,7 +1078,10 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		var floor_here := _walk_floor_query(pilot_walk.pos, pilot_walk.floor_y)
 		if floor_here > -100.0:
 			pilot_walk.floor_y = floor_here
-			pilot_walk.surface_name = FirstLightBay.surface_name(pilot_walk.pos)
+			var s_nm := FirstLightBay.surface_name(pilot_walk.pos)
+			pilot_walk.surface_name = s_nm if not s_nm.is_empty() else "Built Wharf"
+	if build_mode:
+		_update_build_ghost()
 
 func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_E):
@@ -916,10 +1163,14 @@ func _update_camera(dt: float, forward: Vector3) -> void:
 	var look: Vector3
 	if mode == "foot":
 		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
-		var dist := 7.2 if pilot_walk.travel_state == "climb" else 6.4
-		var height := 2.4 if pilot_walk.travel_state == "swim" else 3.1
-		goal = pilot_walk.pos - wf * dist + Vector3.UP * height
-		look = pilot_walk.pos + wf * 2.5 + Vector3.UP * (0.95 if pilot_walk.travel_state == "swim" else 1.45)
+		if build_mode:
+			goal = pilot_walk.pos - wf * 10.4 + Vector3.UP * 8.2
+			look = _build_ghost_pos if _build_ghost != null else (pilot_walk.pos + wf * 4.2 + Vector3.UP * 0.8)
+		else:
+			var dist := 7.2 if pilot_walk.travel_state == "climb" else 6.4
+			var height := 2.4 if pilot_walk.travel_state == "swim" else 3.1
+			goal = pilot_walk.pos - wf * dist + Vector3.UP * height
+			look = pilot_walk.pos + wf * 2.5 + Vector3.UP * (0.95 if pilot_walk.travel_state == "swim" else 1.45)
 	elif mode == "boat" and skiff != null:
 		var bf := Vector3(sin(skiff.yaw), 0.0, -cos(skiff.yaw))
 		goal = skiff.pos - bf * 9.2 + Vector3.UP * 4.1
@@ -1056,7 +1307,9 @@ func _update_hud(dt: float) -> void:
 		spd = absf(skiff.speed)
 	elif mode == "foot":
 		spd = pilot_walk.last_speed
-		if pilot_walk.travel_state == "climb":
+		if build_mode:
+			phase = "Town Author" if town_author else "Build Mode"
+		elif pilot_walk.travel_state == "climb":
 			phase = "Climbing"
 		elif pilot_walk.travel_state == "swim":
 			phase = "Swimming"
@@ -1067,46 +1320,71 @@ func _update_hud(dt: float) -> void:
 		elif pilot_walk.surface_kind == "carrier":
 			phase = "Carrier Deck"
 	cockpit_hud.update_flight_instruments(phase, spd, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle if mode == "craft" else 0.0, 1.0, false, (sim.on_step and mode == "craft"))
-	cockpit_hud.update_belt(mode == "foot", pilot_walk.tool_slot, [
+	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
 		ControlSettings.key_label(control_settings.key_for("tool_1")),
 		ControlSettings.key_label(control_settings.key_for("tool_2")),
 		ControlSettings.key_label(control_settings.key_for("tool_3")),
 	])
+	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), save.resources, town_author, _build_ghost_snapped, _build_ghost_valid, _build_ghost_reason)
 	var primary := {}
 	var secondary: Array = []
 	var coach := ""
 	if mode == "foot":
-		if pilot_walk.travel_state == "climb":
-			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Let go of %s" % str(pilot_walk.active_climbable.get("label", "Ladder"))}
-		elif near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
-			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % SKIFF_NAME}
-		elif near_craft():
-			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % CRAFT_NAME}
-		if pilot_walk.is_carrying():
-			var item := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Set down %s" % pilot_walk.carrying_label}
-			if primary.is_empty():
-				primary = item
-			else:
-				secondary.append(item)
-		else:
-			var crate := _nearest_crate()
-			if not crate.is_empty():
-				var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}
-				if primary.is_empty():
-					primary = p_crate
+		if build_mode:
+			var active_kp: Resource = _active_kit_piece()
+			if active_kp != null:
+				if _build_ghost_valid:
+					primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Place %s (%s)" % [str(active_kp.display_name), "Free" if town_author else active_kp.cost_text()]}
 				else:
-					secondary.append(p_crate)
-			if pilot_walk.travel_state != "climb":
-				var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
-				if not climb.is_empty():
-					var p_climb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Climb %s" % str(climb["label"])}
+					coach = _build_ghost_reason
+			var near_p: Dictionary = bay_builder.nearest_placed(pilot_walk.pos + Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw)) * 3.8, 5.5) if bay_builder != null else {}
+			if near_p.is_empty() and bay_builder != null:
+				near_p = bay_builder.nearest_placed(pilot_walk.pos, 5.5)
+			if not near_p.is_empty():
+				var near_kp := KitCatalog.get_piece(str(near_p["kit_id"]))
+				var near_lbl: String = str(near_kp.display_name) if near_kp != null else str(near_p["kit_id"])
+				secondary.append({"key": KEY_X, "key_label": ControlSettings.key_label(control_settings.key_for("deconstruct")), "verb": "Refund %s" % near_lbl})
+			secondary.append({"key": KEY_B, "key_label": ControlSettings.key_label(control_settings.key_for("build_mode")), "verb": "Exit Build"})
+		else:
+			if pilot_walk.travel_state == "climb":
+				primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Let go of %s" % str(pilot_walk.active_climbable.get("label", "Ladder"))}
+			elif near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
+				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % SKIFF_NAME}
+			elif near_craft():
+				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % CRAFT_NAME}
+			if pilot_walk.is_carrying():
+				var item := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Set down %s" % pilot_walk.carrying_label}
+				if primary.is_empty():
+					primary = item
+				else:
+					secondary.append(item)
+			else:
+				var crate := _nearest_crate()
+				if not crate.is_empty():
+					var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}
 					if primary.is_empty():
-						primary = p_climb
+						primary = p_crate
 					else:
-						secondary.append(p_climb)
-		if primary.is_empty():
-			coach = "W/S move · Shift sprint · Space jump · 1-3 tool belt · Board %s (west) or %s (east)" % [SKIFF_NAME, CRAFT_NAME]
+						secondary.append(p_crate)
+				var salv := _nearest_salvage_node()
+				if not salv.is_empty():
+					var p_salv := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Salvage %s" % str(salv["label"])}
+					if primary.is_empty():
+						primary = p_salv
+					else:
+						secondary.append(p_salv)
+				if pilot_walk.travel_state != "climb":
+					var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
+					if not climb.is_empty():
+						var p_climb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Climb %s" % str(climb["label"])}
+						if primary.is_empty():
+							primary = p_climb
+						else:
+							secondary.append(p_climb)
+			if primary.is_empty():
+				coach = "W/S move · Shift sprint · F salvage · B build kit · E board %s/%s" % [SKIFF_NAME, CRAFT_NAME]
 	elif mode == "boat":
+		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		if boat_near_craft():
 			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % CRAFT_NAME}
 		else:
@@ -1119,6 +1397,8 @@ func _update_hud(dt: float) -> void:
 		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step onto Sovereign Dawn Deck" if sim.on_deck else "Step ashore"}
 	elif sim.wet and sim.speed < 9.0:
 		coach = "Taxi alongside a dock or beach, then slow below %d km/h to step ashore" % roundi(STEP_ASHORE_SPEED * 3.6)
+	if mode == "craft":
+		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 	cockpit_hud.update_prompts(primary, secondary, coach, dt)
 	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · derelict cove" if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])
 	cockpit_hud.tick_radio(dt)
@@ -1133,6 +1413,8 @@ func capture_state() -> void:
 		save.foot_yaw = pilot_walk.yaw
 	if skiff != null:
 		save.skiff = skiff.snapshot()
+	if bay_builder != null:
+		bay_builder.sync_to_save(save)
 	save.craft = sim.snapshot()
 
 func _save_now() -> void:

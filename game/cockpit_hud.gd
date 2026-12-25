@@ -50,6 +50,11 @@ var controls_btn: Button
 var belt_panel: PanelContainer
 var _belt_buttons: Array[Button] = []
 var _belt_visible := false
+var build_panel: PanelContainer
+var _build_status_lbl: Label
+var _build_stock_lbl: Label
+var _build_buttons: Array[Button] = []
+var _build_visible := false
 var radio_card: RadioCard
 var cable_spools := 0
 var cable_cap := 4
@@ -77,6 +82,7 @@ func _ready() -> void:
 	_build_instruments()
 	_build_controls_footer()
 	_build_belt()
+	_build_kit_panel()
 	reticle = _BrassReticle.new()
 	reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -418,7 +424,9 @@ func _sync_visibility() -> void:
 	instruments_panel.visible = shown
 	controls_panel.visible = shown
 	if belt_panel != null:
-		belt_panel.visible = shown and _belt_visible
+		belt_panel.visible = shown and _belt_visible and not _build_visible
+	if build_panel != null:
+		build_panel.visible = shown and _build_visible and not _board_open
 	action_tray.visible = shown and not _board_open
 	if not shown and radio_card != null:
 		radio_card.visible = false
@@ -465,7 +473,7 @@ func update_belt(shown: bool, active_slot: int, key_labels := ["1", "2", "3"]) -
 	_belt_visible = shown
 	if belt_panel == null:
 		return
-	belt_panel.visible = hud_panel.visible and _belt_visible
+	belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible
 	if not belt_panel.visible:
 		return
 	var names := ["Hammer", "Hook", "Lantern"]
@@ -474,6 +482,95 @@ func update_belt(shown: bool, active_slot: int, key_labels := ["1", "2", "3"]) -
 		var on := (i == active_slot)
 		var kl := str(key_labels[i]) if i < key_labels.size() else str(i + 1)
 		b.text = "[%s] %s" % [kl, names[i]]
+		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
+		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
+
+func _build_kit_panel() -> void:
+	build_panel = PanelContainer.new()
+	build_panel.anchor_top = 1.0
+	build_panel.anchor_bottom = 1.0
+	build_panel.offset_left = 20
+	build_panel.offset_right = 964
+	build_panel.offset_top = -176
+	build_panel.offset_bottom = -96
+	build_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	build_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 6, true))
+	add_child(build_panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 4)
+	build_panel.add_child(col)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	col.add_child(top)
+	_build_status_lbl = Label.new()
+	_build_status_lbl.text = "BUILD KIT MODE  ·  [Q/E] Rotate  [F] Place  [X] Deconstruct (100% Refund)"
+	_build_status_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	_build_status_lbl.add_theme_font_size_override("font_size", 11)
+	_build_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(_build_status_lbl)
+
+	_build_stock_lbl = Label.new()
+	_build_stock_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
+	_build_stock_lbl.add_theme_font_size_override("font_size", 11)
+	top.add_child(_build_stock_lbl)
+
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	col.add_child(grid)
+
+	var names := ["1 Piling", "2 Wharf", "3 Walk", "4 Bridge", "5 Stairs", "6 Pylon", "7 Crane", "8 Bench", "9 Fuel", "0 Shack"]
+	for i in 10:
+		var b := Button.new()
+		b.text = names[i]
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 10)
+		b.add_theme_color_override("font_color", Palette.PARCHMENT)
+		b.add_theme_stylebox_override("normal", _secondary_normal)
+		b.add_theme_stylebox_override("hover", _secondary_hover)
+		var kc := KEY_1 + i if i < 9 else KEY_0
+		b.pressed.connect(func() -> void: action_requested.emit(kc))
+		grid.add_child(b)
+		_build_buttons.append(b)
+	build_panel.visible = false
+
+func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String) -> void:
+	_build_visible = shown
+	if action_tray != null:
+		action_tray.offset_left = 20 if _build_visible else 326
+	if build_panel == null:
+		return
+	build_panel.visible = hud_panel.visible and _build_visible and not _board_open
+	if belt_panel != null:
+		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible
+	if not build_panel.visible:
+		return
+	var prefix := "TOWN AUTHOR [F9] FREE" if town_author else "BUILD KIT"
+	var snap_txt := "SNAP READY" if snapped else "FREE GRID"
+	var st_txt := reason if not valid and not reason.is_empty() else snap_txt
+	_build_status_lbl.text = "%s  ·  %s  ·  [Q/E] Rotate  [F] Place  [X] Refund  [B] Exit" % [prefix, st_txt]
+	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT))
+	_build_stock_lbl.text = "Dw:%d  Sc:%d  Pl:%d  Rp:%d  Br:%d  Ft:%d" % [
+		int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
+		int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
+	]
+	var short_names := {
+		"piling_post": "Piling", "wharf_deck": "Wharf", "walkway_ramp": "Walkway",
+		"rope_bridge": "Bridge", "stairs_flight": "Stairs", "pylon_post": "Pylon",
+		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
+		"watch_lantern_shack": "Watch Hut",
+	}
+	for i in mini(_build_buttons.size(), catalog_items.size()):
+		var kp: Resource = catalog_items[i]
+		var key_n := str((i + 1) % 10)
+		var b := _build_buttons[i]
+		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
+		b.text = "[%s] %s (%s)" % [key_n, sname, "Free" if town_author else kp.cost_text()]
+		var on := (i == active_idx)
 		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
 		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
 

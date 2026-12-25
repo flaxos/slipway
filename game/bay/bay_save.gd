@@ -133,6 +133,15 @@ func restore(data: Variant) -> bool:
 		return false
 	if not b.get("pieces") is Array:
 		return false
+	for raw_p in b["pieces"]:
+		if not raw_p is Dictionary:
+			return false
+		var pd: Dictionary = raw_p
+		if not pd.get("id") is String or not pd.get("kit_id") is String:
+			return false
+		var ppos: Variant = _vec3(pd.get("pos"))
+		if ppos == null or not _is_num(pd.get("yaw", 0.0)):
+			return false
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false

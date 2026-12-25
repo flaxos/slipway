@@ -27,7 +27,7 @@ const LOOKOUT_Y := 10.6
 ## Walkable surfaces in local XZ: [min_x, max_x, min_z, max_z, floor_y, name, is_ellipse].
 const SURFACES := [
 	[-42.0, 42.0, 56.0, 88.0, BEACH_Y, "First Light Beach", true],
-	[-2.2, 2.2, 8.0, 52.0, DECK_Y, "Old Wharf", false],
+	[-2.2, 2.2, 8.0, 57.5, DECK_Y, "Old Wharf", false],
 	[-6.5, 6.5, 5.5, 13.5, DECK_Y, "Wharf T-Head", false],
 	[7.5, 16.5, 85.4, 92.8, LOOKOUT_Y, "Cliff Lookout", false],
 ]
@@ -61,7 +61,24 @@ const CLIMBABLES := [
 ]
 
 var salvage_piles: Array[Node3D] = []
+var salvage_nodes: Array[Dictionary] = []
 var carry_crates: Array[Dictionary] = []
+
+## Starter snap sockets around Old Wharf, Wharf T-Head, and First Light Beach plots (Sprint P2).
+const STARTER_SOCKETS := [
+	{"offset": Vector3(-6.5, DECK_Y, 11.5), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(6.5, DECK_Y, 11.5), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(0.0, DECK_Y, 5.5), "dir": Vector3(0.0, 0.0, -1.0), "accepts": ["dock", "walkway", "piling"]},
+	{"offset": Vector3(-2.2, DECK_Y, 24.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(2.2, DECK_Y, 24.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(-2.2, DECK_Y, 36.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(2.2, DECK_Y, 36.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(-2.2, DECK_Y, 48.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "piling"]},
+	{"offset": Vector3(2.2, DECK_Y, 48.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "piling"]},
+	{"offset": Vector3(0.0, DECK_Y, 52.0), "dir": Vector3(0.0, 0.0, 1.0), "accepts": ["dock", "walkway"]},
+	{"offset": Vector3(-10.0, BEACH_Y, 64.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": ["workbench", "building", "shelter", "rig_mount"]},
+	{"offset": Vector3(10.0, BEACH_Y, 64.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": ["workbench", "building", "shelter", "rig_mount"]},
+]
 var _builder: Node3D
 var _timber: ShaderMaterial
 var _timber_dark: ShaderMaterial
@@ -276,16 +293,16 @@ func _build_wharf() -> void:
 			var h := 1.2 if snapped else 4.2
 			var lean := Vector3(0.06 * sin(float(zi) + sx), 0.0, 0.05 * cos(float(zi) * 1.7))
 			_cyl(wharf, 0.22, 0.27, h, Vector3(float(sx), DECK_Y - 2.2 + h * 0.5, z), _timber_dark, 7, lean)
-	# Deck planks with gaps and a few missing or warped boards.
-	for pi in 44:
-		var z := 51.5 - float(pi) * 1.0
+	# Deck planks extending cleanly onto First Light Beach (z = 57.0..8.0) with rustic gaps.
+	for pi in 50:
+		var z := 57.0 - float(pi) * 1.0
 		if pi % 9 == 4 or pi % 13 == 7:
 			continue
 		var warp := 0.03 * sin(float(pi) * 1.9)
 		_box(wharf, Vector3(4.2, 0.12, 0.86), Vector3(0.0, DECK_Y - 0.06, z), _timber if pi % 3 else _timber_dark, Vector3(warp, 0.0, warp * 0.6))
-	# Stringers keep the deck visually continuous over the missing boards.
+	# Stringers keep the deck visually continuous onto beach & over missing boards.
 	for sx in [-1.6, 0.0, 1.6]:
-		_box(wharf, Vector3(0.22, 0.22, 44.0), Vector3(float(sx), DECK_Y - 0.24, 30.0), _timber_dark)
+		_box(wharf, Vector3(0.22, 0.22, 49.5), Vector3(float(sx), DECK_Y - 0.24, 32.5), _timber_dark)
 	# T-head landing stage.
 	for pi in 8:
 		_box(wharf, Vector3(13.0, 0.12, 0.9), Vector3(0.0, DECK_Y - 0.06, 6.0 + float(pi) * 1.0), _timber if pi % 2 else _timber_dark)
@@ -368,14 +385,16 @@ func _build_ruins() -> void:
 	_box(self, Vector3(1.8, 0.2, 0.2), Vector3(-40.3, BEACH_Y - 0.1, 58.5), _rust, Vector3(0.5, 0.2, 0.3))
 
 func _build_salvage_piles() -> void:
-	# Visible salvage waiting for hands-on collection in P3 (driftwood and scrap nodes).
+	# Visible salvage waiting for hands-on collection (P2-P4: driftwood, scrap, rope, planks).
+	salvage_nodes.clear()
 	var crags := Archipelago.shared_crag_meshes()
 	var specs := [
-		{"kind": "driftwood", "pos": Vector3(-44.0, BEACH_Y, 64.0)},
-		{"kind": "driftwood", "pos": Vector3(-10.0, BEACH_Y, 82.0)},
-		{"kind": "driftwood", "pos": Vector3(46.0, BEACH_Y, 76.0)},
-		{"kind": "scrap", "pos": Vector3(14.0, BEACH_Y, 80.0)},
-		{"kind": "scrap", "pos": Vector3(-34.0, BEACH_Y, 84.0)},
+		{"id": "bay_dw_beach", "kind": "driftwood", "label": "Washed Driftwood", "pos": Vector3(-4.0, BEACH_Y, 59.0), "yield": {"driftwood": 6}},
+		{"id": "bay_dw_west", "kind": "driftwood", "label": "Driftwood Timber Stack", "pos": Vector3(-28.0, BEACH_Y, 64.0), "yield": {"driftwood": 6, "rope": 2}},
+		{"id": "bay_dw_south", "kind": "driftwood", "label": "Driftwood Beam Pile", "pos": Vector3(-10.0, BEACH_Y, 82.0), "yield": {"driftwood": 6}},
+		{"id": "bay_dw_east", "kind": "driftwood", "label": "East Cove Driftwood", "pos": Vector3(36.0, BEACH_Y, 72.0), "yield": {"driftwood": 5, "rope": 2}},
+		{"id": "bay_sc_east", "kind": "scrap", "label": "Rusted Boiler Scrap", "pos": Vector3(14.0, BEACH_Y, 74.0), "yield": {"scrap": 4}},
+		{"id": "bay_sc_west", "kind": "scrap", "label": "Salvaged Iron Plate", "pos": Vector3(-26.0, BEACH_Y, 78.0), "yield": {"scrap": 4, "brass": 1}},
 	]
 	for i in specs.size():
 		var spec: Dictionary = specs[i]
@@ -385,6 +404,17 @@ func _build_salvage_piles() -> void:
 		pile.set_meta("salvage_kind", spec["kind"])
 		add_child(pile)
 		salvage_piles.append(pile)
+		salvage_nodes.append({
+			"id": str(spec["id"]),
+			"kind": str(spec["kind"]),
+			"label": str(spec["label"]),
+			"world_pos": CENTER + (spec["pos"] as Vector3),
+			"yield": (spec["yield"] as Dictionary).duplicate(),
+			"charges": 4,
+			"max_charges": 4,
+			"cooldown": 0.0,
+			"node": pile,
+		})
 		if str(spec["kind"]) == "driftwood":
 			for j in 6:
 				var a := float(j) * 1.1 + float(i)
