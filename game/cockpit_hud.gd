@@ -574,7 +574,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 	var total_pages := maxi(1, ceili(float(catalog_items.size()) / 10.0))
 	var prefix := "TOWN AUTHOR [F9] FREE" if town_author else "BUILD KIT"
 	var snap_txt := "SNAP READY" if snapped else "FREE GRID"
-	var st_txt := reason if not valid and not reason.is_empty() else snap_txt
+	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
 	_build_status_lbl.text = "%s (%d/%d) · %s · [Tab] Page [Q/E] Rot [F] Place [X] Refund [B] Exit" % [prefix, page + 1, total_pages, st_txt]
 	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT))
 	_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [

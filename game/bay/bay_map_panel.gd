@@ -15,8 +15,8 @@ const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 
-const WORLD_SPAN := 3600.0  ## Half-extent in metres shown on chart (-3600..+3600)
-const STORM_WALL_M := 2650.0
+const WORLD_SPAN := 6000.0  ## Half-extent in metres shown on chart (-6000..+6000, matching 4,480 m Storm Wall)
+const STORM_WALL_M := 4480.0
 
 
 class _ChartCanvas extends Control:
@@ -89,7 +89,7 @@ class _ChartCanvas extends Control:
 			draw_string(font, Vector2(size.x - 168, 18), "CALDERA SPRINGS (NE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#e4be7a", 0.78))
 			draw_string(font, Vector2(12, size.y - 8), "RED-ARCH REEF (SW)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#df9376", 0.78))
 			draw_string(font, Vector2(size.x - 156, size.y - 8), "SUNBREAK SHOALS (SE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#7ed4c0", 0.78))
-			draw_string(font, c + Vector2(-46, -storm_r + 13), "STORM WALL · 2.65 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#96d4dc", 0.85))
+			draw_string(font, c + Vector2(-46, -storm_r + 13), "STORM WALL · 4.48 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#96d4dc", 0.85))
 
 		var home_pos: Vector3 = FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)
 		var home_px := _world_to_px(home_pos)
@@ -411,7 +411,7 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 	_outpost_summary_lbl.text = "Outposts (%d/4): %s" % [save.claimed_outposts.size(), " · ".join(op_lines)]
 
 	var frontier_pin_lbl := "Storm Wall Frontier (N)"
-	var frontier_pin_pos := Vector3(0.0, 24.0, -2800.0)
+	var frontier_pin_pos := Vector3(0.0, 24.0, -4850.0)
 	if not fpois.is_empty():
 		frontier_pin_lbl = str(fpois[0]["label"])
 		frontier_pin_pos = fpois[0]["pos"] as Vector3

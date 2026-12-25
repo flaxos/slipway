@@ -9,11 +9,24 @@ const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Contact = preload("res://game/shore_contact.gd")
 
+const MAX_CANTILEVER_HOPS := 2
+const SHALLOW_SHORE_REACH_M := 16.5
+const OUTPOST_BUILD_RADIUS_M := 78.0
+const FRONTIER_BUILD_RADIUS_M := 95.0
+
 signal bay_changed()
 
-var placed: Array[Dictionary] = []   # {"id", "kit_id", "pos": Vector3, "yaw": float, "hp": int, "node": Node3D}
+var placed: Array[Dictionary] = []   # {"id", "kit_id", "pos": Vector3, "yaw": float, "hp": int, "support_hops": int, "node": Node3D}
 var _next_seq := 1
 var _prefab_cache: Dictionary = {}
+var _bay_outposts = null
+var _frontier_content = null
+var _terrain_stamps = null
+
+func set_world_context(outposts, frontier_content = null, terrain_stamps = null) -> void:
+	_bay_outposts = outposts
+	_frontier_content = frontier_content
+	_terrain_stamps = terrain_stamps
 
 static func make_piece_id(seq: int) -> String:
 	return "kp_%04d" % seq
@@ -45,6 +58,7 @@ func restore_from_save(save_pieces: Array, bay_save = null) -> void:
 		var hp := int(d.get("hp", piece.max_hp))
 		_spawn_entry(pid, kit_id, wpos, wyaw, hp)
 		_next_seq += 1
+	recompute_support(bay_save)
 	if bay_save != null:
 		sync_to_save(bay_save)
 
@@ -74,6 +88,7 @@ func _spawn_entry(pid: String, kit_id: String, wpos: Vector3, wyaw: float, hp: i
 		"pos": wpos,
 		"yaw": wyaw,
 		"hp": hp,
+		"support_hops": 0,
 		"node": vis,
 	}
 	placed.append(rec)
@@ -159,34 +174,243 @@ func resolve_snap(cursor_pos: Vector3, user_yaw: float, piece: Resource, max_sna
 				snapped = true
 	return {"pos": best_pos, "yaw": best_yaw, "snapped": snapped}
 
-func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = []) -> Dictionary:
+## Checks whether `pos` lies inside First Light Bay OR any claimed Outpost / claimed Frontier Island.
+func is_in_buildable_zone(pos: Vector3, bay_save = null) -> bool:
+	if pos.distance_to(FirstLightBay.CENTER) <= 280.0:
+		return true
+	if bay_save != null and _bay_outposts != null:
+		for s in _bay_outposts.SITES:
+			if str(s["id"]) in bay_save.claimed_outposts:
+				var sp: Vector3 = s["pos"]
+				if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= OUTPOST_BUILD_RADIUS_M:
+					return true
+	if bay_save != null and _frontier_content != null and _frontier_content.get("_pois") is Dictionary:
+		for cid in _frontier_content._pois:
+			if str(cid) in bay_save.frontier_claims:
+				var p: Dictionary = _frontier_content._pois[cid]
+				if p.has("pos"):
+					var fp: Vector3 = p["pos"]
+					if Vector2(pos.x - fp.x, pos.z - fp.z).length() <= FRONTIER_BUILD_RADIUS_M:
+						return true
+	return false
+
+## Returns solid natural ground / plateau / wharf / outpost-pad elevation near `pos`, or -1000 if open water/air.
+func ground_support_y(pos: Vector3, bay_save = null) -> float:
+	var best := FirstLightBay.walkable_floor_near(pos, pos.y)
+	if _terrain_stamps != null and _terrain_stamps.has_method("walkable_floor_near"):
+		best = maxf(best, float(_terrain_stamps.call("walkable_floor_near", pos, pos.y)))
+	if _bay_outposts != null:
+		for s in _bay_outposts.SITES:
+			var sp: Vector3 = s["pos"]
+			if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= 13.5 and absf(pos.y - sp.y) <= 2.6:
+				best = maxf(best, sp.y)
+	if bay_save != null and _frontier_content != null and _frontier_content.get("_pois") is Dictionary:
+		for cid in _frontier_content._pois:
+			if str(cid) in bay_save.frontier_claims:
+				var p: Dictionary = _frontier_content._pois[cid]
+				if p.has("pos"):
+					var fp: Vector3 = p["pos"]
+					if Vector2(pos.x - fp.x, pos.z - fp.z).length() <= 28.0 and absf(pos.y - fp.y) <= 3.5:
+						best = maxf(best, fp.y)
+	return best
+
+## Distance from `pos` (XZ) to the nearest natural First Light wharf/beach or claimed outpost/frontier shoreline.
+func _dist_to_shore_anchor(pos: Vector3, bay_save = null) -> float:
+	var best := 99999.0
+	var loc := pos - FirstLightBay.CENTER
+	# First Light Old Wharf (x in [-6.5..6.5], z in [5..52]) and curved Beach (x in [-52..52], z in [47..72])
+	var dx_w := maxf(0.0, absf(loc.x) - 6.5)
+	var dz_w := maxf(0.0, maxf(5.0 - loc.z, loc.z - 52.0))
+	best = minf(best, Vector2(dx_w, dz_w).length())
+	var dx_b := maxf(0.0, absf(loc.x) - 50.0)
+	var dz_b := maxf(0.0, maxf(47.0 - loc.z, loc.z - 72.0))
+	best = minf(best, Vector2(dx_b, dz_b).length())
+	if _bay_outposts != null:
+		for s in _bay_outposts.SITES:
+			var sp: Vector3 = s["pos"]
+			best = minf(best, Vector2(pos.x - sp.x, pos.z - sp.z).length())
+	if bay_save != null and _frontier_content != null and _frontier_content.get("_pois") is Dictionary:
+		for cid in _frontier_content._pois:
+			if str(cid) in bay_save.frontier_claims:
+				var p: Dictionary = _frontier_content._pois[cid]
+				if p.has("pos"):
+					var fp: Vector3 = p["pos"]
+					best = minf(best, Vector2(pos.x - fp.x, pos.z - fp.z).length())
+	return best
+
+static func _is_deck_or_span(piece: Resource) -> bool:
+	return piece.has_tag("dock") or piece.has_tag("walkway") or piece.has_tag("bridge") or piece.has_tag("stairs") or piece.has_tag("piling")
+
+static func _is_structural_foundation(piece: Resource) -> bool:
+	return piece.has_tag("piling") or piece.has_tag("dock") or piece.has_tag("walkway") or piece.has_tag("bridge") or piece.has_tag("stairs")
+
+func _is_direct_anchor(piece: Resource, pos: Vector3, bay_save = null) -> bool:
 	if piece == null:
-		return {"ok": false, "reason": "No piece selected"}
+		return false
+	# 1. Seabed Timber Piling Post anchors directly anywhere over cove/outpost waterline!
+	if piece.has_tag("piling") and pos.y <= FirstLightBay.DECK_Y + 2.2:
+		return true
+	# 2. Directly resting on solid natural ground, beach, cliff plateau, outpost pad, or authored TerrainStamp!
+	var gy := ground_support_y(pos, bay_save)
+	if gy > -100.0 and absf(pos.y - gy) <= 1.65:
+		return true
+	# 3. Shallow-water stilt structures right beside shore/wharf/claimed docks (waterline height only!)
+	if absf(pos.y - FirstLightBay.DECK_Y) <= 1.4 and _dist_to_shore_anchor(pos, bay_save) <= SHALLOW_SHORE_REACH_M:
+		return true
+	return false
+
+func _horizontal_reach(kp: Resource) -> float:
+	if kp == null:
+		return 2.0
+	var fp: Vector3 = kp.footprint
+	return maxf(fp.x, fp.z) * 0.5
+
+## Deterministic BFS structural solver. Computes `support_hops` for every placed piece
+## (0 = ground/seabed anchored, 1..2 = cantilevered span, -1 = unsupported/floating).
+func recompute_support(bay_save = null, exclude_id := "", extra_candidate := {}) -> Dictionary:
+	var items: Array[Dictionary] = []
+	for p in placed:
+		if str(p["id"]) == exclude_id:
+			continue
+		items.append(p)
+	if not extra_candidate.is_empty():
+		items.append(extra_candidate)
+
+	var hops: Dictionary = {}
+	var queue: Array[Dictionary] = []
+	for item in items:
+		var iid := str(item["id"])
+		var kp := KitCatalog.get_piece(str(item["kit_id"]))
+		if _is_direct_anchor(kp, item["pos"] as Vector3, bay_save):
+			hops[iid] = 0
+			queue.append(item)
+
+	# Multi-pass relaxation (handles vertical stacking on top of cantilevered decks cleanly)
+	var changed := true
+	var guard := 0
+	while changed and guard < 16:
+		changed = false
+		guard += 1
+		for a in items:
+			var aid := str(a["id"])
+			if not hops.has(aid):
+				continue
+			var ah := int(hops[aid])
+			var kp_a := KitCatalog.get_piece(str(a["kit_id"]))
+			if kp_a == null or not _is_structural_foundation(kp_a):
+				continue
+			var pa: Vector3 = a["pos"]
+			var ra := _horizontal_reach(kp_a)
+			var top_a := pa.y + (float(kp_a.ramp_rise_y) if kp_a.ramp_slope_z else float(kp_a.walkable_top_y))
+			for b in items:
+				var bid := str(b["id"])
+				if bid == aid:
+					continue
+				var kp_b := KitCatalog.get_piece(str(b["kit_id"]))
+				if kp_b == null:
+					continue
+				var pb: Vector3 = b["pos"]
+				var rb := _horizontal_reach(kp_b)
+				var dxz := Vector2(pa.x - pb.x, pa.z - pb.z).length()
+				var cur_bh: int = int(hops.get(bid, 999))
+
+				# Case A: Vertical mount sitting ON TOP of a supported deck / piling / foundation (inherits hops!)
+				if ah <= MAX_CANTILEVER_HOPS and dxz <= ra + 1.65 and (absf(pb.y - pa.y) <= 1.25 or absf(pb.y - top_a) <= 1.25):
+					var mount_h := ah
+					if kp_a.has_tag("piling") and _is_deck_or_span(kp_b):
+						mount_h = 0  # Piling Post directly beneath a deck anchors it to seabed (0 hops)!
+					if mount_h < cur_bh:
+						hops[bid] = mount_h
+						changed = true
+					continue
+
+				# Case B: Horizontal edge cantilever from supported deck/span to adjacent deck/walkway/bridge/stairs
+				if _is_deck_or_span(kp_b) and ah < MAX_CANTILEVER_HOPS:
+					var edge_lim := ra + rb + 1.6
+					var dy_lim := 2.8 if (kp_a.has_tag("stairs") or kp_b.has_tag("stairs") or kp_a.has_tag("walkway") or kp_b.has_tag("walkway")) else 1.25
+					if dxz <= edge_lim and absf(pb.y - pa.y) <= dy_lim:
+						var next_h := ah + 1
+						if next_h <= MAX_CANTILEVER_HOPS and next_h < cur_bh:
+							hops[bid] = next_h
+							changed = true
+
+	if exclude_id.is_empty() and extra_candidate.is_empty():
+		for p in placed:
+			p["support_hops"] = int(hops.get(str(p["id"]), -1))
+	return hops
+
+## Evaluates structural grounding for placing `piece` at `(pos, yaw)`.
+func evaluate_structural_support(piece: Resource, pos: Vector3, yaw: float, bay_save = null) -> Dictionary:
+	if piece == null:
+		return {"ok": false, "hops": -1, "label": "INVALID", "reason": "No piece selected"}
+	var cand := {"id": "__cand__", "kit_id": str(piece.id), "pos": pos, "yaw": yaw}
+	var hops := recompute_support(bay_save, "", cand)
+	var ch := int(hops.get("__cand__", -1))
+	if ch == 0:
+		return {"ok": true, "hops": 0, "label": "ANCHORED", "reason": ""}
+	if ch > 0 and ch <= MAX_CANTILEVER_HOPS:
+		return {"ok": true, "hops": ch, "label": "CANTILEVER %d/%d" % [ch, MAX_CANTILEVER_HOPS], "reason": ""}
+	# Give a clear, actionable plain-English engineering reason!
+	if _is_deck_or_span(piece):
+		if pos.y > FirstLightBay.DECK_Y + 1.6:
+			return {"ok": false, "hops": -1, "label": "UNSUPPORTED", "reason": "Floating deck — connect from stairs/plateau or add a Piling Post"}
+		return {"ok": false, "hops": -1, "label": "CANTILEVER LIMIT", "reason": "Exceeds %d-tile cantilever — drive a Timber Piling Post underneath" % MAX_CANTILEVER_HOPS}
+	if pos.y > FirstLightBay.DECK_Y + 1.5:
+		return {"ok": false, "hops": -1, "label": "FLOATING", "reason": "Floating building — needs cliff plateau or supported Wharf Deck underneath"}
+	return {"ok": false, "hops": -1, "label": "DEEP WATER", "reason": "Deep water — extend a supported Wharf Deck + Piling Post here first"}
+
+func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dictionary:
+	if town_author:
+		return {"ok": true, "reason": ""}
+	var before := recompute_support(bay_save)
+	var after := recompute_support(bay_save, pid)
+	for p in placed:
+		var other_id := str(p["id"])
+		if other_id == pid:
+			continue
+		if int(before.get(other_id, -1)) >= 0 and int(after.get(other_id, -1)) < 0:
+			var kp := KitCatalog.get_piece(str(p["kit_id"]))
+			var nm: String = str(kp.display_name) if kp != null else str(p["kit_id"])
+			return {"ok": false, "reason": "Cannot remove — supports %s (remove it first or add a Piling Post)" % nm}
+	return {"ok": true, "reason": ""}
+
+func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = [], bay_save = null) -> Dictionary:
+	if piece == null:
+		return {"ok": false, "reason": "No piece selected", "support": ""}
 	if not town_author:
 		if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
-			return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]"}
+			return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
 		for k in piece.cost:
 			if int(resources.get(k, 0)) < int(piece.cost[k]):
-				return {"ok": false, "reason": "Need %s" % piece.cost_text()}
-		if pos.distance_to(FirstLightBay.CENTER) > 280.0:
-			return {"ok": false, "reason": "Too far from First Light Bay"}
-	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on deck)
+				return {"ok": false, "reason": "Need %s" % piece.cost_text(), "support": ""}
+		if not is_in_buildable_zone(pos, bay_save):
+			return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
+	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on deck or piling under deck)
 	var is_mount: bool = piece.has_tag("rig_mount") or piece.has_tag("crane") or piece.has_tag("workbench") or piece.has_tag("fuel") or piece.has_tag("building")
 	for p in placed:
 		var other := KitCatalog.get_piece(str(p["kit_id"]))
 		var d_xz := Vector2(pos.x - (p["pos"] as Vector3).x, pos.z - (p["pos"] as Vector3).z).length()
 		var d_y := absf(pos.y - (p["pos"] as Vector3).y)
 		if d_y < 1.2 and d_xz < 1.4:
-			if is_mount and other != null and other.has_tag("dock") and not other.has_tag("building") and not other.has_tag("crane") and not other.has_tag("rig_mount"):
+			if is_mount and other != null and (other.has_tag("dock") or other.has_tag("piling")) and not other.has_tag("building") and not other.has_tag("crane") and not other.has_tag("rig_mount"):
 				continue
-			return {"ok": false, "reason": "Overlaps existing %s" % str(p["kit_id"])}
-	return {"ok": true, "reason": ""}
+			if piece.has_tag("piling") and other != null and other.has_tag("dock") and not other.has_tag("building"):
+				continue
+			if piece.has_tag("dock") and not piece.has_tag("building") and other != null and other.has_tag("piling"):
+				continue
+			return {"ok": false, "reason": "Overlaps existing %s" % str(p["kit_id"]), "support": ""}
+	if not town_author:
+		var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
+		if not bool(sup["ok"]):
+			return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
+		return {"ok": true, "reason": "", "support": str(sup["label"])}
+	return {"ok": true, "reason": "", "support": "FREE AUTHOR"}
 
 func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false, bay_save = null) -> Dictionary:
 	var piece := KitCatalog.get_piece(kit_id)
 	var res: Dictionary = bay_save.resources if bay_save != null else {}
 	var bps: Array = bay_save.unlocked_blueprints if bay_save != null else []
-	var chk := can_place(piece, pos, town_author, res, bps)
+	var chk := can_place(piece, pos, town_author, res, bps, bay_save)
 	if not bool(chk["ok"]):
 		return {}
 	if not town_author and bay_save != null:
@@ -195,6 +419,7 @@ func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false,
 	var pid := make_piece_id(_next_seq)
 	_next_seq += 1
 	var rec := _spawn_entry(pid, kit_id, pos, yaw, piece.max_hp)
+	recompute_support(bay_save)
 	sync_to_save(bay_save)
 	bay_changed.emit()
 	return rec
@@ -209,7 +434,10 @@ func nearest_placed(world_pos: Vector3, reach := 5.5) -> Dictionary:
 			best = p
 	return best
 
-func deconstruct_piece(pid: String, bay_save = null, refund := true) -> Dictionary:
+func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author := false) -> Dictionary:
+	var chk := can_deconstruct(pid, bay_save, town_author)
+	if not bool(chk["ok"]):
+		return {"blocked": true, "reason": str(chk["reason"])}
 	for i in placed.size():
 		if str(placed[i]["id"]) != pid:
 			continue
@@ -222,6 +450,7 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true) -> Dictiona
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 		placed.remove_at(i)
+		recompute_support(bay_save)
 		sync_to_save(bay_save)
 		bay_changed.emit()
 		return rec
