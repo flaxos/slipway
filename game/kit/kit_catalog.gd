@@ -240,6 +240,19 @@ static func _specs() -> Array[Dictionary]:
 			"function_tags": ["bunkhouse", "housing", "shelter", "building"],
 			"sockets": _cardinal_sockets(2.2, 2.2, 0.0, deck_links),
 		},
+		{
+			"id": "flak_turret_dock",
+			"display_name": "Flak Watch Turret",
+			"category": "defence",
+			"summary": "Twin-barrel brass & iron AA/anti-skiff turret defending the bay automatically.",
+			"cost": {"planks": 2, "scrap": 2, "fittings": 1},
+			"footprint": Vector3(3.4, 3.6, 3.4),
+			"walkable_half": Vector2(1.7, 1.7),
+			"walkable_top_y": 0.0,
+			"max_hp": 180,
+			"function_tags": ["turret", "defence", "building"],
+			"sockets": _cardinal_sockets(1.7, 1.7, 0.0, deck_links),
+		},
 	]
 
 static func all_pieces() -> Array:

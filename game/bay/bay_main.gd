@@ -33,6 +33,7 @@ const Workbench = preload("res://game/kit/workbench.gd")
 const WorkbenchPanel = preload("res://game/kit/workbench_panel.gd")
 const BayLogistics = preload("res://game/bay/bay_logistics.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const BayRaids = preload("res://game/bay/bay_raids.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -88,6 +89,7 @@ var skiff: BaySkiff
 var bay_builder: BayBuilder
 var logistics: BayLogistics
 var visitors: BayVisitors
+var raids: BayRaids
 var visitor_panel: VisitorBoardPanel
 var visitor_open := false
 var rig_anchor_id := ""
@@ -294,6 +296,10 @@ func _make_world() -> void:
 	visitors.name = "BayVisitors"
 	add_child(visitors)
 	visitors.setup(npr)
+	raids = BayRaids.new()
+	raids.name = "BayRaids"
+	add_child(raids)
+	raids.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -465,6 +471,7 @@ func _make_hud() -> void:
 	visitor_panel.close_requested.connect(func() -> void: _set_visitor_open(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
+	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
 	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
 	cockpit_hud.control_hint.text = control_settings.footer_summary()
 
@@ -500,6 +507,10 @@ func _start_session(args: PackedStringArray) -> void:
 	if visitors != null:
 		visitors.evaluate_tier(save, bay_builder, bay)
 		visitors.sync_residents(save, bay_builder)
+	if raids != null:
+		raids.sync_damage_visuals(bay_builder)
+	if settings_panel != null:
+		settings_panel.sync_peaceful(save.peaceful_harbour)
 	pilot_walk.set_tool_slot(save.tool_slot)
 	if mode == "foot":
 		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
@@ -704,7 +715,15 @@ func _set_settings_open(opened: bool) -> void:
 	settings_panel.visible = opened
 	if opened:
 		settings_panel.sync_from(control_settings)
+		settings_panel.sync_peaceful(save.peaceful_harbour)
 	audio_cues.sound("radio_click")
+
+func _on_peaceful_toggled(enabled: bool) -> void:
+	save.peaceful_harbour = enabled
+	if raids != null and enabled:
+		raids.clear_active("Peaceful Harbour enabled — Corsair raids disabled.")
+	flash("Peaceful Harbour %s." % ("ON (raids disabled)" if enabled else "OFF (raids active)"))
+	_save_now()
 
 func _set_workbench_open(opened: bool) -> void:
 	workbench_open = opened and mode == "foot"
@@ -752,6 +771,8 @@ func _on_craft_recipe(recipe_id: String) -> void:
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		var msg := "Crafted %s!" % str(res.get("name", recipe_id))
+		if raids != null:
+			raids.sync_damage_visuals(bay_builder)
 		flash(msg)
 		if workbench_panel != null:
 			workbench_panel.set_status(msg)
@@ -823,6 +844,8 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
 	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
 	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
+	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
+	keys[KEY_CTRL] = Input.is_physical_key_pressed(control_settings.key_for("fire_guns"))
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
 	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
 	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
@@ -868,6 +891,13 @@ func step_input(dt: float, input: Dictionary) -> void:
 			_on_visitor_action("bp_tier2_social")
 		if pressed.has(KEY_5):
 			_on_visitor_action("hire_crew")
+		return
+	if pressed.has(KEY_U) and raids != null and raids.state != "calm":
+		var tres: Dictionary = raids.negotiate_tribute(save)
+		flash(str(tres.get("msg", tres.get("reason", ""))))
+		audio_cues.sound("mooring" if bool(tres.get("ok", false)) else "radio_click")
+		if bool(tres.get("ok", false)):
+			_save_now()
 		return
 	clock += dt
 	flash_time = maxf(0.0, flash_time - dt)
@@ -1244,6 +1274,17 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if pilot_walk.tool_slot == 1 and pilot_walk.travel_state == "ground" and logistics != null and not logistics.nearest_endpoint(pilot_walk.pos).is_empty():
 				_try_rig_interact()
 				return
+			if pilot_walk.tool_slot == 0 and pilot_walk.travel_state == "ground" and raids != null and raids.damaged_count(bay_builder) > 0:
+				var near_dmg: Dictionary = bay_builder.nearest_placed(pilot_walk.pos, 5.2) if bay_builder != null else {}
+				if not near_dmg.is_empty():
+					var kp_d := KitCatalog.get_piece(str(near_dmg["kit_id"]))
+					if kp_d != null and int(near_dmg.get("hp", kp_d.max_hp)) < kp_d.max_hp:
+						var rep: Dictionary = raids.repair_with_t1(save, bay_builder)
+						flash(str(rep.get("msg", rep.get("reason", ""))))
+						audio_cues.sound("mooring" if bool(rep.get("ok", false)) else "radio_click")
+						if bool(rep.get("ok", false)):
+							_save_now()
+						return
 			var wb := _near_workbench()
 			if not wb.is_empty() and pilot_walk.travel_state == "ground":
 				_set_workbench_open(true)
@@ -1384,6 +1425,11 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				audio_cues.sound("mooring")
 				flash("Grappled Brass Wreck Pod underneath %s (%d/2). Fly home to First Light Bay!" % [CRAFT_NAME, craft_slung_crates.size()])
 				return
+	if pressed.has(KEY_CTRL) and raids != null:
+		var gmsg: String = raids.fire_player_guns(sim.pos, sim.yaw, clock, bay_builder, save)
+		audio_cues.sound("cannon")
+		if not gmsg.is_empty():
+			flash(gmsg)
 	var drift: Vector3 = sky_clock.wind_at(sim.pos, clock) + sky_clock.squall_wind_at(sim.pos, clock)
 	var deck_y: float = carrier.deck_height_at(sim.pos)
 	var runway_y: float = maxf(grand_regions.runway_height_at(sim.pos), deck_y)
@@ -1428,6 +1474,13 @@ func _step_world(dt: float) -> void:
 			visitors.tier_just_promoted = ""
 	if logistics != null:
 		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id if mode == "foot" else "", pilot_walk.pos + Vector3(0.0, 1.35, 0.0), haul_mult)
+	if raids != null:
+		var prev_rst := raids.state
+		raids.step(dt, clock, save, bay_builder)
+		if raids.state != prev_rst and not raids.last_event_msg.is_empty():
+			flash(raids.last_event_msg)
+			if raids.state == "warning" or raids.state == "raid":
+				audio_cues.sound("radio_click")
 
 # ------------------------------------------------------------------------------------------------
 func _update_presentation(dt: float) -> void:
@@ -1628,6 +1681,8 @@ func _update_hud(dt: float) -> void:
 	if visitors != null:
 		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0))
 	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools)
+	if raids != null:
+		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
 	cockpit_hud.update_flight_instruments(phase, spd, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle if mode == "craft" else 0.0, 1.0, false, (sim.on_step and mode == "craft"))
 	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
 		ControlSettings.key_label(control_settings.key_for("tool_1")),

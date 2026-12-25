@@ -38,9 +38,9 @@ const RECIPES := [
 	{
 		"id": "repair_bay",
 		"key": KEY_5,
-		"name": "Albatross & Kit Patch Kit",
-		"summary": "Mend hull scuffs and restore damaged harbour structures to 100%",
-		"inputs": {"planks": 1, "scrap": 1},
+		"name": "Tier-1 Timber & Scrap Bay Repair",
+		"summary": "Restore all raid-damaged harbour kit to 100% using basic Tier-1 Driftwood & Scrap.",
+		"inputs": {"driftwood": 1, "scrap": 1},
 		"outputs": {"repair_all": 1},
 	},
 ]

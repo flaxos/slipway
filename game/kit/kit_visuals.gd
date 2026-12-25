@@ -275,6 +275,18 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 				_box(root, Vector3(2.55, 0.16, 4.3), Vector3(side * 1.12, 2.82, 0), roof, Vector3(0, 0, -side * 0.40))
 			_box(root, Vector3(0.30, 0.36, 0.30), Vector3(0, 2.15, -1.95), glow)
 
+		"flak_turret_dock":
+			for cx in [-1.4, 1.4]:
+				for cz in [-1.4, 1.4]:
+					_cyl(root, 0.14, 0.18, 3.4, Vector3(cx, -1.7, cz), timber_dark, 7)
+			_box(root, Vector3(3.36, 0.22, 3.36), Vector3(0, -0.11, 0), timber_dark)
+			_cyl(root, 0.92, 1.08, 1.05, Vector3(0, 0.52, 0), iron, 10)
+			_box(root, Vector3(1.55, 1.05, 1.45), Vector3(0, 1.45, 0), brass)
+			_box(root, Vector3(1.75, 1.15, 0.16), Vector3(0, 1.55, -0.78), iron, Vector3(-0.22, 0, 0))
+			for bx in [-0.28, 0.28]:
+				_cyl(root, 0.08, 0.10, 2.55, Vector3(bx, 1.75, -1.55), iron, 8, Vector3(PI * 0.5 + 0.32, 0, 0))
+			_box(root, Vector3(0.30, 0.32, 0.30), Vector3(0.72, 2.12, 0.62), _mat("k_warn", Color("#ff5238"), 0.5, 0.0, 1.4, -1))
+
 		_:
 			_box(root, Vector3(3.0, 1.0, 3.0), Vector3(0, 0.5, 0), timber)
 

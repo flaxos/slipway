@@ -1,0 +1,421 @@
+extends Node3D
+## Sprint P6 · Pirate Raids, Scout Bell Warning (>= 45 s), Automated Flak Turret Defense,
+## Airborne Interception, Tribute Negotiation, Tier-1 Repairs & Peaceful Harbour Toggle.
+
+const Palette = preload("res://game/palette.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+
+const WARNING_SECONDS := 48.0    ## Strictly >= 45 s bell warning before raid engages
+const RAID_COOLDOWN := 180.0
+const TURRET_RANGE_M := 250.0
+const TURRET_DPS := 24.0
+const PLAYER_GUN_DAMAGE := 32.0
+
+var state := "calm"     ## "calm" | "warning" | "raid"
+var warning_left := 0.0
+var raid_timer := 0.0
+var next_scout_timer := 120.0
+var raiders: Array[Dictionary] = []
+var total_repelled := 0
+var total_tributes := 0
+var total_raids_hit := 0
+var last_event_msg := ""
+
+var _scout_node: Node3D
+var _raiders_root: Node3D
+var _tracer_root: Node3D
+var _tracers: Array[Dictionary] = []
+var _fire_cd := 0.0
+var _gun_cd := 0.0
+var _damage_cd := 0.0
+var _npr = null
+
+var _iron_mat: StandardMaterial3D
+var _crimson_mat: StandardMaterial3D
+var _brass_mat: StandardMaterial3D
+var _tracer_mat: StandardMaterial3D
+
+func setup(npr_pipeline) -> void:
+	_npr = npr_pipeline
+	_iron_mat = _std(Color("#252a30"), 0.72, 0.35)
+	_crimson_mat = _std(Color("#b8352a"), 0.75)
+	_brass_mat = _std(Palette.BRASS_BRIGHT, 0.35, 0.6)
+	_tracer_mat = StandardMaterial3D.new()
+	_tracer_mat.albedo_color = Color("#ffcf66")
+	_tracer_mat.emission_enabled = true
+	_tracer_mat.emission = Color("#ff9838")
+	_tracer_mat.emission_energy_multiplier = 2.6
+
+	_raiders_root = Node3D.new()
+	_raiders_root.name = "RaidForce"
+	add_child(_raiders_root)
+	_tracer_root = Node3D.new()
+	_tracer_root.name = "RaidTracers"
+	add_child(_tracer_root)
+	_build_scout_visual()
+
+func _std(col: Color, rough := 0.75, metal := 0.1) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	return m
+
+func _build_scout_visual() -> void:
+	_scout_node = Node3D.new()
+	_scout_node.name = "CorsairScout"
+	_scout_node.visible = false
+	add_child(_scout_node)
+	var hull := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.6, 1.2, 6.2)
+	hull.mesh = bm
+	hull.material_override = _iron_mat
+	_scout_node.add_child(hull)
+	var wing := MeshInstance3D.new()
+	var wm := BoxMesh.new()
+	wm.size = Vector3(9.6, 0.22, 1.8)
+	wing.mesh = wm
+	wing.material_override = _crimson_mat
+	wing.position = Vector3(0, 0.7, -0.4)
+	_scout_node.add_child(wing)
+	var beacon := MeshInstance3D.new()
+	var lmm := BoxMesh.new()
+	lmm.size = Vector3(0.45, 0.45, 0.45)
+	beacon.mesh = lmm
+	beacon.material_override = _tracer_mat
+	beacon.position = Vector3(0, 1.25, 0)
+	_scout_node.add_child(beacon)
+	if _npr != null:
+		_npr.convert_subtree(_scout_node)
+
+func _build_raider_mesh(kind: String) -> Node3D:
+	var root := Node3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(2.8, 1.25, 7.6) if kind == "skiff" else Vector3(1.8, 1.25, 6.6)
+	var hull := MeshInstance3D.new()
+	hull.mesh = bm
+	hull.material_override = _iron_mat
+	hull.position = Vector3(0, 0.75, 0)
+	root.add_child(hull)
+	if kind == "skiff":
+		var sail := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.14, 3.6, 3.2)
+		sail.mesh = sm
+		sail.material_override = _crimson_mat
+		sail.position = Vector3(0, 2.75, 0.2)
+		root.add_child(sail)
+		var gun := MeshInstance3D.new()
+		var gm := CylinderMesh.new()
+		gm.top_radius = 0.14
+		gm.bottom_radius = 0.18
+		gm.height = 2.0
+		gun.mesh = gm
+		gun.material_override = _brass_mat
+		gun.position = Vector3(0, 1.55, -2.5)
+		gun.rotation.x = PI * 0.5
+		root.add_child(gun)
+	else:
+		var wing := MeshInstance3D.new()
+		var wm := BoxMesh.new()
+		wm.size = Vector3(10.2, 0.24, 1.85)
+		wing.mesh = wm
+		wing.material_override = _crimson_mat
+		wing.position = Vector3(0, 1.55, -0.4)
+		root.add_child(wing)
+	if _npr != null:
+		_npr.convert_subtree(root)
+	return root
+
+func trigger_scout(save) -> Dictionary:
+	if save != null and bool(save.peaceful_harbour):
+		clear_active("Peaceful Harbour enabled — raids disabled.")
+		return {"ok": false, "reason": "Peaceful Harbour enabled"}
+	if state != "calm":
+		return {"ok": false, "reason": "Scout/raid already active"}
+	var extra := 12.0 if _has_crew(save, "crew_kip") else 0.0
+	state = "warning"
+	warning_left = WARNING_SECONDS + extra
+	if _scout_node != null:
+		_scout_node.visible = true
+	last_event_msg = "Corsair Scout spotted! Harbour bell rings %.0fs before assault." % warning_left
+	return {"ok": true, "warning_seconds": warning_left, "msg": last_event_msg}
+
+func _has_crew(save, crew_id: String) -> bool:
+	if save == null:
+		return false
+	for r in save.residents:
+		if str(r.get("id", "")) == crew_id:
+			return true
+	return false
+
+func _spawn_raid_wave(save, bay_builder) -> void:
+	_clear_raiders()
+	state = "raid"
+	raid_timer = 0.0
+	_damage_cd = 2.5
+	var pieces_count: int = bay_builder.placed.size() if bay_builder != null else 0
+	var count := 2 if (pieces_count >= 5 or (save != null and save.tier == "seaplane_wharf")) else 1
+	for i in count:
+		var kind := "skiff" if i % 2 == 0 else "floatplane"
+		var angle := -PI * 0.28 + float(i) * 0.52
+		var start_p := FirstLightBay.CENTER + Vector3(sin(angle) * 185.0, 0.2 if kind == "skiff" else 22.0, -cos(angle) * 185.0)
+		var mesh := _build_raider_mesh(kind)
+		mesh.position = start_p
+		_raiders_root.add_child(mesh)
+		raiders.append({
+			"id": "raider_%d" % i,
+			"kind": kind,
+			"label": "Corsair Gun-Skiff" if kind == "skiff" else "Corsair Float-Raider",
+			"pos": start_p,
+			"hp": 90.0 if kind == "skiff" else 75.0,
+			"max_hp": 90.0 if kind == "skiff" else 75.0,
+			"node": mesh,
+			"attacked": false,
+		})
+	if _scout_node != null:
+		_scout_node.visible = false
+	last_event_msg = "CORSAIR RAID! %d raider%s closing on First Light Bay!" % [count, "s" if count > 1 else ""]
+
+func _clear_raiders() -> void:
+	for r in raiders:
+		var n: Node3D = r.get("node")
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	raiders.clear()
+
+func clear_active(msg := "") -> void:
+	state = "calm"
+	warning_left = 0.0
+	raid_timer = 0.0
+	_clear_raiders()
+	if _scout_node != null:
+		_scout_node.visible = false
+	if not msg.is_empty():
+		last_event_msg = msg
+
+func negotiate_tribute(save) -> Dictionary:
+	if state == "calm":
+		return {"ok": false, "reason": "No raid threat to pay tribute for."}
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if int(save.scrip) >= 15:
+		save.scrip -= 15
+		total_tributes += 1
+		clear_active("Paid 15 scrip Corsair tribute — raiders withdrew peacefully.")
+		return {"ok": true, "msg": last_event_msg}
+	if int(save.resources.get("driftwood", 0)) >= 3 and int(save.resources.get("scrap", 0)) >= 2:
+		save.resources["driftwood"] = int(save.resources["driftwood"]) - 3
+		save.resources["scrap"] = int(save.resources["scrap"]) - 2
+		total_tributes += 1
+		clear_active("Paid 3 Driftwood + 2 Scrap tribute — raiders withdrew peacefully.")
+		return {"ok": true, "msg": last_event_msg}
+	return {"ok": false, "reason": "Need 15 scrip (or 3 Driftwood + 2 Scrap) for Tribute"}
+
+func repair_with_t1(save, bay_builder) -> Dictionary:
+	if save == null or bay_builder == null:
+		return {"ok": false, "reason": "Nothing to repair"}
+	var damaged := 0
+	for p in bay_builder.placed:
+		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+		if kp != null and int(p.get("hp", kp.max_hp)) < kp.max_hp:
+			damaged += 1
+	if damaged == 0:
+		return {"ok": false, "reason": "All harbour structures are already at 100% HP"}
+	if int(save.resources.get("driftwood", 0)) < 1 or int(save.resources.get("scrap", 0)) < 1:
+		return {"ok": false, "reason": "Need 1 Driftwood + 1 Scrap (Tier-1 repair kit)"}
+	save.resources["driftwood"] = int(save.resources["driftwood"]) - 1
+	save.resources["scrap"] = int(save.resources["scrap"]) - 1
+	var count: int = bay_builder.repair_all(save)
+	sync_damage_visuals(bay_builder)
+	last_event_msg = "Mended %d damaged kit structure(s) to 100%% with Tier-1 materials!" % count
+	return {"ok": true, "repaired": count, "msg": last_event_msg}
+
+func sync_damage_visuals(bay_builder) -> void:
+	if bay_builder == null:
+		return
+	for p in bay_builder.placed:
+		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+		var n: Node3D = p.get("node")
+		if kp == null or n == null or not is_instance_valid(n):
+			continue
+		var frac := float(p.get("hp", kp.max_hp)) / float(maxi(1, kp.max_hp))
+		n.rotation.z = (1.0 - frac) * 0.12
+		n.rotation.x = -(1.0 - frac) * 0.08
+
+func fire_player_guns(craft_pos: Vector3, craft_yaw: float, clock_now: float, bay_builder, save) -> String:
+	if _gun_cd > 0.0:
+		return ""
+	_gun_cd = 0.22
+	var fwd := Vector3(sin(craft_yaw), 0.0, -cos(craft_yaw))
+	var hit_msg := ""
+	for i in range(raiders.size() - 1, -1, -1):
+		var r: Dictionary = raiders[i]
+		var to_r: Vector3 = (r["pos"] as Vector3) - craft_pos
+		var dist := to_r.length()
+		if dist <= 165.0 and to_r.normalized().dot(fwd) >= 0.72:
+			_spawn_tracer(craft_pos + Vector3.UP * 0.8, r["pos"])
+			r["hp"] = float(r["hp"]) - PLAYER_GUN_DAMAGE
+			if float(r["hp"]) <= 0.0:
+				hit_msg = "Splashed %s!" % str(r["label"])
+				var rn: Node3D = r.get("node")
+				if rn != null and is_instance_valid(rn):
+					rn.queue_free()
+				raiders.remove_at(i)
+				if raiders.is_empty():
+					total_repelled += 1
+					clear_active("Corsair raid repelled by air patrol!")
+			else:
+				hit_msg = "Hit %s (HP %d)!" % [str(r["label"]), roundi(float(r["hp"]))]
+			break
+	if hit_msg.is_empty():
+		_spawn_tracer(craft_pos + fwd * 3.0, craft_pos + fwd * 75.0)
+	return hit_msg
+
+func _spawn_tracer(a: Vector3, b: Vector3) -> void:
+	if _tracer_root == null:
+		return
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.09
+	cm.bottom_radius = 0.09
+	cm.height = maxf(0.5, a.distance_to(b))
+	cm.radial_segments = 5
+	mi.mesh = cm
+	mi.material_override = _tracer_mat
+	var mid := (a + b) * 0.5
+	mi.position = mid
+	var up := (b - a).normalized()
+	var ref := Vector3.FORWARD if absf(up.dot(Vector3.UP)) > 0.9 else Vector3.UP
+	var right := up.cross(ref).normalized()
+	mi.basis = Basis(right, up, right.cross(up).normalized())
+	_tracer_root.add_child(mi)
+	_tracers.append({"node": mi, "ttl": 0.14})
+
+func step(dt: float, clock: float, save, bay_builder) -> void:
+	_gun_cd = maxf(0.0, _gun_cd - dt)
+	for i in range(_tracers.size() - 1, -1, -1):
+		var tr: Dictionary = _tracers[i]
+		tr["ttl"] = float(tr["ttl"]) - dt
+		if float(tr["ttl"]) <= 0.0:
+			var n: Node3D = tr["node"]
+			if n != null and is_instance_valid(n):
+				n.queue_free()
+			_tracers.remove_at(i)
+
+	if save != null and bool(save.peaceful_harbour):
+		if state != "calm":
+			clear_active("Peaceful Harbour paused raids.")
+		return
+
+	var wealth_ready: bool = bay_builder != null and (bay_builder.placed.size() >= 4 or (save != null and save.tier != "derelict_cove"))
+	if state == "calm":
+		if wealth_ready:
+			next_scout_timer -= dt
+			if next_scout_timer <= 0.0:
+				trigger_scout(save)
+				next_scout_timer = RAID_COOLDOWN
+	elif state == "warning":
+		warning_left = maxf(0.0, warning_left - dt)
+		if _scout_node != null and _scout_node.visible:
+			var sc_ang := clock * 0.42
+			_scout_node.position = FirstLightBay.CENTER + Vector3(cos(sc_ang) * 195.0, 42.0 + sin(clock * 1.1) * 3.0, sin(sc_ang) * 195.0 - 45.0)
+			_scout_node.rotation = Vector3(0.0, -sc_ang, 0.28)
+		if warning_left <= 0.0:
+			_spawn_raid_wave(save, bay_builder)
+	elif state == "raid":
+		raid_timer += dt
+		var target_bay := FirstLightBay.CENTER + Vector3(0.0, 1.0, 32.0)
+		for i in range(raiders.size() - 1, -1, -1):
+			var r: Dictionary = raiders[i]
+			var p: Vector3 = r["pos"]
+			var dest := target_bay + Vector3(float(i) * 18.0 - 9.0, 0.2 if str(r["kind"]) == "skiff" else 16.0, -45.0)
+			var spd := 9.5 if str(r["kind"]) == "skiff" else 18.0
+			var to_d := dest - p
+			if to_d.length() > 8.0:
+				p += to_d.normalized() * spd * dt
+			else:
+				var orbit := Vector3(cos(clock * 0.8 + float(i)), 0.0, sin(clock * 0.8 + float(i))) * 24.0
+				p = p.lerp(dest + orbit, dt * 1.2)
+			r["pos"] = p
+			var rn: Node3D = r.get("node")
+			if rn != null:
+				rn.position = p
+				var dir := (dest - p)
+				if dir.length_squared() > 0.2:
+					rn.rotation.y = atan2(-dir.x, dir.z)
+
+		# 1. Automated Flak Watch Turrets engage incoming raiders!
+		var turrets: Array[Dictionary] = bay_builder.pieces_with_tag("turret") if bay_builder != null else []
+		_fire_cd -= dt
+		if _fire_cd <= 0.0 and not turrets.is_empty() and not raiders.is_empty():
+			_fire_cd = 0.45
+			for tb in turrets:
+				if raiders.is_empty():
+					break
+				var kp_t: Resource = KitCatalog.get_piece(str(tb["kit_id"]))
+				if kp_t == null or int(tb.get("hp", kp_t.max_hp)) <= 20:
+					continue
+				var tpos: Vector3 = tb["pos"]
+				var r0: Dictionary = raiders[0]
+				var rpos: Vector3 = r0["pos"]
+				if tpos.distance_to(rpos) <= TURRET_RANGE_M:
+					_spawn_tracer(tpos + Vector3.UP * 2.1, rpos + Vector3.UP * 0.9)
+					r0["hp"] = float(r0["hp"]) - TURRET_DPS
+					if float(r0["hp"]) <= 0.0:
+						var dn: Node3D = r0.get("node")
+						if dn != null and is_instance_valid(dn):
+							dn.queue_free()
+						raiders.remove_at(0)
+			if raiders.is_empty():
+				total_repelled += 1
+				clear_active("Flak Watch Turrets splashed all Corsair raiders!")
+				return
+
+		# 2. Uncontested raiders bombard built structures after reaching cove (hp >= 25 retained for rebuild!)
+		_damage_cd -= dt
+		if _damage_cd <= 0.0 and bay_builder != null and not bay_builder.placed.is_empty() and not raiders.is_empty():
+			_damage_cd = 2.6
+			var damaged_any := false
+			for r in raiders:
+				var rp: Vector3 = r["pos"]
+				if rp.distance_to(target_bay) <= 95.0:
+					for p in bay_builder.placed:
+						var kp_p: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+						if kp_p == null:
+							continue
+						var cur_hp := int(p.get("hp", kp_p.max_hp))
+						if cur_hp > 35:
+							p["hp"] = maxi(35, cur_hp - 40)
+							_spawn_tracer(rp + Vector3.UP * 1.4, (p["pos"] as Vector3) + Vector3.UP * 1.0)
+							damaged_any = true
+							break
+			if damaged_any:
+				total_raids_hit += 1
+				sync_damage_visuals(bay_builder)
+				bay_builder.sync_to_save(save)
+				last_event_msg = "Harbour structures hit! Craft [1+1] Tier-1 Driftwood+Scrap Repair or defend!"
+
+		if raid_timer >= 24.0:
+			clear_active("Corsair raiders broke off and withdrew seaward.")
+
+func damaged_count(bay_builder) -> int:
+	if bay_builder == null:
+		return 0
+	var c := 0
+	for p in bay_builder.placed:
+		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+		if kp != null and int(p.get("hp", kp.max_hp)) < kp.max_hp:
+			c += 1
+	return c
+
+func hud_summary(bay_builder, save) -> Dictionary:
+	return {
+		"state": state,
+		"warning_left": warning_left,
+		"raiders": raiders.size(),
+		"damaged": damaged_count(bay_builder),
+		"peaceful": bool(save.peaceful_harbour) if save != null else false,
+	}

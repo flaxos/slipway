@@ -4,6 +4,7 @@ extends PanelContainer
 ## analog sensitivity & camera shake tuning, 3 one-click flight presets, and interactive key rebinding.
 
 signal settings_changed()
+signal peaceful_toggled(enabled: bool)
 signal close_requested()
 
 const Palette = preload("res://game/palette.gd")
@@ -18,6 +19,7 @@ var toggle_buttons: Dictionary = {}
 var slider_labels: Dictionary = {}
 var bind_buttons: Dictionary = {}
 var quality_button: Button
+var peaceful_button: Button
 
 var _plate_off: StyleBoxFlat
 var _plate_on: StyleBoxFlat
@@ -105,6 +107,16 @@ func _ready() -> void:
 		settings_changed.emit()
 	)
 	left_col.add_child(quality_button)
+
+	peaceful_button = _make_btn("[OFF]  Peaceful Harbour (Disable Raids)")
+	peaceful_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	peaceful_button.pressed.connect(func() -> void:
+		var next_p: bool = not _peaceful_flag
+		sync_peaceful(next_p)
+		status_label.text = "Peaceful Harbour %s — pirate raids %s." % ["ENABLED" if next_p else "DISABLED", "paused" if next_p else "active"]
+		peaceful_toggled.emit(next_p)
+	)
+	left_col.add_child(peaceful_button)
 
 	# RIGHT PANEL: 14 Customisable Key Bindings in a crisp 2-column riveted grid
 	var right_frame := PanelContainer.new()
@@ -293,3 +305,12 @@ func sync_from(settings: ControlSettings) -> void:
 		quality_button.text = "[LOW ]  Quality Preset (Simple / Compat)" if is_low else "[HIGH]  Quality Preset (Forward+ NPR)"
 		quality_button.add_theme_stylebox_override("normal", _plate_off if is_low else _plate_on)
 		quality_button.add_theme_color_override("font_color", Palette.PARCHMENT if is_low else Color("#b8f5dc"))
+
+var _peaceful_flag := false
+
+func sync_peaceful(enabled: bool) -> void:
+	_peaceful_flag = enabled
+	if peaceful_button != null:
+		peaceful_button.text = "[ON ]  Peaceful Harbour (Raids Disabled)" if enabled else "[OFF]  Peaceful Harbour (Raids Enabled)"
+		peaceful_button.add_theme_stylebox_override("normal", _plate_on if enabled else _plate_off)
+		peaceful_button.add_theme_color_override("font_color", Color("#b8f5dc") if enabled else Palette.PARCHMENT)

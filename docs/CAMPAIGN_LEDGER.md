@@ -1052,3 +1052,29 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Cold save reload preserving rebuilt Tier 2 Seaplane Wharf, wharf pennant & moored traffic: [p5-04-cold-reload-thriving-harbour.png](evidence/p5-visitors-residents/p5-04-cold-reload-thriving-harbour.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of Visiting Seaplane approach feel, Visitor Board ergonomics and resident crew animation rhythm remains deferred to human validation. **Next ready dependency:** Sprint **P6 · Raids** (scout arrival, bell warning >= 45 s, Corsair skiff/floatplane raids, flak turret dock, full repair on T1 resources, tribute choice & Peaceful toggle).
+
+## Sprint P6 · Raids (2026-12-25)
+
+**Version / files** — Corsair Raid System (`BayRaids`) with offshore Scout spotter + Bell Warning countdown (`48.0 s` base / `60.0 s` with `Kip`, strictly `>= 45 s` loop gate), wealth-scaled Corsair Gun-Skiff & Float-Raider attack waves, `#16 Flak Watch Turret` (`flak_turret_dock`) automatic flak defense, Airborne `Albatross` `[Ctrl]` intercept cannon tracers, Tribute Negotiation (`[U]` for 15 scrip or Tier-1 3 Driftwood + 2 Scrap), structural bombardment damage (`hp` persisted + visible structural list tilt), 100% Full Repair strictly using **Tier-1 Driftwood & Scrap** (`repair_with_t1` via `[1] Hammer + [F]` or Workbench `[5]`), crimson/brass Raid HUD Banner, and `[F1]` Settings **`Peaceful Harbour`** toggle persisted in `BaySave.settings.peaceful_harbour` on `feat/phase-a-bay-slice`:
+- Raids runtime, Turret KitPiece & Repairs: [game/bay/bay_raids.gd](../game/bay/bay_raids.gd), [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/kit/workbench.gd](../game/kit/workbench.gd)
+- Runtime, HUD & Peaceful Settings toggle: [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd), [game/settings_panel.gd](../game/settings_panel.gd)
+- Verification suite: [tests/raids_defense_test.gd](../tests/raids_defense_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/raids_defense_test.gd](../tests/raids_defense_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p6-raids`), and native `--low` Compatibility 1280×720 covering all 4 replays:
+  1. **Defended harbour:** Scout triggers `48.0 s` (`>= 45 s`) Bell Warning banner; wealth-scaled Raiders spawn; `Flak Watch Turret` tracks and splashes raiders with zero damage to built pieces.
+  2. **Airborne intercept + Tribute choice:** `Albatross` `[Ctrl]` fires nose cannons damaging Corsair raiders cleanly; `[U]` pays tribute and dismisses assault (`0` invented scrip).
+  3. **Undefended damage -> Tier-1 repair:** Deconstructing Flak Turret allows bombardment damage to structures (`damaged_count >= 1`); clearing Tier-2 stock to `0` (`planks=rope=fittings=brass=0`) proves full restoration to `100%` strictly with Tier-1 `driftwood` + `scrap`.
+  4. **Peaceful Harbour toggle:** Enabling `Peaceful Harbour` in `[F1]` Settings rejects scout triggers, suppresses raids over `20 s+` check, and persists across cold save reload.
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd), [tests/kit_build_test.gd](../tests/kit_build_test.gd), [tests/salvage_workbench_test.gd](../tests/salvage_workbench_test.gd), [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd), [tests/visitors_residents_test.gd](../tests/visitors_residents_test.gd), [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd) (`converted=3185`): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.77 ms** (p95 **5.00 ms**), Kiln Bay p95 **4.14 ms**, Chase sweep median **3.75 ms** (p95 **3.91 ms**, 2,860 calls, 418,527 primitives); OpenGL `--low` Compatibility First Light Bay median **5.06 ms** (p95 **5.93 ms**), Kiln Bay p95 **3.82 ms**, Chase sweep median **4.20 ms** (p95 **4.53 ms**).
+- **Loop-metric baseline:** Raid scout warning = **48.0 s** (`>= 45 s` advance gate), 100% Tier-1 repair verified, `0 scrip` awarded without visitor trade.
+- **Visually inspected native 1280×720 captures (`docs/evidence/p6-raids/`):**
+  - `Flak Watch Turret` bolted onto Wharf T-Head during `48s BELL WARNING`: [p6-01-scout-bell-warning.png](evidence/p6-raids/p6-01-scout-bell-warning.png)
+  - Automated Flak tracer bolts splashing red-winged Corsair Float-Raider at golden dusk: [p6-02-flak-turret-defending.png](evidence/p6-raids/p6-02-flak-turret-defending.png)
+  - Undefended nighttime Corsair cannon bombardment tilting Shipwright Workbench: [p6-03-undefended-raid-damage.png](evidence/p6-raids/p6-03-undefended-raid-damage.png)
+  - Repaired Shipwright Workbench & active `☮ PEACEFUL HARBOUR` state persisted: [p6-04-repaired-and-peaceful-toggle.png](evidence/p6-raids/p6-04-repaired-and-peaceful-toggle.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of Flak Watch Turret tracer pacing, airborne deflection shooting vs Corsair Float-Raiders, and raid sound bell cadence remains deferred to human validation. **Next ready dependency:** Sprint **G3 · Concept-quality bay pass** (swaying pontoons, blue welding arcs, venting steam plumes, glowing tavern/lantern docks, spatial bay soundscape & 2×4 concept comparison sheet, plus Phase A stacked PR).

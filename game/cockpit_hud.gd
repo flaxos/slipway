@@ -17,6 +17,7 @@ var craft_badge: Label
 var region_badge: Label
 var harbour_badge: Label
 var logistics_badge: Label
+var raid_badge: Label
 var weather_badge: Label
 var scrip_badge: Label
 var cargo_badge: Label
@@ -201,6 +202,12 @@ func _build_top_left() -> void:
 	logistics_badge.add_theme_font_size_override("font_size", 11)
 	logistics_badge.visible = false
 	stack.add_child(logistics_badge)
+
+	raid_badge = Label.new()
+	raid_badge.add_theme_color_override("font_color", Color("#ff8b78"))
+	raid_badge.add_theme_font_size_override("font_size", 11)
+	raid_badge.visible = false
+	stack.add_child(raid_badge)
 
 func _build_compass() -> void:
 	compass_panel = PanelContainer.new()
@@ -580,6 +587,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
+		"flak_turret_dock": "Flak Turret",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -683,6 +691,32 @@ func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_
 		v_bit = "  ·  ✈ %s INBOUND" % visitor_name
 	harbour_badge.text = "%s  ·  Crew %d/%d%s" % [tier_txt.to_upper(), crew_count, berths, v_bit]
 	harbour_badge.add_theme_color_override("font_color", Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
+
+func update_raid_hud(summary: Dictionary) -> void:
+	if raid_badge == null:
+		return
+	var st := str(summary.get("state", "calm"))
+	var dmg := int(summary.get("damaged", 0))
+	var peace := bool(summary.get("peaceful", false))
+	if peace:
+		raid_badge.visible = true
+		raid_badge.text = "☮ PEACEFUL HARBOUR  ·  Raids disabled ([F1] Settings)%s" % (" · %d damaged" % dmg if dmg > 0 else "")
+		raid_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
+		return
+	if st == "warning":
+		raid_badge.visible = true
+		raid_badge.text = "🔔 RAID BELL WARNING: %ds  ·  [B] Flak Turret / [U] Tribute / Launch" % ceili(float(summary.get("warning_left", 0.0)))
+		raid_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	elif st == "raid":
+		raid_badge.visible = true
+		raid_badge.text = "⚔ UNDER RAID: %d Raider(s) closing!  ·  [U] Tribute · Flak / [Ctrl] Fire" % int(summary.get("raiders", 1))
+		raid_badge.add_theme_color_override("font_color", Color("#ff7566"))
+	elif dmg > 0:
+		raid_badge.visible = true
+		raid_badge.text = "🔧 %d DAMAGED KIT · Hammer [1]+[F] or Workbench [5] (1 Dw + 1 Sc)" % dmg
+		raid_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	else:
+		raid_badge.visible = false
 
 func update_logistics_hud(summary: Dictionary, spools: int) -> void:
 	if logistics_badge == null:
