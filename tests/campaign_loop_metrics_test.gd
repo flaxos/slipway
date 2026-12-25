@@ -239,7 +239,7 @@ func _run() -> void:
 	_check(scene.save.tier == "trading_port" and scene.bay._tier3_group.visible,
 		"Metric 4 (Tier 3): Promoted to Trading Port with cargo barge & channel beacons")
 
-	var mast: Dictionary = scene.bay_builder.place_piece("airship_mast", c + Vector3(0.0, FirstLightBay.LOOKOUT_Y, 88.0), 0.0, false, scene.save)
+	var mast: Dictionary = scene.bay_builder.place_piece("airship_mast", c + Vector3(13.5, FirstLightBay.LOOKOUT_Y, 92.5), 0.0, false, scene.save)
 	_check(not mast.is_empty(), "Built Tier-5 Airship Mooring Mast")
 	var call_r: Dictionary = scene.sky_harbour.call_airship(scene.carrier, scene.bay_builder, scene.save)
 	_check(bool(call_r.get("ok", false)), "Hailed 310 m CSS Sovereign Dawn to First Light Mast")

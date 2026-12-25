@@ -141,6 +141,9 @@ var build_mode := false
 var town_author := false
 var build_idx := 1  # wharf_deck default
 var build_yaw := 0.0
+var build_y_offset := 0.0
+var _build_mouse_active := false
+var _build_mouse_pos := Vector2.ZERO
 var _build_ghost: Node3D
 var _build_ghost_id := ""
 var _build_ghost_pos := Vector3.ZERO
@@ -148,6 +151,7 @@ var _build_ghost_yaw := 0.0
 var _build_ghost_snapped := false
 var _build_ghost_valid := false
 var _build_ghost_reason := ""
+var _build_ghost_support := ""
 var _socket_markers: Node3D
 var propellers: Array[Node3D] = []
 var cam: Camera3D
@@ -426,6 +430,8 @@ func _make_world() -> void:
 	frontier_content.name = "FrontierContent"
 	add_child(frontier_content)
 	frontier.set_poi_builder(frontier_content.build_chunk_poi)
+	if bay_builder != null:
+		bay_builder.set_world_context(outposts, frontier_content)
 	horizon_impostors = HorizonImpostors.new()
 	horizon_impostors.name = "HorizonImpostors"
 	add_child(horizon_impostors)
@@ -1159,6 +1165,8 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
 	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
 	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
+	keys[KEY_PAGEUP] = Input.is_physical_key_pressed(KEY_PAGEUP)
+	keys[KEY_PAGEDOWN] = Input.is_physical_key_pressed(KEY_PAGEDOWN)
 	for kc in [KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]:
 		keys[kc] = Input.is_physical_key_pressed(kc)
 	step_input(dt, {
@@ -1354,8 +1362,76 @@ func _harvest_salvage_node(sn: Dictionary) -> void:
 	audio_cues.sound("mooring")
 	flash("Salvaged %s (%s)." % [str(sn["label"]), ", ".join(parts)])
 
+func _unhandled_input(event: InputEvent) -> void:
+	if not build_mode or settings_open or map_open or workbench_open or visitor_open or hub_open or hangar_open or sky_harbour_open:
+		return
+	if event is InputEventMouseMotion:
+		_build_mouse_active = true
+		_build_mouse_pos = (event as InputEventMouseMotion).position
+		_update_build_ghost()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if not mb.pressed:
+			return
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			build_yaw = wrapf(build_yaw + PI * 0.25, -PI, PI)
+			_update_build_ghost()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			build_yaw = wrapf(build_yaw - PI * 0.25, -PI, PI)
+			_update_build_ghost()
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			_build_mouse_active = true
+			_build_mouse_pos = mb.position
+			_try_place_active_piece()
+
+func raycast_build_cursor(screen_pos: Vector2, max_reach := 36.0) -> Dictionary:
+	if cam == null:
+		return {"hit": false, "pos": Vector3.ZERO}
+	var ro := cam.project_ray_origin(screen_pos)
+	var rd := cam.project_ray_normal(screen_pos)
+	if rd.length_squared() < 0.001:
+		return {"hit": false, "pos": Vector3.ZERO}
+	# Check intersection against existing placed deck planes first (highest hit within reach wins)
+	var best_t := 99999.0
+	var best_pos := Vector3.ZERO
+	var found := false
+	if bay_builder != null and absf(rd.y) > 0.01:
+		for p in bay_builder.placed:
+			var kp := KitCatalog.get_piece(str(p["kit_id"]))
+			if kp == null or kp.walkable_half == Vector2.ZERO:
+				continue
+			var ppos: Vector3 = p["pos"]
+			var top_y := ppos.y + float(kp.walkable_top_y)
+			var t := (top_y - ro.y) / rd.y
+			if t > 0.5 and t < best_t:
+				var hp := ro + rd * t
+				if hp.distance_to(pilot_walk.pos) <= max_reach:
+					var lp: Vector3 = Basis(Vector3.UP, float(p["yaw"])) * (hp - ppos)
+					if absf(lp.x) <= kp.walkable_half.x + 0.5 and absf(lp.z) <= kp.walkable_half.y + 0.5:
+						best_t = t
+						best_pos = Vector3(hp.x, top_y, hp.z)
+						found = true
+	# Intersect base build plane (player floor height or First Light wharf waterline)
+	var base_y := (pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y) + build_y_offset
+	if absf(rd.y) > 0.01:
+		var t_plane := (base_y - ro.y) / rd.y
+		if t_plane > 0.5 and (not found or t_plane < best_t):
+			var hp := ro + rd * t_plane
+			var anchor_p: Vector3 = pilot_walk.pos if not town_author else cam.global_position
+			var delta := Vector3(hp.x - anchor_p.x, 0.0, hp.z - anchor_p.z)
+			if delta.length() > max_reach:
+				hp = Vector3(anchor_p.x, base_y, anchor_p.z) + delta.normalized() * max_reach
+			var gy := bay_builder.ground_support_y(hp, save) if bay_builder != null else -1000.0
+			if gy > -100.0 and absf(build_y_offset) < 0.1:
+				hp.y = gy
+			best_pos = hp
+			found = true
+	return {"hit": found, "pos": best_pos}
+
 func set_build_mode(enabled: bool) -> void:
 	build_mode = enabled and mode == "foot"
+	build_y_offset = 0.0
+	_build_mouse_active = false
 	if not build_mode:
 		if _build_ghost != null and is_instance_valid(_build_ghost):
 			_build_ghost.queue_free()
@@ -1366,7 +1442,7 @@ func set_build_mode(enabled: bool) -> void:
 		return
 	_update_build_ghost()
 	_refresh_socket_markers()
-	flash("Build Mode ready (%s). [Q/E] Rotate · [F] Place · [X] Deconstruct (100%% Refund)." % ("TOWN AUTHOR" if town_author else "Standard"))
+	flash("Build Mode ready (%s). Mouse aim / [Q/E] Rotate · [PgUp/Dn] Elev · [F/Click] Place · [X] Refund." % ("TOWN AUTHOR" if town_author else "Standard"))
 
 func set_town_author(enabled: bool) -> void:
 	town_author = enabled
@@ -1405,14 +1481,19 @@ func _update_build_ghost() -> void:
 		return
 	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 	var cursor: Vector3 = pilot_walk.pos + wf * 4.8
-	cursor.y = pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y
+	cursor.y = (pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y) + build_y_offset
+	if _build_mouse_active and cam != null:
+		var rc := raycast_build_cursor(_build_mouse_pos, 140.0 if town_author else 34.0)
+		if bool(rc.get("hit", false)):
+			cursor = rc["pos"] as Vector3
 	var snap: Dictionary = bay_builder.resolve_snap(cursor, build_yaw, kp, 5.6)
 	_build_ghost_pos = snap["pos"]
 	_build_ghost_yaw = float(snap["yaw"])
 	_build_ghost_snapped = bool(snap["snapped"])
-	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints)
+	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints, save)
 	_build_ghost_valid = bool(chk["ok"])
 	_build_ghost_reason = str(chk["reason"])
+	_build_ghost_support = str(chk.get("support", ""))
 	if _build_ghost == null or not is_instance_valid(_build_ghost) or _build_ghost_id != str(kp.id):
 		if _build_ghost != null and is_instance_valid(_build_ghost):
 			_build_ghost.queue_free()
@@ -1497,8 +1578,12 @@ func _try_deconstruct_nearest() -> bool:
 		flash("No built kit piece in reach to deconstruct.")
 		return false
 	var kp := KitCatalog.get_piece(str(rec["kit_id"]))
-	var res := bay_builder.deconstruct_piece(str(rec["id"]), save, not town_author)
+	var res := bay_builder.deconstruct_piece(str(rec["id"]), save, not town_author, town_author)
 	if res.is_empty():
+		return false
+	if bool(res.get("blocked", false)):
+		audio_cues.sound("radio_click")
+		flash(str(res.get("reason", "Cannot deconstruct load-bearing structure.")))
 		return false
 	if logistics != null:
 		logistics.remove_links_for_piece(str(rec["id"]), save, town_author)
@@ -1665,6 +1750,12 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			_update_build_ghost()
 		elif pressed.has(KEY_E):
 			build_yaw = wrapf(build_yaw + PI * 0.5, -PI, PI)
+			_update_build_ghost()
+		elif pressed.has(KEY_PAGEUP):
+			build_y_offset = clampf(build_y_offset + 1.2, -3.6, 18.0)
+			_update_build_ghost()
+		elif pressed.has(KEY_PAGEDOWN):
+			build_y_offset = clampf(build_y_offset - 1.2, -3.6, 18.0)
 			_update_build_ghost()
 		if pressed.has(KEY_F):
 			_try_place_active_piece()
@@ -2280,7 +2371,8 @@ func _update_hud(dt: float) -> void:
 		ControlSettings.key_label(control_settings.key_for("tool_2")),
 		ControlSettings.key_label(control_settings.key_for("tool_3")),
 	])
-	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), save.resources, town_author, _build_ghost_snapped, _build_ghost_valid, _build_ghost_reason)
+	var hud_build_msg := _build_ghost_reason if not _build_ghost_valid else _build_ghost_support
+	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), save.resources, town_author, _build_ghost_snapped, _build_ghost_valid, hud_build_msg)
 	var primary := {}
 	var secondary: Array = []
 	var coach := ""
