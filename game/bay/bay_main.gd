@@ -191,6 +191,7 @@ func _ready() -> void:
 	cam.current = true
 	_snap_camera()
 	audio_cues.setup_spatial_harbour(self, cam)
+	npr.bind_water_material(sea_mat)
 	npr.setup(self, cam, sky_env, "low" if force_low_cli else control_settings.graphics_preset)
 	_update_conditions(true)
 	_update_presentation(0.0)
@@ -300,6 +301,7 @@ func _make_world() -> void:
 	sea_sky.build_cumulonimbus_impostors(self)
 	var allow_vol := RenderingServer.get_current_rendering_method() != "gl_compatibility" and not RenderingServer.get_current_rendering_method().contains("compatibility")
 	sea_sky.build_volumetric_atmosphere(self, allow_vol)
+	sea_sky.build_coastal_gulls(self)
 	var coast := preload("res://game/terrain/archipelago.tscn").instantiate()
 	coast.name = "Archipelago"
 	add_child(coast)
@@ -1990,6 +1992,7 @@ func _update_conditions(force: bool) -> void:
 
 func _sync_world_views(dt: float) -> void:
 	var fp := focus_pos()
+	sea_sky.tick_gulls(clock)
 	grand_regions.tick(clock, dt)
 	if frontier != null:
 		frontier.update_streaming(fp)

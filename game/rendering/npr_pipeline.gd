@@ -8,11 +8,14 @@ const Biomes = preload("res://game/biomes.gd")
 const BiomeLut = preload("res://game/rendering/biome_lut.gd")
 const TOON_SHADER := preload("res://game/shaders/npr_toon.gdshader")
 const OUTLINE_SHADER := preload("res://game/shaders/npr_outline.gdshader")
+const MINT_WATER_SHADER := preload("res://game/mint_water.gdshader")
+const MINT_WATER_FP_SHADER := preload("res://game/shaders/mint_water_fp.gdshader")
 
 var renderer_name := ""
 var preset := "high"
 var outline_quad: MeshInstance3D
 var outline_mat: ShaderMaterial
+var water_mat: ShaderMaterial
 var active_lut: ImageTexture3D
 var lut_by_biome: Dictionary = {}
 var converted_surfaces := 0
@@ -57,6 +60,8 @@ func _attach_outline_pass(cam: Camera3D) -> void:
 	quad.size = Vector2(2.0, 2.0)
 	outline_mat = ShaderMaterial.new()
 	outline_mat.shader = OUTLINE_SHADER
+	outline_mat.render_priority = 20
+	outline_mat.set_shader_parameter("sil_far", 1280.0)
 	outline_quad = MeshInstance3D.new()
 	outline_quad.name = "NprInkOutlinePass"
 	outline_quad.mesh = quad
@@ -73,6 +78,14 @@ func convert_subtree(sub_root: Node) -> void:
 	set_toon_tree(sub_root, true)
 	converted_surfaces = saved_cnt + converted_surfaces
 
+func bind_water_material(wm: ShaderMaterial) -> void:
+	water_mat = wm
+	if water_mat != null:
+		var use_npr := (preset == "high" and is_forward_plus())
+		water_mat.shader = MINT_WATER_FP_SHADER if use_npr else MINT_WATER_SHADER
+		water_mat.render_priority = -10 if use_npr else 0
+		water_mat.set_shader_parameter("use_depth_foam", 1.0 if use_npr else 0.0)
+
 func apply_preset(world_root: Node3D, wanted_preset: String) -> void:
 	preset = "low" if (wanted_preset == "low" or not is_forward_plus()) else "high"
 	var use_npr := (preset == "high" and is_forward_plus())
@@ -82,8 +95,19 @@ func apply_preset(world_root: Node3D, wanted_preset: String) -> void:
 		outline_quad.visible = use_npr
 	if outline_mat != null:
 		outline_mat.set_shader_parameter("outline_strength", 0.66 if use_npr else 0.0)
+	if water_mat != null:
+		water_mat.shader = MINT_WATER_FP_SHADER if use_npr else MINT_WATER_SHADER
+		water_mat.render_priority = -10 if use_npr else 0
+		water_mat.set_shader_parameter("use_depth_foam", 1.0 if use_npr else 0.0)
 	if _env != null:
 		_env.adjustment_enabled = use_npr
+		_env.ssao_enabled = use_npr
+		if use_npr:
+			_env.ssao_radius = 1.65
+			_env.ssao_intensity = 0.92
+			_env.ssao_power = 1.45
+			_env.ssao_detail = 0.35
+			_env.ssao_horizon = 0.08
 		if use_npr and active_lut != null:
 			_env.adjustment_color_correction = active_lut
 			_env.adjustment_contrast = 1.04
@@ -165,9 +189,13 @@ func _is_eligible_std(m: StandardMaterial3D) -> bool:
 
 func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
 	var tex_id := m.albedo_texture.get_rid().get_id() if m.albedo_texture != null else 0
-	var key := "%s|%.2f|%.2f|%d|%d|%s|%.2f|%d|%.2f,%.2f|%.2f,%.2f" % [
+	var nor_id := m.normal_texture.get_rid().get_id() if (m.normal_enabled and m.normal_texture != null) else 0
+	var rough_id := m.roughness_texture.get_rid().get_id() if m.roughness_texture != null else 0
+	var world_tile := float(m.get_meta("_npr_world_tile", 0.0))
+	var key := "%s|%.2f|%.2f|%d|%d|%s|%.2f|%d|%d|%d|%.2f|%.2f,%.2f|%.2f,%.2f" % [
 		m.albedo_color.to_html(), m.roughness, m.metallic, int(m.vertex_color_use_as_albedo),
 		int(m.emission_enabled), m.emission.to_html(), m.emission_energy_multiplier, tex_id,
+		nor_id, rough_id, world_tile,
 		m.uv1_scale.x, m.uv1_scale.y, m.uv1_offset.x, m.uv1_offset.y
 	]
 	if _toon_cache.has(key):
@@ -180,9 +208,17 @@ func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
 	sm.set_shader_parameter("use_vertex_color", 1.0 if m.vertex_color_use_as_albedo else 0.0)
 	sm.set_shader_parameter("uv_scale", Vector2(m.uv1_scale.x, m.uv1_scale.y))
 	sm.set_shader_parameter("uv_offset", Vector2(m.uv1_offset.x, m.uv1_offset.y))
+	sm.set_shader_parameter("world_uv_tile", world_tile)
 	if m.albedo_texture != null:
 		sm.set_shader_parameter("use_albedo_tex", 1.0)
 		sm.set_shader_parameter("albedo_tex", m.albedo_texture)
+	if m.normal_enabled and m.normal_texture != null:
+		sm.set_shader_parameter("use_normal_tex", 1.0)
+		sm.set_shader_parameter("normal_tex", m.normal_texture)
+		sm.set_shader_parameter("normal_depth", clampf(m.normal_scale, 0.0, 3.0))
+	if m.roughness_texture != null:
+		sm.set_shader_parameter("use_rough_tex", 1.0)
+		sm.set_shader_parameter("rough_tex", m.roughness_texture)
 	if m.emission_enabled:
 		sm.set_shader_parameter("emission_color", m.emission)
 		sm.set_shader_parameter("emission_energy", m.emission_energy_multiplier)

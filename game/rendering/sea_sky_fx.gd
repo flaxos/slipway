@@ -32,6 +32,9 @@ var god_ray_group: Node3D
 var god_ray_pivots: Array[Node3D] = []
 var god_ray_mat: ShaderMaterial
 
+var coastal_gulls: MultiMeshInstance3D
+var _gull_specs: Array[Dictionary] = []
+
 static func build_subdivided_grid(half_extent: float, step: float) -> ArrayMesh:
 	var n := int(round((half_extent * 2.0) / step))
 	var verts := PackedVector3Array()
@@ -255,6 +258,7 @@ func _make_gpu_spray(parent: Node3D, count: int, seconds: float, burst: bool, sp
 func build_wake_and_gpu_spray(parent: Node3D) -> Dictionary:
 	wake_mat = ShaderMaterial.new()
 	wake_mat.shader = WAKE_SHADER
+	wake_mat.render_priority = -5
 
 	wake_mesh = MeshInstance3D.new()
 	wake_mesh.name = "Wake"
@@ -267,6 +271,7 @@ func build_wake_and_gpu_spray(parent: Node3D) -> Dictionary:
 
 	spray_mat = ShaderMaterial.new()
 	spray_mat.shader = SPRAY_SHADER
+	spray_mat.render_priority = -2
 
 	step_spray = _make_gpu_spray(parent, 160, 0.56, false, 5.2, 13.0, 0.44, 42.0)
 	step_spray.name = "StepSprayGPU"
@@ -334,6 +339,7 @@ func build_volumetric_atmosphere(parent: Node3D, allow_volumetric_fog := true) -
 	# Soft conical crepuscular god-ray shafts anchored at major headland & caldera sky gaps (smooth radial edge fade)
 	god_ray_mat = ShaderMaterial.new()
 	god_ray_mat.shader = GOD_RAY_SHADER
+	god_ray_mat.render_priority = 2
 	god_ray_group = Node3D.new()
 	god_ray_group.name = "CrepuscularGodRays"
 	parent.add_child(god_ray_group)
@@ -445,3 +451,94 @@ func sync_atmosphere(
 		var beam_basis := Basis(side, up_axis, fwd)
 		for pivot in god_ray_pivots:
 			pivot.basis = beam_basis
+
+func build_coastal_gulls(parent: Node3D) -> MultiMeshInstance3D:
+	if coastal_gulls != null:
+		return coastal_gulls
+	var verts := PackedVector3Array([
+		Vector3(0.0, 0.0, -0.35), Vector3(-0.36, 0.22, 0.05), Vector3(0.0, 0.03, 0.22),
+		Vector3(0.0, 0.0, -0.35), Vector3(0.0, 0.03, 0.22), Vector3(0.36, 0.22, 0.05),
+		Vector3(-0.36, 0.22, 0.05), Vector3(-0.78, 0.06, 0.30), Vector3(-0.08, 0.02, 0.20),
+		Vector3(0.36, 0.22, 0.05), Vector3(0.08, 0.02, 0.20), Vector3(0.78, 0.06, 0.30),
+	])
+	var cols := PackedColorArray([
+		Color("#faf8f2"), Color("#f5f2ea"), Color("#e8e4da"),
+		Color("#faf8f2"), Color("#e8e4da"), Color("#f5f2ea"),
+		Color("#f5f2ea"), Color("#2c353d"), Color("#ebe8e0"),
+		Color("#f5f2ea"), Color("#ebe8e0"), Color("#2c353d"),
+	])
+	var norms := PackedVector3Array()
+	for _i in verts.size():
+		norms.append(Vector3.UP)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = am
+	mm.instance_count = 28
+
+	var colonies := [
+		[Vector3(-322.0, 24.0, 578.0), 42.0, 12.0],  # First Light Bay headland
+		[Vector3(-12.0, 26.0, 6.0), 48.0, 14.0],     # The Bent Prop & Drydock
+		[Vector3(1148.0, 32.0, -268.0), 54.0, 16.0], # Kiln Bay caldera mouth
+		[Vector3(-191.0, 22.0, -302.0), 38.0, 10.0], # Kettle Reef shoals
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9942
+	_gull_specs.clear()
+	for i in mm.instance_count:
+		var col_spec: Array = colonies[i % colonies.size()]
+		_gull_specs.append({
+			"center": (col_spec[0] as Vector3) + Vector3(rng.randf_range(-10.0, 10.0), rng.randf_range(-4.0, 14.0), rng.randf_range(-10.0, 10.0)),
+			"radius": float(col_spec[1]) * rng.randf_range(0.55, 1.25),
+			"alt_amp": rng.randf_range(1.6, float(col_spec[2]) * 0.4),
+			"speed": rng.randf_range(0.22, 0.42) * (1.0 if i % 2 == 0 else -1.0),
+			"phase": rng.randf_range(0.0, TAU),
+			"scale": rng.randf_range(0.85, 1.28),
+		})
+
+	var gmat := StandardMaterial3D.new()
+	gmat.vertex_color_use_as_albedo = true
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	coastal_gulls = MultiMeshInstance3D.new()
+	coastal_gulls.name = "CoastalGullFlocks"
+	coastal_gulls.multimesh = mm
+	coastal_gulls.material_override = gmat
+	coastal_gulls.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	coastal_gulls.visibility_range_end = 1450.0
+	coastal_gulls.extra_cull_margin = 2000.0
+	parent.add_child(coastal_gulls)
+	tick_gulls(0.0)
+	return coastal_gulls
+
+func tick_gulls(clock_val: float) -> void:
+	if coastal_gulls == null or coastal_gulls.multimesh == null:
+		return
+	var mm := coastal_gulls.multimesh
+	for i in _gull_specs.size():
+		var sp: Dictionary = _gull_specs[i]
+		var ang: float = clock_val * float(sp["speed"]) + float(sp["phase"])
+		var r: float = float(sp["radius"])
+		var c: Vector3 = sp["center"] as Vector3
+		var pos := Vector3(
+			c.x + cos(ang) * r,
+			c.y + sin(ang * 2.0 + float(sp["phase"])) * float(sp["alt_amp"]),
+			c.z + sin(ang) * r
+		)
+		var dir_sign := 1.0 if float(sp["speed"]) > 0.0 else -1.0
+		var yaw := -ang + (PI * 0.5 if dir_sign > 0.0 else -PI * 0.5)
+		var flap := sin(clock_val * 7.2 + float(sp["phase"]) * 3.0)
+		var wing_y := clampf(flap, -1.0, 1.0)
+		if absf(wing_y) < 0.22:
+			wing_y = 0.22 if wing_y >= 0.0 else -0.22
+		var sc := float(sp["scale"])
+		var b := Basis(Vector3.UP, yaw).rotated(Vector3(0.0, 0.0, 1.0), 0.16 * dir_sign).scaled(Vector3(sc, sc * wing_y, sc))
+		mm.set_instance_transform(i, Transform3D(b, pos))

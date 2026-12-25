@@ -36,21 +36,30 @@ vec3 _u_srgb(vec3 c) {
 	return OUTPUT_IS_SRGB ? c : pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
 }
 
+float cloud_shadow_mask(vec2 xz, float t) {
+	vec2 uv = xz * 0.00145 + vec2(t * 0.0052, t * 0.0034);
+	float c1 = sin(uv.x * 2.1 + sin(uv.y * 1.7) * 0.9) * 0.5 + 0.5;
+	float c2 = cos(uv.y * 2.9 - uv.x * 1.3 + cos(uv.x * 0.8)) * 0.5 + 0.5;
+	return smoothstep(0.58, 0.84, c1 * 0.58 + c2 * 0.42);
+}
+
 float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
+	p = fract(p * vec2(0.1031, 0.1030));
+	p += dot(p, p.yx + 33.33);
+	return fract((p.x + p.y) * p.x);
 }
 
 float vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	// C2 quintic Hermite curve eliminates axis-aligned bilinear squares cleanly at all world coordinates.
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	vec2 im = mod(i, 256.0);
+	float a = hash21(im);
+	float b = hash21(mod(im + vec2(1.0, 0.0), 256.0));
+	float c = hash21(mod(im + vec2(0.0, 1.0), 256.0));
+	float d = hash21(mod(im + vec2(1.0, 1.0), 256.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 vec2 wave_slope(vec2 p, float t) {
@@ -161,14 +170,15 @@ void fragment() {
 	}
 	vec3 g_n = normalize(cross(px_tz, px_tx));
 	vec2 slope = wave_slope(p, age);
-	float detail_fade = 1.0 - smoothstep(160.0, 1150.0, cam_dist);
+	float far_aa = 1.0 - smoothstep(130.0, 440.0, cam_dist);
+	float detail_fade = far_aa;
 	float close_rip = 1.0 - smoothstep(28.0, 195.0, cam_dist);
 	float swell_band = sin(p.y * 0.62 + p.x * 0.21 - age * 1.65 + slope.x * 2.4) * 0.55
 		+ sin(p.y * 1.35 - p.x * 0.34 + age * 2.15 + slope.y * 2.2) * 0.30;
 	slope.y += swell_band * 0.28 * close_rip;
 	slope.x += cos(p.x * 0.54 - p.y * 0.28 + age * 1.4) * 0.16 * close_rip;
-	vec3 rip_n = normalize(vec3(-slope.x * (0.36 + 0.64 * detail_fade), 1.0, -slope.y * (0.36 + 0.64 * detail_fade)));
-	vec3 n = normalize(vec3(rip_n.x + g_n.x * 0.95, rip_n.y, rip_n.z + g_n.z * 0.95));
+	vec3 rip_n = normalize(vec3(-slope.x * (0.04 + 0.96 * far_aa), 1.0, -slope.y * (0.04 + 0.96 * far_aa)));
+	vec3 n = normalize(vec3(rip_n.x + g_n.x * (0.18 + 0.77 * far_aa), rip_n.y, rip_n.z + g_n.z * (0.18 + 0.77 * far_aa)));
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - world);
 	float fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 2.75);
 
@@ -176,7 +186,7 @@ void fragment() {
 	float ribbon_noise = vnoise(vec2(p_rot.x * 0.045 + slope.x * 0.8 + age * 0.07, p_rot.y * 0.125 + slope.y * 0.8 - age * 0.11));
 	float fine_ripple = vnoise(vec2(p_rot.x * 0.16 - age * 0.14, p_rot.y * 0.29 + age * 0.18));
 	float lace_noise = vnoise(p_rot * 0.26 - vec2(age * 0.12, age * 0.18));
-	float crest = smoothstep(0.56, 0.84, ribbon_noise * 0.58 + fine_ripple * 0.30 + slope.y * 0.20 + gerstner_crest * 0.26);
+	float crest = smoothstep(0.56, 0.84, (ribbon_noise * 0.58 + fine_ripple * 0.30 * far_aa + slope.y * 0.20 + gerstner_crest * 0.26) * (0.28 + 0.72 * far_aa));
 	float whitecap = smoothstep(0.58, 0.82, (gerstner_crest * 0.72 + lace_noise * 0.44) * (0.62 + 0.38 * sea_state)) * (1.0 - smoothstep(220.0, 560.0, cam_dist));
 
 	// Shallow shelf & beach tint around Barnacle Jack's and First Light Bay cove
@@ -254,16 +264,18 @@ void fragment() {
 		0.0, 1.0
 	);
 	water = mix(water, pearl_s, foam * (0.52 + 0.34 * crest));
-	water = mix(water, pearl_s, clamp(crest * (0.14 * detail_fade + 0.03 + w_citadel * 0.07) + whitecap * 0.68, 0.0, 0.86));
+	water = mix(water, pearl_s, clamp(crest * (0.14 * far_aa + w_citadel * 0.05 * far_aa) + whitecap * 0.68, 0.0, 0.86));
 
-	// Low-sun golden specular shimmer path across Gerstner ripples (matches Concept Video 1 dusk sheen!)
+	// Low-sun golden specular shimmer path across Gerstner ripples (silky far rolloff stops aliasing!)
+	float cloud_sh = cloud_shadow_mask(p, age);
 	vec3 s_dir = normalize(sun_dir);
 	vec3 half_vec = normalize(s_dir + view_dir);
-	float spec_tight = pow(max(dot(n, half_vec), 0.0), mix(34.0, 74.0, 1.0 - gold_mix * 0.45));
-	float spec_broad = pow(max(dot(n, half_vec), 0.0), 11.0) * gold_mix * 0.46;
-	float painterly_glint = smoothstep(0.10, 0.66, spec_tight * 1.48 + spec_broad + crest * 0.24 * spec_tight * 3.8);
+	float spec_exp = mix(11.0, mix(34.0, 74.0, 1.0 - gold_mix * 0.45), far_aa);
+	float spec_tight = pow(max(dot(n, half_vec), 0.0), spec_exp);
+	float spec_broad = pow(max(dot(n, half_vec), 0.0), 10.0) * gold_mix * 0.44;
+	float painterly_glint = smoothstep(0.10, 0.66, (spec_tight * 1.48 + crest * 0.24 * far_aa * spec_tight * 3.8) * mix(0.45, 1.0, far_aa) + spec_broad);
 	vec3 glint_tint = mix(vec3(0.58, 0.78, 0.94), mix(vec3(1.0, 0.94, 0.78), vec3(1.0, 0.76, 0.38), gold_mix * 0.88), smoothstep(0.08, 0.58, daylight));
-	water = mix(water, glint_tint, clamp(painterly_glint * (mix(0.24, 0.52, daylight) + gold_mix * 0.28) * (1.0 - sea_mist * 0.55), 0.0, 0.80));
+	water = mix(water, glint_tint, clamp(painterly_glint * (mix(0.24, 0.52, daylight) + gold_mix * 0.28) * (1.0 - sea_mist * 0.55) * mix(1.0, 0.38, cloud_sh), 0.0, 0.80));
 
 	// Amber-to-violet dusk sky Fresnel reflection on tilted Gerstner wave faces
 	vec3 sky_refl_day = vec3(0.52, 0.82, 0.96) * w_sunbreak
@@ -309,7 +321,8 @@ void fragment() {
 		water = mix(water, vec3(1.0, 0.93, 0.76), clamp(z_pool * (0.22 + 0.38 * crest), 0.0, 0.42));
 	}
 
-	// Day/dusk/night atmosphere & warm-violet twilight horizon haze
+	// Day/dusk/night atmosphere, drifting cloud shadow patches & warm-violet twilight horizon haze
+	water *= mix(1.0, 0.81, cloud_sh * smoothstep(0.16, 0.62, daylight) * (1.0 - horizon * 0.50));
 	vec3 night_tint = mix(vec3(0.24, 0.36, 0.56), vec3(0.42, 0.38, 0.58), twi_mix * 0.6);
 	water *= mix(night_tint, vec3(1.0), smoothstep(0.0, 0.58, daylight));
 
