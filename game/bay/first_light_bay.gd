@@ -652,21 +652,27 @@ func _build_tier_props() -> void:
 	_tier1_group.name = "Tier1FishingSlip"
 	_tier1_group.visible = false
 	add_child(_tier1_group)
-	# Bright painted wooden fishing dory moored along west slip + hanging amber oil lantern on sign!
+	# Sculpted Blender wooden fishing skiff moored along west slip + hanging amber oil lantern on sign!
 	var hull_m := _std(Color("#c94a36"), 0.72)
-	var hull := SphereMesh.new()
-	hull.radius = 1.0
-	hull.height = 2.0
-	var dory := MeshInstance3D.new()
-	dory.mesh = hull
-	dory.material_override = hull_m
-	dory.scale = Vector3(1.25, 0.62, 3.6)
-	dory.position = Vector3(-9.8, 0.15, 29.0)
-	dory.rotation.y = 0.14
-	_tier1_group.add_child(dory)
-	_box(_tier1_group, Vector3(1.85, 0.12, 3.2), Vector3(-9.8, 0.52, 29.0), _timber, Vector3(0, 0.14, 0))
-	_cyl(_tier1_group, 0.07, 0.08, 3.2, Vector3(-9.8, 1.9, 29.8), _timber_dark, 6)
-	_box(_tier1_group, Vector3(0.28, 0.34, 0.28), Vector3(-9.8, 3.45, 29.8), _glass_lit)
+	var dory_glb := KitVisuals.build_hero_prop("fishing_skiff")
+	if dory_glb != null:
+		dory_glb.name = "Tier1FishingSkiffGLB"
+		dory_glb.position = Vector3(-9.8, 0.05, 29.0)
+		dory_glb.rotation.y = 0.14
+		dory_glb.scale = Vector3.ONE * 1.05
+		_tier1_group.add_child(dory_glb)
+	else:
+		var hull := SphereMesh.new()
+		hull.radius = 1.0
+		hull.height = 2.0
+		var dory := MeshInstance3D.new()
+		dory.mesh = hull
+		dory.material_override = hull_m
+		dory.scale = Vector3(1.25, 0.62, 3.6)
+		dory.position = Vector3(-9.8, 0.15, 29.0)
+		dory.rotation.y = 0.14
+		_tier1_group.add_child(dory)
+		_box(_tier1_group, Vector3(1.85, 0.12, 3.2), Vector3(-9.8, 0.52, 29.0), _timber, Vector3(0, 0.14, 0))
 	_box(_tier1_group, Vector3(0.32, 0.38, 0.32), Vector3(-3.4, BEACH_Y + 3.5, 54.0), _glass_lit)
 
 	_tier2_group = Node3D.new()

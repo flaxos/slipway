@@ -11,6 +11,8 @@ const OceanSwell = preload("res://game/ocean_swell.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const METAL_NOR := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
 const METAL_ROUGH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
@@ -20,7 +22,10 @@ var tav_root := Node3D.new()
 var tavern_prop := Node3D.new()
 
 var _patrons: Array[Dictionary] = []
+var rigged_patrons: Array[Dictionary] = []
 var _stove_smoke: Array[Dictionary] = []
+var stove_smoke_gpu: Array[GPUParticles3D] = []
+var _smoke_mat: ShaderMaterial
 var _wood_dark: ShaderMaterial
 var _wood_plank: ShaderMaterial
 var _wood_beam: ShaderMaterial
@@ -349,15 +354,76 @@ func _build_x_rail_span(parent: Node3D, a: Vector3, b: Vector3, bays: int) -> vo
 		if i > 0:
 			_b(parent, Vector3(0.15, 1.05, 0.15), a.lerp(b, t0) + Vector3.UP * 0.52, _wood_beam)
 
+func _find_skel_bp(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for c in node.get_children():
+		var f := _find_skel_bp(c)
+		if f != null:
+			return f
+	return null
+
+func _tint_patron_garments(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_patron_garments(c, coat_mat, scarf_mat)
+
 func _add_animated_patron(parent: Node3D, spec: Dictionary) -> void:
 	var p := Node3D.new()
 	p.position = spec["pos"]
 	p.rotation.y = float(spec["yaw"])
 	parent.add_child(p)
+	var coat := _std(spec["coat"], 0.72)
+	var hat := _std(spec["hat"], 0.78)
+	var has_mug := bool(spec.get("mug", false))
+	var av_tmpl := BayVisitors._get_aviator_template()
+	if av_tmpl != null:
+		var inst := av_tmpl.instantiate() as Node3D
+		if inst != null:
+			inst.name = "TavernPatronAviatorGLB"
+			p.add_child(inst)
+			_tint_patron_garments(inst, coat, hat)
+			var ap := BayVisitors._find_anim_player(inst)
+			if ap != null:
+				ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+				var clip := "Idle_Torch_Loop" if has_mug else "Idle_Loop"
+				if not ap.has_animation(clip):
+					clip = "Idle_Loop"
+				if ap.has_animation(clip):
+					var anim := ap.get_animation(clip)
+					if anim != null:
+						anim.loop_mode = Animation.LOOP_LINEAR
+					ap.play(clip)
+					ap.advance(float(spec["phase"]) * 0.45)
+			if has_mug:
+				var skel := _find_skel_bp(inst)
+				if skel != null:
+					var ba := BoneAttachment3D.new()
+					ba.bone_name = "DEF-hand.R"
+					skel.add_child(ba)
+					var amber_mug := _std(Color("#e69c32"), 0.35, 0.0, 0.55)
+					var foam_top := _std(Color("#faf4e6"), 0.85)
+					_c(ba, 0.085, 0.085, 0.20, Vector3(0.0, 0.04, 0.06), amber_mug, 8)
+					_c(ba, 0.09, 0.09, 0.055, Vector3(0.0, 0.15, 0.06), foam_top, 8)
+			rigged_patrons.append({
+				"node": p,
+				"anim": ap,
+				"base_yaw": float(spec["yaw"]),
+				"phase": float(spec["phase"]),
+			})
+			return
+	# Procedural fallback if aviator.glb is absent
 	var skin := _std(Color("#e2b792"), 0.78)
 	var pants := _std(Color("#2a333c"), 0.86)
-	var coat := _std(spec["coat"], 0.82)
-	var hat := _std(spec["hat"], 0.84)
 	_b(p, Vector3(0.42, 0.72, 0.26), Vector3(0, 0.36, 0), pants)
 	var torso := Node3D.new()
 	torso.position = Vector3(0, 0.72, 0)
@@ -369,7 +435,7 @@ func _add_animated_patron(parent: Node3D, spec: Dictionary) -> void:
 	arm_r.position = Vector3(0.33, 0.64, 0)
 	torso.add_child(arm_r)
 	_b(arm_r, Vector3(0.16, 0.54, 0.18), Vector3(0, -0.22, -0.06), coat)
-	if bool(spec.get("mug", false)):
+	if has_mug:
 		var amber_mug := _std(Color("#e69c32"), 0.35, 0.0, 0.55)
 		var foam_top := _std(Color("#faf4e6"), 0.85)
 		_c(arm_r, 0.09, 0.09, 0.22, Vector3(0, -0.46, -0.18), amber_mug, 8)
@@ -377,47 +443,66 @@ func _add_animated_patron(parent: Node3D, spec: Dictionary) -> void:
 	_patrons.append({
 		"torso": torso,
 		"arm": arm_r,
-		"mug": bool(spec.get("mug", false)),
+		"mug": has_mug,
 		"phase": float(spec["phase"]),
 	})
 
 func _build_stovepipe_smoke(origin: Vector3, heads: Array) -> void:
-	var smoke_sh := Shader.new()
-	smoke_sh.code = """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_back;
-varying vec3 wn;
-void vertex() {
-	wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-}
-void fragment() {
-	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float core = smoothstep(0.06, 0.62, ndv);
-	float sun_h = clamp(dot(wn, normalize(vec3(-0.66, 0.32, -0.68))) * 0.5 + 0.5, 0.0, 1.0);
-	ALBEDO = mix(vec3(0.58, 0.54, 0.66), vec3(1.0, 0.93, 0.84), smoothstep(0.22, 0.82, sun_h));
-	ALPHA = core * 0.76;
-}
-"""
-	var smat := ShaderMaterial.new()
-	smat.shader = smoke_sh
-	var sp := SphereMesh.new()
-	sp.radius = 0.72
-	sp.height = 1.25
-	sp.radial_segments = 12
-	sp.rings = 8
-	for h in heads:
-		for i in 7:
-			var cl := Node3D.new()
-			add_child(cl)
-			for lb in [Vector3.ZERO, Vector3(0.36, 0.18, -0.18), Vector3(-0.30, -0.14, 0.22)]:
-				var mi := MeshInstance3D.new()
-				mi.mesh = sp
-				mi.material_override = smat
-				mi.position = lb
-				mi.scale = Vector3.ONE * (1.0 if lb == Vector3.ZERO else 0.76)
-				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				cl.add_child(mi)
-			_stove_smoke.append({"node": cl, "origin": origin + (h as Vector3) + Vector3(0, 0.55, 0), "phase": float(i) / 7.0})
+	if _smoke_mat == null:
+		_smoke_mat = ShaderMaterial.new()
+		_smoke_mat.shader = STEAM_PUFF_SHADER
+		_smoke_mat.render_priority = 1
+	for hi in heads.size():
+		var h: Vector3 = heads[hi]
+		var gp := GPUParticles3D.new()
+		gp.name = "TavernStoveSmokeGPU_%d" % hi
+		gp.position = origin + h + Vector3(0.0, 0.45, 0.0)
+		gp.amount = 24
+		gp.lifetime = 4.6
+		gp.preprocess = 2.6
+		gp.emitting = true
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gp.visibility_aabb = AABB(Vector3(-6.0, -2.0, -6.0), Vector3(16.0, 16.0, 16.0))
+		var proc := ParticleProcessMaterial.new()
+		proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		proc.emission_sphere_radius = 0.22
+		proc.direction = Vector3(0.42, 1.0, -0.20).normalized()
+		proc.spread = 16.0
+		proc.initial_velocity_min = 1.05
+		proc.initial_velocity_max = 1.85
+		proc.gravity = Vector3(0.32, 0.16, -0.14)
+		proc.damping_min = 0.24
+		proc.damping_max = 0.42
+		proc.scale_min = 0.72
+		proc.scale_max = 1.15
+		var sc := Curve.new()
+		sc.add_point(Vector2(0.0, 0.44))
+		sc.add_point(Vector2(0.48, 1.38))
+		sc.add_point(Vector2(1.0, 2.35))
+		var sct := CurveTexture.new()
+		sct.curve = sc
+		proc.scale_curve = sct
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.95, 0.89, 0.82, 0.0))
+		grad.add_point(0.16, Color(0.94, 0.87, 0.80, 0.76))
+		grad.add_point(0.65, Color(0.76, 0.72, 0.78, 0.46))
+		grad.set_color(1, Color(0.68, 0.65, 0.72, 0.0))
+		var gt := GradientTexture1D.new()
+		gt.gradient = grad
+		proc.color_ramp = gt
+		gp.process_material = proc
+		var q := QuadMesh.new()
+		q.size = Vector2(1.55, 1.55)
+		q.material = _smoke_mat
+		gp.draw_pass_1 = q
+		add_child(gp)
+		stove_smoke_gpu.append(gp)
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _smoke_mat != null:
+		_smoke_mat.set_shader_parameter("daylight", day)
+		_smoke_mat.set_shader_parameter("golden", gold)
+		_smoke_mat.set_shader_parameter("twilight", twi)
 
 func sync(clk: float, dt: float) -> void:
 	tavern_prop.rotation.x += dt * 0.85
@@ -429,7 +514,15 @@ func sync(clk: float, dt: float) -> void:
 	tav_root.rotation.z = t_slope.x * 0.14
 	tav_root.rotation.x = t_slope.y * 0.12
 
-	# Animate lively tavern aviators raising beer mugs, swaying to the accordion & chatting!
+	# Animate rigged tavern aviator patrons swaying & raising mugs to the accordion!
+	for rp in rigged_patrons:
+		var ap: AnimationPlayer = rp.get("anim") as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.92)
+		var nd: Node3D = rp.get("node") as Node3D
+		if nd != null and is_instance_valid(nd):
+			var ph := float(rp["phase"])
+			nd.rotation.y = float(rp["base_yaw"]) + sin(clk * 1.05 + ph * 1.3) * 0.12
 	for p in _patrons:
 		var ph: float = float(p["phase"])
 		var torso: Node3D = p["torso"]
@@ -441,12 +534,3 @@ func sync(clk: float, dt: float) -> void:
 			arm.rotation.x = -0.55 - pow(toast, 2.0) * 0.95
 		else:
 			arm.rotation.x = -0.22 + sin(clk * 2.4 + ph) * 0.22
-
-	# Animate stovepipe woodsmoke drifting downwind
-	for sp in _stove_smoke:
-		var frac := fposmod(clk * 0.26 + float(sp["phase"]), 1.0)
-		var orig: Vector3 = sp["origin"]
-		var mi: Node3D = sp["node"]
-		mi.position = orig + Vector3(frac * 3.8 + sin(frac * 5.0) * 0.4, frac * 8.2, -frac * 1.8)
-		var sc := 0.48 + frac * 1.55
-		mi.scale = Vector3(sc, sc * 0.85, sc)

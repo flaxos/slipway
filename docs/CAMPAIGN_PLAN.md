@@ -1,8 +1,8 @@
 # Slipway & Spire campaign runway
 
-## Active roadmap: harbour-builder pivot (24 Dec 2026)
+## Active roadmap: harbour-builder pivot (24 Dec 2026) — ALL PHASES COMPLETE (26 Dec 2026)
 
-Locked decisions are in the pivot section of [CREATIVE_DIRECTION.md](CREATIVE_DIRECTION.md). Everything below the "Superseded runway" heading is history. Each sprint is single-writer and ends with headless and native tests, inspected 1280×720 captures, loop-metric results and a [ledger](CAMPAIGN_LEDGER.md) entry. **G** = global graphics, **P** = gameplay pillar (ships its own final-look art), **W** = world.
+Locked decisions are in the pivot section of [CREATIVE_DIRECTION.md](CREATIVE_DIRECTION.md). Everything below the "Superseded runway" heading is history. Every Phase A, B, and C sprint plus Graphics Uplift sprints **G6–G10**, Systems Completion **R11** (Bay & Claims Map `M`, On-Foot Zip-Lines & Cliff Hoists, Crew Job Board), and the Authoritative Loop Metrics Gate **R12** (`tests/campaign_loop_metrics_test.gd`) are complete, verified across **28 / 28 headless suites (`0` failures)** and native RTX 3060 Forward+ High & `--low` Compatibility captures, and logged in [CAMPAIGN_LEDGER.md](CAMPAIGN_LEDGER.md). **G** = global graphics, **P** = gameplay pillar (ships its own final-look art), **W** = world.
 
 ### Phase A: First Light Bay vertical slice
 

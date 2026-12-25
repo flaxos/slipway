@@ -219,12 +219,7 @@ func make_quays() -> void:
 		var lantern := slip + Vector3(x, 3.25, -14)
 		world.barrel(self, 0.17, 0.28, 4.6, lantern - Vector3.UP * 0.2, IRON, 8)
 		world.box(lit_windows, Vector3(0.65, 0.73, 0.65), lantern + Vector3.UP * 2.4, Palette.LANTERN, true)
-	add_child(mechanic)
-	for x in [-0.19, 0.19]:
-		world.box(mechanic, Vector3(0.26, 0.66, 0.33), Vector3(x, 0.34, 0), IRON)
-	world.barrel(mechanic, 0.29, 0.40, 0.76, Vector3.UP * 0.95, COPPER, 9)
-	world.barrel(mechanic, 0.21, 0.24, 0.41, Vector3.UP * 1.48, LIME, 9)
-	world.barrel(mechanic, 0.22, 0.34, 0.18, Vector3.UP * 1.73, BRICK, 10)
+	mechanic = world.person(self, COPPER)
 	add_child(wheel)
 	wheel.position = works + Vector3(12, 4.1, 8.0)
 	for i in 12:

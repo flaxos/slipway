@@ -97,6 +97,7 @@ var carrier = Leviathan.new()
 var carrier_view: Node3D
 var slipway_ambience = Slipway.new()
 var hub_views := {}
+var _hub_people: Array[Dictionary] = []
 
 # Player
 var pilot_walk: PilotWalk
@@ -253,9 +254,39 @@ func place_sign(where: Vector3, caption: String) -> Label3D:
 	sign.position = where
 	return sign
 
+func _tint_hub_person(node: Node, coat_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null and sm.resource_name == "AviatorJacket":
+					mi.set_surface_override_material(si, coat_mat)
+	for c in node.get_children():
+		_tint_hub_person(c, coat_mat)
+
 func person(parent: Node3D, coat: Color) -> Node3D:
 	var person_root := Node3D.new()
 	parent.add_child(person_root)
+	var av_tmpl := BayVisitors._get_aviator_template()
+	if av_tmpl != null:
+		var inst := av_tmpl.instantiate() as Node3D
+		if inst != null:
+			inst.name = "HubCrewAviatorGLB"
+			person_root.add_child(inst)
+			_tint_hub_person(inst, mat(coat, false))
+			var ap := BayVisitors._find_anim_player(inst)
+			if ap != null:
+				ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+				var clip := "Walk_Loop" if ap.has_animation("Walk_Loop") else "Idle_Loop"
+				if ap.has_animation(clip):
+					var anim := ap.get_animation(clip)
+					if anim != null:
+						anim.loop_mode = Animation.LOOP_LINEAR
+					ap.play(clip)
+					ap.advance(float(_hub_people.size()) * 0.55)
+				_hub_people.append({"anim": ap})
+			return person_root
 	for x in [-0.13, 0.13]:
 		box(person_root, Vector3(0.15, 0.48, 0.21), Vector3(x, 0.28, 0), Palette.INK)
 	barrel(person_root, 0.27, 0.36, 0.76, Vector3(0, 0.84, 0), coat, 10)
@@ -2147,6 +2178,10 @@ func _update_conditions(force: bool) -> void:
 		outposts.sync_atmosphere(day, gold, twi)
 	if living_world != null:
 		living_world.sync_atmosphere(day, gold, twi)
+	if hub_views.has("BentProp"):
+		var bpv := hub_views["BentProp"] as Node3D
+		if bpv != null and bpv.has_method("sync_atmosphere"):
+			bpv.call("sync_atmosphere", day, gold, twi)
 	if hub_views.has("LivingSlipway"):
 		var lsv := hub_views["LivingSlipway"] as Node3D
 		if lsv != null and lsv.has_method("sync_atmosphere"):
@@ -2169,6 +2204,10 @@ func _sync_world_views(dt: float) -> void:
 		outposts.tick(dt)
 	living_world.tick(clock, carrier, dt)
 	carrier_view.sync(carrier, clock, dt)
+	for hp in _hub_people:
+		var ap: AnimationPlayer = hp.get("anim") as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.90)
 	(hub_views["KilnBay"] as Node3D).call("sync", clock)
 	(hub_views["FarLantern"] as Node3D).call("sync", clock)
 	(hub_views["PortOrlov"] as Node3D).call("sync", clock, false)
