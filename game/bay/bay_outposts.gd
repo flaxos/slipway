@@ -6,6 +6,9 @@ extends Node3D
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const CLAIM_COST := {"planks": 2, "scrap": 2, "brass": 1}
 
@@ -45,6 +48,9 @@ const SITES := [
 ]
 
 var _site_nodes: Dictionary = {}
+var outpost_steam_gpu: Array[GPUParticles3D] = []
+var outpost_keepers: Array[Dictionary] = []
+var _steam_mat: ShaderMaterial
 var _npr = null
 var _save = null
 
@@ -71,14 +77,21 @@ func _build_sites() -> void:
 	for c in get_children():
 		c.queue_free()
 	_site_nodes.clear()
+	outpost_steam_gpu.clear()
+	outpost_keepers.clear()
 
-	var brass_m := _std(Palette.BRASS_BRIGHT, 0.35, 0.65)
+	if _steam_mat == null:
+		_steam_mat = ShaderMaterial.new()
+		_steam_mat.shader = STEAM_PUFF_SHADER
+		_steam_mat.render_priority = 1
+
 	var iron_m := _std(Color("#363d44"), 0.58, 0.45)
 	var timb_m := _std(Color("#694a34"), 0.85)
 	var beacon_off := _emissive(Color("#5ce8d4"), 1.3)
-	var beacon_on := _emissive(Palette.AMBER_GLOW, 2.2)
+	var av_tmpl := BayVisitors._get_aviator_template()
 
-	for s in SITES:
+	for idx in SITES.size():
+		var s: Dictionary = SITES[idx]
 		var sid := str(s["id"])
 		var sp: Vector3 = s["pos"]
 		var root := Node3D.new()
@@ -96,13 +109,13 @@ func _build_sites() -> void:
 		# Timber platform & prospect stake
 		var plat := MeshInstance3D.new()
 		var pm := BoxMesh.new()
-		pm.size = Vector3(5.6, 0.25, 5.6)
+		pm.size = Vector3(6.2, 0.25, 6.2)
 		plat.mesh = pm
 		plat.material_override = timb_m
 		plat.position = Vector3(0, 0.12, 0)
 		pad.add_child(plat)
 
-		# Unclaimed beacon marker vs Claimed extractor tower + crane arm + pulley mast
+		# Unclaimed beacon marker vs Claimed Blender extractor rig + GPU steam + rigged Outpost Keeper!
 		var stake := MeshInstance3D.new()
 		var sm := CylinderMesh.new()
 		sm.top_radius = 0.12
@@ -126,44 +139,113 @@ func _build_sites() -> void:
 		rig_built.name = "ClaimedExtractorRig"
 		rig_built.visible = false
 		pad.add_child(rig_built)
-		for lx in [-1.4, 1.4]:
-			for lz in [-1.4, 1.4]:
-				var leg := MeshInstance3D.new()
-				var lm := BoxMesh.new()
-				lm.size = Vector3(0.24, 5.8, 0.24)
-				leg.mesh = lm
-				leg.material_override = iron_m
-				leg.position = Vector3(lx * 0.85, 2.9, lz * 0.85)
-				rig_built.add_child(leg)
-		var crown := MeshInstance3D.new()
-		var crm := BoxMesh.new()
-		crm.size = Vector3(2.4, 0.36, 2.4)
-		crown.mesh = crm
-		crown.material_override = brass_m
-		crown.position = Vector3(0, 5.75, 0)
-		rig_built.add_child(crown)
-		var boiler := MeshInstance3D.new()
-		var bm := CylinderMesh.new()
-		bm.top_radius = 0.55
-		bm.bottom_radius = 0.62
-		bm.height = 1.65
-		bm.radial_segments = 10
-		boiler.mesh = bm
-		boiler.material_override = _std(Color("#a85432"), 0.5, 0.55)
-		boiler.position = Vector3(1.1, 0.95, 0.6)
-		rig_built.add_child(boiler)
-		var lamp := MeshInstance3D.new()
-		var lam := BoxMesh.new()
-		lam.size = Vector3(0.45, 0.45, 0.45)
-		lamp.mesh = lam
-		lamp.material_override = beacon_on
-		lamp.position = Vector3(0, 6.25, 0)
-		rig_built.add_child(lamp)
+
+		var beacon_kit := KitVisuals.build_piece_node("outpost_beacon", false)
+		beacon_kit.name = "OutpostBeaconKitGLB"
+		beacon_kit.position = Vector3(0.0, 0.22, 0.0)
+		rig_built.add_child(beacon_kit)
+
+		var winch_kit := KitVisuals.build_piece_node("brass_slip_winch", false)
+		winch_kit.name = "OutpostWinchKitGLB"
+		winch_kit.position = Vector3(2.25, 0.22, 1.15)
+		winch_kit.scale = Vector3.ONE * 0.72
+		winch_kit.rotation.y = -0.65
+		rig_built.add_child(winch_kit)
+
+		var is_vent := str(s["kind"]) == "vent"
+		var osteam := GPUParticles3D.new()
+		osteam.name = "OutpostBoilerSteam_" + sid
+		osteam.position = Vector3(1.65, 2.35, 1.15)
+		osteam.amount = 28
+		osteam.lifetime = 4.6
+		osteam.preprocess = 3.0
+		osteam.emitting = true
+		osteam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		osteam.visibility_aabb = AABB(Vector3(-8.0, -2.0, -8.0), Vector3(16.0, 22.0, 16.0))
+		var oproc := ParticleProcessMaterial.new()
+		oproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		oproc.emission_sphere_radius = 0.35
+		oproc.direction = Vector3(0.22, 1.0, -0.18).normalized()
+		oproc.spread = 18.0
+		oproc.initial_velocity_min = 1.6
+		oproc.initial_velocity_max = 2.8
+		oproc.gravity = Vector3(0.25, 0.32, -0.15)
+		oproc.scale_min = 0.75
+		oproc.scale_max = 1.35
+		var ograd := Gradient.new()
+		if is_vent:
+			ograd.set_color(0, Color(0.74, 0.98, 0.94, 0.0))
+			ograd.add_point(0.18, Color(0.78, 0.98, 0.94, 0.78))
+			ograd.set_color(1, Color(0.95, 0.98, 0.98, 0.0))
+		else:
+			ograd.set_color(0, Color(1.0, 0.97, 0.92, 0.0))
+			ograd.add_point(0.18, Color(0.98, 0.95, 0.90, 0.76))
+			ograd.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+		var ogt := GradientTexture1D.new()
+		ogt.gradient = ograd
+		oproc.color_ramp = ogt
+		osteam.process_material = oproc
+		var oq := QuadMesh.new()
+		oq.size = Vector2(2.6 if is_vent else 2.0, 2.6 if is_vent else 2.0)
+		oq.material = _steam_mat
+		osteam.draw_pass_1 = oq
+		rig_built.add_child(osteam)
+		outpost_steam_gpu.append(osteam)
+
+		if av_tmpl != null:
+			var keeper := av_tmpl.instantiate() as Node3D
+			if keeper != null:
+				keeper.name = "OutpostKeeperAviatorGLB"
+				keeper.position = Vector3(-1.85, 0.25, -1.25)
+				keeper.rotation.y = 0.65 + float(idx) * 0.45
+				rig_built.add_child(keeper)
+				var coat_c := Color("#466a58") if idx % 2 == 0 else Color("#8a5438")
+				var scarf_c := Color("#e8b64a") if idx % 2 == 0 else Color("#4ca8a0")
+				_tint_keeper(keeper, _std(coat_c, 0.65, 0.05), _std(scarf_c, 0.78, 0.0))
+				var ap := BayVisitors._find_anim_player(keeper)
+				if ap != null:
+					ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+					var clip := "Idle_Torch_Loop" if idx % 2 == 0 else "Fixing_Kneeling"
+					if not ap.has_animation(clip):
+						clip = "Idle_Loop"
+					if ap.has_animation(clip):
+						var anim := ap.get_animation(clip)
+						if anim != null:
+							anim.loop_mode = Animation.LOOP_LINEAR
+						ap.play(clip)
+						ap.advance(float(idx) * 0.6)
+				outpost_keepers.append({"node": keeper, "anim": ap})
 
 		_site_nodes[sid] = {"spec": s, "pad": pad, "rig": rig_built, "marker": marker}
 
 	if _npr != null:
 		_npr.convert_subtree(self)
+
+func _tint_keeper(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_keeper(c, coat_mat, scarf_mat)
+
+func tick(dt: float) -> void:
+	for ok in outpost_keepers:
+		var ap: AnimationPlayer = ok.get("anim", null) as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.9)
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _steam_mat != null:
+		_steam_mat.set_shader_parameter("daylight", day)
+		_steam_mat.set_shader_parameter("golden", gold)
+		_steam_mat.set_shader_parameter("twilight", twi)
 
 func sync_from_save(save) -> void:
 	_save = save

@@ -1,4 +1,4 @@
-"""Studio Ghibli bevelled hero kit landmarks, Beat-1 relic & Corsair warship for Slipway & Spire (21 Kit GLBs + 2 Hero Props).
+"""Studio Ghibli bevelled hero kit landmarks & world props for Slipway & Spire (21 Kit GLBs + 4 Hero Props).
 Run headless via Blender 4.x:
   /home/flax/bin/blender --background --python art/kit-buildings/build.py
 Exports GLB prefabs into game/assets/kit/ using material slot names matched by
@@ -41,6 +41,7 @@ FLOAT = make_mat("Float", (0.23, 0.40, 0.50), 0.54, 0.34)
 CORAL = make_mat("Coral", (0.29, 0.90, 0.78), 0.28, 0.0, 1.85)
 CORAL_CRUST = make_mat("CoralCrust", (0.20, 0.48, 0.46), 0.84, 0.05)
 SAIL = make_mat("Sail", (0.72, 0.20, 0.16), 0.86, 0.0)
+CREAM_SAIL = make_mat("CreamSail", (0.95, 0.90, 0.78), 0.88, 0.0)
 
 
 def clear_scene():
@@ -659,6 +660,55 @@ add_box("Pennant", (0.0, 5.45, 0.65), (0.08, 0.42, 1.65), SAIL, bevel=0.02)
 add_box("SternLamp", (0.0, 2.86, 2.86), (0.30, 0.36, 0.30), WARN, bevel=0.03)
 export_glb("corsair_gunboat")
 
+# ---------------------------------------------------------------------------
+# 24. fishing_skiff: Sculpted Mediterranean Ghibli wooden sailboat with lateen sail & bow lantern
+# ---------------------------------------------------------------------------
+clear_scene()
+# Tapered multi-section clinker wooden hull + painted terracotta gunwale rub-rail
+add_box("SkiffMidHull", (0.0, 0.38, 0.25), (2.15, 0.82, 3.85), TIMBER, bevel=0.14)
+add_box("SkiffBow", (0.0, 0.44, -2.05), (1.28, 0.76, 1.85), TIMBER, bevel=0.18)
+add_box("SkiffProw", (0.0, 0.56, -3.00), (0.42, 0.68, 0.75), TIMBER_DK, bevel=0.08)
+add_box("SkiffKeel", (0.0, -0.05, -0.15), (0.28, 0.22, 5.40), TIMBER_DK, bevel=0.03)
+for sx in (-1.06, 1.06):
+    add_box("GunwaleTrim", (sx, 0.82, 0.15), (0.14, 0.18, 4.10), ROOF, bevel=0.03)
+add_box("TransomTrim", (0.0, 0.82, 2.16), (2.18, 0.18, 0.16), ROOF, bevel=0.03)
+# Interior floorboards, 3 seated rowing thwarts, rope coil & stern tiller
+for tz in (-0.95, 0.25, 1.45):
+    add_box("Thwart", (0.0, 0.66, tz), (1.88, 0.10, 0.36), TIMBER_DK, bevel=0.02)
+add_cyl("BowRopeCoil", (0.0, 0.74, -1.75), 0.32, 0.36, 0.14, ROPE, 10, bevel=0.02)
+add_cyl("Tiller", (0.0, 0.94, 1.88), 0.04, 0.05, 1.05, TIMBER, 6, (78.0, 0.0, 0.0))
+# Tapered timber mast, angled Mediterranean lateen yard & billowing cream canvas sail
+add_cyl("SkiffMast", (0.0, 2.85, -0.45), 0.08, 0.12, 4.75, TIMBER_DK, 8)
+add_cyl("LateenYard", (0.0, 4.15, 0.10), 0.055, 0.065, 4.85, TIMBER, 8, (64.0, 0.0, 0.0))
+add_cyl("SkiffBoom", (0.0, 1.68, 0.65), 0.055, 0.065, 3.15, TIMBER, 8, (90.0, 0.0, 0.0))
+add_box("LateenSail", (0.12, 3.05, 0.58), (0.12, 2.65, 2.85), CREAM_SAIL, (10.0, 6.0, 0.0), bevel=0.04)
+add_box("SailBand", (0.13, 3.25, 0.58), (0.15, 0.32, 2.88), ROOF, (10.0, 6.0, 0.0), bevel=0.02)
+# Brass bow lantern post + glowing warm amber sea-lamp
+add_cyl("BowLanternPost", (0.0, 1.18, -2.75), 0.04, 0.05, 0.85, BRASS, 6)
+add_box("BowLantern", (0.0, 1.66, -2.75), (0.26, 0.32, 0.26), GLOW, bevel=0.03)
+export_glb("fishing_skiff")
+
+# ---------------------------------------------------------------------------
+# 25. cable_trolley: Aerial cableway brass twin-sheave carriage & hanging banded cargo cradle
+# ---------------------------------------------------------------------------
+clear_scene()
+# Twin grooved brass cable wheels straddling the cable at y = 0 + iron carriage beam
+for wz in (-0.36, 0.36):
+    add_cyl("TrolleyWheel", (0.0, 0.06, wz), 0.22, 0.22, 0.12, BRASS, 12, (0.0, 0.0, 90.0), bevel=0.02)
+    add_cyl("WheelAxle", (0.0, 0.06, wz), 0.07, 0.07, 0.26, IRON, 8, (0.0, 0.0, 90.0))
+add_box("CarriageBar", (0.0, -0.14, 0.0), (0.22, 0.14, 0.96), IRON, bevel=0.02)
+add_box("HangerStem", (0.0, -0.36, 0.0), (0.14, 0.36, 0.16), IRON, bevel=0.02)
+# Dual hemp sling straps cradling an iron-banded wooden cargo crate
+for sz in (-0.34, 0.34):
+    add_cyl("SlingRope", (0.0, -0.62, sz), 0.035, 0.035, 0.58, ROPE, 6)
+add_box("CargoCrate", (0.0, -0.88, 0.0), (0.86, 0.66, 0.88), TIMBER, bevel=0.04)
+add_box("CrateBandTop", (0.0, -0.62, 0.0), (0.92, 0.10, 0.94), IRON, bevel=0.02)
+add_box("CrateBandBot", (0.0, -1.14, 0.0), (0.92, 0.10, 0.94), IRON, bevel=0.02)
+add_box("CratePlankX", (0.0, -0.88, 0.0), (0.90, 0.14, 0.92), TIMBER_DK, bevel=0.02)
+# Warm amber hanging transit beacon lantern on carriage nose
+add_box("TrolleyLamp", (0.0, -0.26, -0.52), (0.20, 0.26, 0.20), GLOW, bevel=0.02)
+export_glb("cable_trolley")
+
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(Path(__file__).with_name("kit_buildings.blend")))
-print("Exported 21 bevelled hero kit landmarks + wreck_relic_engine + corsair_gunboat cleanly into", OUT)
+print("Exported 21 bevelled hero kit landmarks + 4 hero world props cleanly into", OUT)

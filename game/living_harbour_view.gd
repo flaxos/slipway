@@ -16,6 +16,7 @@ const OceanSwell = preload("res://game/ocean_swell.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const METAL_NOR := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
 const METAL_ROUGH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
@@ -34,6 +35,10 @@ var welder_arm: Node3D
 var boiler_plume_a: CPUParticles3D
 var boiler_plume_b: CPUParticles3D
 var boiler_steam_puffs: Array[Dictionary] = []
+var boiler_gpu_steam: Array[GPUParticles3D] = []
+var reef_gpu_steam: Array[GPUParticles3D] = []
+var rigged_dockhands: Array[Dictionary] = []
+var _gpu_steam_mat: ShaderMaterial
 
 var derrick_root := Node3D.new()
 var derrick_cable: MeshInstance3D
@@ -169,6 +174,58 @@ void fragment() {
 """
 	_steam_puff_mat = ShaderMaterial.new()
 	_steam_puff_mat.shader = steam_sh
+	_gpu_steam_mat = ShaderMaterial.new()
+	_gpu_steam_mat.shader = STEAM_PUFF_SHADER
+	_gpu_steam_mat.render_priority = 1
+
+func _make_gpu_steam(parent: Node3D, node_name: String, origin: Vector3, count: int, life: float, quad_sz: float, tint: Color) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.name = node_name
+	p.position = origin
+	p.amount = count
+	p.lifetime = life
+	p.preprocess = life * 0.65
+	p.emitting = true
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-10.0, -2.0, -10.0), Vector3(22.0, 22.0, 22.0))
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc.emission_sphere_radius = 0.42
+	proc.direction = Vector3(0.32, 1.0, -0.22).normalized()
+	proc.spread = 20.0
+	proc.initial_velocity_min = 1.6
+	proc.initial_velocity_max = 2.8
+	proc.gravity = Vector3(0.28, 0.25, -0.15)
+	proc.scale_min = 0.78
+	proc.scale_max = 1.38
+	var sc := Curve.new()
+	sc.add_point(Vector2(0.0, 0.46))
+	sc.add_point(Vector2(0.45, 1.38))
+	sc.add_point(Vector2(1.0, 2.45))
+	var sct := CurveTexture.new()
+	sct.curve = sc
+	proc.scale_curve = sct
+	var grad := Gradient.new()
+	grad.set_color(0, Color(tint.r, tint.g, tint.b, 0.0))
+	grad.add_point(0.16, Color(tint.r, tint.g, tint.b, 0.82))
+	grad.add_point(0.65, Color(tint.r, tint.g, tint.b, 0.52))
+	grad.set_color(1, Color(tint.r, tint.g, tint.b, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = grad
+	proc.color_ramp = gt
+	p.process_material = proc
+	var q := QuadMesh.new()
+	q.size = Vector2(quad_sz, quad_sz)
+	q.material = _gpu_steam_mat
+	p.draw_pass_1 = q
+	parent.add_child(p)
+	return p
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _gpu_steam_mat != null:
+		_gpu_steam_mat.set_shader_parameter("daylight", day)
+		_gpu_steam_mat.set_shader_parameter("golden", gold)
+		_gpu_steam_mat.set_shader_parameter("twilight", twi)
 
 func _b(parent: Node3D, sz: Vector3, pos: Vector3, m: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var bm := BoxMesh.new()
@@ -339,11 +396,11 @@ void fragment() {
 			_b(reef_root, Vector3(0.22, vsc.y * 0.65, 0.26), vp + Vector3(0.6, vsc.y * 0.30, 0.9), lmat, Vector3(0.32, -0.2, -0.26))
 		if idx < 3:
 			var plume := _make_plume(reef_root, vp + Vector3(0, vsc.y * 0.68, 0), 30, 2.6, 1.8, 3.6, 1.65, Color(0.97, 0.96, 0.94, 0.64))
+			plume.emitting = false
 			reef_vents.append(plume)
-			# Deterministic multi-lobe cumuliform rising white geothermal steam column (sunlit cream / lavender shadow!)
-			for spi in 7:
-				var sp_cl := _make_steam_cluster(reef_root, 0.74, vp + Vector3(0, vsc.y * 0.7, 0))
-				reef_steam_puffs.append({"node": sp_cl, "origin": vp + Vector3(0, vsc.y * 0.65, 0), "phase": float(spi) / 7.0 + float(idx) * 0.31})
+			# Painterly billowing GPUParticles3D volcanic reef steam column (replaces solid sphere snowmen & flat CPU beads!)
+			var rgpu := _make_gpu_steam(reef_root, "SlipwayReefSteam_%d" % idx, vp + Vector3(0, vsc.y * 0.65, 0), 34, 4.8, 3.0, Color(0.92, 0.96, 0.96))
+			reef_gpu_steam.append(rgpu)
 
 	# Timber-Piling Open-Lattice Salvage Derrick Crane in open turquoise water at (16.0, 0.0, 44.0), boom extending WEST to (9.2, 44.0) (frame_02.png!)
 	derrick_root.name = "PilingSalvageDerrick"
@@ -571,12 +628,10 @@ func _build_living_floating_drydock() -> void:
 	_c(drydock_root, 0.23, 0.15, 0.14, bp + Vector3(0.0, 4.82, -1.50), brass_m, 10)
 	boiler_plume_a = _make_plume(drydock_root, bp + Vector3(0.0, 5.5, 0.0), 34, 2.9, 2.0, 3.6, 1.75, Color(0.98, 0.97, 0.95, 0.68))
 	boiler_plume_b = _make_plume(drydock_root, bp + Vector3(0.0, 4.9, -1.50), 26, 2.5, 1.6, 3.1, 1.45, Color(0.98, 0.97, 0.95, 0.60))
-	for bpi in 8:
-		var bmi_a := _make_steam_cluster(drydock_root, 0.58, bp + Vector3(0.0, 5.52, 0.0))
-		boiler_steam_puffs.append({"node": bmi_a, "origin": bp + Vector3(0.0, 5.48, 0.0), "phase": float(bpi) / 8.0, "scale": 1.12})
-	for bpi in 6:
-		var bmi_b := _make_steam_cluster(drydock_root, 0.46, bp + Vector3(0.0, 4.92, -1.50))
-		boiler_steam_puffs.append({"node": bmi_b, "origin": bp + Vector3(0.0, 4.88, -1.50), "phase": float(bpi) / 6.0 + 0.13, "scale": 0.86})
+	boiler_plume_a.emitting = false
+	boiler_plume_b.emitting = false
+	boiler_gpu_steam.append(_make_gpu_steam(drydock_root, "DrydockBoilerSteamA", bp + Vector3(0.0, 5.50, 0.0), 38, 4.8, 2.8, Color(1.0, 0.98, 0.94)))
+	boiler_gpu_steam.append(_make_gpu_steam(drydock_root, "DrydockBoilerSteamB", bp + Vector3(0.0, 4.90, -1.50), 28, 4.2, 2.2, Color(1.0, 0.98, 0.94)))
 
 	# OPERABLE TIMBER KEEL CRADLE + WEATHERED OLIVE-DRAB SISTER FLYING BOAT (local (-0.7, 1.15, 4.2) -> world (-15.2, 1.15, 27.2))
 	cradle_node.position = Vector3(-0.7, 1.15, 4.2)
@@ -757,8 +812,49 @@ func _build_weathered_sister_seaplane(root: Node3D) -> void:
 		for bi in 2:
 			_b(root, Vector3(0.18, 2.55, 0.08), Vector3(side * 2.85, 1.74, -1.96), prop_dark, Vector3(0, 0, 0.42 + float(bi) * PI * 0.5))
 
+func _tint_dockhand(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_dockhand(c, coat_mat, scarf_mat)
+
 func _build_dockhand(parent: Node3D, root: Node3D, shirt_c: Color, cap_c: Color) -> Node3D:
 	parent.add_child(root)
+	var bv = load("res://game/bay/bay_visitors.gd")
+	var av_tmpl: PackedScene = bv._get_aviator_template() if bv != null else null
+	if av_tmpl != null:
+		var inst := av_tmpl.instantiate() as Node3D
+		if inst != null:
+			inst.name = "DrydockMechanicAviatorGLB"
+			inst.rotation.y = PI
+			root.add_child(inst)
+			_tint_dockhand(inst, _std(shirt_c, 0.66), _std(Color("#e8a846") if rigged_dockhands.size() % 2 == 0 else Color("#4ca8a0"), 0.78))
+			var ap: AnimationPlayer = bv._find_anim_player(inst)
+			if ap != null:
+				ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+				var clip := "Carry_Walk" if ap.has_animation("Carry_Walk") else "Idle_Loop"
+				if ap.has_animation(clip):
+					var anim := ap.get_animation(clip)
+					if anim != null:
+						anim.loop_mode = Animation.LOOP_LINEAR
+					ap.play(clip)
+					ap.advance(float(rigged_dockhands.size()) * 0.6)
+			rigged_dockhands.append({"root": root, "anim": ap})
+			var mug := Node3D.new()
+			mug.position = Vector3(0.32, 1.18, -0.34)
+			mug.visible = false
+			root.add_child(mug)
+			_c(mug, 0.095, 0.095, 0.24, Vector3.ZERO, _std(Color("#eb9f34"), 0.3, 0.0, 0.6), 8)
+			_c(mug, 0.10, 0.10, 0.07, Vector3(0, 0.13, 0), _std(Color("#fbf6ea"), 0.85), 8)
+			return mug
 	var skin := _std(Color("#e0b38d"), 0.78)
 	var shirt := _std(shirt_c, 0.84)
 	var overalls := _std(Color("#2d3844"), 0.86)
@@ -1276,6 +1372,10 @@ func sync(lh: Slipway, clock: float, dt: float, sea_mat: ShaderMaterial = null, 
 			arm_b.rotation.x = -0.85 - clink_lift * 0.65
 		mug_a.visible = true
 		mug_b.visible = true
+	for rd in rigged_dockhands:
+		var ap: AnimationPlayer = rd.get("anim", null) as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.95)
 
 	var vphase := lh.vent_phase()
 	var lava_pulse := 4.2 if vphase == "erupting" else (3.3 + sin(clock * 14.0) * 0.8 if vphase == "warning" else 2.4 + sin(clock * 2.5) * 0.4)

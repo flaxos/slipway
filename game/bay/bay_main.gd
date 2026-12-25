@@ -2013,6 +2013,14 @@ func _update_conditions(force: bool) -> void:
 		carrier_view.sync_atmosphere(day, gold, twi)
 	if frontier_content != null:
 		frontier_content.sync_atmosphere(day, gold, twi)
+	if outposts != null:
+		outposts.sync_atmosphere(day, gold, twi)
+	if living_world != null:
+		living_world.sync_atmosphere(day, gold, twi)
+	if hub_views.has("LivingSlipway"):
+		var lsv := hub_views["LivingSlipway"] as Node3D
+		if lsv != null and lsv.has_method("sync_atmosphere"):
+			lsv.call("sync_atmosphere", day, gold, twi)
 	if hub_views.has("BlackwaterCove"):
 		var bwc := hub_views["BlackwaterCove"] as Node3D
 		if bwc != null and bwc.has_method("sync_atmosphere"):
@@ -2027,7 +2035,9 @@ func _sync_world_views(dt: float) -> void:
 	grand_regions.tick(clock, dt)
 	if frontier != null:
 		frontier.update_streaming(fp)
-	living_world.tick(clock, carrier)
+	if outposts != null:
+		outposts.tick(dt)
+	living_world.tick(clock, carrier, dt)
 	carrier_view.sync(carrier, clock, dt)
 	(hub_views["KilnBay"] as Node3D).call("sync", clock)
 	(hub_views["FarLantern"] as Node3D).call("sync", clock)

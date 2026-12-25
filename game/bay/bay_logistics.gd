@@ -7,6 +7,7 @@ extends Node3D
 
 const Palette = preload("res://game/palette.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 
 const CYCLE_SECONDS := 7.0      ## Full transit duration per cable span (well under 60 s metric)
 const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay endpoints
@@ -517,17 +518,23 @@ func _rebuild_visuals() -> void:
 			lanterns.append(lmp)
 
 		var crate := Node3D.new()
-		var c_box := MeshInstance3D.new()
-		c_box.mesh = _crate_mesh
-		c_box.material_override = _crate_mat
-		c_box.position = Vector3(0.0, -0.52, 0.0)
-		crate.add_child(c_box)
-		var sling := MeshInstance3D.new()
-		sling.mesh = _cyl_mesh
-		sling.material_override = _rope_mat
-		sling.scale = Vector3(0.7, 0.48, 0.7)
-		sling.position = Vector3(0.0, -0.22, 0.0)
-		crate.add_child(sling)
+		crate.name = "CableTrolleyMount"
+		var trolley_glb := KitVisuals.build_hero_prop("cable_trolley")
+		if trolley_glb != null:
+			trolley_glb.name = "CableTrolleyGLB"
+			crate.add_child(trolley_glb)
+		else:
+			var c_box := MeshInstance3D.new()
+			c_box.mesh = _crate_mesh
+			c_box.material_override = _crate_mat
+			c_box.position = Vector3(0.0, -0.52, 0.0)
+			crate.add_child(c_box)
+			var sling := MeshInstance3D.new()
+			sling.mesh = _cyl_mesh
+			sling.material_override = _rope_mat
+			sling.scale = Vector3(0.7, 0.48, 0.7)
+			sling.position = Vector3(0.0, -0.22, 0.0)
+			crate.add_child(sling)
 		crate.visible = active_b
 		root.add_child(crate)
 

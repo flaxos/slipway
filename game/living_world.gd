@@ -12,6 +12,7 @@ const Biomes = preload("res://game/biomes.gd")
 const Palette = preload("res://game/palette.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const ONFOOT_CREW := [
 	{
@@ -51,6 +52,8 @@ const ONFOOT_CREW := [
 
 var _gulls: Array[Dictionary] = []
 var _smoke_puffs: Array[Dictionary] = []
+var hearth_smoke_gpu: Array[GPUParticles3D] = []
+var _smoke_mat: ShaderMaterial
 var _skiffs: Array[Dictionary] = []
 var _traders: Array[Dictionary] = []
 var _crew_nodes: Dictionary = {}
@@ -162,23 +165,11 @@ func _build_seagulls() -> void:
 			seed_idx += 1
 
 func _build_chimney_smoke() -> void:
-	var smoke_sh := Shader.new()
-	smoke_sh.code = """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_back;
-void fragment() {
-	float fres = pow(clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 1.9);
-	ALBEDO = mix(vec3(0.88, 0.84, 0.78), vec3(0.99, 0.95, 0.88), fres);
-	ALPHA = fres * 0.48;
-}
-"""
-	var smat := ShaderMaterial.new()
-	smat.shader = smoke_sh
-	var sp := SphereMesh.new()
-	sp.radius = 1.0
-	sp.height = 1.6
-	sp.radial_segments = 12
-	sp.rings = 6
+	_smoke_mat = ShaderMaterial.new()
+	_smoke_mat.shader = STEAM_PUFF_SHADER
+	_smoke_mat.render_priority = 1
+	hearth_smoke_gpu.clear()
+	_smoke_puffs.clear()
 
 	var chimneys := [
 		Vector3(-35.8, 7.6, 14.6),
@@ -187,74 +178,112 @@ void fragment() {
 		Biomes.SOLSTICE_HUB + Vector3(-34.0, 7.5, -32.0),
 		Biomes.SOLSTICE_HUB + Vector3(22.0, 7.5, -32.0),
 	]
-	for c_pos in chimneys:
-		for i in 4:
-			var mi := MeshInstance3D.new()
-			mi.mesh = sp
-			mi.material_override = smat
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(mi)
-			_smoke_puffs.append({
-				"node": mi,
-				"origin": c_pos,
-				"phase": float(i) * 0.25,
-			})
+	for ci in chimneys.size():
+		var c_pos: Vector3 = chimneys[ci]
+		var p := GPUParticles3D.new()
+		p.name = "HearthChimneySmoke_%d" % ci
+		p.position = c_pos
+		p.amount = 22
+		p.lifetime = 5.4
+		p.preprocess = 3.2
+		p.emitting = true
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.visibility_aabb = AABB(Vector3(-8.0, -2.0, -8.0), Vector3(20.0, 22.0, 20.0))
+		var proc := ParticleProcessMaterial.new()
+		proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		proc.emission_sphere_radius = 0.30
+		proc.direction = Vector3(0.32, 1.0, -0.18).normalized()
+		proc.spread = 16.0
+		proc.initial_velocity_min = 1.4
+		proc.initial_velocity_max = 2.4
+		proc.gravity = Vector3(0.35, 0.20, -0.18)
+		proc.scale_min = 0.72
+		proc.scale_max = 1.25
+		var sc := Curve.new()
+		sc.add_point(Vector2(0.0, 0.45))
+		sc.add_point(Vector2(0.5, 1.35))
+		sc.add_point(Vector2(1.0, 2.30))
+		var sct := CurveTexture.new()
+		sct.curve = sc
+		proc.scale_curve = sct
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.98, 0.93, 0.86, 0.0))
+		grad.add_point(0.18, Color(0.96, 0.90, 0.84, 0.62))
+		grad.add_point(0.68, Color(0.88, 0.86, 0.88, 0.36))
+		grad.set_color(1, Color(0.86, 0.86, 0.90, 0.0))
+		var gt := GradientTexture1D.new()
+		gt.gradient = grad
+		proc.color_ramp = gt
+		p.process_material = proc
+		var q := QuadMesh.new()
+		q.size = Vector2(2.1, 2.1)
+		q.material = _smoke_mat
+		p.draw_pass_1 = q
+		add_child(p)
+		hearth_smoke_gpu.append(p)
 
 func _build_harbor_skiffs() -> void:
+	var kv = load("res://game/kit/kit_visuals.gd")
 	var sail_m := _std_mat(Palette.PARCHMENT, 0.88)
 	sail_m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var red_m := _std_mat(Color("#b84333"), 0.80)
 	var glow_m := _std_mat(Palette.AMBER_GLOW, 0.4, 1.4)
 	var specs := [
-		{"pos": Vector3(34.0, 0.4, 24.0), "yaw": 0.45},
-		{"pos": Vector3(-56.0, 0.4, -4.0), "yaw": -0.82},
-		{"pos": Biomes.SUNBREAK_SANDBAR + Vector3(-92.0, 0.4, 14.0), "yaw": 1.15},
-		{"pos": Biomes.SUNBREAK_SANDBAR + Vector3(-76.0, 0.4, -42.0), "yaw": -0.40},
+		{"pos": Vector3(34.0, 0.2, 24.0), "yaw": 0.45},
+		{"pos": Vector3(-56.0, 0.2, -4.0), "yaw": -0.82},
+		{"pos": Biomes.SUNBREAK_SANDBAR + Vector3(-92.0, 0.2, 14.0), "yaw": 1.15},
+		{"pos": Biomes.SUNBREAK_SANDBAR + Vector3(-76.0, 0.2, -42.0), "yaw": -0.40},
 	]
 	for idx in specs.size():
 		var s: Dictionary = specs[idx]
 		var boat := Node3D.new()
+		boat.name = "CoastalFishingSkiff_%d" % idx
 		boat.position = s["pos"]
 		boat.rotation.y = float(s["yaw"])
 		add_child(boat)
-		var hull := MeshInstance3D.new()
-		var hb := BoxMesh.new()
-		hb.size = Vector3(2.4, 1.0, 6.8)
-		hull.mesh = hb
-		hull.material_override = _wood_mat
-		boat.add_child(hull)
-		var trim := MeshInstance3D.new()
-		var tb := BoxMesh.new()
-		tb.size = Vector3(2.55, 0.25, 6.9)
-		trim.mesh = tb
-		trim.position = Vector3(0, 0.45, 0)
-		trim.material_override = red_m
-		boat.add_child(trim)
-		var mast := MeshInstance3D.new()
-		var mc := CylinderMesh.new()
-		mc.top_radius = 0.08
-		mc.bottom_radius = 0.12
-		mc.height = 5.6
-		mast.mesh = mc
-		mast.position = Vector3(0, 3.0, -0.4)
-		mast.material_override = _wood_mat
-		boat.add_child(mast)
-		var sail := MeshInstance3D.new()
-		var sb := BoxMesh.new()
-		sb.size = Vector3(0.08, 3.8, 2.8)
-		sail.mesh = sb
-		sail.position = Vector3(0.15, 3.4, 0.7)
-		sail.rotation.y = 0.14
-		sail.material_override = sail_m
-		boat.add_child(sail)
-		var lamp := MeshInstance3D.new()
-		var lb := BoxMesh.new()
-		lb.size = Vector3(0.32, 0.40, 0.32)
-		lamp.mesh = lb
-		lamp.position = Vector3(0, 1.2, -3.1)
-		lamp.material_override = glow_m
-		boat.add_child(lamp)
-		_skiffs.append({"node": boat, "base_y": 0.4, "phase": float(idx) * 1.7})
+		var skiff_glb: Node3D = kv.build_hero_prop("fishing_skiff") if kv != null else null
+		if skiff_glb != null:
+			skiff_glb.name = "CoastalSkiffGLB"
+			boat.add_child(skiff_glb)
+		else:
+			var hull := MeshInstance3D.new()
+			var hb := BoxMesh.new()
+			hb.size = Vector3(2.4, 1.0, 6.8)
+			hull.mesh = hb
+			hull.material_override = _wood_mat
+			boat.add_child(hull)
+			var trim := MeshInstance3D.new()
+			var tb := BoxMesh.new()
+			tb.size = Vector3(2.55, 0.25, 6.9)
+			trim.mesh = tb
+			trim.position = Vector3(0, 0.45, 0)
+			trim.material_override = red_m
+			boat.add_child(trim)
+			var mast := MeshInstance3D.new()
+			var mc := CylinderMesh.new()
+			mc.top_radius = 0.08
+			mc.bottom_radius = 0.12
+			mc.height = 5.6
+			mast.mesh = mc
+			mast.position = Vector3(0, 3.0, -0.4)
+			mast.material_override = _wood_mat
+			boat.add_child(mast)
+			var sail := MeshInstance3D.new()
+			var sb := BoxMesh.new()
+			sb.size = Vector3(0.08, 3.8, 2.8)
+			sail.mesh = sb
+			sail.position = Vector3(0.15, 3.4, 0.7)
+			sail.rotation.y = 0.14
+			sail.material_override = sail_m
+			boat.add_child(sail)
+			var lamp := MeshInstance3D.new()
+			var lb := BoxMesh.new()
+			lb.size = Vector3(0.32, 0.40, 0.32)
+			lamp.mesh = lb
+			lamp.position = Vector3(0, 1.2, -3.1)
+			lamp.material_override = glow_m
+			boat.add_child(lamp)
+		_skiffs.append({"node": boat, "base_y": 0.2, "phase": float(idx) * 1.7})
 
 func _build_merchant_airships() -> void:
 	# 4 Living Merchant Trade Airships visibly cruising high sky-lanes across the 4 Grand Regions!
@@ -311,45 +340,84 @@ func _build_merchant_airships() -> void:
 			"phase": float(idx) * 0.27,
 		})
 
+func _tint_iconic_crew(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_iconic_crew(c, coat_mat, scarf_mat)
+
 func _build_onfoot_crew() -> void:
+	var bv = load("res://game/bay/bay_visitors.gd")
+	var av_tmpl: PackedScene = bv._get_aviator_template() if bv != null else null
 	var skin := _std_mat(Color("#e4ba94"), 0.78)
 	var pants := _std_mat(Color("#2a343d"), 0.86)
 	var glow := _std_mat(Palette.BRASS_BRIGHT, 0.4, 1.2)
-	for c in ONFOOT_CREW:
+	var scarf_cols := [Color("#4ca8a0"), Color("#e8b24c"), Color("#c94232")]
+	for ci in ONFOOT_CREW.size():
+		var c: Dictionary = ONFOOT_CREW[ci]
 		var cid := str(c["id"])
 		var root := Node3D.new()
 		root.name = "Crew_" + cid
 		add_child(root)
-		var coat_m := _std_mat(c["coat"], 0.82)
-		var hat_m := _std_mat(c["hat"], 0.84)
-		var torso := MeshInstance3D.new()
-		var tb := BoxMesh.new()
-		tb.size = Vector3(0.58, 0.76, 0.34)
-		torso.mesh = tb
-		torso.position = Vector3(0, 1.12, 0)
-		torso.material_override = coat_m
-		root.add_child(torso)
-		var legs := MeshInstance3D.new()
-		var lb := BoxMesh.new()
-		lb.size = Vector3(0.46, 0.74, 0.28)
-		legs.mesh = lb
-		legs.position = Vector3(0, 0.37, 0)
-		legs.material_override = pants
-		root.add_child(legs)
-		var head := MeshInstance3D.new()
-		var hb := BoxMesh.new()
-		hb.size = Vector3(0.36, 0.38, 0.36)
-		head.mesh = hb
-		head.position = Vector3(0, 1.68, 0)
-		head.material_override = skin
-		root.add_child(head)
-		var hat := MeshInstance3D.new()
-		var htb := BoxMesh.new()
-		htb.size = Vector3(0.44, 0.20, 0.44)
-		hat.mesh = htb
-		hat.position = Vector3(0, 1.88, 0)
-		hat.material_override = hat_m
-		root.add_child(hat)
+		var coat_m := _std_mat(c["coat"], 0.66)
+		var scarf_m := _std_mat(scarf_cols[ci % scarf_cols.size()], 0.78)
+		var ap: AnimationPlayer = null
+		if av_tmpl != null:
+			var inst := av_tmpl.instantiate() as Node3D
+			if inst != null:
+				inst.name = "IconicCrewAviatorGLB"
+				root.add_child(inst)
+				_tint_iconic_crew(inst, coat_m, scarf_m)
+				ap = bv._find_anim_player(inst)
+				if ap != null:
+					ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+					var clip := "Idle_Torch_Loop" if ci == 0 else "Idle_Loop"
+					if not ap.has_animation(clip):
+						clip = "Idle_Loop"
+					if ap.has_animation(clip):
+						var anim := ap.get_animation(clip)
+						if anim != null:
+							anim.loop_mode = Animation.LOOP_LINEAR
+						ap.play(clip)
+						ap.advance(float(ci) * 0.7)
+		if root.get_child_count() == 0:
+			var hat_m := _std_mat(c["hat"], 0.84)
+			var torso := MeshInstance3D.new()
+			var tb := BoxMesh.new()
+			tb.size = Vector3(0.58, 0.76, 0.34)
+			torso.mesh = tb
+			torso.position = Vector3(0, 1.12, 0)
+			torso.material_override = coat_m
+			root.add_child(torso)
+			var legs := MeshInstance3D.new()
+			var lb := BoxMesh.new()
+			lb.size = Vector3(0.46, 0.74, 0.28)
+			legs.mesh = lb
+			legs.position = Vector3(0, 0.37, 0)
+			legs.material_override = pants
+			root.add_child(legs)
+			var head := MeshInstance3D.new()
+			var hb := BoxMesh.new()
+			hb.size = Vector3(0.36, 0.38, 0.36)
+			head.mesh = hb
+			head.position = Vector3(0, 1.68, 0)
+			head.material_override = skin
+			root.add_child(head)
+			var hat := MeshInstance3D.new()
+			var htb := BoxMesh.new()
+			htb.size = Vector3(0.44, 0.20, 0.44)
+			hat.mesh = htb
+			hat.position = Vector3(0, 1.88, 0)
+			hat.material_override = hat_m
+			root.add_child(hat)
 		# Subtle golden brass beacon diamond hovering gently above interactive crew
 		var badge := MeshInstance3D.new()
 		var bb := BoxMesh.new()
@@ -362,7 +430,7 @@ func _build_onfoot_crew() -> void:
 		if c.has("pos"):
 			root.position = c["pos"]
 		root.rotation.y = float(c["yaw"])
-		_crew_nodes[cid] = {"node": root, "spec": c, "badge": badge}
+		_crew_nodes[cid] = {"node": root, "spec": c, "badge": badge, "anim": ap}
 
 func nearest_crew(pos: Vector3, max_dist := 7.5) -> Dictionary:
 	var best: Dictionary = {}
@@ -376,7 +444,7 @@ func nearest_crew(pos: Vector3, max_dist := 7.5) -> Dictionary:
 			best = entry["spec"]
 	return best
 
-func tick(clock: float, carrier = null) -> void:
+func tick(clock: float, carrier = null, dt := 0.016) -> void:
 	# Animate circling coastal seagulls with flapping wings
 	for g in _gulls:
 		var ang := clock * float(g["speed"]) + float(g["phase"])
@@ -428,3 +496,12 @@ func tick(clock: float, carrier = null) -> void:
 			node.rotation.y = -float(carrier.yaw) + float(spec["yaw"])
 		badge.position.y = 2.42 + sin(clock * 3.0) * 0.12
 		badge.rotation.y = clock * 1.8
+		var ap: AnimationPlayer = entry.get("anim", null) as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.9)
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _smoke_mat != null:
+		_smoke_mat.set_shader_parameter("daylight", day)
+		_smoke_mat.set_shader_parameter("golden", gold)
+		_smoke_mat.set_shader_parameter("twilight", twi)

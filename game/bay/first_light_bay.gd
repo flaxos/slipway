@@ -11,6 +11,7 @@ const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 
 const CENTER := Vector3(-320.0, 0.0, 620.0)
 ## Battered seaplane moors on the east side of the wharf's T-head, nose out to sea (yaw 0 = north).
@@ -415,22 +416,28 @@ func _build_ruins() -> void:
 		_box(shed, Vector3(0.3, 0.9, 2.6), Vector3(x, 0.45, 0), _timber_dark)
 	_box(shed, Vector3(0.6, 0.5, 0.06), Vector3(0.8, 2.2, 1.46), _std(Color("#1c1a18"), 0.9))
 	_cyl(shed, 0.08, 0.08, 6.0, Vector3(-2.2, 0.35, 3.8), _rust, 6, Vector3(PI * 0.5, 0.5, 0))
-	# Beached, half-swamped skiff with a stove-in plank.
+	# Beached, half-swamped wooden coastal sailboat canted dramatically on the starter beach!
 	var skiff := Node3D.new()
 	skiff.name = "BeachedSkiff"
-	skiff.position = Vector3(36.0, 0.75, 53.0)
-	skiff.rotation = Vector3(0.12, -0.9, 0.38)
+	skiff.position = Vector3(36.0, 0.72, 53.0)
+	skiff.rotation = Vector3(0.10, -0.85, 0.32)
 	add_child(skiff)
-	var hull := SphereMesh.new()
-	hull.radius = 1.0
-	hull.height = 2.0
-	var hmi := MeshInstance3D.new()
-	hmi.mesh = hull
-	hmi.material_override = _timber
-	hmi.scale = Vector3(1.1, 0.55, 3.0)
-	skiff.add_child(hmi)
-	_box(skiff, Vector3(1.9, 0.08, 0.3), Vector3(0, 0.4, 0.6), _timber_dark)
-	_box(skiff, Vector3(0.8, 0.5, 0.06), Vector3(0.7, 0.1, -1.4), _std(Color("#1a1612"), 0.9), Vector3(0, 0.4, 0))
+	var bskiff_glb := KitVisuals.build_hero_prop("fishing_skiff")
+	if bskiff_glb != null:
+		bskiff_glb.name = "BeachedSkiffGLB"
+		bskiff_glb.scale = Vector3.ONE * 0.88
+		skiff.add_child(bskiff_glb)
+	else:
+		var hull := SphereMesh.new()
+		hull.radius = 1.0
+		hull.height = 2.0
+		var hmi := MeshInstance3D.new()
+		hmi.mesh = hull
+		hmi.material_override = _timber
+		hmi.scale = Vector3(1.1, 0.55, 3.0)
+		skiff.add_child(hmi)
+		_box(skiff, Vector3(1.9, 0.08, 0.3), Vector3(0, 0.4, 0.6), _timber_dark)
+		_box(skiff, Vector3(0.8, 0.5, 0.06), Vector3(0.7, 0.1, -1.4), _std(Color("#1a1612"), 0.9), Vector3(0, 0.4, 0))
 	# Washed-up crates and a half-buried anchor.
 	for i in 5:
 		var c := _box(self, Vector3(0.9, 0.7, 0.8), Vector3(8.0 + float(i) * 2.3, BEACH_Y + 0.3 + float(i % 2) * 0.1, 58.0 + sin(float(i)) * 2.0), _timber_dark)
