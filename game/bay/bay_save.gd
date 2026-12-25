@@ -32,6 +32,7 @@ var trade_income := 0       # lifetime scrip earned from visitor trades (scrip c
 var pieces: Array = []      # placed kit pieces (P2+)
 var rig_links: Array = []   # rigging haul cableways (P4+)
 var unlocked_blueprints: Array[String] = []
+var claimed_outposts: Array[String] = []
 var residents: Array = []   # hired dock crew (P5+)
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
 var peaceful_harbour := false
@@ -60,6 +61,7 @@ func record() -> Dictionary:
 			"pieces": pieces.duplicate(true),
 			"rig_links": rig_links.duplicate(true),
 			"unlocked_blueprints": unlocked_blueprints.duplicate(),
+			"claimed_outposts": claimed_outposts.duplicate(),
 			"residents": residents.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
 		},
@@ -197,6 +199,14 @@ func restore(data: Variant) -> bool:
 			if not raw_bp is String or str(raw_bp).is_empty():
 				return false
 			bp_val.append(str(raw_bp))
+	var op_val: Array[String] = []
+	if b.has("claimed_outposts"):
+		if not b["claimed_outposts"] is Array:
+			return false
+		for raw_op in b["claimed_outposts"]:
+			if not raw_op is String or str(raw_op).is_empty():
+				return false
+			op_val.append(str(raw_op))
 	var res_val: Array = []
 	if b.has("residents"):
 		if not b["residents"] is Array:
@@ -248,6 +258,7 @@ func restore(data: Variant) -> bool:
 	pieces = (b["pieces"] as Array).duplicate(true)
 	rig_links = rl_val
 	unlocked_blueprints = bp_val
+	claimed_outposts = op_val
 	residents = res_val
 	supply_routes = sr_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])

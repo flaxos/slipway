@@ -9,9 +9,10 @@ const Palette = preload("res://game/palette.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 
 const CYCLE_SECONDS := 7.0      ## Full transit duration per cable span (well under 60 s metric)
-const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent endpoints
+const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay endpoints
+const MAX_OUTPOST_SPAN_M := 420.0 ## Long-span inter-island & cliff-top aerial cableways
 const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
-const ROPE_SEGMENTS := 8
+const ROPE_SEGMENTS := 12
 
 var links: Array[Dictionary] = []
 var endpoints: Dictionary = {}  ## endpoint_id -> {id, kind, kit_id, label, pos, anchor, yield}
@@ -28,6 +29,7 @@ var _link_nodes: Dictionary = {}  ## link_id -> {root, segs, pulleys, crate, lan
 var _next_seq := 1
 var _npr = null
 var _bay_save = null
+var _last_outposts = null
 
 var _rope_mat: StandardMaterial3D
 var _brass_mat: StandardMaterial3D
@@ -130,6 +132,7 @@ static func _anchor_height_for(kit_id: String) -> float:
 		"warehouse_depot": return 3.45
 		"market_hall": return 3.15
 		"hangar_slip": return 3.85
+		"outpost_beacon": return 5.85
 		_: return 2.2
 
 static func _role_for_tags(tags: Array) -> String:
@@ -139,7 +142,20 @@ static func _role_for_tags(tags: Array) -> String:
 		return "relay"
 	return ""
 
-func refresh_endpoints(bay_node, bay_builder) -> void:
+func _max_span_for(id_a: String, id_b: String) -> float:
+	if id_a.begins_with("outpost:") or id_b.begins_with("outpost:"):
+		return MAX_OUTPOST_SPAN_M
+	var ka := str(endpoints.get(id_a, {}).get("kit_id", ""))
+	var kb := str(endpoints.get(id_b, {}).get("kit_id", ""))
+	if ka == "outpost_beacon" or kb == "outpost_beacon":
+		return MAX_OUTPOST_SPAN_M
+	return MAX_SPAN_M
+
+func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null) -> void:
+	if bay_outposts != null:
+		_last_outposts = bay_outposts
+	if save != null:
+		_bay_save = save
 	endpoints.clear()
 	if _bollard_root != null:
 		for c in _bollard_root.get_children():
@@ -192,6 +208,11 @@ func refresh_endpoints(bay_node, bay_builder) -> void:
 				"anchor": ppos + Vector3(0.0, ah, 0.0),
 				"yield": {},
 			}
+	var outp = bay_outposts if bay_outposts != null else _last_outposts
+	var sv = save if save != null else _bay_save
+	if outp != null and sv != null:
+		for ep in outp.claimed_endpoints(sv):
+			endpoints[str(ep["id"])] = ep
 	if _npr != null and _bollard_root != null:
 		_npr.convert_subtree(_bollard_root)
 	_prune_orphaned_links()
@@ -207,11 +228,11 @@ func _prune_orphaned_links() -> void:
 		_sync_save_links()
 		_rebuild_visuals()
 
-func load_from_save(save, bay_node, bay_builder) -> void:
+func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 	_bay_save = save
 	links.clear()
 	_next_seq = 1
-	refresh_endpoints(bay_node, bay_builder)
+	refresh_endpoints(bay_node, bay_builder, bay_outposts, save)
 	if save != null:
 		for raw_l in save.rig_links:
 			var lid := str(raw_l["id"])
@@ -246,16 +267,18 @@ func _sync_save_links() -> void:
 		})
 	_bay_save.rig_links = arr
 
-func nearest_endpoint(world_pos: Vector3, reach := ENDPOINT_REACH_M) -> Dictionary:
+func nearest_endpoint(world_pos: Vector3, reach := ENDPOINT_REACH_M, v_tol := 4.8) -> Dictionary:
 	var best := {}
-	var best_d := reach
+	var best_d := 99999.0
 	for eid in endpoints:
 		var ep: Dictionary = endpoints[eid]
 		var p: Vector3 = ep["pos"]
-		if absf(p.y - world_pos.y) > 4.6:
+		if absf(p.y - world_pos.y) > v_tol:
 			continue
 		var d := Vector2(p.x - world_pos.x, p.z - world_pos.z).length()
-		if d < best_d:
+		var kid := str(ep.get("kit_id", ""))
+		var limit := maxf(reach, 9.5) if (kid == "outpost_site" or kid == "outpost_beacon") else reach
+		if d < limit and d < best_d:
 			best_d = d
 			best = ep
 	return best
@@ -278,8 +301,9 @@ func can_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 	var pa: Vector3 = endpoints[id_a]["anchor"]
 	var pb: Vector3 = endpoints[id_b]["anchor"]
 	var dist := pa.distance_to(pb)
-	if dist > MAX_SPAN_M:
-		return {"ok": false, "reason": "Span too long (%.0f / %.0f m)" % [dist, MAX_SPAN_M]}
+	var max_span := _max_span_for(id_a, id_b)
+	if dist > max_span:
+		return {"ok": false, "reason": "Span too long (%.0f / %.0f m)" % [dist, max_span]}
 	if not free_author and (save == null or int(save.cable_spools) < 1):
 		return {"ok": false, "reason": "Need 1 Cable Spool (craft at Workbench [4])"}
 	return {"ok": true, "dist": dist, "reason": ""}
@@ -460,7 +484,7 @@ func _rebuild_visuals() -> void:
 		var p0: Vector3 = endpoints[fid]["anchor"]
 		var p1: Vector3 = endpoints[tid]["anchor"]
 		var span := p0.distance_to(p1)
-		var sag := clampf(span * 0.048, 0.45, 3.6)
+		var sag := clampf(span * 0.048, 0.45, 7.5)
 
 		var root := Node3D.new()
 		root.name = "RigCable_" + str(l["id"])
@@ -623,6 +647,22 @@ func _credit_delivery(l: Dictionary, save, clock: float) -> void:
 	var eid := str(l["from_id"] if bool(l.get("flow_forward", true)) else l["to_id"])
 	var ep: Dictionary = endpoints.get(eid, {})
 	if str(ep.get("role", "")) != "source":
+		return
+	var sy: Dictionary = ep.get("yield", {})
+	if str(ep.get("kit_id", "")) == "outpost_site" and not sy.is_empty():
+		var parts: Array[String] = []
+		for k in sy:
+			var rk := str(k)
+			var amt := int(sy[k])
+			if amt <= 0 or not save.resources.has(rk):
+				continue
+			save.resources[rk] = mini(99999, int(save.resources[rk]) + amt)
+			delivered_total += amt
+			delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + amt
+			parts.append("+%d %s" % [amt, rk.capitalize().replace("_", " ")])
+		if not parts.is_empty():
+			last_delivery_text = "%s: %s" % [str(ep.get("label", "Outpost")), ", ".join(parts)]
+			last_delivery_clock = clock
 		return
 	var rname := str(l.get("haul_res", "driftwood"))
 	if not save.resources.has(rname):

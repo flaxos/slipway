@@ -295,6 +295,20 @@ static func _specs() -> Array[Dictionary]:
 			"function_tags": ["warehouse", "rig_node", "building"],
 			"sockets": _cardinal_sockets(2.7, 2.6, 0.0, deck_links),
 		},
+		{
+			"id": "outpost_beacon",
+			"display_name": "Outpost Signal Mast",
+			"category": "rigging",
+			"summary": "Riveted brass telemetry & cable-relay tower anchored on cliffs, vents & sea stacks.",
+			"cost": {"planks": 2, "fittings": 1, "brass": 1},
+			"footprint": Vector3(2.8, 6.2, 2.8),
+			"walkable_half": Vector2(1.4, 1.4),
+			"walkable_top_y": 0.0,
+			"requires_blueprint": true,
+			"max_hp": 180,
+			"function_tags": ["outpost", "rig_node", "rig_mount", "beacon", "building"],
+			"sockets": _cardinal_sockets(1.4, 1.4, 0.0, deck_links),
+		},
 	]
 
 static func all_pieces() -> Array:

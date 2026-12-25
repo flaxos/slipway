@@ -328,6 +328,15 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			_box(root, Vector3(0.95, 0.75, 0.95), Vector3(-1.8, 0.38, -2.6), timber_dark)
 			_box(root, Vector3(0.32, 0.36, 0.32), Vector3(1.5, 2.9, -2.3), glow)
 
+		"outpost_beacon":
+			_box(root, Vector3(2.76, 0.22, 2.76), Vector3(0, -0.11, 0), timber_dark)
+			for cx in [-0.85, 0.85]:
+				for cz in [-0.85, 0.85]:
+					_box(root, Vector3(0.20, 5.2, 0.20), Vector3(cx * 0.82, 2.6, cz * 0.82), iron, Vector3(cz * 0.06, 0, -cx * 0.06))
+			_box(root, Vector3(1.6, 0.24, 1.6), Vector3(0, 5.25, 0), brass)
+			_cyl(root, 0.42, 0.42, 0.18, Vector3(0, 5.65, 0), copper, 10, Vector3(PI * 0.5, 0, 0))
+			_box(root, Vector3(0.38, 0.46, 0.38), Vector3(0, 6.05, 0), glow)
+
 		_:
 			_box(root, Vector3(3.0, 1.0, 3.0), Vector3(0, 0.5, 0), timber)
 

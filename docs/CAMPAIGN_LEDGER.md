@@ -1161,3 +1161,24 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Cold save reload preserving Trading Port docks, 3-ship moored fleet lineup & live route: [p8-04-cold-reload-port-and-fleet.png](evidence/p8-trading-port/p8-04-cold-reload-port-and-fleet.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest across `Moth`, `Gannet Mk.II`, and `Sovereign-6` dock taxi clearances remains deferred to human validation. **Next ready dependency:** Sprint **P9 · Outposts & inter-island rigging** (claimable cliff-top, vent & sea-stack outpost sites linked by long-span cableways & cliff hoists delivering regional goods home).
+
+## Sprint P9 · Outposts & inter-island rigging (2026-12-25)
+
+**Version / files** — Claimable cliff-top & offshore island outposts (`BayOutposts`: `West Overlook Outpost` `24 m`, `East Bluff Quarry Post` `24 m`, `North Sea-Stack Silk Extractor`, `Thermal Vent Ore Derrick`), buildable `#20 Outpost Signal Mast` (`outpost_beacon` unlocked via Blackwater `bp_smuggler_mast`), and extended long-span inter-island aerial cableways (`MAX_OUTPOST_SPAN_M = 420.0`, 12-segment catenary cables up to `7.5 m` sag, claim/anchor/complete `[F]`/`[R]` supported on foot, `Harbour Skiff`, and `Albatross` seaplane, crediting multi-resource outpost yields directly into `BaySave.resources`) on `feat/phase-b-living-archipelago`:
+- Outpost sites & stamps: [game/bay/bay_outposts.gd](../game/bay/bay_outposts.gd)
+- Long-span logistics, Kit #20, Persistence & HUD/Main wiring: [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p9-outposts`), and native `--low` Compatibility 1280×720 (verifies claiming `West Overlook Outpost` on foot, building `#20 Outpost Signal Mast`, stringing cliff-to-cliff cableway through `Cliff Cargo Lift` to `Harbour Supply Warehouse`, claiming `North Sea-Stack Silk Extractor` & stringing `>150 m` over-water aerial line from `Albatross`, claiming `Thermal Vent Ore Derrick` & stringing inter-island cableway from `Harbour Skiff`, `5/5` active lines with `0` idle, delivering `+1 Caldera Silk`, `+2 Volcanic Ore`, `+1 Scrap` inside `11.0 s`, and cold save reload preserving all `3` outposts & `5` active lines).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd), [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd), [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.95 ms** (p95 **6.04 ms**), Chase sweep median **3.94 ms** (p95 **4.95 ms**, 3,104 calls, 441,293 primitives); OpenGL `--low` Compatibility First Light Bay median **4.53 ms** (p95 **5.77 ms**), Chase sweep median **4.81 ms** (p95 **5.66 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p9-outposts/`):**
+  - `West Overlook Outpost` & `Outpost Signal Mast` catenary rigged to `Cliff Cargo Lift`: [p9-01-cliff-outpost-rigging.png](evidence/p9-outposts/p9-01-cliff-outpost-rigging.png)
+  - `North Sea-Stack Silk Extractor` (`>150 m` over-water aerial span) framed from `Albatross`: [p9-02-sea-stack-aerial-line.png](evidence/p9-outposts/p9-02-sea-stack-aerial-line.png)
+  - `Thermal Vent Ore Derrick` framed through `First Light Sea Arch` cableway: [p9-03-thermal-vent-cableway.png](evidence/p9-outposts/p9-03-thermal-vent-cableway.png)
+  - Full 5-line inter-island & cliff-top aerial cableway network over First Light Bay (`5/5 Hauling`, `0 idle`): [p9-04-inter-island-network-dusk.png](evidence/p9-outposts/p9-04-inter-island-network-dusk.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of mid-air & boat-side `[R]` aerial cable anchoring clearances remains deferred to human validation. **Next ready dependency:** Sprint **P10 · Tier 5 (`Sky Harbour`)** (Airship Mooring Mast docking colossal 310 m `CSS Sovereign Dawn` as mobile workshop & bulk regional freighter + walkable high sky-platform).
