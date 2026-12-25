@@ -285,6 +285,51 @@ func nearest_endpoint(world_pos: Vector3, reach := ENDPOINT_REACH_M, v_tol := 4.
 			best = ep
 	return best
 
+## Returns the closest rideable aerial cableway zip-line starting near `world_pos`.
+func nearest_zipline_from(world_pos: Vector3, reach := 7.2) -> Dictionary:
+	var best := {}
+	var best_d := reach
+	for l in links:
+		var fid := str(l["from_id"])
+		var tid := str(l["to_id"])
+		if not endpoints.has(fid) or not endpoints.has(tid):
+			continue
+		var ep_a: Dictionary = endpoints[fid]
+		var ep_b: Dictionary = endpoints[tid]
+		for pair in [[ep_a, ep_b], [ep_b, ep_a]]:
+			var src: Dictionary = pair[0]
+			var dst: Dictionary = pair[1]
+			var sp: Vector3 = src["pos"]
+			var dp: Vector3 = dst["pos"]
+			if absf(sp.y - world_pos.y) > 4.8:
+				continue
+			var d := Vector2(sp.x - world_pos.x, sp.z - world_pos.z).length()
+			var lim := maxf(reach, 9.5) if str(src.get("kit_id", "")) in ["outpost_site", "outpost_beacon"] else reach
+			if d < lim and d < best_d:
+				best_d = d
+				var dist := sp.distance_to(dp)
+				var dur := clampf(dist / 18.0, 1.1, 7.5)
+				var to_land := dp
+				var horiz := Vector3(sp.x - dp.x, 0.0, sp.z - dp.z)
+				if horiz.length() > 3.0:
+					to_land = dp + horiz.normalized() * 1.4
+				var src_anc: Vector3 = src.get("anchor", sp + Vector3(0.0, 2.2, 0.0))
+				var dst_anc: Vector3 = dst.get("anchor", dp + Vector3(0.0, 2.2, 0.0))
+				var sag_m := clampf(dist * 0.055, 1.0, 5.5)
+				best = {
+					"link_id": str(l["id"]),
+					"from_id": str(src["id"]),
+					"to_id": str(dst["id"]),
+					"from_pos": src_anc - Vector3(0.0, 2.18, 0.0),
+					"to_pos": dst_anc - Vector3(0.0, 2.18, 0.0),
+					"land_pos": to_land,
+					"sag": sag_m,
+					"to_label": str(dst["label"]),
+					"dist": dist,
+					"duration": dur,
+				}
+	return best
+
 func has_link(id_a: String, id_b: String) -> bool:
 	for l in links:
 		var f := str(l["from_id"])

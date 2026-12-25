@@ -20,19 +20,19 @@ func _ready() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -380
-	offset_right = 380
-	offset_top = -215
-	offset_bottom = 215
+	offset_left = -395
+	offset_right = 395
+	offset_top = -205
+	offset_bottom = 205
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 10, true))
 
-	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 10, 6, true, false)
-	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 10, 6, false, false)
-	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 10, 6, false, false)
+	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 8, 4, true, false)
+	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 8, 4, false, false)
+	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 8, 4, false, false)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
+	col.add_theme_constant_override("separation", 4)
 	add_child(col)
 
 	var head := HBoxContainer.new()
@@ -64,6 +64,14 @@ func _ready() -> void:
 		_add_row(col, str(tr["id"]), "[%d] %s  ->  +%d scrip" % [i + 1, str(tr["label"]), int(tr["scrip"])])
 	_add_row(col, "bp_tier2_social", "[4] Buy Tavern & Bunkhouse Blueprint (15 scrip)")
 	_add_row(col, "hire_crew", "[5] Recruit Resident Harbour Specialist (20 scrip)")
+
+	var job_hdr := Label.new()
+	job_hdr.text = "CREW JOB BOARD · CLICK OR PRESS [6–8] TO REASSIGN"
+	job_hdr.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	job_hdr.add_theme_font_size_override("font_size", 11)
+	col.add_child(job_hdr)
+	for ji in 3:
+		_add_row(col, "job:%d" % ji, "[%d] Empty Crew Berth — Hire Resident above" % (6 + ji))
 
 	_status_lbl = Label.new()
 	_status_lbl.text = "Trade goods for Scrip (ONLY source of scrip!), unlock blueprints, and hire crew."
@@ -126,3 +134,17 @@ func sync_from(save, visitors, bay_builder) -> void:
 		crew_btn.text = "[5] Hire %s (%s · %s) — %d scrip" % [str(nxt["name"]), str(nxt["role"]), str(nxt["bonus"]), int(nxt["cost_scrip"])]
 		var can_h: bool = int(save.scrip) >= int(nxt["cost_scrip"]) and save.residents.size() < berths
 		crew_btn.add_theme_stylebox_override("normal", _plate_ok if can_h else _plate_off)
+
+	for ji in 3:
+		var jb: Button = _rows["job:%d" % ji]
+		if ji < save.residents.size():
+			var r: Dictionary = save.residents[ji]
+			var jid := BayVisitors.resident_job(r)
+			var jlbl := str(BayVisitors.CREW_JOB_LABELS.get(jid, jid))
+			jb.text = "[%d] %s  ·  Job: %s  (Click to Cycle)" % [6 + ji, str(r["name"]), jlbl]
+			jb.add_theme_stylebox_override("normal", _plate_ok)
+			jb.add_theme_color_override("font_color", Palette.PARCHMENT)
+		else:
+			jb.text = "[%d] Open Crew Berth (%d/%d filled)" % [6 + ji, save.residents.size(), berths]
+			jb.add_theme_stylebox_override("normal", _plate_off)
+			jb.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)

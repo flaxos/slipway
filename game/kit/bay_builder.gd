@@ -245,6 +245,10 @@ func walkable_floor_y(world_pos: Vector3, current_y: float) -> float:
 			sy = ppos.y + t * float(piece.ramp_rise_y)
 		if absf(sy - current_y) <= 3.2:
 			best = maxf(best, sy)
+		if piece.has_tag("lift"):
+			var top_y := ppos.y + 5.15
+			if absf(top_y - current_y) <= 3.2:
+				best = maxf(best, top_y)
 	return best
 
 func has_walkable_at(world_pos: Vector3) -> bool:

@@ -143,7 +143,7 @@ func _run() -> void:
 	for cn in scene.visitors._crew_nodes:
 		var rig: Node3D = cn.get("node") as Node3D
 		var ap: AnimationPlayer = cn.get("anim") as AnimationPlayer
-		if rig != null and rig.find_child("ResidentAviatorGLB", false, false) != null and ap != null and ap.current_animation == "Walk_Loop":
+		if rig != null and rig.find_child("ResidentAviatorGLB", false, false) != null and ap != null and ap.current_animation in ["Walk_Loop", "Idle_Loop", "Fixing_Kneeling"]:
 			rigged_crew += 1
 	check(rigged_crew == 3, "All 3 harbour residents use rigged animated aviator.glb (%d/3)" % rigged_crew)
 

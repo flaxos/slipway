@@ -141,10 +141,11 @@ func footer_summary() -> String:
 	var tr_k := "%s/%s" % [key_label(key_for("turn_left")), key_label(key_for("turn_right"))]
 	var inv_tag := " [INV]" if invert_pitch else ""
 	var my_tag := " · Mouse Yoke" if mouse_flight else ""
-	return "%s Thr · %s Pitch%s · %s Turn · %s Board / Step ashore · %s Interact%s" % [
+	return "%s Thr · %s Pitch%s · %s Turn · %s Board / Ashore · %s Interact · %s Map%s" % [
 		th_k, pt_k, inv_tag, tr_k,
 		key_label(key_for("walk_deck")),
 		key_label(key_for("interact")),
+		key_label(key_for("chart_table")),
 		my_tag,
 	]
 

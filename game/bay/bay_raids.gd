@@ -288,7 +288,8 @@ func trigger_scout(save) -> Dictionary:
 		return {"ok": false, "reason": "Peaceful Harbour enabled"}
 	if state != "calm":
 		return {"ok": false, "reason": "Scout/raid already active"}
-	var extra := 12.0 if _has_crew(save, "crew_kip") else 0.0
+	var gunners := _gunner_count(save)
+	var extra := 12.0 if (gunners > 0 or _has_crew(save, "crew_kip")) else 0.0
 	state = "warning"
 	warning_left = WARNING_SECONDS + extra
 	if _scout_node != null:
@@ -303,6 +304,16 @@ func _has_crew(save, crew_id: String) -> bool:
 		if str(r.get("id", "")) == crew_id:
 			return true
 	return false
+
+func _gunner_count(save) -> int:
+	if save == null:
+		return 0
+	var c := 0
+	for r in save.residents:
+		var job := str(r.get("job", ""))
+		if job == "gunner" or (job.is_empty() and str(r.get("id", "")) in ["crew_kip", "crew_ivo", "crew_nadia"]):
+			c += 1
+	return c
 
 func _spawn_raid_wave(save, bay_builder) -> void:
 	_clear_raiders()
@@ -527,8 +538,9 @@ func step(dt: float, clock: float, save, bay_builder) -> void:
 				if rp is Node3D and is_instance_valid(rp):
 					(rp as Node3D).rotation.z += dt * 38.0
 
-		# 1. Automated Flak Watch Turrets engage incoming raiders!
+		# 1. Automated Flak Watch Turrets engage incoming raiders! (Boosted +35% per assigned Gunner!)
 		var turrets: Array[Dictionary] = bay_builder.pieces_with_tag("turret") if bay_builder != null else []
+		var gunner_mult := 1.0 + 0.35 * float(_gunner_count(save))
 		_fire_cd -= dt
 		if _fire_cd <= 0.0 and not turrets.is_empty() and not raiders.is_empty():
 			_fire_cd = 0.45
@@ -543,7 +555,7 @@ func step(dt: float, clock: float, save, bay_builder) -> void:
 				var rpos: Vector3 = r0["pos"]
 				if tpos.distance_to(rpos) <= TURRET_RANGE_M:
 					_spawn_tracer(tpos + Vector3.UP * 2.1, rpos + Vector3.UP * 0.9)
-					r0["hp"] = float(r0["hp"]) - TURRET_DPS
+					r0["hp"] = float(r0["hp"]) - TURRET_DPS * gunner_mult
 					spawn_explosion_burst(rpos + Vector3.UP * 1.0, float(r0["hp"]) <= 0.0)
 					if float(r0["hp"]) <= 0.0:
 						var dn: Node3D = r0.get("node")

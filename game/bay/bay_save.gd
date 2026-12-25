@@ -13,6 +13,7 @@ const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
+const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
 const WORLD_LIMIT := 12000.0
 
 var clock := 150.0
@@ -249,7 +250,22 @@ func restore(data: Variant) -> bool:
 			var rd: Dictionary = raw_res
 			if not rd.get("id") is String or not rd.get("name") is String or not rd.get("role") is String:
 				return false
-			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"])})
+			var job_s := ""
+			if rd.has("job"):
+				if not rd["job"] is String or not str(rd["job"]) in CREW_JOBS:
+					return false
+				job_s = str(rd["job"])
+			else:
+				var rid := str(rd["id"])
+				if rid in ["crew_tomas", "crew_bran"]:
+					job_s = "mechanic"
+				elif rid in ["crew_kip", "crew_ivo", "crew_nadia"]:
+					job_s = "gunner"
+				elif rid == "crew_lin":
+					job_s = "salvage"
+				else:
+					job_s = "rigging"
+			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"]), "job": job_s})
 	var sr_val: Array = []
 	if b.has("supply_routes"):
 		if not b["supply_routes"] is Array:
