@@ -173,6 +173,32 @@ static func _specs() -> Array[Dictionary]:
 			"function_tags": ["shelter", "lookout", "building"],
 			"sockets": _cardinal_sockets(2.0, 2.0, 0.0, deck_links),
 		},
+		{
+			"id": "brass_slip_winch",
+			"display_name": "Brass Slipway Winch",
+			"category": "industry",
+			"summary": "Workbench-crafted bronze steam winch & hauling rail for heavy boats and salvage.",
+			"cost": {"planks": 2, "brass": 1, "fittings": 1},
+			"footprint": Vector3(4.0, 2.8, 4.0),
+			"walkable_half": Vector2(2.0, 2.0),
+			"walkable_top_y": 0.0,
+			"max_hp": 165,
+			"function_tags": ["winch", "dock", "rig_mount", "building"],
+			"sockets": _cardinal_sockets(2.0, 2.0, 0.0, deck_links),
+		},
+		{
+			"id": "covered_pier",
+			"display_name": "Covered Timber Pier",
+			"category": "dock",
+			"summary": "Milled-plank pier topped with striped terracotta-and-sailcloth cargo shelter.",
+			"cost": {"planks": 3, "rope": 1, "fittings": 1},
+			"footprint": Vector3(4.0, 3.6, 4.0),
+			"walkable_half": Vector2(2.0, 2.0),
+			"walkable_top_y": 0.0,
+			"max_hp": 175,
+			"function_tags": ["dock", "market_stall", "building"],
+			"sockets": _cardinal_sockets(2.0, 2.0, 0.0, deck_links),
+		},
 	]
 
 static func all_pieces() -> Array:

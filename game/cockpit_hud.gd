@@ -549,12 +549,14 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible
 	if not build_panel.visible:
 		return
+	var page := active_idx / 10
+	var total_pages := maxi(1, ceili(float(catalog_items.size()) / 10.0))
 	var prefix := "TOWN AUTHOR [F9] FREE" if town_author else "BUILD KIT"
 	var snap_txt := "SNAP READY" if snapped else "FREE GRID"
 	var st_txt := reason if not valid and not reason.is_empty() else snap_txt
-	_build_status_lbl.text = "%s  ·  %s  ·  [Q/E] Rotate  [F] Place  [X] Refund  [B] Exit" % [prefix, st_txt]
+	_build_status_lbl.text = "%s (%d/%d) · %s · [Tab] Page [Q/E] Rot [F] Place [X] Refund [B] Exit" % [prefix, page + 1, total_pages, st_txt]
 	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT))
-	_build_stock_lbl.text = "Dw:%d  Sc:%d  Pl:%d  Rp:%d  Br:%d  Ft:%d" % [
+	_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [
 		int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
 		int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
 	]
@@ -562,15 +564,21 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"piling_post": "Piling", "wharf_deck": "Wharf", "walkway_ramp": "Walkway",
 		"rope_bridge": "Bridge", "stairs_flight": "Stairs", "pylon_post": "Pylon",
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
-		"watch_lantern_shack": "Watch Hut",
+		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
 	}
-	for i in mini(_build_buttons.size(), catalog_items.size()):
-		var kp: Resource = catalog_items[i]
-		var key_n := str((i + 1) % 10)
+	var base_i := page * 10
+	for i in _build_buttons.size():
 		var b := _build_buttons[i]
+		var idx := base_i + i
+		if idx >= catalog_items.size():
+			b.visible = false
+			continue
+		b.visible = true
+		var kp: Resource = catalog_items[idx]
+		var key_n := str((i + 1) % 10)
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
 		b.text = "[%s] %s (%s)" % [key_n, sname, "Free" if town_author else kp.cost_text()]
-		var on := (i == active_idx)
+		var on := (idx == active_idx)
 		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
 		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
 

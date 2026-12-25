@@ -28,6 +28,9 @@ const LeviathanView = preload("res://game/leviathan_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const BaySkiff = preload("res://game/world/bay_skiff.gd")
+const WreckField = preload("res://game/world/wreck_field.gd")
+const Workbench = preload("res://game/kit/workbench.gd")
+const WorkbenchPanel = preload("res://game/kit/workbench_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -80,6 +83,12 @@ var hub_views := {}
 var pilot_walk: PilotWalk
 var skiff: BaySkiff
 var bay_builder: BayBuilder
+var wreck_field: WreckField
+var workbench_panel: WorkbenchPanel
+var workbench_open := false
+var craft_slung_crates: Array[Dictionary] = []
+var _slung_pod_node: Node3D
+var _skiff_cargo_buffer: Array[Dictionary] = []
 var plane: Node3D
 var _held_crate: Dictionary = {}
 
@@ -268,6 +277,8 @@ func _make_world() -> void:
 	bay_builder = BayBuilder.new()
 	bay_builder.name = "BayBuilder"
 	add_child(bay_builder)
+	wreck_field = WreckField.new()
+	add_child(wreck_field)
 	_socket_markers = Node3D.new()
 	_socket_markers.name = "BuildSocketMarkers"
 	add_child(_socket_markers)
@@ -402,6 +413,14 @@ func _make_plane() -> void:
 			plane.add_child(prop)
 			box(prop, Vector3(0.18, 2.22, 0.11), Vector3.ZERO, Palette.INK)
 			propellers.append(prop)
+	# P3 Slung Aero-Grapple Relic Crate suspended below Albatross keel
+	_slung_pod_node = Node3D.new()
+	_slung_pod_node.name = "SlungWreckPod"
+	_slung_pod_node.visible = false
+	plane.add_child(_slung_pod_node)
+	barrel(_slung_pod_node, 0.03, 0.03, 2.4, Vector3(0, -1.2, 0.0), Palette.BRASS, 6)
+	box(_slung_pod_node, Vector3(1.45, 1.15, 1.45), Vector3(0, -2.6, 0.0), Color("#8c5e36"))
+	box(_slung_pod_node, Vector3(1.55, 0.18, 1.55), Vector3(0, -2.1, 0.0), Palette.BRASS)
 
 func _make_fx() -> void:
 	var fx := sea_sky.build_wake_and_gpu_spray(self)
@@ -419,6 +438,10 @@ func _make_hud() -> void:
 	layer.add_child(settings_panel)
 	settings_panel.sync_from(control_settings)
 	settings_panel.visible = false
+	workbench_panel = WorkbenchPanel.new()
+	layer.add_child(workbench_panel)
+	workbench_panel.recipe_chosen.connect(_on_craft_recipe)
+	workbench_panel.close_requested.connect(func() -> void: _set_workbench_open(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
@@ -656,6 +679,63 @@ func _set_settings_open(opened: bool) -> void:
 		settings_panel.sync_from(control_settings)
 	audio_cues.sound("radio_click")
 
+func _set_workbench_open(opened: bool) -> void:
+	workbench_open = opened and mode == "foot"
+	if workbench_panel != null:
+		workbench_panel.visible = workbench_open
+		if workbench_open:
+			workbench_panel.sync_from(save)
+	audio_cues.sound("radio_click")
+
+func _on_craft_recipe(recipe_id: String) -> void:
+	var res: Dictionary = Workbench.craft(recipe_id, save, bay_builder)
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		var msg := "Crafted %s!" % str(res.get("name", recipe_id))
+		flash(msg)
+		if workbench_panel != null:
+			workbench_panel.set_status(msg)
+			workbench_panel.sync_from(save)
+		_save_now()
+	else:
+		var reason := str(res.get("reason", "Cannot craft"))
+		if workbench_panel != null:
+			workbench_panel.set_status(reason)
+		flash(reason)
+
+func _near_workbench(reach := 4.4) -> Dictionary:
+	if bay_builder == null or mode != "foot":
+		return {}
+	for rec in bay_builder.pieces_with_tag("workbench"):
+		var wp: Vector3 = rec["pos"]
+		if absf(wp.y - pilot_walk.pos.y) <= 2.4 and Vector2(wp.x - pilot_walk.pos.x, wp.z - pilot_walk.pos.z).length() <= reach:
+			return rec
+	return {}
+
+func _unload_skiff_cargo() -> int:
+	if skiff == null or skiff.cargo_count <= 0:
+		return 0
+	var cnt: int = skiff.cargo_count
+	skiff.cargo_count = 0
+	save.resources["brass"] = int(save.resources.get("brass", 0)) + cnt * 2
+	save.resources["scrap"] = int(save.resources.get("scrap", 0)) + cnt * 3
+	audio_cues.sound("mooring")
+	flash("Unloaded %d Brass Wreck Crate%s (+%d Brass, +%d Scrap)." % [cnt, "s" if cnt > 1 else "", cnt * 2, cnt * 3])
+	_save_now()
+	return cnt
+
+func _unload_craft_cargo() -> int:
+	if craft_slung_crates.is_empty():
+		return 0
+	var cnt := craft_slung_crates.size()
+	craft_slung_crates.clear()
+	save.resources["brass"] = int(save.resources.get("brass", 0)) + cnt * 2
+	save.resources["scrap"] = int(save.resources.get("scrap", 0)) + cnt * 3
+	audio_cues.sound("mooring")
+	flash("Unloaded %d grappled Wreck Pod%s at First Light (+%d Brass, +%d Scrap)." % [cnt, "s" if cnt > 1 else "", cnt * 2, cnt * 3])
+	_save_now()
+	return cnt
+
 func _on_controls_changed() -> void:
 	cockpit_hud.control_hint.text = control_settings.footer_summary()
 	npr.apply_preset(self, control_settings.graphics_preset)
@@ -683,6 +763,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
 	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
+	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
 	for kc in [KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]:
 		keys[kc] = Input.is_physical_key_pressed(kc)
 	step_input(dt, {
@@ -705,6 +786,14 @@ func step_input(dt: float, input: Dictionary) -> void:
 		_set_settings_open(not settings_open)
 		return
 	if settings_open:
+		return
+	if workbench_open:
+		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_F):
+			_set_workbench_open(false)
+			return
+		for i in Workbench.RECIPES.size():
+			if pressed.has(KEY_1 + i):
+				_on_craft_recipe(str(Workbench.RECIPES[i]["id"]))
 		return
 	clock += dt
 	flash_time = maxf(0.0, flash_time - dt)
@@ -951,12 +1040,19 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		return
 
 	if build_mode:
+		var total_pieces := KitCatalog.all_pieces().size()
+		var total_pages := maxi(1, ceili(float(total_pieces) / 10.0))
+		if pressed.has(KEY_TAB):
+			var next_page := ((build_idx / 10) + 1) % total_pages
+			build_idx = mini(next_page * 10, total_pieces - 1)
+			_update_build_ghost()
+		var page_base := (build_idx / 10) * 10
 		for i in 9:
-			if pressed.has(KEY_1 + i):
-				build_idx = i
+			if pressed.has(KEY_1 + i) and page_base + i < total_pieces:
+				build_idx = page_base + i
 				_update_build_ghost()
-		if pressed.has(KEY_0):
-			build_idx = 9
+		if pressed.has(KEY_0) and page_base + 9 < total_pieces:
+			build_idx = page_base + 9
 			_update_build_ghost()
 		if pressed.has(KEY_Q):
 			build_yaw = wrapf(build_yaw - PI * 0.5, -PI, PI)
@@ -1000,6 +1096,10 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			var salv := _nearest_salvage_node()
 			if not salv.is_empty() and pilot_walk.travel_state == "ground":
 				_harvest_salvage_node(salv)
+				return
+			var wb := _near_workbench()
+			if not wb.is_empty() and pilot_walk.travel_state == "ground":
+				_set_workbench_open(true)
 				return
 			var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 			if not climb.is_empty():
@@ -1085,8 +1185,22 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 
 func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_E):
+		if skiff != null and skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
+			_unload_skiff_cargo()
 		if step_ashore():
 			return
+	if pressed.has(KEY_F) and skiff != null:
+		if skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
+			_unload_skiff_cargo()
+			return
+		elif wreck_field != null and skiff.cargo_count < 4:
+			var wc: Dictionary = wreck_field.nearest_crate(skiff.pos, 16.0)
+			if not wc.is_empty():
+				wreck_field.collect_crate(str(wc["id"]))
+				skiff.cargo_count += 1
+				audio_cues.sound("mooring")
+				flash("Hauled Brass Wreck Crate onto Skiff (%d/4). Return to First Light Wharf to unload." % skiff.cargo_count)
+				return
 	var power := float(input.get("walk", input.get("power", 0.0)))
 	var turn := float(input.get("walk_turn", input.get("turn", 0.0)))
 	var surge := bool(input.get("sprint", false)) or bool(input.get("keys", {}).get(KEY_SHIFT, false))
@@ -1095,8 +1209,23 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, skiff.speed, dt)
 
 func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
-	if pressed.has(KEY_E) and step_ashore():
-		return
+	if pressed.has(KEY_E):
+		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 105.0:
+			_unload_craft_cargo()
+		if step_ashore():
+			return
+	if pressed.has(KEY_F) or pressed.has(KEY_SHIFT):
+		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
+			_unload_craft_cargo()
+			return
+		elif wreck_field != null and craft_slung_crates.size() < 2 and sim.pos.y <= 32.0:
+			var wc: Dictionary = wreck_field.nearest_crate(sim.pos, 46.0)
+			if not wc.is_empty():
+				wreck_field.collect_crate(str(wc["id"]))
+				craft_slung_crates.append({"id": str(wc["id"]), "yield": (wc["yield"] as Dictionary).duplicate()})
+				audio_cues.sound("mooring")
+				flash("Grappled Brass Wreck Pod underneath %s (%d/2). Fly home to First Light Bay!" % [CRAFT_NAME, craft_slung_crates.size()])
+				return
 	var drift: Vector3 = sky_clock.wind_at(sim.pos, clock) + sky_clock.squall_wind_at(sim.pos, clock)
 	var deck_y: float = carrier.deck_height_at(sim.pos)
 	var runway_y: float = maxf(grand_regions.runway_height_at(sim.pos), deck_y)
@@ -1130,6 +1259,8 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 func _step_world(dt: float) -> void:
 	carrier.tick(dt)
 	slipway_ambience.tick(dt)
+	if wreck_field != null:
+		wreck_field.tick(clock, dt)
 
 # ------------------------------------------------------------------------------------------------
 func _update_presentation(dt: float) -> void:
@@ -1140,6 +1271,8 @@ func _update_presentation(dt: float) -> void:
 	var wave_pitch: float = slope.y * 0.25 if sim.wet else 0.0
 	var wave_roll: float = slope.x * 0.25 if sim.wet else 0.0
 	plane.rotation = Vector3(sim.pitch + sim.plow_pitch + wave_pitch, -sim.yaw, sim.roll + wave_roll)
+	if _slung_pod_node != null:
+		_slung_pod_node.visible = not craft_slung_crates.is_empty() and mode == "craft"
 	if skiff != null:
 		skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
 		if mode == "boat":
@@ -1290,7 +1423,12 @@ func _update_hud(dt: float) -> void:
 		mode_lbl = SKIFF_NAME
 	elif pilot_walk.surface_kind == "carrier":
 		mode_lbl = "Sovereign Dawn Deck"
-	cockpit_hud.update_header(mode_lbl, save.scrip, 0.0, sky_clock.report_at(clock), flash_time > 0.0,
+	var cargo_kg := 0.0
+	if mode == "craft":
+		cargo_kg = float(craft_slung_crates.size()) * 180.0
+	elif mode == "boat" and skiff != null:
+		cargo_kg = float(skiff.cargo_count) * 140.0
+	cockpit_hud.update_header(mode_lbl, save.scrip, cargo_kg, sky_clock.report_at(clock), flash_time > 0.0,
 		str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
 	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
 	var home := FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)
@@ -1373,6 +1511,13 @@ func _update_hud(dt: float) -> void:
 						primary = p_salv
 					else:
 						secondary.append(p_salv)
+				var wb := _near_workbench()
+				if not wb.is_empty():
+					var p_wb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Open Shipwright Workbench"}
+					if primary.is_empty():
+						primary = p_wb
+					else:
+						secondary.append(p_wb)
 				if pilot_walk.travel_state != "climb":
 					var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 					if not climb.is_empty():
@@ -1385,14 +1530,22 @@ func _update_hud(dt: float) -> void:
 				coach = "W/S move · Shift sprint · F salvage · B build kit · E board %s/%s" % [SKIFF_NAME, CRAFT_NAME]
 	elif mode == "boat":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
-		if boat_near_craft():
+		if skiff != null and skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Unload %d Brass Wreck Crate" % skiff.cargo_count}
+		elif wreck_field != null and skiff != null and skiff.cargo_count < 4 and not wreck_field.nearest_crate(skiff.pos, 16.0).is_empty():
+			primary = {"key": KEY_F, "key_label": "F", "verb": "Haul Brass Wreck Crate onto Skiff"}
+		elif boat_near_craft():
 			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % CRAFT_NAME}
 		else:
 			var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
 			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:
 				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step ashore at %s" % str(spot.get("name", "Barnacle Jack’s"))}
 			else:
-				coach = "Motor to %s or back to First Light Wharf (E step ashore / swim)" % CRAFT_NAME
+				coach = "Motor NW to Brass Wreck Buoy (200 m) for Brass & Scrap, or return to Wharf"
+	elif not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Unload %d Wreck Pod%s at First Light" % [craft_slung_crates.size(), "s" if craft_slung_crates.size() > 1 else ""]}
+	elif wreck_field != null and craft_slung_crates.size() < 2 and sim.pos.y <= 32.0 and not wreck_field.nearest_crate(sim.pos, 46.0).is_empty():
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brass Wreck Pod"}
 	elif can_step_ashore():
 		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step onto Sovereign Dawn Deck" if sim.on_deck else "Step ashore"}
 	elif sim.wet and sim.speed < 9.0:

@@ -984,3 +984,27 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Dev Town Author `[F9]` free placement & Harbour Watch Shack: [p2-04-town-author-prefab.png](evidence/p2-kit-and-build-mode/p2-04-town-author-prefab.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of ghost snap comfort along diagonal piers and manual Town Author editing remains deferred to human validation. **Next ready dependency:** Sprint **P3 · Salvage & workbench** (wreck field, skiff/plane grapple salvage, workbench crafting recipes).
+
+## Sprint P3 · Salvage & workbench (2026-12-25)
+
+**Version / files** — Brass Wreck Field salvage loop (half-submerged dreadnought boiler wreck + marker buoy + 4 floating `Brass Wreck Crate` pickups), Harbour Skiff cargo haul (`cargo_count <= 4`, visible timber crate rack on gunwales) & `Albatross` low-pass Aero-Grapple (`craft_slung_crates <= 2`, visible slung crate on lower bay cable), Shipwright Workbench hardware modal (`[F]` at Workbench -> `[1..5]` recipes for `planks`, `rope`, `fittings`, `cable_spools`, `repair_all`), paginated `[Tab]` Build Kit bar (`12` total `KitPiece`s including crafted `brass_slip_winch` & `covered_pier`), and `BaySave.cable_spools` schema persistence on `feat/phase-a-bay-slice`:
+- Salvage & Workbench modules: [game/world/wreck_field.gd](../game/world/wreck_field.gd), [game/kit/workbench.gd](../game/kit/workbench.gd), [game/kit/workbench_panel.gd](../game/kit/workbench_panel.gd), [game/world/bay_skiff.gd](../game/world/bay_skiff.gd)
+- Kit, Bay runtime, HUD & persistence: [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/kit/bay_builder.gd](../game/kit/bay_builder.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd)
+- Verification suite: [tests/salvage_workbench_test.gd](../tests/salvage_workbench_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/salvage_workbench_test.gd](../tests/salvage_workbench_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p3-salvage-workbench`), and native `--low` Compatibility 1280×720 (verifies Beach Driftwood & Scrap harvest -> Shipwright Workbench placement -> Harbour Skiff Wreck Field haul -> `Albatross` low-pass Aero-Grapple slung crate haul -> Workbench crafting `planks`, `rope`, `fittings`, `cable_spools` -> `[Tab]` Page 2 crafted `brass_slip_winch` + `covered_pier` build in **52.0 s** `< 600 s`, cold save reload, and `0 scrip`).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd), [tests/kit_build_test.gd](../tests/kit_build_test.gd), [tests/g2_sea_sky_test.gd](../tests/g2_sea_sky_test.gd), [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd) (`converted=3132`), [tests/flight_test.gd](../tests/flight_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):**
+  - **Vulkan Forward+ (High):** First Light Bay median **4.82 ms**, Kiln Bay median **4.08 ms** (p95 **4.20 ms**), Chase sweep median **3.85 ms** (p95 **3.96 ms**, 2,847 calls, 413,559 primitives).
+  - **OpenGL Compatibility (`--low`):** First Light Bay median **4.59 ms**, Kiln Bay median **3.84 ms** (p95 **4.10 ms**), Chase sweep median **4.27 ms** (p95 **4.69 ms**, 2,857 calls, 413,237 primitives).
+- **Loop-metric baseline:** `Salvage -> Craft -> Build` loop time = **52.0 s** (`< 10 min` exit gate passed), `scrip == 0` with zero trades.
+- **Visually inspected native 1280×720 captures (`docs/evidence/p3-salvage-workbench/`):**
+  - Harbour Skiff hauling floating Brass Wreck Crate beside dreadnought boiler wreck: [p3-01-wreck-field-skiff-salvage.png](evidence/p3-salvage-workbench/p3-01-wreck-field-skiff-salvage.png)
+  - Twin-engine `Albatross` Aero-Grapple swooping past Brass Wreck Field with slung Brass Wreck Pod: [p3-02-albatross-wreck-grapple.png](evidence/p3-salvage-workbench/p3-02-albatross-wreck-grapple.png)
+  - Shipwright Workbench iron-and-brass crafting modal (`[1-5]` milled Planks, Rope, Brass Fittings, Cable Spools): [p3-03-shipwright-workbench-open.png](evidence/p3-salvage-workbench/p3-03-shipwright-workbench-open.png)
+  - Paginated `[Tab]` crafted `Covered Timber Pier` on First Light Beach beside beach salvage boiler & `Brass Slipway Winch`: [p3-04-crafted-winch-and-covered-pier.png](evidence/p3-salvage-workbench/p3-04-crafted-winch-and-covered-pier.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of `Albatross` low-pass Aero-Grapple timing over waves and Harbour Skiff gunwale crate handling remains deferred to human validation. **Next ready dependency:** Sprint **P4 · Rigging as logistics** (connecting salvage nodes, lifts, cranes, and workbench with moving crates & zero idle lines).

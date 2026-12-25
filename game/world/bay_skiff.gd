@@ -21,9 +21,11 @@ var speed := 0.0
 var roll := 0.0
 var pitch := 0.0
 var seated := false
+var cargo_count := 0
 
 var seat_anchor: Node3D
 var _hull_root: Node3D
+var _cargo_crate_vis: Node3D
 var _prop: Node3D
 var _tiller: Node3D
 var _lantern_light: OmniLight3D
@@ -203,6 +205,14 @@ func _build_visual() -> void:
 	seat_anchor.position = Vector3(0.0, 0.36, 1.28)
 	_hull_root.add_child(seat_anchor)
 
+	# Forward-thwart brass wreck salvage crate (shown when hauling salvage in Harbour Skiff)
+	_cargo_crate_vis = Node3D.new()
+	_cargo_crate_vis.position = Vector3(0.0, 0.42, -0.55)
+	_cargo_crate_vis.visible = false
+	_hull_root.add_child(_cargo_crate_vis)
+	_box(_cargo_crate_vis, Vector3(0.74, 0.56, 0.74), Vector3(0, 0.28, 0), hull_wood)
+	_box(_cargo_crate_vis, Vector3(0.80, 0.08, 0.80), Vector3(0, 0.54, 0), brass)
+
 	# Crisp translucent foam V-wake trailing behind stern when motoring
 	var wake_mat := _std(Color("#e8f5f0"), 0.9)
 	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -277,13 +287,16 @@ func sync_visual(clock: float, dt: float, dusk_mix := 0.4) -> void:
 			oar.rotation = Vector3(sin(_oar_phase) * 0.24, s * cos(_oar_phase) * 0.28, s * 0.14)
 		else:
 			oar.rotation = Vector3(0.0, 0.0, s * 0.08)
+	if _cargo_crate_vis != null:
+		_cargo_crate_vis.visible = cargo_count > 0
 
 func snapshot() -> Dictionary:
-	return {"x": pos.x, "z": pos.z, "yaw": yaw}
+	return {"x": pos.x, "z": pos.z, "yaw": yaw, "cargo": cargo_count}
 
 func restore(d: Dictionary) -> void:
 	pos = Vector3(float(d.get("x", pos.x)), 0.0, float(d.get("z", pos.z)))
 	yaw = float(d.get("yaw", yaw))
+	cargo_count = clampi(int(d.get("cargo", 0)), 0, 4)
 	speed = 0.0
 	roll = 0.0
 	pitch = 0.0

@@ -264,6 +264,21 @@ func pieces_with_tag(tag: String) -> Array[Dictionary]:
 			out.append(p)
 	return out
 
+func repair_all(bay_save = null) -> int:
+	var repaired := 0
+	for p in placed:
+		var kp := KitCatalog.get_piece(str(p["kit_id"]))
+		if kp == null:
+			continue
+		if int(p.get("hp", kp.max_hp)) < kp.max_hp:
+			p["hp"] = kp.max_hp
+			repaired += 1
+	if bay_save != null:
+		sync_to_save(bay_save)
+	if repaired > 0:
+		bay_changed.emit()
+	return repaired
+
 # ------------------------------------------------------------------------------------------------
 # Dev Town Author Mode: Export & Import Prefabs cleanly (used across P2, P7-P10, and W2 procgen!)
 func export_prefab(prefab_name: String, origin: Vector3) -> Dictionary:

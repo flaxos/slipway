@@ -20,7 +20,8 @@ var mode := "foot"          # "foot", "boat", or "craft"
 var foot_pos := Vector3.ZERO
 var foot_yaw := 0.0
 var tool_slot := 0          # 0 = Hammer, 1 = Hook, 2 = Lantern
-var skiff := {}             # BaySkiff snapshot {"x", "z", "yaw"}
+var cable_spools := 0       # Crafted haul spools (P3/P4)
+var skiff := {}             # BaySkiff snapshot {"x", "z", "yaw", "cargo"}
 var craft_id := "albatross"
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
@@ -49,6 +50,7 @@ func record() -> Dictionary:
 			"resources": resources.duplicate(),
 			"scrip": scrip,
 			"trade_income": trade_income,
+			"cable_spools": cable_spools,
 			"pieces": pieces.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
@@ -131,6 +133,11 @@ func restore(data: Variant) -> bool:
 		return false
 	if int(b["scrip"]) < 0 or int(b["trade_income"]) < 0 or int(b["scrip"]) > int(b["trade_income"]):
 		return false
+	var sp_val := 0
+	if b.has("cable_spools"):
+		if not _is_whole(b["cable_spools"]) or int(b["cable_spools"]) < 0 or int(b["cable_spools"]) > 999:
+			return false
+		sp_val = int(b["cable_spools"])
 	if not b.get("pieces") is Array:
 		return false
 	for raw_p in b["pieces"]:
@@ -159,6 +166,7 @@ func restore(data: Variant) -> bool:
 		resources[r] = int((res as Dictionary)[r])
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
+	cable_spools = sp_val
 	pieces = (b["pieces"] as Array).duplicate(true)
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true

@@ -211,6 +211,25 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			_box(root, Vector3(0.95, 0.85, 0.12), Vector3(0.95, 1.35, -1.32), glow)
 			_box(root, Vector3(0.32, 0.38, 0.32), Vector3(1.3, 2.15, -1.55), glow)
 
+		"brass_slip_winch":
+			_box(root, Vector3(3.96, 0.18, 3.96), Vector3(0, -0.09, 0), timber_dark)
+			for rz in [-0.7, 0.7]:
+				_box(root, Vector3(3.4, 0.22, 0.28), Vector3(0, 0.11, rz), iron)
+			_cyl(root, 0.62, 0.62, 1.5, Vector3(-0.75, 0.95, 0), copper, 12)
+			_cyl(root, 0.55, 0.55, 1.2, Vector3(0.55, 0.75, 0), brass, 12, Vector3(0, 0, PI * 0.5))
+			_cyl(root, 0.45, 0.45, 1.0, Vector3(0.55, 0.75, 0), rope, 10, Vector3(0, 0, PI * 0.5))
+			_box(root, Vector3(0.32, 0.36, 0.32), Vector3(-1.55, 1.75, -1.55), glow)
+
+		"covered_pier":
+			for cx in [-1.75, 1.75]:
+				for cz in [-1.75, 1.75]:
+					_cyl(root, 0.14, 0.18, 3.6, Vector3(cx, -1.8, cz), timber_dark, 7)
+					_cyl(root, 0.10, 0.11, 2.8, Vector3(cx, 1.4, cz), timber, 7)
+			_box(root, Vector3(3.96, 0.16, 3.96), Vector3(0, -0.08, 0), timber)
+			for side in [-1.0, 1.0]:
+				_box(root, Vector3(2.35, 0.16, 4.15), Vector3(side * 1.0, 3.05, 0), roof, Vector3(0, 0, -side * 0.36))
+			_box(root, Vector3(0.34, 0.42, 0.34), Vector3(0, 2.6, -1.65), glow)
+
 		_:
 			_box(root, Vector3(3.0, 1.0, 3.0), Vector3(0, 0.5, 0), timber)
 
