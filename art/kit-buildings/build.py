@@ -1,4 +1,4 @@
-"""Studio Ghibli bevelled hero kit landmarks & Beat-1 salvage relic for Slipway & Spire (21 Kit GLBs + 1 Relic GLB).
+"""Studio Ghibli bevelled hero kit landmarks, Beat-1 relic & Corsair warship for Slipway & Spire (21 Kit GLBs + 2 Hero Props).
 Run headless via Blender 4.x:
   /home/flax/bin/blender --background --python art/kit-buildings/build.py
 Exports GLB prefabs into game/assets/kit/ using material slot names matched by
@@ -40,6 +40,7 @@ WARN = make_mat("Warn", (1.0, 0.32, 0.22), 0.40, 0.0, 1.5)
 FLOAT = make_mat("Float", (0.23, 0.40, 0.50), 0.54, 0.34)
 CORAL = make_mat("Coral", (0.29, 0.90, 0.78), 0.28, 0.0, 1.85)
 CORAL_CRUST = make_mat("CoralCrust", (0.20, 0.48, 0.46), 0.84, 0.05)
+SAIL = make_mat("Sail", (0.72, 0.20, 0.16), 0.86, 0.0)
 
 
 def clear_scene():
@@ -625,6 +626,39 @@ add_box("HoistPin", (0.0, 2.02, 0.0), (0.52, 0.12, 0.12), BRASS, bevel=0.02)
 add_box("BeaconSpark", (0.0, 2.22, 0.0), (0.22, 0.26, 0.22), GLOW, bevel=0.03)
 export_glb("wreck_relic_engine")
 
+# ---------------------------------------------------------------------------
+# 23. corsair_gunboat: Riveted ironclad Corsair gun-skiff with crimson lugsail & bow swivel gun
+# ---------------------------------------------------------------------------
+clear_scene()
+# Armoured iron hull tapering forward (-Z) with brass ramming prow & timber deck
+add_box("HullMain", (0.0, 0.58, 0.45), (2.75, 1.18, 5.20), IRON, bevel=0.14)
+add_box("HullBow", (0.0, 0.64, -2.55), (1.72, 1.12, 2.35), IRON, bevel=0.18)
+add_box("BowProw", (0.0, 0.72, -3.72), (0.68, 0.92, 1.15), BRASS, bevel=0.10)
+add_box("DeckPlanks", (0.0, 1.18, 0.35), (2.52, 0.14, 5.30), TIMBER_DK, bevel=0.03)
+for sx in (-1.38, 1.38):
+    add_box("Gunwale", (sx, 1.24, 0.25), (0.16, 0.24, 5.45), BRASS, bevel=0.03)
+# Stern timber-and-iron wheelhouse with glowing crimson-amber bridge windows & twin copper exhaust stacks
+add_box("Wheelhouse", (0.0, 1.85, 1.78), (2.10, 1.38, 2.05), TIMBER_DK, bevel=0.06)
+add_box("WheelRoof", (0.0, 2.60, 1.78), (2.32, 0.16, 2.28), IRON, bevel=0.04)
+add_box("BridgeSlitF", (0.0, 2.06, 0.74), (1.42, 0.34, 0.14), WARN, bevel=0.02)
+for sx in (-0.65, 0.65):
+    add_cyl("Funnel", (sx, 2.88, 2.42), 0.22, 0.26, 1.75, COPPER, 10, bevel=0.02)
+    add_cyl("FunnelCap", (sx, 3.78, 2.42), 0.26, 0.24, 0.18, IRON, 10)
+# Foredeck riveted turret mount + twin brass swivel cannons pointing forward (-Z)
+add_cyl("GunMount", (0.0, 1.52, -2.15), 0.56, 0.68, 0.64, IRON, 10, bevel=0.03)
+add_box("GunShield", (0.0, 1.98, -2.56), (1.28, 0.78, 0.16), IRON, (-16.0, 0.0, 0.0), bevel=0.03)
+for bx in (-0.20, 0.20):
+    add_cyl("BowCannon", (bx, 1.92, -3.12), 0.08, 0.11, 1.75, BRASS, 8, (82.0, 0.0, 0.0))
+# Mainmast, angled gaff yard & bold crimson Corsair lugsail + battle lantern
+add_cyl("Mast", (0.0, 3.32, -0.35), 0.10, 0.15, 4.45, TIMBER, 8)
+add_cyl("Yardarm", (0.0, 5.10, -0.15), 0.07, 0.07, 3.35, TIMBER, 8, (76.0, 0.0, 0.0))
+add_cyl("Boom", (0.0, 2.45, 0.05), 0.07, 0.07, 3.25, TIMBER, 8, (90.0, 0.0, 0.0))
+add_box("CorsairSail", (0.0, 3.78, -0.02), (0.14, 2.55, 2.95), SAIL, (4.0, 0.0, 0.0), bevel=0.03)
+add_box("SailStripe", (0.0, 3.78, -0.02), (0.18, 0.42, 2.98), IRON, (4.0, 0.0, 0.0), bevel=0.02)
+add_box("Pennant", (0.0, 5.45, 0.65), (0.08, 0.42, 1.65), SAIL, bevel=0.02)
+add_box("SternLamp", (0.0, 2.86, 2.86), (0.30, 0.36, 0.30), WARN, bevel=0.03)
+export_glb("corsair_gunboat")
+
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(Path(__file__).with_name("kit_buildings.blend")))
-print("Exported 21 bevelled hero kit landmarks + wreck_relic_engine cleanly into", OUT)
+print("Exported 21 bevelled hero kit landmarks + wreck_relic_engine + corsair_gunboat cleanly into", OUT)

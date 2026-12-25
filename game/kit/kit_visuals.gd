@@ -446,10 +446,11 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 	var float_drum := _mat("k_float", Color("#3b647d"), 0.54, 0.24, 0.0, 2, 0.42)
 	var coral_glow := _mat("k_coral", Color("#56f2d8"), 0.26, 0.0, 1.85)
 	var coral_crust := _mat("k_coral_crust", Color("#46b09c"), 0.82, 0.04, 0.0, 1, 0.44)
+	var sail := _mat("k_sail", Color("#b83226"), 0.86, 0.0, 0.0, -1)
 	return _build_hero_glb(glb_id, {
 		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "Iron": iron,
 		"Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
-		"Float": float_drum, "Coral": coral_glow, "CoralCrust": coral_crust,
+		"Float": float_drum, "Coral": coral_glow, "CoralCrust": coral_crust, "Sail": sail,
 	})
 
 static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:

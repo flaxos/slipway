@@ -6,6 +6,10 @@ extends Node3D
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
+const BayFleet = preload("res://game/bay/bay_fleet.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
+const VOL_CONE_SHADER := preload("res://game/terrain/volumetric_cone.gdshader")
 
 var _mats: Dictionary = {}
 var _propulsors: Array[Node3D] = []
@@ -16,6 +20,10 @@ var _stern_lamps: Array[StandardMaterial3D] = []
 var _gun_turrets: Array[Node3D] = []
 var _hangar_crane: Node3D
 var _broadside_coils: Node3D
+var funnel_steam: Array[GPUParticles3D] = []
+var deck_crew: Array[Dictionary] = []
+var searchlight_beam: MeshInstance3D
+var _steam_mat: ShaderMaterial
 
 func _ready() -> void:
 	_build_carrier()
@@ -151,16 +159,82 @@ func _build_carrier() -> void:
 	_box(island, Vector3(13.4, 2.8, 15.2), Vector3(-0.5, 19.4, -5.0), glow_amber)  # glowing wheelhouse glass
 	for z_mul in [-10.0, -5.0, 0.0]:
 		_box(island, Vector3(13.7, 3.0, 0.55), Vector3(-0.5, 19.4, z_mul), hull_iron)
-	# Twin steam exhaust funnels aft of bridge island
-	for z_fun in [5.5, 11.5]:
+	# Twin steam exhaust funnels aft of bridge island + billowing GPU steam stacks!
+	_steam_mat = ShaderMaterial.new()
+	_steam_mat.shader = STEAM_PUFF_SHADER
+	_steam_mat.render_priority = 1
+	funnel_steam.clear()
+	var funnel_zs := [5.5, 11.5]
+	for fi_idx in funnel_zs.size():
+		var z_fun: float = float(funnel_zs[fi_idx])
 		_cyl(island, 1.6, 2.1, 11.0, Vector3(0, 21.0, z_fun), hull_iron, 10)
 		_cyl(island, 1.9, 1.9, 1.4, Vector3(0, 25.8, z_fun), brass, 10)
-	# Rotating brass deck searchlight housing
+		var fsteam := GPUParticles3D.new()
+		fsteam.name = "CarrierFunnelSteam_%d" % fi_idx
+		fsteam.position = Vector3(0.0, 26.8, z_fun)
+		fsteam.amount = 34
+		fsteam.lifetime = 4.6
+		fsteam.preprocess = 3.2
+		fsteam.emitting = true
+		fsteam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fsteam.visibility_aabb = AABB(Vector3(-14.0, -4.0, -10.0), Vector3(28.0, 32.0, 48.0))
+		var fproc := ParticleProcessMaterial.new()
+		fproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		fproc.emission_sphere_radius = 1.25
+		fproc.direction = Vector3(0.08, 0.85, 0.52).normalized()
+		fproc.spread = 18.0
+		fproc.initial_velocity_min = 4.2
+		fproc.initial_velocity_max = 6.8
+		fproc.gravity = Vector3(0.25, 0.9, 1.8)
+		fproc.scale_min = 0.85
+		fproc.scale_max = 1.45
+		var fsc := Curve.new()
+		fsc.add_point(Vector2(0.0, 0.55))
+		fsc.add_point(Vector2(0.45, 1.45))
+		fsc.add_point(Vector2(1.0, 2.45))
+		var fsct := CurveTexture.new()
+		fsct.curve = fsc
+		fproc.scale_curve = fsct
+		var fgrad := Gradient.new()
+		fgrad.set_color(0, Color(0.95, 0.94, 0.90, 0.0))
+		fgrad.add_point(0.16, Color(0.94, 0.92, 0.88, 0.72))
+		fgrad.add_point(0.62, Color(0.76, 0.78, 0.82, 0.45))
+		fgrad.set_color(1, Color(0.70, 0.74, 0.80, 0.0))
+		var fgt := GradientTexture1D.new()
+		fgt.gradient = fgrad
+		fproc.color_ramp = fgt
+		fsteam.process_material = fproc
+		var fq := QuadMesh.new()
+		fq.size = Vector2(5.4, 5.4)
+		fq.material = _steam_mat
+		fsteam.draw_pass_1 = fq
+		island.add_child(fsteam)
+		funnel_steam.append(fsteam)
+	# Rotating brass deck searchlight housing + volumetric sweeping searchlight cone!
 	_searchlight = Node3D.new()
 	_searchlight.position = Vector3(-5.8, 23.6, -11.0)
 	island.add_child(_searchlight)
 	_cyl(_searchlight, 1.1, 1.3, 2.2, Vector3.ZERO, brass, 10, Vector3(PI * 0.5, 0, 0))
 	_box(_searchlight, Vector3(1.8, 1.8, 0.4), Vector3(0, 0, -1.2), glow_amber)
+	var bcone := CylinderMesh.new()
+	bcone.top_radius = 0.85
+	bcone.bottom_radius = 9.8
+	bcone.height = 54.0
+	bcone.radial_segments = 16
+	bcone.cap_top = false
+	bcone.cap_bottom = false
+	var bmat := ShaderMaterial.new()
+	bmat.shader = VOL_CONE_SHADER
+	bmat.set_shader_parameter("beam_color", Color("#ffdf94"))
+	bmat.set_shader_parameter("intensity", 0.78)
+	searchlight_beam = MeshInstance3D.new()
+	searchlight_beam.name = "CarrierSearchlightCone"
+	searchlight_beam.mesh = bcone
+	searchlight_beam.material_override = bmat
+	searchlight_beam.position = Vector3(0.0, -7.2, -26.5)
+	searchlight_beam.rotation = Vector3(PI * 0.5 - 0.26, 0.0, 0.0)
+	searchlight_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_searchlight.add_child(searchlight_beam)
 	_cyl(island, 0.8, 1.8, 18.0, Vector3(0, 31.0, 2.0), brass, 8)
 	# Flapping crimson flagship battle pennant streaming off the masthead!
 	var pen := Node3D.new()
@@ -223,14 +297,74 @@ func _build_carrier() -> void:
 			_cyl(turret, 0.32, 0.40, 7.5, Vector3(0.7, 0.2, -4.5), brass, 8, Vector3(PI * 0.5, 0, 0))
 			_gun_turrets.append(turret)
 
-	# 6) Two Docked Escort Skiffs slung visibly under the carrier's starboard & port booms!
+	# 6) Two Sculpted Docked Escort Seaplanes slung visibly under the carrier's starboard & port booms!
 	for side in [-1.0, 1.0]:
 		var skiff := Node3D.new()
+		skiff.name = "CarrierEscortCraft_%s" % ("R" if side > 0.0 else "L")
 		skiff.position = Vector3(side * 28.0, -14.0, 12.0)
 		add_child(skiff)
-		_box(skiff, Vector3(3.2, 1.8, 12.0), Vector3.ZERO, bag_crimson)
-		_box(skiff, Vector3(15.0, 0.32, 2.4), Vector3(0, 0.9, -0.5), cream)
-		_box(skiff, Vector3(4.8, 0.26, 1.2), Vector3(0, 0.8, 5.2), bag_crimson)
+		var dummy_props: Array[Node3D] = []
+		var escort_glb := BayFleet.load_craft_model("moth", dummy_props)
+		if escort_glb != null and escort_glb.get_child_count() > 0:
+			escort_glb.name = "CarrierEscortMothGLB"
+			escort_glb.scale = Vector3.ONE * 1.45
+			skiff.add_child(escort_glb)
+		else:
+			_box(skiff, Vector3(3.2, 1.8, 12.0), Vector3.ZERO, bag_crimson)
+			_box(skiff, Vector3(15.0, 0.32, 2.4), Vector3(0, 0.9, -0.5), cream)
+			_box(skiff, Vector3(4.8, 0.26, 1.2), Vector3(0, 0.8, 5.2), bag_crimson)
+
+	# 7) Rigged Animated Charter Flight-Deck Crew on the starboard bridge apron (100% clear of central runway!)
+	deck_crew.clear()
+	var av_tmpl := BayVisitors._get_aviator_template()
+	if av_tmpl != null:
+		var crew_specs := [
+			[Vector3(14.8, dy, -22.0), -1.35, "Idle_Torch_Loop", Color("#2a4462"), Color("#e8b64a")],
+			[Vector3(14.8, dy, 4.0), -1.65, "Idle_Loop", Color("#3b546c"), Color("#c84632")],
+		]
+		for ci in crew_specs.size():
+			var cs: Array = crew_specs[ci]
+			var holder := Node3D.new()
+			holder.name = "CarrierDeckCrew_%d" % ci
+			holder.position = cs[0] as Vector3
+			holder.rotation.y = float(cs[1])
+			add_child(holder)
+			var inst := av_tmpl.instantiate() as Node3D
+			if inst != null:
+				inst.name = "CarrierCrewAviatorGLB"
+				holder.add_child(inst)
+				_tint_deck_crew(inst, _mat("crew_coat_%d" % ci, cs[3] as Color, 0.65, 0.05), _mat("crew_scarf_%d" % ci, cs[4] as Color, 0.78))
+				var ap := BayVisitors._find_anim_player(inst)
+				if ap != null:
+					ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+					var clip := str(cs[2]) if ap.has_animation(str(cs[2])) else "Idle_Loop"
+					if ap.has_animation(clip):
+						var a := ap.get_animation(clip)
+						if a != null:
+							a.loop_mode = Animation.LOOP_LINEAR
+						ap.play(clip)
+						ap.advance(float(ci) * 0.7)
+				deck_crew.append({"node": holder, "anim": ap})
+
+func _tint_deck_crew(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_deck_crew(c, coat_mat, scarf_mat)
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _steam_mat != null:
+		_steam_mat.set_shader_parameter("daylight", day)
+		_steam_mat.set_shader_parameter("golden", gold)
+		_steam_mat.set_shader_parameter("twilight", twi)
 
 func sync(carrier: Leviathan, clock: float, dt: float, fortress = null) -> void:
 	position = carrier.pos
@@ -254,3 +388,7 @@ func sync(carrier: Leviathan, clock: float, dt: float, fortress = null) -> void:
 		_stern_lamps[idx].emission_energy_multiplier = pulse
 	for idx in _gun_turrets.size():
 		_gun_turrets[idx].rotation.y = sin(clock * 0.5 + float(idx) * 1.4) * 0.45
+	for dc in deck_crew:
+		var ap: AnimationPlayer = dc.get("anim", null) as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.95)

@@ -18,6 +18,8 @@ const LivingWorld = preload("res://game/living_world.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
 const Shore = preload("res://game/shore_contact.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const METAL_NOR := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
 const METAL_ROUGH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
@@ -34,6 +36,9 @@ var moored_floatplanes: Array[Dictionary] = []
 var flare_buoys: Array[Node3D] = []
 var canyon_flags: Array[Node3D] = []
 var canyon_mist_puffs: Array[Dictionary] = []
+var canyon_mist_gpu: Array[GPUParticles3D] = []
+var cave_steam_gpu: Array[GPUParticles3D] = []
+var rigged_cave_crew: Array[Dictionary] = []
 var marshaller_arm_l: Node3D
 var marshaller_arm_r: Node3D
 var rope_crew_a: Node3D
@@ -50,6 +55,7 @@ var _rust_gantry: Material
 var _amber_lantern: StandardMaterial3D
 var _red_pennant: StandardMaterial3D
 var _mist_mat: ShaderMaterial
+var _cove_steam_mat: ShaderMaterial
 
 func setup(shared_cloud_mat: Material = null) -> void:
 	_init_materials(shared_cloud_mat)
@@ -184,6 +190,9 @@ void fragment() {
 """
 	_mist_mat = ShaderMaterial.new()
 	_mist_mat.shader = mist_sh
+	_cove_steam_mat = ShaderMaterial.new()
+	_cove_steam_mat.shader = STEAM_PUFF_SHADER
+	_cove_steam_mat.render_priority = 1
 
 func _b(parent: Node3D, sz: Vector3, pos: Vector3, m: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var bm := BoxMesh.new()
@@ -436,10 +445,12 @@ func _build_misty_basalt_canyon_and_archway() -> void:
 			_s(self, 12.5, Vector3(wx - sw * 2.0, wall_h + 7.0, z_c + 11.0), green_canopy, Vector3(1.2, 0.85, 1.15))
 
 		if seg_i % 2 == 0:
-			for mp in 3:
-				var m_mi := _s(self, 16.5, Vector3(cx + float(mp - 1) * 16.0, 38.0 + float(11 - seg_i) * 11.0, z_c), _mist_mat, Vector3(1.8, 0.52, 1.3))
-				m_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				canyon_mist_puffs.append({"node": m_mi, "base": m_mi.position, "phase": float(seg_i) * 0.7 + float(mp)})
+			var mp_gpu := _spawn_cove_mist(
+				"CanyonMistGPU_%d" % (seg_i / 2),
+				Vector3(cx + chicane, 32.0 + float(11 - seg_i) * 10.0, z_c),
+				22, 9.5, 22.0, Color(0.84, 0.94, 0.96), 0.42
+			)
+			canyon_mist_gpu.append(mp_gpu)
 
 	# 3 Diegetic Swaying Red-and-Brass Smuggler Speed-Sense Gates strung across the canyon dive!
 	var rope_m := _std(Color("#8c7048"), 0.9)
@@ -639,20 +650,33 @@ func _build_blast_doors_and_subterranean_cave_airbase() -> void:
 		_c(cave_root, 0.50, 0.50, 1.32, cr_pos + Vector3(-1.7, -0.06, 1.35), red_drum, 10)
 		_c(cave_root, 0.48, 0.48, 1.32, cr_pos + Vector3(-1.5, -0.06, 2.55), _brass_hull, 10)
 
-	var marshaller := _build_mechanic_body(cave_root, Vector3(cx + 18.2, 1.18, portal_z + 114.0), -2.45, Color("#495c6b"), Color("#2c333b"))
+	# Warm billowing boiler steam stacks rising beside the subterranean cave slipway docks!
+	cave_steam_gpu.clear()
+	var cave_steam_spots := [
+		Vector3(cx - 25.0, 5.2, portal_z + 52.0),
+		Vector3(cx + 25.0, 5.2, portal_z + 94.0),
+	]
+	for si in cave_steam_spots.size():
+		var sp_pos: Vector3 = cave_steam_spots[si]
+		var cs := _spawn_cove_mist("CaveBoilerSteam_%d" % si, sp_pos, 26, 4.8, 4.6, Color(1.0, 0.92, 0.78), 0.54)
+		cave_steam_gpu.append(cs)
+
+	var wand_glow := _std(Color("#ffb838"), 0.12, 0.0, 4.2)
+	var marshaller := _build_mechanic_body(cave_root, Vector3(cx + 18.2, 1.18, portal_z + 114.0), -2.45, Color("#495c6b"), Color("#e8a846"), "Idle_Torch_Loop", wand_glow, null)
 	marshaller_arm_l = marshaller["arm_l"]
 	marshaller_arm_r = marshaller["arm_r"]
-	var wand_glow := _std(Color("#ffb838"), 0.12, 0.0, 4.2)
-	_c(marshaller_arm_l, 0.07, 0.07, 0.72, Vector3(0, -0.62, -0.16), wand_glow, 8, Vector3(0.4, 0, 0))
-	_c(marshaller_arm_r, 0.07, 0.07, 0.72, Vector3(0, -0.62, -0.16), wand_glow, 8, Vector3(0.4, 0, 0))
+	if marshaller_arm_l != null:
+		_c(marshaller_arm_l, 0.07, 0.07, 0.72, Vector3(0, -0.62, -0.16), wand_glow, 8, Vector3(0.4, 0, 0))
+	if marshaller_arm_r != null:
+		_c(marshaller_arm_r, 0.07, 0.07, 0.72, Vector3(0, -0.62, -0.16), wand_glow, 8, Vector3(0.4, 0, 0))
 
-	var m_a := _build_mechanic_body(cave_root, Vector3(cx - 19.2, 1.18, portal_z + 75.0), 1.4, Color("#6e5840"), Color("#362b22"))
-	var m_b := _build_mechanic_body(cave_root, Vector3(cx - 20.6, 1.18, portal_z + 77.2), 1.3, Color("#536350"), Color("#2d362c"))
+	var m_a := _build_mechanic_body(cave_root, Vector3(cx - 19.2, 1.18, portal_z + 75.0), 1.4, Color("#6e5840"), Color("#48a296"), "Carry_Idle")
+	var m_b := _build_mechanic_body(cave_root, Vector3(cx - 20.6, 1.18, portal_z + 77.2), 1.3, Color("#536350"), Color("#d47e42"), "Fixing_Kneeling")
 	rope_crew_a = m_a["torso"]
 	rope_crew_b = m_b["torso"]
 	_bar(cave_root, Vector3(cx - 12.8, 1.25, portal_z + 62.0), Vector3(cx - 20.6, 2.05, portal_z + 77.2), 0.07, _std(Color("#b6925e"), 0.9))
 
-	_build_mechanic_body(cave_root, Blackwater.BRUNO_DOCK_POS, -1.57, Color("#8c3b2b"), Color("#2b241f"))
+	_build_mechanic_body(cave_root, Blackwater.BRUNO_DOCK_POS, -1.57, Color("#8c3b2b"), Color("#e8b852"), "Idle_Torch_Loop", null, _amber_lantern)
 
 func _build_moored_float_fighter(root: Node3D) -> void:
 	# Twin-float seaplane fighter (`moth.glb` + twin central pontoons so it sits authentically in water!)
@@ -669,11 +693,108 @@ func _build_moored_float_fighter(root: Node3D) -> void:
 		_bar(root, Vector3(sf * 0.65, 0.55, -0.8), Vector3(sf * 1.15, -0.05, -0.8), 0.06, _brass_hull)
 		_bar(root, Vector3(sf * 0.65, 0.55, 0.8), Vector3(sf * 1.15, -0.05, 0.8), 0.06, _brass_hull)
 
-func _build_mechanic_body(parent: Node3D, pos: Vector3, yaw: float, coat_col: Color, cap_col: Color) -> Dictionary:
+func _spawn_cove_mist(node_name: String, origin: Vector3, count: int, life: float, quad_sz: float, tint: Color, peak_alpha: float) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.name = node_name
+	p.position = origin
+	p.amount = count
+	p.lifetime = life
+	p.preprocess = life * 0.65
+	p.emitting = true
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-42.0, -14.0, -42.0), Vector3(84.0, 56.0, 84.0))
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(quad_sz * 0.55, 2.2, quad_sz * 0.35)
+	proc.direction = Vector3(0.35, 0.85, 0.15).normalized()
+	proc.spread = 28.0
+	proc.initial_velocity_min = 1.2
+	proc.initial_velocity_max = 2.6
+	proc.gravity = Vector3(0.25, 0.22, 0.0)
+	proc.scale_min = 0.85
+	proc.scale_max = 1.45
+	var grad := Gradient.new()
+	grad.set_color(0, Color(tint.r, tint.g, tint.b, 0.0))
+	grad.add_point(0.22, Color(tint.r, tint.g, tint.b, peak_alpha))
+	grad.add_point(0.72, Color(tint.r, tint.g, tint.b, peak_alpha * 0.62))
+	grad.set_color(1, Color(tint.r, tint.g, tint.b, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = grad
+	proc.color_ramp = gt
+	p.process_material = proc
+	var q := QuadMesh.new()
+	q.size = Vector2(quad_sz, quad_sz)
+	q.material = _cove_steam_mat
+	p.draw_pass_1 = q
+	add_child(p)
+	return p
+
+static func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for c in node.get_children():
+		var f := _find_skeleton(c)
+		if f != null:
+			return f
+	return null
+
+func _tint_aviator_garments(node: Node, coat_mat: Material, scarf_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "AviatorJacket":
+						mi.set_surface_override_material(si, coat_mat)
+					elif sm.resource_name == "AviatorScarf":
+						mi.set_surface_override_material(si, scarf_mat)
+	for c in node.get_children():
+		_tint_aviator_garments(c, coat_mat, scarf_mat)
+
+func _build_mechanic_body(parent: Node3D, pos: Vector3, yaw: float, coat_col: Color, scarf_col: Color, clip_name := "Idle_Loop", wand_mat: Material = null, lantern_mat: Material = null) -> Dictionary:
 	var n := Node3D.new()
 	n.position = pos
 	n.rotation.y = yaw
 	parent.add_child(n)
+
+	var av_tmpl := BayVisitors._get_aviator_template()
+	if av_tmpl != null:
+		var inst := av_tmpl.instantiate() as Node3D
+		if inst != null:
+			inst.name = "CaveMechanicAviatorGLB"
+			n.add_child(inst)
+			_tint_aviator_garments(inst, _std(coat_col, 0.65, 0.05), _std(scarf_col, 0.78))
+			var ap := BayVisitors._find_anim_player(inst)
+			if ap != null:
+				ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+				for c in ["Idle_Loop", "Idle_Torch_Loop", "Fixing_Kneeling", "Carry_Idle", "Walk_Loop"]:
+					if ap.has_animation(c):
+						var a := ap.get_animation(c)
+						if a != null:
+							a.loop_mode = Animation.LOOP_LINEAR
+				var pick := clip_name if ap.has_animation(clip_name) else "Idle_Loop"
+				if ap.has_animation(pick):
+					ap.play(pick)
+					ap.advance(float(rigged_cave_crew.size()) * 0.55)
+			var skel := _find_skeleton(inst)
+			if skel != null and (wand_mat != null or lantern_mat != null):
+				if wand_mat != null:
+					for bname in ["DEF-hand.L", "DEF-hand.R"]:
+						var ba := BoneAttachment3D.new()
+						ba.bone_name = bname
+						skel.add_child(ba)
+						_c(ba, 0.06, 0.06, 0.68, Vector3(0.0, 0.32, 0.0), wand_mat, 8)
+				elif lantern_mat != null:
+					var ba_l := BoneAttachment3D.new()
+					ba_l.bone_name = "DEF-hand.L"
+					skel.add_child(ba_l)
+					_c(ba_l, 0.10, 0.11, 0.26, Vector3(0.0, -0.14, 0.0), lantern_mat, 8)
+					_c(ba_l, 0.13, 0.08, 0.08, Vector3(0.0, 0.02, 0.0), _brass_hull, 8)
+			rigged_cave_crew.append({"root": n, "anim": ap, "phase": float(rigged_cave_crew.size()) * 1.1})
+			return {"root": n, "torso": null, "arm_l": null, "arm_r": null}
+
+	# Procedural fallback if aviator.glb is absent
 	var skin := _std(Color("#e0b28c"), 0.78)
 	var coat := _std(coat_col, 0.84)
 	_b(n, Vector3(0.44, 0.72, 0.28), Vector3(0, 0.36, 0), _std(Color("#262e36"), 0.88))
@@ -682,7 +803,7 @@ func _build_mechanic_body(parent: Node3D, pos: Vector3, yaw: float, coat_col: Co
 	n.add_child(torso)
 	_b(torso, Vector3(0.54, 0.74, 0.32), Vector3(0, 0.37, 0), coat)
 	_b(torso, Vector3(0.35, 0.36, 0.35), Vector3(0, 0.92, 0), skin)
-	_b(torso, Vector3(0.40, 0.16, 0.40), Vector3(0, 1.12, 0), _std(cap_col, 0.85))
+	_b(torso, Vector3(0.40, 0.16, 0.40), Vector3(0, 1.12, 0), _std(scarf_col, 0.85))
 	var arm_l := Node3D.new()
 	arm_l.position = Vector3(-0.34, 0.64, 0)
 	torso.add_child(arm_l)
@@ -692,6 +813,12 @@ func _build_mechanic_body(parent: Node3D, pos: Vector3, yaw: float, coat_col: Co
 	torso.add_child(arm_r)
 	_b(arm_r, Vector3(0.16, 0.56, 0.18), Vector3(0, -0.24, -0.06), coat)
 	return {"root": n, "torso": torso, "arm_l": arm_l, "arm_r": arm_r}
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _cove_steam_mat != null:
+		_cove_steam_mat.set_shader_parameter("daylight", maxf(day, 0.55))
+		_cove_steam_mat.set_shader_parameter("golden", gold)
+		_cove_steam_mat.set_shader_parameter("twilight", twi)
 
 func sync(clock: float, dt: float, plane_pos: Vector3) -> void:
 	# 1) Dreadnought station-keeping, 8 fast-spinning propellers, blinking signal lamps & pulsing wake rings
@@ -749,3 +876,7 @@ func sync(clock: float, dt: float, plane_pos: Vector3) -> void:
 		var pull := sin(clock * 2.8) * 0.22
 		rope_crew_a.rotation.x = 0.24 + pull
 		rope_crew_b.rotation.x = 0.26 - pull
+	for rc in rigged_cave_crew:
+		var ap: AnimationPlayer = rc.get("anim", null) as AnimationPlayer
+		if ap != null and is_instance_valid(ap):
+			ap.advance(dt * 0.95)

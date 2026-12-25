@@ -2007,6 +2007,16 @@ func _update_conditions(force: bool) -> void:
 		grand_regions.sync_atmosphere(day, gold, twi)
 	if wreck_field != null:
 		wreck_field.sync_atmosphere(day, gold, twi)
+	if raids != null:
+		raids.sync_atmosphere(day, gold, twi)
+	if carrier_view != null:
+		carrier_view.sync_atmosphere(day, gold, twi)
+	if frontier_content != null:
+		frontier_content.sync_atmosphere(day, gold, twi)
+	if hub_views.has("BlackwaterCove"):
+		var bwc := hub_views["BlackwaterCove"] as Node3D
+		if bwc != null and bwc.has_method("sync_atmosphere"):
+			bwc.call("sync_atmosphere", day, gold, twi)
 	for lamp in lamps:
 		lamp.light_energy = lerpf(1.65, 0.62, clampf(day - gold * 0.45, 0.0, 1.0))
 	npr.update_biome_lut(fp, force)
