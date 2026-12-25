@@ -1531,3 +1531,32 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Fixed `4.48 km` Storm Wall Chart & Frontier Outpost pin (`5,988 m`, Forward+ High & `--low` parity): [d1-03-fixed-storm-wall-map.png](evidence/d1-structural-build/d1-03-fixed-storm-wall-map.png), [low_d1-03-fixed-storm-wall-map.png](evidence/d1-structural-build/low_d1-03-fixed-storm-wall-map.png)
 
 **Deferred human validation and next dependency** — Hands-on mouse-raycast building ergonomics remain optional/deferred per project rules. **Next ready dependency:** Sprint **D2 · Discrete Hop-by-Hop Logistics, Node Crate Buffers, Physical Drop-Off & Dynamic Visitor Economy**.
+
+## Sprint D2 · Discrete Hop-by-Hop Logistics, Node Crate Buffers, Physical Drop-Off & Dynamic Visitor Economy (2026-12-26)
+
+**Version / files** — Executed Sprint D2 of the approved Deep Simulation & Authoring Plan (`feat/deep-d2-logistics-economy`, stacked on `feat/deep-d1-structural-build`) fixing multi-hop logistics crate duplication, adding physical depot stockpiles & hopper drop-off, and replacing hardcoded visitor berths/prices with dynamic docking and rotating demand:
+- **#1 Discrete Hop-by-Hop Logistics & Conservation of Mass ([game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd)):**
+  - Replaced fake per-link credit timers with true per-node discrete crate buffers (`node_buffers`, `NODE_BUFFER_CAP = 6`, `CYCLE_SECONDS = 3.0`, `SOURCE_CADENCE_S = 5.0`) routed along shortest-path-to-depot BFS hops with interleaved multi-resource source production and `+40%` powered hoist/crane/winch boosts.
+  - Enforces strict **conservation of mass** across arbitrary multi-hop relay chains (`delivered_total + total_buffered_and_in_transit() + discarded_total == produced_total + deposited_manual_total`): adding relay pylons extends reach without EVER creating extra crates (`3-hop delivered <= 1-hop delivered <= produced_total`).
+  - Exposes live backpressure diagnostics (`HAULING`, `BUFFER FULL`, `STARVED`, `NO DEPOT ROUTE`), grows dynamic 3D `DepotStockpiles` crate stacks (`0..12` crates) beside Depots, and persists strictly validated optional `node_buffers` in `BaySave` (rejecting malformed keys/values untouched).
+- **#2 Physical On-Foot Crate Drop-Off ([game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd)):**
+  - Dropping a carried Wharf/Salvage crate (`F`) beside any Workbench, Warehouse, or rigged Hopper physically deposits its materials into the Depot stockpile or rigging hopper buffer (`0` scrip awarded), and Skiff/Albatross wreck unloading syncs Depot crate stacks immediately.
+- **#3 Dynamic Visitor Docking & Rotating Supply/Demand Economy ([game/bay/bay_visitors.gd](../game/bay/bay_visitors.gd), [game/bay/visitor_board_panel.gd](../game/bay/visitor_board_panel.gd)):**
+  - Visiting `moth.glb` seaplanes now compute `active_dock_pos(bay_builder)` dynamically from your actual built `fuel_pump_dock` / `tavern_hall` / `market_hall`, mooring cleanly alongside custom docks.
+  - Each visiting captain (`Capt. Mara`, `Nils`, `Sora`) brings a rotating `[HIGH DEMAND]` contract (`+6 scrip` base), scales payouts with Market Hall (`+20%`) & Warehouse (`+10%`), and casts off automatically once their finite hold (`4/4` trades) fills so the next captain flies in. Trade remains strictly the sole source of scrip (`scrip <= trade_income`).
+- Verification & ledgers: [tests/deep_logistics_economy_test.gd](../tests/deep_logistics_economy_test.gd), [START_HERE.md](../START_HERE.md).
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final code edits under isolated `XDG_DATA_HOME`):**
+- [tests/deep_logistics_economy_test.gd](../tests/deep_logistics_economy_test.gd): **PASS** headless (`1hop=7, 3hop=5 [no_dup], backpressure=ok, crates_vis=24, manual_drop=ok, east_berth=-295.5, nils_rotated=ok, scrip=156==trade_income`), **PASS** native RTX 3060 Vulkan Forward+ 1280×720 (`--capture-dir docs/evidence/d2-logistics-economy`), and **PASS** native OpenGL `--low` Compatibility 1280×720.
+- **Full 30-Suite Headless Regression (`29 bay/tech suites + flight_test = 30 passed, 0 failed`):** All prior suites (`rigging_logistics_test`, `outposts_rigging_test`, `visitors_residents_test`, `campaign_loop_metrics_test`, `deep_structural_build_test`, etc.) + `deep_logistics_economy_test` — **PASS**.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):**
+  - Vulkan Forward+ High: First Light Bay median **4.50–4.75 ms** (p95 **7.45 ms**, 2,902 calls); Kiln Bay median **4.56–4.97 ms** (p95 **7.87 ms**, 2,014 calls); Chase sweep median **4.53–4.65 ms** (p95 **5.49 ms**, 3,034 calls).
+  - OpenGL `--low` Compatibility: First Light Bay median **4.67 ms** (p95 **5.45 ms**, 3,150 calls); Kiln Bay median **4.00 ms** (p95 **4.39 ms**, 2,135 calls); Chase sweep median **4.59 ms** (p95 **4.98 ms**, 3,277 calls).
+- **Visually inspected native 1280×720 captures (`docs/evidence/d2-logistics-economy/`):**
+  - 3-hop catenary cableways, hauling `cable_trolley.glb` carriages & visible 3D `DepotStockpiles` beside Workbench/Warehouse: [d2-01-multihop-stockpile-depot.png](evidence/d2-logistics-economy/d2-01-multihop-stockpile-depot.png), [low_d2-01-multihop-stockpile-depot.png](evidence/d2-logistics-economy/low_d2-01-multihop-stockpile-depot.png)
+  - Visiting `moth.glb` seaplane dynamically moored beside custom East-side Wharf & Fuel Pump Dock: [d2-02-dynamic-visitor-fuel-dock.png](evidence/d2-logistics-economy/d2-02-dynamic-visitor-fuel-dock.png), [low_d2-02-dynamic-visitor-fuel-dock.png](evidence/d2-logistics-economy/low_d2-02-dynamic-visitor-fuel-dock.png)
+  - Harbour Visitor Board (`T`) showing live `[HIGH DEMAND]` pricing & `Hold 0/4` cargo counter: [d2-03-rotating-demand-board.png](evidence/d2-logistics-economy/d2-03-rotating-demand-board.png), [low_d2-03-rotating-demand-board.png](evidence/d2-logistics-economy/low_d2-03-rotating-demand-board.png)
+
+**Deferred human validation and next dependency** — Interactive playtest of manual crate hopper loading and multi-captain trade rotations remains optional/deferred per project rules. **Next ready dependency:** Sprint **D3 · Live Bay NavGraph (`A*`) & Task-Driven Autonomous Crew AI**.

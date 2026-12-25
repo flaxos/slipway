@@ -46,15 +46,19 @@ const CREW_JOB_LABELS := {
 }
 
 const VISITORS := [
-	{"name": "Capt. Mara", "origin": "Kiln Bay Ferry Co.", "hull_color": Color("#d96a3b")},
-	{"name": "Nils", "origin": "Bellwater Timber Guild", "hull_color": Color("#4a8278")},
-	{"name": "Sora", "origin": "Wren's Grotto Salvage", "hull_color": Color("#c89646")},
+	{"name": "Capt. Mara", "origin": "Kiln Bay Ferry Co.", "hull_color": Color("#d96a3b"), "demand_id": "sell_wreck_brass", "demand_bonus": 6},
+	{"name": "Nils", "origin": "Bellwater Timber Guild", "hull_color": Color("#4a8278"), "demand_id": "sell_planks", "demand_bonus": 6},
+	{"name": "Sora", "origin": "Wren's Grotto Salvage", "hull_color": Color("#c89646"), "demand_id": "sell_rope_brass", "demand_bonus": 6},
 ]
+
+const VISITOR_HOLD_TRADES := 4  ## Trades a visiting captain buys before hold is full & they cast off
 
 var visitor_state := "idle"   ## "idle" | "approaching" | "docked" | "departing"
 var visitor_idx := 0
 var visitor_progress := 0.0
 var visitor_timer := 0.0
+var visitor_trades_done := 0
+var visitor_dock_target := VISITOR_DOCK_POS
 var visitor_pos := VISITOR_DOCK_POS
 var visitor_yaw := 0.0
 
@@ -456,6 +460,46 @@ func sync_residents(save, bay_builder) -> void:
 	if _npr != null:
 		_npr.convert_subtree(_crew_root)
 
+## Computes the dynamic open-water mooring berth alongside the player's actual built Fuel Dock / Tavern!
+func active_dock_pos(bay_builder) -> Vector3:
+	if bay_builder != null:
+		for tag in ["fuel", "tavern", "market"]:
+			var pcs: Array = bay_builder.pieces_with_tag(tag)
+			if not pcs.is_empty():
+				var rec: Dictionary = pcs[0]
+				var p: Vector3 = rec["pos"]
+				# Offset cleanly into open cove water (-Z seaward from First Light shore, or radial outward from wharf center)
+				var side_x := -10.5 if p.x <= FirstLightBay.CENTER.x else 10.5
+				return Vector3(p.x + side_x, 0.85, p.z - 9.0)
+	return VISITOR_DOCK_POS
+
+## Returns the visiting captain's live trade manifest with rotating home-port demand & Market Hall bonuses!
+func active_trades(bay_builder = null) -> Array[Dictionary]:
+	var cap: Dictionary = VISITORS[visitor_idx % VISITORS.size()]
+	var demand_id := str(cap.get("demand_id", ""))
+	var demand_bonus := int(cap.get("demand_bonus", 0))
+	var has_market: bool = bay_builder != null and bay_builder.count_with_tag("market") >= 1
+	var has_wh: bool = bay_builder != null and bay_builder.count_with_tag("warehouse") >= 1
+	var out: Array[Dictionary] = []
+	for t in TRADES:
+		var tid := str(t["id"])
+		var base_p := int(t["scrip"])
+		var bonus := demand_bonus if tid == demand_id else 0
+		var mkt_mult := 1.0 + (0.20 if has_market else 0.0) + (0.10 if has_wh else 0.0)
+		var final_p := roundi(float(base_p + bonus) * mkt_mult)
+		var lbl := str(t["label"])
+		if bonus > 0:
+			lbl += " [HIGH DEMAND]"
+		out.append({
+			"id": tid,
+			"key": int(t["key"]),
+			"label": lbl,
+			"inputs": (t["inputs"] as Dictionary).duplicate(),
+			"scrip": final_p,
+			"high_demand": bonus > 0,
+		})
+	return out
+
 func _visitor_called(bay_builder) -> bool:
 	if bay_builder == null:
 		return false
@@ -498,38 +542,44 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null) ->
 						break
 
 	var attract := _visitor_called(bay_builder)
+	var live_berth := active_dock_pos(bay_builder)
 	if visitor_state == "idle":
 		if attract:
 			visitor_state = "approaching"
 			visitor_progress = 0.0
+			visitor_trades_done = 0
+			visitor_dock_target = live_berth
 			var cap: Dictionary = VISITORS[visitor_idx % VISITORS.size()]
 			_apply_visitor_livery(cap["hull_color"] as Color)
 			if _plane_root != null:
 				_plane_root.visible = true
 	elif visitor_state == "approaching":
+		visitor_dock_target = live_berth
 		visitor_progress = minf(1.0, visitor_progress + dt * 0.14)  # ~7s scenic approach & splashdown!
-		var p_start := VISITOR_DOCK_POS + Vector3(68.0, 26.0, -155.0)
-		var p_mid := VISITOR_DOCK_POS + Vector3(14.0, 1.2, -55.0)
+		var p_start := visitor_dock_target + Vector3(68.0, 26.0, -155.0)
+		var p_mid := visitor_dock_target + Vector3(14.0, 1.2, -55.0)
 		if visitor_progress < 0.55:
 			var t := visitor_progress / 0.55
 			visitor_pos = p_start.lerp(p_mid, t)
 		else:
 			var t := (visitor_progress - 0.55) / 0.45
-			visitor_pos = p_mid.lerp(VISITOR_DOCK_POS, t)
-		visitor_yaw = atan2(-(VISITOR_DOCK_POS.x - visitor_pos.x), VISITOR_DOCK_POS.z - visitor_pos.z) + PI
+			visitor_pos = p_mid.lerp(visitor_dock_target, t)
+		visitor_yaw = atan2(-(visitor_dock_target.x - visitor_pos.x), visitor_dock_target.z - visitor_pos.z) + PI
 		if visitor_progress >= 1.0:
 			visitor_state = "docked"
 			visitor_timer = 0.0
 	elif visitor_state == "docked":
+		visitor_dock_target = live_berth
 		visitor_timer += dt
-		visitor_pos = VISITOR_DOCK_POS + Vector3(0.0, sin(clock * 1.9) * 0.09, 0.0)
+		visitor_pos = visitor_dock_target + Vector3(0.0, sin(clock * 1.9) * 0.09, 0.0)
 		visitor_yaw = 0.32
 	elif visitor_state == "departing":
-		visitor_progress = minf(1.0, visitor_progress + dt * 0.16)
-		visitor_pos = VISITOR_DOCK_POS.lerp(VISITOR_DOCK_POS + Vector3(-95.0, 32.0, -180.0), visitor_progress)
+		visitor_progress = minf(1.0, visitor_progress + dt * 0.22)
+		visitor_pos = visitor_dock_target.lerp(visitor_dock_target + Vector3(-95.0, 32.0, -180.0), visitor_progress)
 		visitor_yaw = 0.48
 		if visitor_progress >= 1.0:
 			visitor_state = "idle"
+			visitor_trades_done = 0
 			visitor_idx = (visitor_idx + 1) % VISITORS.size()
 			if _plane_root != null:
 				_plane_root.visible = false
@@ -555,12 +605,12 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null) ->
 		if ap != null and is_instance_valid(ap):
 			ap.advance(dt * 0.95)
 
-func execute_trade(trade_id: String, save) -> Dictionary:
+func execute_trade(trade_id: String, save, bay_builder = null) -> Dictionary:
 	if save == null:
 		return {"ok": false, "reason": "No save"}
 	if visitor_state != "docked":
 		return {"ok": false, "reason": "Wait for Visiting Seaplane to dock"}
-	for t in TRADES:
+	for t in active_trades(bay_builder):
 		if str(t["id"]) == trade_id:
 			var ins: Dictionary = t["inputs"]
 			for k in ins:
@@ -571,7 +621,14 @@ func execute_trade(trade_id: String, save) -> Dictionary:
 			var earn := int(t["scrip"])
 			save.scrip += earn
 			save.trade_income += earn
-			return {"ok": true, "msg": "Traded with %s: +%d scrip!" % [current_captain_name(), earn]}
+			visitor_trades_done += 1
+			var cap_nm := current_captain_name()
+			var extra := ""
+			if visitor_trades_done >= VISITOR_HOLD_TRADES:
+				visitor_state = "departing"
+				visitor_progress = 0.0
+				extra = " Hold full — casting off for next captain!"
+			return {"ok": true, "scrip": earn, "msg": "Traded with %s: +%d scrip (%d/%d hold).%s" % [cap_nm, earn, visitor_trades_done, VISITOR_HOLD_TRADES, extra]}
 	return {"ok": false, "reason": "Unknown trade"}
 
 func buy_blueprint(bp_id: String, save) -> Dictionary:
@@ -631,12 +688,15 @@ func current_captain_name() -> String:
 	return "%s (%s)" % [str(c["name"]), str(c["origin"])]
 
 func near_visitor_or_desk(foot_pos: Vector3, bay_builder) -> bool:
-	if visitor_state == "docked" and Vector2(foot_pos.x - (FirstLightBay.CENTER.x - 1.5), foot_pos.z - (FirstLightBay.CENTER.z + 9.5)).length() <= 14.0:
-		return true
+	if visitor_state == "docked":
+		if Vector2(foot_pos.x - visitor_dock_target.x, foot_pos.z - visitor_dock_target.z).length() <= 18.0:
+			return true
+		if Vector2(foot_pos.x - (FirstLightBay.CENTER.x - 1.5), foot_pos.z - (FirstLightBay.CENTER.z + 9.5)).length() <= 14.0:
+			return true
 	if bay_builder != null:
-		for tag in ["fuel", "tavern"]:
+		for tag in ["fuel", "tavern", "market"]:
 			for rec in bay_builder.pieces_with_tag(tag):
 				var p: Vector3 = rec["pos"]
-				if absf(p.y - foot_pos.y) <= 2.6 and Vector2(p.x - foot_pos.x, p.z - foot_pos.z).length() <= 4.6:
+				if absf(p.y - foot_pos.y) <= 2.6 and Vector2(p.x - foot_pos.x, p.z - foot_pos.z).length() <= 5.2:
 					return true
 	return false

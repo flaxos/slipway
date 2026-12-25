@@ -1061,7 +1061,7 @@ func _on_visitor_action(action_id: String) -> void:
 		var ji := int(action_id.trim_prefix("job:"))
 		res = visitors.cycle_resident_job(ji, save, bay_builder)
 	else:
-		res = visitors.execute_trade(action_id, save)
+		res = visitors.execute_trade(action_id, save, bay_builder)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		var msg := str(res.get("msg", "Done"))
@@ -1111,6 +1111,8 @@ func _unload_skiff_cargo() -> int:
 	skiff.cargo_count = 0
 	save.resources["brass"] = int(save.resources.get("brass", 0)) + cnt * 2
 	save.resources["scrap"] = int(save.resources.get("scrap", 0)) + cnt * 3
+	if logistics != null:
+		logistics.sync_stockpiles(save)
 	audio_cues.sound("mooring")
 	flash("Unloaded %d Brass Wreck Crate%s (+%d Brass, +%d Scrap)." % [cnt, "s" if cnt > 1 else "", cnt * 2, cnt * 3])
 	_save_now()
@@ -1123,6 +1125,8 @@ func _unload_craft_cargo() -> int:
 	craft_slung_crates.clear()
 	save.resources["brass"] = int(save.resources.get("brass", 0)) + cnt * 2
 	save.resources["scrap"] = int(save.resources.get("scrap", 0)) + cnt * 3
+	if logistics != null:
+		logistics.sync_stockpiles(save)
 	audio_cues.sound("mooring")
 	flash("Unloaded %d grappled Wreck Pod%s at First Light (+%d Brass, +%d Scrap)." % [cnt, "s" if cnt > 1 else "", cnt * 2, cnt * 3])
 	_save_now()
@@ -1310,6 +1314,22 @@ func _drop_held_crate() -> void:
 		return
 	var fwd := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 	var drop_p: Vector3 = pilot_walk.pos + fwd * 0.9
+	# Sprint D2: If dropped beside a Workbench, Warehouse, or rigged Hopper endpoint, physically deposit it into logistics!
+	if logistics != null:
+		var cid := str(_held_crate.get("id", ""))
+		var rk := "scrap" if cid.find("scrap") >= 0 else ("brass" if cid.find("brass") >= 0 else "driftwood")
+		var dep := logistics.deposit_manual_crate(drop_p, rk, 2, save, 6.0)
+		if bool(dep.get("ok", false)):
+			var n_dep: Node3D = _held_crate["node"]
+			if n_dep != null and is_instance_valid(n_dep):
+				n_dep.visible = false
+			_held_crate["deposited"] = true
+			_held_crate = {}
+			pilot_walk.drop_carry()
+			audio_cues.sound("mooring")
+			flash(str(dep.get("msg", "Deposited crate.")))
+			_save_now()
+			return
 	var fy := _walk_floor_query(drop_p, pilot_walk.pos.y)
 	if fy > -100.0:
 		drop_p.y = fy
