@@ -39,6 +39,7 @@ const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
 const HangarPanel = preload("res://game/bay/hangar_panel.gd")
@@ -86,6 +87,7 @@ var lamps: Array[OmniLight3D] = []
 var bay: Node3D
 var grand_regions: Node3D
 var living_world: Node3D
+var frontier: ProcgenFrontier
 var carrier = Leviathan.new()
 var carrier_view: Node3D
 var slipway_ambience = Slipway.new()
@@ -373,6 +375,10 @@ func _make_world() -> void:
 	grand_regions.name = "GrandArchipelago"
 	add_child(grand_regions)
 	grand_regions.setup(cloud_mat)
+	frontier = ProcgenFrontier.new()
+	frontier.name = "ProcgenFrontier"
+	add_child(frontier)
+	frontier.setup(npr)
 	living_world = LivingWorld.new()
 	living_world.name = "LivingWorld"
 	add_child(living_world)
@@ -1938,6 +1944,8 @@ func _update_conditions(force: bool) -> void:
 func _sync_world_views(dt: float) -> void:
 	var fp := focus_pos()
 	grand_regions.tick(clock, dt)
+	if frontier != null:
+		frontier.update_streaming(fp)
 	living_world.tick(clock, carrier)
 	carrier_view.sync(carrier, clock, dt)
 	(hub_views["KilnBay"] as Node3D).call("sync", clock)

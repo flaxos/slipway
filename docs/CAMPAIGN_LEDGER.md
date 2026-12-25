@@ -1224,3 +1224,23 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - `Cloud-Deck Citadel` Highspire 550 m brass dome, patrolling dirigibles, colonnade & billowing cloud sea: [g4-04-cloud-deck-citadel.png](evidence/g4-regional-art/g4-04-cloud-deck-citadel.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest soaring across all 4 Grand Biomes (landing on Solstice Sky-Hub & Highspire Citadel decks, flying beneath Deadman's Arch) remains deferred to human validation. **Phase B Complete.** **Next ready dependency:** Sprint **W2 · Procgen frontier** on stacked branch `feat/phase-c-frontier`.
+
+## Sprint W2 · Procgen frontier (2026-12-25)
+
+**Version / files** — Deterministic seeded procedural Frontier Archipelago (`ProcgenFrontier`, `900×900 m` tiles beyond the `r >= 4750 m` outer Storm Wall ring, clear of all authored landmarks) synthesized directly from reusable `TerrainStamp` landforms (`plateau`, `carved_mesa` with cove opening, `sea_arch`, companion `sea_stack`s), `KitVisuals` dock & plateau structures (`wharf_deck`, `crane_davit`, `pylon_post`, `watch_lantern_shack`, `outpost_beacon`, `tavern_hall`), sandbar aprons, `StormWallBeacons` (`12` emerald-lit approach spires around `r = 4480 m`), and `Biomes` sector palettes with strict streaming bounds (`LOAD_RING = 1`, `KEEP_RING = 2`, auto-evicting `0` active chunks back at Bay) on `feat/phase-c-frontier`:
+- Procgen frontier chunk engine & streaming: [game/frontier/procgen_frontier.gd](../game/frontier/procgen_frontier.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/procgen_frontier_test.gd](../tests/procgen_frontier_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/procgen_frontier_test.gd](../tests/procgen_frontier_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/w2-procgen-frontier`), and native `--low` Compatibility 1280×720 (verifies deterministic hash seeds across runs, authored landmark exclusion, biome rock/horizon tint inheritance across East Caldera `(6,0)`, West Pirate Reef `(-6,0)`, and South Sunbreak `(0,6)`, `loaded=18` bounded streaming, and `evicted=18` leaving `0` active Frontier chunks upon return to First Light Bay).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd): **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **3.95 ms** (p95 **4.68 ms**), Chase sweep median **3.90 ms** (p95 **4.68 ms**, 3,107 calls, 441,562 primitives); OpenGL `--low` Compatibility First Light Bay median **4.71 ms** (p95 **6.97 ms**), Chase sweep median **4.91 ms** (p95 **5.71 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/w2-procgen-frontier/`):**
+  - Crossing East Storm Wall into streamed Frontier Caldera mesas & sea stacks: [w2-01-storm-wall-and-east-frontier.png](evidence/w2-procgen-frontier/w2-01-storm-wall-and-east-frontier.png)
+  - Caldera volcanic Frontier mesa, sandbar apron & crane cove dock: [w2-02-frontier-caldera-stamp-isle.png](evidence/w2-procgen-frontier/w2-02-frontier-caldera-stamp-isle.png)
+  - Pirate Reef terracotta sandstone Sea Arch crowned with grounded shack/mast & cove dock: [w2-03-west-pirate-frontier-isle.png](evidence/w2-procgen-frontier/w2-03-west-pirate-frontier-isle.png)
+  - South Sunbreak turquoise Frontier atoll plateau & seaside wharf tavern: [w2-04-south-atoll-frontier-dusk.png](evidence/w2-procgen-frontier/w2-04-south-atoll-frontier-dusk.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest soaring across the Storm Wall transition and banking through procedural sandstone Frontier arches remains deferred to human validation. **Next ready dependency:** Sprint **W3 · Frontier content** (Frontier Pirate Havens, Rare Abyssal Wrecks, Claimable Frontier Islands, and Frontier Raids integrated into `BaySave` & `BayFleet`).
