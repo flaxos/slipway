@@ -1119,3 +1119,24 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Tapered basalt `First Light Sea Arch` threaded cleanly by `Albatross` at `148 km/h`: [w1-04-albatross-sea-arch-pass.png](evidence/w1-terrain-stamps/w1-04-albatross-sea-arch-pass.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of cliff-top socket snapping angles and West Cove sea-cave piloting remains deferred to human validation. **Next ready dependency:** Sprint **P7 · Neighbour hubs** (Barnacle Jack's, Kiln Bay, Wren's Grotto, Port Orlov & Blackwater interactive trade, crew recruitment & blueprint NPC hubs).
+
+## Sprint P7 · Neighbour hubs (2026-12-25)
+
+**Version / files** — Turned all 5 authored ports (`Barnacle Jack's Yard`, `Wren's Grotto`, `Kiln Bay Furnace Slip`, `Port Orlov Citadel`, `Blackwater Smuggler Cave`) into interactive archipelago commerce, specialty cargo (`Caldera Silk` & `Volcanic Ore`), specialist crew recruitment (`Ivo`, `Lin`, `Bran`, `Nadia`, `Bruno`), and Tier 3–5 blueprint hubs with `[N]` compass beacon cycling, forged brass `HubPanel` UI (`[1-4]`), Workbench `[6] Smelt Volcanic Ore -> +2 Brass + 3 Scrap`, and strictly trade-backed `BaySave.RESOURCES` validation on `feat/phase-b-living-archipelago`:
+- Hub runtime & UI: [game/bay/neighbour_hubs.gd](../game/bay/neighbour_hubs.gd), [game/bay/hub_panel.gd](../game/bay/hub_panel.gd)
+- Schema, Workbench, Main runtime: [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/kit/workbench.gd](../game/kit/workbench.gd), [game/kit/workbench_panel.gd](../game/kit/workbench_panel.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run under isolated `XDG_DATA_HOME`):**
+- [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p7-neighbour-hubs`), and native `--low` Compatibility 1280×720 (verifies `[N]` compass cycling across all 5 ports, loading `caldera_silk` at Wren's Grotto & `volcanic_ore` at Kiln Bay, exporting `caldera_silk` to Port Orlov for `+48 scrip`, fencing ore inside Blackwater Smuggler Cave, Barnacle Jack's warehouse blueprint, Workbench smelting `1 Volcanic Ore -> +2 Brass + 3 Scrap`, `4` hub blueprints unlocked, specialist recruitment, `scrip <= trade_income`, and cold save reload).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ Chase sweep median **3.92 ms** (p95 **4.65 ms**, 3,045 calls, 437,710 primitives); OpenGL `--low` Compatibility Chase sweep median **4.26 ms** (p95 **4.60 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p7-neighbour-hubs/`):**
+  - `Albatross` docked outside Wren's Grotto loading Caldera Silk (`1,030 m`): [p7-01-wrens-grotto-silk-run.png](evidence/p7-neighbour-hubs/p7-01-wrens-grotto-silk-run.png)
+  - Steaming `Kiln Bay Furnace Slip` loading Volcanic Ore & recruiting Stoker Bran (`1,722 m`): [p7-02-kiln-bay-volcanic-ore.png](evidence/p7-neighbour-hubs/p7-02-kiln-bay-volcanic-ore.png)
+  - `Port Orlov Citadel` commerce modal exporting Caldera Silk (`+48 scrip`, `2,194 m`): [p7-03-port-orlov-market-commerce.png](evidence/p7-neighbour-hubs/p7-03-port-orlov-market-commerce.png)
+  - Inside `Blackwater Smuggler Cave` glowing emerald cavern pier (`1,811 m`): [p7-04-blackwater-smuggler-cave.png](evidence/p7-neighbour-hubs/p7-04-blackwater-smuggler-cave.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest of water-approach docking radii across all 5 ports and compass `[N]` hopping remains deferred to human validation. **Next ready dependency:** Sprint **P8 · Tiers 3–4 (`Trading Port`)** (hangar slip, market hall, warehouse depot, Moth/Gannet/Sovereign fleet ownable craft & hired AI supply-run pilots).

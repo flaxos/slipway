@@ -11,7 +11,7 @@ const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
-const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings"]
+const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 const CRAFT_IDS := ["albatross"]
 const WORLD_LIMIT := 12000.0
 

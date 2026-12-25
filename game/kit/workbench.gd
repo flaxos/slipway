@@ -43,6 +43,14 @@ const RECIPES := [
 		"inputs": {"driftwood": 1, "scrap": 1},
 		"outputs": {"repair_all": 1},
 	},
+	{
+		"id": "smelt_ore",
+		"key": KEY_6,
+		"name": "Smelt Volcanic Ore (×2 Brass +3 Scrap)",
+		"summary": "Refine Kiln Bay Volcanic Ore into forge-ready marine Brass & heavy Scrap",
+		"inputs": {"volcanic_ore": 1},
+		"outputs": {"brass": 2, "scrap": 3},
+	},
 ]
 
 static func can_craft(recipe_id: String, bay_save) -> Dictionary:
