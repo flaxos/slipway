@@ -1140,3 +1140,24 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Inside `Blackwater Smuggler Cave` glowing emerald cavern pier (`1,811 m`): [p7-04-blackwater-smuggler-cave.png](evidence/p7-neighbour-hubs/p7-04-blackwater-smuggler-cave.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest of water-approach docking radii across all 5 ports and compass `[N]` hopping remains deferred to human validation. **Next ready dependency:** Sprint **P8 · Tiers 3–4 (`Trading Port`)** (hangar slip, market hall, warehouse depot, Moth/Gannet/Sovereign fleet ownable craft & hired AI supply-run pilots).
+
+## Sprint P8 · Tiers 3–4 (`Trading Port`) (2026-12-25)
+
+**Version / files** — Tier 3 `Trading Port` progression with `#17 Twin Seaplane Hangar` (`hangar_slip`), `#18 Trading Market Hall` (`market_hall`), `#19 Harbour Supply Warehouse` (`warehouse_depot`), moored Coastal Cargo Barge & dual harbor lighthouse beacons (`FirstLightBay._tier3_group`), commissionable 4-plane GLB fleet (`Albatross`, `Moth`, `Gannet Mk.II`, `Sovereign-6`) with live active slip mesh swapping & parked Hangar aircraft berths, forged brass `HangarPanel` (`[G]` / `[F]` at Hangar), hired AI Supply-Run Pilots (`BayFleet.dispatch_supply_route`) visually taking off & returning every `18.0 s` to deposit `Caldera Silk` / `Volcanic Ore` / `Driftwood`, and full cold reload persistence of `owned_craft` + `supply_routes` in `BaySave` on `feat/phase-b-living-archipelago`:
+- Fleet, AI Pilots & Hangar Modal: [game/bay/bay_fleet.gd](../game/bay/bay_fleet.gd), [game/bay/hangar_panel.gd](../game/bay/hangar_panel.gd), [game/bay/first_light_bay.gd](../game/bay/first_light_bay.gd)
+- Catalog, Logistics, Visitors, Main runtime & Persistence: [game/kit/kit_catalog.gd](../game/kit/kit_catalog.gd), [game/kit/kit_visuals.gd](../game/kit/kit_visuals.gd), [game/bay/bay_visitors.gd](../game/bay/bay_visitors.gd), [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd)
+- Verification suite: [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run under isolated `XDG_DATA_HOME`):**
+- [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/p8-trading-port`), and native `--low` Compatibility 1280×720 (verifies Hangar + Market + Warehouse promotion to `trading_port`, Coastal Cargo Barge & beacons, commissioning `Moth`, `Gannet`, and 4-engine `Sovereign-6` with live active slip swap + 2 parked spare craft, dispatching hired AI Pilot `Moth <-> Wren's Grotto` yielding `+2 Caldera Silk` on flight return, and cold save reload resuming active aircraft & AI route).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/bay_boot_test.gd](../tests/bay_boot_test.gd), [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd), [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ Chase sweep median **3.95 ms** (p95 **6.79 ms**, 3,045 calls, 437,710 primitives); OpenGL `--low` Compatibility Chase sweep median **4.55 ms** (p95 **4.91 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/p8-trading-port/`):**
+  - Expanded Tier 3 Trading Port waterfront (Hangar Slip, Market Hall, Warehouse Depot & festoons): [p8-01-tier3-trading-port-skyline.png](evidence/p8-trading-port/p8-01-tier3-trading-port-skyline.png)
+  - Hangar Fleet Commission & AI Supply Dispatch modal (`4/4` fleet commissioned): [p8-02-hangar-fleet-modal.png](evidence/p8-trading-port/p8-02-hangar-fleet-modal.png)
+  - 4-engine `Sovereign-6` moored alongside Cargo Barge while AI Pilot `Moth` climbs toward Wren's Grotto: [p8-03-sovereign-slip-and-ai-moth.png](evidence/p8-trading-port/p8-03-sovereign-slip-and-ai-moth.png)
+  - Cold save reload preserving Trading Port docks, 3-ship moored fleet lineup & live route: [p8-04-cold-reload-port-and-fleet.png](evidence/p8-trading-port/p8-04-cold-reload-port-and-fleet.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest across `Moth`, `Gannet Mk.II`, and `Sovereign-6` dock taxi clearances remains deferred to human validation. **Next ready dependency:** Sprint **P9 · Outposts & inter-island rigging** (claimable cliff-top, vent & sea-stack outpost sites linked by long-span cableways & cliff hoists delivering regional goods home).

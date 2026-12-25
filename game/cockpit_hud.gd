@@ -587,7 +587,8 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
-		"flak_turret_dock": "Flak Turret",
+		"flak_turret_dock": "Flak Turret", "hangar_slip": "Hangar Slip", "market_hall": "Market Hall",
+		"warehouse_depot": "Warehouse",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():

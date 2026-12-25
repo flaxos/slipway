@@ -127,10 +127,13 @@ static func _anchor_height_for(kit_id: String) -> float:
 		"covered_pier": return 3.15
 		"fuel_pump_dock": return 2.85
 		"watch_lantern_shack": return 3.25
+		"warehouse_depot": return 3.45
+		"market_hall": return 3.15
+		"hangar_slip": return 3.85
 		_: return 2.2
 
 static func _role_for_tags(tags: Array) -> String:
-	if "workbench" in tags or "market_stall" in tags or "fuel" in tags or "shelter" in tags:
+	if "workbench" in tags or "market_stall" in tags or "warehouse" in tags or "market" in tags or "fuel" in tags or "shelter" in tags:
 		return "depot"
 	if "rig_node" in tags or "rig_mount" in tags or "crane" in tags or "lift" in tags or "winch" in tags:
 		return "relay"

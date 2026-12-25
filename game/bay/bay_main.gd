@@ -36,8 +36,10 @@ const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const BayRaids = preload("res://game/bay/bay_raids.gd")
 const BayAmbience = preload("res://game/bay/bay_ambience.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
+const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
+const HangarPanel = preload("res://game/bay/hangar_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -95,10 +97,13 @@ var visitors: BayVisitors
 var raids: BayRaids
 var bay_ambience: BayAmbience
 var hubs: NeighbourHubs
+var fleet: BayFleet
 var visitor_panel: VisitorBoardPanel
 var hub_panel: HubPanel
+var hangar_panel: HangarPanel
 var visitor_open := false
 var hub_open := false
+var hangar_open := false
 var active_hub_id := ""
 var rig_anchor_id := ""
 var _logistics_summary := {}
@@ -316,6 +321,10 @@ func _make_world() -> void:
 	hubs.name = "NeighbourHubs"
 	add_child(hubs)
 	hubs.setup(npr)
+	fleet = BayFleet.new()
+	fleet.name = "BayFleet"
+	add_child(fleet)
+	fleet.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -427,22 +436,29 @@ func _make_barnacle_jacks() -> void:
 
 func _make_plane() -> void:
 	plane = Node3D.new()
-	plane.name = "Albatross"
+	plane.name = "PlayerCraft"
 	add_child(plane)
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	if document.append_from_file("res://game/assets/aircraft/albatross.glb", state) == OK:
-		var craft := document.generate_scene(state) as Node3D
-		if craft != null:
-			plane.add_child(craft)
-			for detail in craft.find_children("CloseDetail*", "MeshInstance3D", true, false):
-				detail.visibility_range_end = 90.0
-				detail.visibility_range_end_margin = 12.0
-			for candidate in craft.find_children("Prop*", "Node3D", true, false):
-				if not candidate.name.contains("_"):
-					propellers.append(candidate)
+	_swap_craft_visual("albatross")
+	# P3 Slung Aero-Grapple Relic Crate suspended below keel
+	_slung_pod_node = Node3D.new()
+	_slung_pod_node.name = "SlungWreckPod"
+	_slung_pod_node.visible = false
+	plane.add_child(_slung_pod_node)
+	barrel(_slung_pod_node, 0.03, 0.03, 2.4, Vector3(0, -1.2, 0.0), Palette.BRASS, 6)
+	box(_slung_pod_node, Vector3(1.45, 1.15, 1.45), Vector3(0, -2.6, 0.0), Color("#8c5e36"))
+	box(_slung_pod_node, Vector3(1.55, 0.18, 1.55), Vector3(0, -2.1, 0.0), Palette.BRASS)
+
+func _swap_craft_visual(craft_id: String) -> void:
+	if plane == null:
+		return
+	for c in plane.get_children():
+		if c != _slung_pod_node:
+			c.queue_free()
+	propellers.clear()
+	var loaded := BayFleet.load_craft_model(craft_id, propellers)
+	if loaded.get_child_count() > 0:
+		plane.add_child(loaded)
 	if propellers.is_empty():
-		# Primitive stand-in if the model fails to load (keeps headless tests meaningful).
 		box(plane, Vector3(13.4, 0.22, 2.0), Vector3(0, 0.95, -0.12), Palette.SAIL)
 		var hull := box(plane, Vector3(2.2, 1.6, 6.6), Vector3.ZERO, Palette.SAIL)
 		hull.name = "StandInHull"
@@ -452,14 +468,7 @@ func _make_plane() -> void:
 			plane.add_child(prop)
 			box(prop, Vector3(0.18, 2.22, 0.11), Vector3.ZERO, Palette.INK)
 			propellers.append(prop)
-	# P3 Slung Aero-Grapple Relic Crate suspended below Albatross keel
-	_slung_pod_node = Node3D.new()
-	_slung_pod_node.name = "SlungWreckPod"
-	_slung_pod_node.visible = false
-	plane.add_child(_slung_pod_node)
-	barrel(_slung_pod_node, 0.03, 0.03, 2.4, Vector3(0, -1.2, 0.0), Palette.BRASS, 6)
-	box(_slung_pod_node, Vector3(1.45, 1.15, 1.45), Vector3(0, -2.6, 0.0), Color("#8c5e36"))
-	box(_slung_pod_node, Vector3(1.55, 0.18, 1.55), Vector3(0, -2.1, 0.0), Palette.BRASS)
+	npr.convert_subtree(plane)
 
 func _make_fx() -> void:
 	var fx := sea_sky.build_wake_and_gpu_spray(self)
@@ -489,6 +498,10 @@ func _make_hud() -> void:
 	layer.add_child(hub_panel)
 	hub_panel.action_chosen.connect(_on_hub_action)
 	hub_panel.close_requested.connect(func() -> void: _set_hub_open(false))
+	hangar_panel = HangarPanel.new()
+	layer.add_child(hangar_panel)
+	hangar_panel.action_chosen.connect(_on_hangar_action)
+	hangar_panel.close_requested.connect(func() -> void: _set_hangar_open(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
@@ -531,6 +544,9 @@ func _start_session(args: PackedStringArray) -> void:
 		raids.sync_damage_visuals(bay_builder)
 	if bay_ambience != null:
 		bay_ambience.rebuild_bay_effects(bay_builder, save)
+	if fleet != null:
+		_swap_craft_visual(save.craft_id)
+		fleet.rebuild_from_save(save, bay_builder)
 	if settings_panel != null:
 		settings_panel.sync_peaceful(save.peaceful_harbour)
 	pilot_walk.set_tool_slot(save.tool_slot)
@@ -799,6 +815,42 @@ func _on_hub_action(action_kind: String) -> void:
 			hub_panel.set_status(reason)
 		flash(reason)
 
+func _set_hangar_open(opened: bool) -> void:
+	hangar_open = opened and mode == "foot"
+	if hangar_panel != null:
+		hangar_panel.visible = hangar_open
+		if hangar_open:
+			hangar_panel.sync_from(save, fleet)
+	audio_cues.sound("radio_click")
+
+func _on_hangar_action(action_id: String) -> void:
+	if fleet == null:
+		return
+	var res := {}
+	if action_id.begins_with("craft:"):
+		var cid := action_id.trim_prefix("craft:")
+		res = fleet.buy_or_select_craft(cid, save, bay_builder)
+		if bool(res.get("ok", false)):
+			_swap_craft_visual(save.craft_id)
+			fleet.rebuild_from_save(save, bay_builder)
+	elif action_id.begins_with("route:"):
+		var parts := action_id.trim_prefix("route:").split(":")
+		if parts.size() == 2:
+			res = fleet.dispatch_supply_route(parts[0], parts[1], save, bay_builder)
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		var msg := str(res.get("msg", "Done"))
+		flash(msg)
+		if hangar_panel != null:
+			hangar_panel.set_status(msg)
+			hangar_panel.sync_from(save, fleet)
+		_save_now()
+	else:
+		var reason := str(res.get("reason", "Unavailable"))
+		if hangar_panel != null:
+			hangar_panel.set_status(reason)
+		flash(reason)
+
 func _on_visitor_action(action_id: String) -> void:
 	if visitors == null:
 		return
@@ -902,6 +954,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
 	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
 	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
+	keys[KEY_G] = Input.is_physical_key_pressed(KEY_G)
 	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
 	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
 	keys[KEY_CTRL] = Input.is_physical_key_pressed(control_settings.key_for("fire_guns"))
@@ -959,6 +1012,15 @@ func step_input(dt: float, input: Dictionary) -> void:
 		for i in keys_map.size():
 			if pressed.has(KEY_1 + i):
 				_on_hub_action(keys_map[i])
+		return
+	if hangar_open:
+		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_G) or pressed.has(KEY_F):
+			_set_hangar_open(false)
+			return
+		var h_map := ["craft:albatross", "craft:moth", "craft:gannet", "craft:sovereign", "route:moth:wrens", "route:albatross:kiln"]
+		for i in h_map.size():
+			if pressed.has(KEY_1 + i):
+				_on_hangar_action(h_map[i])
 		return
 	if pressed.has(KEY_N) and hubs != null:
 		var ct: Dictionary = hubs.cycle_compass_target()
@@ -1187,6 +1249,9 @@ func _try_place_active_piece() -> bool:
 		visitors.sync_residents(save, bay_builder)
 	if bay_ambience != null:
 		bay_ambience.rebuild_bay_effects(bay_builder, save)
+	if fleet != null:
+		_swap_craft_visual(save.craft_id)
+		fleet.rebuild_from_save(save, bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -1322,6 +1387,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		elif pressed.has(KEY_T):
 			_set_visitor_open(not visitor_open)
 			return
+		elif pressed.has(KEY_G):
+			_set_hangar_open(not hangar_open)
+			return
 		elif pressed.has(KEY_ESCAPE) and not rig_anchor_id.is_empty():
 			rig_anchor_id = ""
 			flash("Cleared cableway anchor.")
@@ -1362,6 +1430,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			var wb := _near_workbench()
 			if not wb.is_empty() and pilot_walk.travel_state == "ground":
 				_set_workbench_open(true)
+				return
+			if fleet != null and pilot_walk.travel_state == "ground" and fleet.near_hangar(pilot_walk.pos, bay_builder):
+				_set_hangar_open(true)
 				return
 			if hubs != null and pilot_walk.travel_state == "ground":
 				var nh: Dictionary = hubs.nearest_hub(pilot_walk.pos)
@@ -1565,6 +1636,12 @@ func _step_world(dt: float) -> void:
 		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id if mode == "foot" else "", pilot_walk.pos + Vector3(0.0, 1.35, 0.0), haul_mult)
 	if bay_ambience != null:
 		bay_ambience.step(dt, clock, bay, skiff)
+	if fleet != null:
+		var prev_del := fleet.deliveries_total
+		fleet.step(dt, clock, save)
+		if fleet.deliveries_total > prev_del and not fleet.last_delivery_msg.is_empty():
+			flash(fleet.last_delivery_msg)
+			audio_cues.sound("mooring")
 	if raids != null:
 		var prev_rst := raids.state
 		raids.step(dt, clock, save, bay_builder)
@@ -1732,7 +1809,7 @@ func _update_hud(dt: float) -> void:
 	var fp := focus_pos()
 	var mode_lbl := "On foot"
 	if mode == "craft":
-		mode_lbl = CRAFT_NAME
+		mode_lbl = str(BayFleet.CRAFT_SPECS.get(save.craft_id, BayFleet.CRAFT_SPECS["albatross"])["name"])
 	elif mode == "boat":
 		mode_lbl = SKIFF_NAME
 	elif pilot_walk.surface_kind == "carrier":
