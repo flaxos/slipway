@@ -1264,3 +1264,47 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Cold save reload preserving claimed Frontier Derrick Tower & horizon skyline: [w3-04-cold-reload-claimed-frontier.png](evidence/w3-frontier-content/w3-04-cold-reload-claimed-frontier.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest dogfighting Frontier Pirate Havens across procedurally placed sandstone arches remains deferred to human validation. **Next ready dependency:** Sprint **G5 · Scale & performance** (MultiMesh horizon impostors, HLOD distance budgets, streaming bounds verification, final dusk color pass, full end-to-end regression suite, updated `START_HERE.md` & Phase C stacked PR).
+
+## Sprint G5 · Scale & performance & Final Campaign Delivery (2026-12-25)
+
+**Version / files** — Full GPU instancing, HLOD distance budgeting, final Ghibli color-balance pass & launcher documentation (`HorizonImpostors`: `32` perimeter outer-island silhouettes + `48` high-altitude cumulus banks in just `2` `MultiMeshInstance3D` draw calls, `hlod=2410` distance-culled submeshes across distant neighbour hubs dropping Kiln Bay from `2,296` -> `1,812` calls, Forward+ NPR final color grading tuned to `1.04` contrast / `1.06` saturation, adaptive 3-page Build Kit wrap fix in `tests/rigging_logistics_test.gd`, updated `START_HERE.md` covering all Phases A–C gameplay & 21-suite launcher) on `feat/phase-c-frontier`:
+- Horizon Impostors & HLOD pass: [game/rendering/horizon_impostors.gd](../game/rendering/horizon_impostors.gd), [game/rendering/npr_pipeline.gd](../game/rendering/npr_pipeline.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Launcher/player docs & test fix: [START_HERE.md](../START_HERE.md), [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd)
+- Verification suite: [tests/scale_perf_g5_test.gd](../tests/scale_perf_g5_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/scale_perf_g5_test.gd](../tests/scale_perf_g5_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/g5-scale-and-perf`), and native `--low` Compatibility 1280×720 (`impostors=32+48 in 2 draws, hlod=2410, final color grade, streaming bounded <= 9 chunks`).
+- **Full 21-Suite End-to-End Headless Regression (`0` failures across all Phases A–C):**
+  1. [tests/flight_test.gd](../tests/flight_test.gd) (`Empty climb 10.48s; loaded climb 12.85s; touchdown 40.7m/s`)
+  2. [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd) **PASS**
+  3. [tests/bay_boot_test.gd](../tests/bay_boot_test.gd) **PASS**
+  4. [tests/npr_pipeline_test.gd](../tests/npr_pipeline_test.gd) (`renderer=forward_plus, preset=high, converted=3416`) **PASS**
+  5. [tests/g2_sea_sky_test.gd](../tests/g2_sea_sky_test.gd) **PASS**
+  6. [tests/aviator_traversal_test.gd](../tests/aviator_traversal_test.gd) **PASS**
+  7. [tests/kit_build_test.gd](../tests/kit_build_test.gd) (`<3m first piece=10.3s`) **PASS**
+  8. [tests/salvage_workbench_test.gd](../tests/salvage_workbench_test.gd) (`full loop=52.0s < 600s`) **PASS**
+  9. [tests/rigging_logistics_test.gd](../tests/rigging_logistics_test.gd) (`5 active lines, 0 idle, delivered=5`) **PASS**
+  10. [tests/visitors_residents_test.gd](../tests/visitors_residents_test.gd) (`visitor dock=26.8s < 15m, trade-only scrip`) **PASS**
+  11. [tests/raids_defense_test.gd](../tests/raids_defense_test.gd) (`bell>=45s, Flak splash=0 dmg, T1 repair, Peaceful persist`) **PASS**
+  12. [tests/g3_bay_showcase_test.gd](../tests/g3_bay_showcase_test.gd) **PASS**
+  13. [tests/terrain_stamps_test.gd](../tests/terrain_stamps_test.gd) **PASS**
+  14. [tests/neighbour_hubs_test.gd](../tests/neighbour_hubs_test.gd) **PASS**
+  15. [tests/trading_port_fleet_test.gd](../tests/trading_port_fleet_test.gd) **PASS**
+  16. [tests/outposts_rigging_test.gd](../tests/outposts_rigging_test.gd) **PASS**
+  17. [tests/sky_harbour_test.gd](../tests/sky_harbour_test.gd) **PASS**
+  18. [tests/g4_regional_art_test.gd](../tests/g4_regional_art_test.gd) **PASS**
+  19. [tests/procgen_frontier_test.gd](../tests/procgen_frontier_test.gd) **PASS**
+  20. [tests/frontier_content_test.gd](../tests/frontier_content_test.gd) **PASS**
+  21. [tests/scale_perf_g5_test.gd](../tests/scale_perf_g5_test.gd) **PASS**
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720 after final edit):**
+  - Vulkan Forward+ High: First Light Bay median **3.86 ms** (p95 **4.50 ms**, 2,735 calls, 408,136 primitives); Kiln Bay median **3.94 ms** (p95 **4.07 ms**, **1,812** calls); First Light Chase sweep median **3.87 ms** (p95 **3.99 ms**, 2,879 calls, 413,608 primitives).
+  - OpenGL `--low` Compatibility: First Light Bay initial warmup run 1 median **9.66 ms** (p95 **11.72 ms**); Kiln Bay median **3.65 ms** (p95 **4.47 ms**, 1,951 calls); First Light Chase sweep median **4.32 ms** (p95 **5.38 ms**, 2,923 calls).
+- **Visually inspected native 1280×720 captures (`docs/evidence/g5-scale-and-perf/`):**
+  - Final color-balanced Tier-5 Sky Harbour & moored `310 m CSS Sovereign Dawn` (Forward+ High): [g5-01-tier5-harbour-final-color.png](evidence/g5-scale-and-perf/g5-01-tier5-harbour-final-color.png)
+  - High-altitude Caldera horizon impostor cloud/mountain ring above Solstice Sky-Hub: [g5-02-horizon-impostor-sunset.png](evidence/g5-scale-and-perf/g5-02-horizon-impostor-sunset.png)
+  - Frontier Caldera plateau & wharf framed by MultiMesh perimeter island impostors (`5,310 m`): [g5-03-frontier-storm-wall-scale.png](evidence/g5-scale-and-perf/g5-03-frontier-storm-wall-scale.png)
+  - OpenGL `--low` Compatibility parity pass over Tier-5 Sky Harbour: [low_g5-01-tier5-harbour-final-color.png](evidence/g5-scale-and-perf/low_g5-01-tier5-harbour-final-color.png)
+
+**Deferred human validation and next dependency** — Interactive human playtesting across the complete campaign loop (from derelict wharf salvage -> harbour building & inter-island rigging -> Tier-5 airship docking -> Corsair/Frontier raids -> endless outer Frontier exploration) remains optional/deferred per project rules. **All Active Campaign Roadmap Sprints (`S0–P10`, `W1–W3`, `G1–G5`) Complete.**

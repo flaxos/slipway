@@ -41,6 +41,7 @@ const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
 const HangarPanel = preload("res://game/bay/hangar_panel.gd")
@@ -90,6 +91,7 @@ var grand_regions: Node3D
 var living_world: Node3D
 var frontier: ProcgenFrontier
 var frontier_content: FrontierContent
+var horizon_impostors: HorizonImpostors
 var carrier = Leviathan.new()
 var carrier_view: Node3D
 var slipway_ambience = Slipway.new()
@@ -385,6 +387,11 @@ func _make_world() -> void:
 	frontier_content.name = "FrontierContent"
 	add_child(frontier_content)
 	frontier.set_poi_builder(frontier_content.build_chunk_poi)
+	horizon_impostors = HorizonImpostors.new()
+	horizon_impostors.name = "HorizonImpostors"
+	add_child(horizon_impostors)
+	horizon_impostors.setup(cloud_mat)
+	horizon_impostors.apply_hlod_pass(hub_views)
 	living_world = LivingWorld.new()
 	living_world.name = "LivingWorld"
 	add_child(living_world)

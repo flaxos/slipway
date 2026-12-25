@@ -1,6 +1,6 @@
 # Slipway & Spire — start here
 
-Slipway & Spire is now a **harbour-builder adventure** (24 Dec 2026 pivot). See [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md) for the locked decisions and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md) for the sprint roadmap. The previous pilot-adventure build (missions, job board, chapters) is archived at git tag `v-pilot-adventure-final`.
+Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot) spanning Phases A, B, and C: build your home cove in First Light Bay from a derelict slipway to a Tier-5 Sky Harbour docking `310 m CSS Sovereign Dawn`, rig inter-island cableways & outposts, trade across 4 regional biomes, and chart the seeded procedural Frontier beyond the Storm Wall. See [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md) for the locked decisions and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md) for the full sprint roadmap. The archived pilot-adventure build lives at git tag `v-pilot-adventure-final`.
 
 ## Play
 
@@ -8,37 +8,32 @@ Slipway & Spire is now a **harbour-builder adventure** (24 Dec 2026 pivot). See 
     ./play.sh --low             # Compatibility Low preset (OpenGL, skips Forward+ outlines/LUTs)
     ./play.sh -- --no-save      # disposable session: nothing is read from or written to your bay save
 
-You start **on foot** on the rotten wharf of **First Light Bay**, a derelict cove south-west of Barnacle Jack's, with your battered Albatross moored at the T-head.
+You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside.
 
 | Where | Keys |
 |---|---|
-| On foot | **W/S** walk (or climb), **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** climb ladder/net · carry crate · swing tool, **1/2/3/Q** Hammer/Hook/Lantern belt, **E** board Harbour Skiff or Albatross |
-| Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **E** board Albatross / step ashore / swim |
-| Flying | **W/S** throttle (it stays where you leave it), **↑/↓** pitch, **A/D** bank and turn |
-| Afloat / On Carrier Deck | Taxi alongside a dock or beach (or land on **CSS Sovereign Dawn** deck), brake, then **E** to step ashore |
-| Anywhere | **F1** controls, axes and Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
+| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **B** Build Kit Mode (**Q/E** rot, **Tab** page, **X** refund), **R** rig cableway, **T** Visitors & Crew, **G** Fleet Hangar, **K** Sky Harbour Mast, **1/2/3/Q** tool belt, **F9** Town Author Mode, **E** board Skiff / Aircraft |
+| Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **F** salvage/claim/trade, **R** aerial cable anchor, **E** board Albatross / step ashore |
+| Flying | **W/S** throttle, **↑/↓** pitch, **A/D** bank and turn, **Ctrl** guns (Corsairs & Frontier Havens), **F** salvage/wreck/trade/claim, **R** aerial cable anchor, **N** cycle compass hubs, **U** pirate tribute |
+| Afloat / On Carrier Deck | Taxi alongside a dock, or land on **CSS Sovereign Dawn** deck (`50 m` moored or airborne), slow down and press **E** to step ashore |
+| Anywhere | **F1** controls, axes, `Peaceful Harbour` toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
 
-The compass always points home to First Light Bay. Barnacle Jack's, Wren's Grotto, Kiln Bay, Port Orlov, Far Lantern, Bellwater, the Living Slipway with *The Bent Prop* and the Blackwater cave are live scenery you can fly to; they become trade, recruit and blueprint hubs in sprint P7. Salvage, building, visitors, residents and raids arrive in sprints P1–P6.
-
-Your bay saves to `user://slipway-bay-v1.json` when you board, step ashore, land, every few seconds and on a normal window close. If the file can't be read it is left untouched and that session doesn't save. Control preferences live separately in `user://slipway-controls-v1.json`.
+Your bay saves to `user://slipway-bay-v1.json` when you board, step ashore, land, build, claim sites, every few seconds, and on a normal window close. Corrupted files are rejected untouched. Control preferences live separately in `user://slipway-controls-v1.json`.
 
 ## Tests
 
 Always use an isolated user-data folder so your real bay save is never touched:
 
     export XDG_DATA_HOME=$(mktemp -d)
-    ./play.sh --headless --script tests/flight_test.gd
-    ./play.sh --headless --script tests/reusable_tech_test.gd
-    ./play.sh --headless --script tests/bay_boot_test.gd
-    ./play.sh --headless --script tests/npr_pipeline_test.gd
-    ./play.sh --headless --script tests/g2_sea_sky_test.gd
-    ./play.sh --headless --script tests/aviator_traversal_test.gd
-    # Native 1280×720 runs with captures (Forward+ High & Compatibility Low), and the GPU benchmark:
-    ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/bay_boot_test.gd -- --captures=docs/evidence/s0-pivot-first-light-bay
-    ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/npr_pipeline_test.gd -- --captures=docs/evidence/g1-forward-plus-npr
-    ./play.sh --low --audio-driver Dummy --resolution 1280x720 --script tests/npr_pipeline_test.gd -- --captures=docs/evidence/g1-forward-plus-npr
-    ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/g2_sea_sky_test.gd -- --captures=docs/evidence/g2-sea-and-sky
-    ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/aviator_traversal_test.gd -- --captures=docs/evidence/p1-aviator-on-foot
+    for t in reusable_tech_test bay_boot_test npr_pipeline_test g2_sea_sky_test aviator_traversal_test \
+             kit_build_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
+             raids_defense_test g3_bay_showcase_test terrain_stamps_test neighbour_hubs_test \
+             trading_port_fleet_test outposts_rigging_test sky_harbour_test g4_regional_art_test \
+             procgen_frontier_test frontier_content_test scale_perf_g5_test; do
+      ./play.sh --headless --script tests/${t}.gd || exit 1
+    done
+    # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):
     ./play.sh --audio-driver Dummy --resolution 1280x720 --disable-vsync --script tests/bay_benchmark.gd -- --smoke
+    ./play.sh --low --audio-driver Dummy --resolution 1280x720 --disable-vsync --script tests/bay_benchmark.gd -- --low --smoke
 
-The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records each sprint's files, results, native evidence and what still needs a human playtest. Imported and generated assets are listed in [ASSET_LICENCES.md](docs/ASSET_LICENCES.md).
+The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records every sprint's files, results, native evidence and deferred human playtests. Imported and generated assets are listed in [ASSET_LICENCES.md](docs/ASSET_LICENCES.md).
