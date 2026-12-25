@@ -6,6 +6,9 @@ extends Node3D
 ##   - "outpost": Claimable Frontier Islands (3 Planks, 2 Fittings, 2 Brass -> ongoing regional supply drops)
 
 const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const BayFleet = preload("res://game/bay/bay_fleet.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const OUTPOST_CLAIM_COST := {"planks": 3, "fittings": 2, "brass": 2}
 const FRONTIER_CONVOY_INTERVAL := 12.0
@@ -15,6 +18,7 @@ var _save = null
 var _convoy_timer := 0.0
 var convoy_deliveries := 0
 var last_event_msg := ""
+var _steam_mat: ShaderMaterial
 
 func _std(col: Color, rough := 0.78, metal := 0.15) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -30,6 +34,33 @@ func _emissive(col: Color, energy := 1.8) -> StandardMaterial3D:
 	m.emission = col
 	m.emission_energy_multiplier = energy
 	return m
+
+func _ensure_steam_mat() -> ShaderMaterial:
+	if _steam_mat == null:
+		_steam_mat = ShaderMaterial.new()
+		_steam_mat.shader = STEAM_PUFF_SHADER
+		_steam_mat.render_priority = 1
+	return _steam_mat
+
+func _tint_corsair_gannet(node: Node, iron_m: Material, crim_m: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "SailclothCream":
+						mi.set_surface_override_material(si, iron_m)
+					elif sm.resource_name == "HandPaintedVermilion":
+						mi.set_surface_override_material(si, crim_m)
+	for c in node.get_children():
+		_tint_corsair_gannet(c, iron_m, crim_m)
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _steam_mat != null:
+		_steam_mat.set_shader_parameter("daylight", day)
+		_steam_mat.set_shader_parameter("golden", gold)
+		_steam_mat.set_shader_parameter("twilight", twi)
 
 ## Callback invoked synchronously inside ProcgenFrontier._load_chunk(key).
 func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
@@ -56,7 +87,7 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		var looted: bool = _save != null and _save.frontier_wrecks_looted.has(cid)
 		var buoy_m := _std(Color("#445058"), 0.8) if looted else _emissive(Color("#54f0c8"), 2.1)
 
-		# Tilted sunken hull ribs jutting out of open surf
+		# Tilted sunken hull ribs jutting out of open surf + sculpted coral-brass radial engine relic & abyssal vent steam!
 		for ri in 5:
 			var rib := MeshInstance3D.new()
 			var bm := BoxMesh.new()
@@ -66,21 +97,62 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 			rib.position = Vector3(-6.0 + float(ri) * 3.0, 1.4, sin(float(ri)) * 1.2)
 			rib.rotation = Vector3(0.28, 0.2 * ri, -0.35)
 			poi_node.add_child(rib)
-		var turbine := MeshInstance3D.new()
-		var tm := CylinderMesh.new()
-		tm.top_radius = 1.4; tm.bottom_radius = 1.8; tm.height = 3.2; tm.radial_segments = 10
-		turbine.mesh = tm
-		turbine.material_override = brass_m
-		turbine.position = Vector3(0, 1.6, 0)
-		turbine.rotation = Vector3(0.3, 0.2, 0.4)
+		var turbine := Node3D.new()
+		turbine.name = "AbyssalRelicMount"
+		turbine.position = Vector3(0.0, 0.35, 0.0)
 		turbine.visible = not looted
 		poi_node.add_child(turbine)
+		var relic_glb := KitVisuals.build_hero_prop("wreck_relic_engine")
+		if relic_glb != null:
+			relic_glb.name = "AbyssalRelicEngineGLB"
+			relic_glb.scale = Vector3.ONE * 1.55
+			relic_glb.rotation = Vector3(0.20, 0.45, -0.15)
+			turbine.add_child(relic_glb)
+		else:
+			var fb_t := MeshInstance3D.new()
+			var tm := CylinderMesh.new()
+			tm.top_radius = 1.4; tm.bottom_radius = 1.8; tm.height = 3.2; tm.radial_segments = 10
+			fb_t.mesh = tm
+			fb_t.material_override = brass_m
+			fb_t.position = Vector3(0, 1.6, 0)
+			fb_t.rotation = Vector3(0.3, 0.2, 0.4)
+			turbine.add_child(fb_t)
+		var vsteam := GPUParticles3D.new()
+		vsteam.name = "AbyssalWreckSteam"
+		vsteam.position = Vector3(-1.8, 1.8, 1.2)
+		vsteam.amount = 24
+		vsteam.lifetime = 5.0
+		vsteam.preprocess = 3.0
+		vsteam.emitting = true
+		vsteam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vsteam.visibility_aabb = AABB(Vector3(-12.0, -2.0, -12.0), Vector3(24.0, 26.0, 24.0))
+		var vproc := ParticleProcessMaterial.new()
+		vproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		vproc.emission_sphere_radius = 1.2
+		vproc.direction = Vector3(0.2, 1.0, -0.1).normalized()
+		vproc.spread = 22.0
+		vproc.initial_velocity_min = 1.8
+		vproc.initial_velocity_max = 3.2
+		vproc.gravity = Vector3(0.25, 0.3, -0.15)
+		var vgrad := Gradient.new()
+		vgrad.set_color(0, Color(0.76, 0.96, 0.94, 0.0))
+		vgrad.add_point(0.20, Color(0.80, 0.96, 0.94, 0.70))
+		vgrad.set_color(1, Color(0.95, 0.96, 0.96, 0.0))
+		var vgt := GradientTexture1D.new()
+		vgt.gradient = vgrad
+		vproc.color_ramp = vgt
+		vsteam.process_material = vproc
+		var vq := QuadMesh.new()
+		vq.size = Vector2(3.6, 3.6)
+		vq.material = _ensure_steam_mat()
+		vsteam.draw_pass_1 = vq
+		poi_node.add_child(vsteam)
 		var buoy := MeshInstance3D.new()
 		var lm := BoxMesh.new()
 		lm.size = Vector3(1.1, 2.2, 1.1)
 		buoy.mesh = lm
 		buoy.material_override = buoy_m
-		buoy.position = Vector3(0.0, 4.5, 0.0)
+		buoy.position = Vector3(3.4, 4.2, -1.8)
 		poi_node.add_child(buoy)
 
 		meta["pos"] = wpos
@@ -93,54 +165,86 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		poi_node.position = hpos
 		var cleared: bool = _save != null and _save.frontier_havens_cleared.has(cid)
 		var iron_m := _std(Color("#2b282e"), 0.55, 0.5)
+		var crim_m := _std(Color("#b8352a"), 0.65, 0.12)
 		var red_m := _std(Color("#543030"), 0.85) if cleared else _emissive(Color("#ff4733"), 2.2)
 
+		var fort_root := Node3D.new()
+		fort_root.name = "FrontierHavenFortGLB"
+		poi_node.add_child(fort_root)
 		var base_b := MeshInstance3D.new()
 		var bbm := BoxMesh.new()
-		bbm.size = Vector3(6.5, 8.0, 6.5)
+		bbm.size = Vector3(9.4, 2.4, 9.4)
 		base_b.mesh = bbm
 		base_b.material_override = iron_m
-		base_b.position = Vector3(0, 4.0, 0)
-		poi_node.add_child(base_b)
+		base_b.position = Vector3(0, 0.8, 0)
+		fort_root.add_child(base_b)
+		for px in [-4.0, 4.0]:
+			for pz in [-4.0, 4.0]:
+				var pil := MeshInstance3D.new()
+				var pm := CylinderMesh.new()
+				pm.top_radius = 0.55; pm.bottom_radius = 0.72; pm.height = 7.0; pm.radial_segments = 8
+				pil.mesh = pm
+				pil.material_override = iron_m
+				pil.position = Vector3(px, -2.8, pz)
+				fort_root.add_child(pil)
+		var h_turret := KitVisuals.build_piece_node("flak_turret_dock", false)
+		h_turret.position = Vector3(-2.1, 2.1, -1.8)
+		fort_root.add_child(h_turret)
+		var h_shack := KitVisuals.build_piece_node("watch_lantern_shack", false)
+		h_shack.position = Vector3(2.0, 2.1, 1.4)
+		fort_root.add_child(h_shack)
+		var h_gunboat := KitVisuals.build_hero_prop("corsair_gunboat")
+		if h_gunboat != null:
+			h_gunboat.name = "HavenDockedGunboatGLB"
+			h_gunboat.position = Vector3(-9.5, -0.8, 4.0)
+			h_gunboat.rotation.y = 0.72
+			fort_root.add_child(h_gunboat)
 		var beacon := MeshInstance3D.new()
 		var lbm := BoxMesh.new()
-		lbm.size = Vector3(1.6, 2.0, 1.6)
+		lbm.size = Vector3(0.84, 1.08, 0.84)
 		beacon.mesh = lbm
 		beacon.material_override = red_m
-		beacon.position = Vector3(0, 9.2, 0)
+		beacon.position = Vector3(2.0, 6.85, 1.4)
 		poi_node.add_child(beacon)
 
 		var raider := Node3D.new()
 		raider.visible = not cleared
 		poi_node.add_child(raider)
-		var wing := MeshInstance3D.new()
-		var wm := BoxMesh.new()
-		wm.size = Vector3(12.5, 0.35, 2.4)
-		wing.mesh = wm
-		wing.material_override = _std(Color("#a83428"), 0.65, 0.2)
-		raider.add_child(wing)
-		var fuse := MeshInstance3D.new()
-		var fm := BoxMesh.new()
-		fm.size = Vector3(1.8, 1.4, 7.6)
-		fuse.mesh = fm
-		fuse.material_override = _std(Color("#363138"), 0.65, 0.3)
-		raider.add_child(fuse)
+		var r_props: Array[Node3D] = []
+		var gannet := BayFleet.load_craft_model("gannet", r_props)
+		if gannet != null and gannet.get_child_count() > 0:
+			gannet.name = "FrontierCorsairGannetGLB"
+			gannet.scale = Vector3.ONE * 1.15
+			_tint_corsair_gannet(gannet, iron_m, crim_m)
+			raider.add_child(gannet)
+		else:
+			var wing := MeshInstance3D.new()
+			var wm := BoxMesh.new()
+			wm.size = Vector3(12.5, 0.35, 2.4)
+			wing.mesh = wm
+			wing.material_override = crim_m
+			raider.add_child(wing)
+			var fuse := MeshInstance3D.new()
+			var fm := BoxMesh.new()
+			fm.size = Vector3(1.8, 1.4, 7.6)
+			fuse.mesh = fm
+			fuse.material_override = iron_m
+			raider.add_child(fuse)
 
 		meta["pos"] = hpos
 		meta["cleared"] = cleared
 		meta["hp"] = 0.0 if cleared else 80.0
 		meta["beacon"] = beacon
 		meta["raider"] = raider
+		meta["raider_props"] = r_props
 		meta["warned"] = false
 
 	elif kind == "outpost":
 		var opos: Vector3 = dock_p * Vector3(1, 0, 1) + Vector3(0.0, 1.15, 0.0)
 		poi_node.position = opos
 		var claimed: bool = _save != null and _save.frontier_claims.has(cid)
-		var brass_m := _std(Palette.BRASS_BRIGHT, 0.35, 0.65)
 		var iron_m := _std(Color("#343c44"), 0.55, 0.5)
 		var aqua_m := _emissive(Color("#5ce8d4"), 1.6)
-		var amber_m := _emissive(Palette.AMBER_GLOW, 2.2)
 
 		var stake := MeshInstance3D.new()
 		var sm := CylinderMesh.new()
@@ -160,31 +264,15 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		poi_node.add_child(smark)
 
 		var derrick := Node3D.new()
+		derrick.name = "FrontierOutpostBeaconGLB"
 		derrick.visible = claimed
 		poi_node.add_child(derrick)
-		for lx in [-1.6, 1.6]:
-			for lz in [-1.6, 1.6]:
-				var leg := MeshInstance3D.new()
-				var lm := BoxMesh.new()
-				lm.size = Vector3(0.32, 9.5, 0.32)
-				leg.mesh = lm
-				leg.material_override = iron_m
-				leg.position = Vector3(lx * 0.8, 4.75, lz * 0.8)
-				derrick.add_child(leg)
-		var crown := MeshInstance3D.new()
-		var crm := BoxMesh.new()
-		crm.size = Vector3(3.2, 0.48, 3.2)
-		crown.mesh = crm
-		crown.material_override = brass_m
-		crown.position = Vector3(0, 9.6, 0)
-		derrick.add_child(crown)
-		var lamp := MeshInstance3D.new()
-		var lab := BoxMesh.new()
-		lab.size = Vector3(0.85, 0.95, 0.85)
-		lamp.mesh = lab
-		lamp.material_override = amber_m
-		lamp.position = Vector3(0, 10.4, 0)
-		derrick.add_child(lamp)
+		var bcn := KitVisuals.build_piece_node("outpost_beacon", false)
+		bcn.scale = Vector3.ONE * 1.35
+		derrick.add_child(bcn)
+		var pier := KitVisuals.build_piece_node("covered_pier", false)
+		pier.position = Vector3(4.2, 0.0, 0.0)
+		derrick.add_child(pier)
 
 		meta["pos"] = opos
 		meta["claimed"] = claimed
@@ -334,6 +422,10 @@ func step(dt: float, clock: float, focus_pos: Vector3, save) -> void:
 				var ang := clock * 0.72 + float(cid.hash() % 100) * 0.06
 				r.position = Vector3(cos(ang) * 58.0, 38.0 + sin(clock * 1.4) * 3.0, sin(ang) * 58.0)
 				r.rotation.y = -ang + PI
+				var rprops: Array = m.get("raider_props", [])
+				for rp in rprops:
+					if rp is Node3D and is_instance_valid(rp):
+						(rp as Node3D).rotation.z += dt * 36.0
 			if save != null and not save.peaceful_harbour and not bool(m.get("warned", false)):
 				if (m["pos"] as Vector3).distance_to(focus_pos) <= 240.0:
 					m["warned"] = true
