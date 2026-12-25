@@ -66,6 +66,13 @@ func _attach_outline_pass(cam: Camera3D) -> void:
 	outline_quad.position = Vector3(0.0, 0.0, -1.0)
 	cam.add_child(outline_quad)
 
+func convert_subtree(sub_root: Node) -> void:
+	if sub_root == null or not (preset == "high" and is_forward_plus()):
+		return
+	var saved_cnt := converted_surfaces
+	set_toon_tree(sub_root, true)
+	converted_surfaces = saved_cnt + converted_surfaces
+
 func apply_preset(world_root: Node3D, wanted_preset: String) -> void:
 	preset = "low" if (wanted_preset == "low" or not is_forward_plus()) else "high"
 	var use_npr := (preset == "high" and is_forward_plus())
@@ -158,9 +165,10 @@ func _is_eligible_std(m: StandardMaterial3D) -> bool:
 
 func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
 	var tex_id := m.albedo_texture.get_rid().get_id() if m.albedo_texture != null else 0
-	var key := "%s|%.2f|%.2f|%d|%d|%s|%.2f|%d" % [
+	var key := "%s|%.2f|%.2f|%d|%d|%s|%.2f|%d|%.2f,%.2f|%.2f,%.2f" % [
 		m.albedo_color.to_html(), m.roughness, m.metallic, int(m.vertex_color_use_as_albedo),
-		int(m.emission_enabled), m.emission.to_html(), m.emission_energy_multiplier, tex_id
+		int(m.emission_enabled), m.emission.to_html(), m.emission_energy_multiplier, tex_id,
+		m.uv1_scale.x, m.uv1_scale.y, m.uv1_offset.x, m.uv1_offset.y
 	]
 	if _toon_cache.has(key):
 		return _toon_cache[key] as ShaderMaterial
@@ -170,6 +178,8 @@ func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
 	sm.set_shader_parameter("roughness_val", m.roughness)
 	sm.set_shader_parameter("metallic_val", m.metallic)
 	sm.set_shader_parameter("use_vertex_color", 1.0 if m.vertex_color_use_as_albedo else 0.0)
+	sm.set_shader_parameter("uv_scale", Vector2(m.uv1_scale.x, m.uv1_scale.y))
+	sm.set_shader_parameter("uv_offset", Vector2(m.uv1_offset.x, m.uv1_offset.y))
 	if m.albedo_texture != null:
 		sm.set_shader_parameter("use_albedo_tex", 1.0)
 		sm.set_shader_parameter("albedo_tex", m.albedo_texture)

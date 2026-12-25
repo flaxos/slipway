@@ -1,0 +1,409 @@
+extends Node3D
+## Sprint P5 · Visiting Seaplanes, Tier 1-2 Harbour Upgrades, Trade-Only Scrip & Resident Crew.
+## Guarantees: ZERO scrip is awarded outside explicit visitor trade contracts.
+
+const Palette = preload("res://game/palette.gd")
+const BaySave = preload("res://game/bay/bay_save.gd")
+const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+const PilotWalk = preload("res://game/pilot_walk.gd")
+
+const VISITOR_DOCK_POS := FirstLightBay.CENTER + Vector3(-16.5, 0.85, -4.0)
+const VISITOR_BOARD_REACH_M := 8.5
+
+const TRADES := [
+	{"id": "sell_planks", "key": KEY_1, "label": "Sell 2 Milled Planks", "inputs": {"planks": 2}, "scrip": 22},
+	{"id": "sell_rope_brass", "key": KEY_2, "label": "Sell 1 Rope + 1 Brass Fitting", "inputs": {"rope": 1, "fittings": 1}, "scrip": 28},
+	{"id": "sell_wreck_brass", "key": KEY_3, "label": "Sell 2 Salvaged Scrap + 1 Brass", "inputs": {"scrap": 2, "brass": 1}, "scrip": 24},
+]
+
+const BLUEPRINTS := [
+	{
+		"id": "bp_tier2_social",
+		"key": KEY_4,
+		"label": "Blueprint Pack: Lantern Tavern & Crew Bunkhouse",
+		"cost_scrip": 15,
+		"unlocks": ["tavern_hall", "crew_bunkhouse"],
+	},
+]
+
+const RECRUIT_POOL := [
+	{"id": "crew_maren", "name": "Maren", "role": "Rigging & Crane Hand", "cost_scrip": 20, "bonus": "+35% cable haul speed"},
+	{"id": "crew_tomas", "name": "Tomas", "role": "Harbour Shipwright", "cost_scrip": 20, "bonus": "Tends Wharf & repairs gear"},
+	{"id": "crew_kip", "name": "Kip", "role": "Lookout Watcher", "cost_scrip": 20, "bonus": "Early pirate scout warning"},
+]
+
+const VISITORS := [
+	{"name": "Capt. Mara", "origin": "Kiln Bay Ferry Co.", "hull_color": Color("#d96a3b")},
+	{"name": "Nils", "origin": "Bellwater Timber Guild", "hull_color": Color("#4a8278")},
+	{"name": "Sora", "origin": "Wren's Grotto Salvage", "hull_color": Color("#c89646")},
+]
+
+var visitor_state := "idle"   ## "idle" | "approaching" | "docked" | "departing"
+var visitor_idx := 0
+var visitor_progress := 0.0
+var visitor_timer := 0.0
+var visitor_pos := VISITOR_DOCK_POS
+var visitor_yaw := 0.0
+
+var tier_just_promoted := ""
+
+var _plane_root: Node3D
+var _plane_props: Array[Node3D] = []
+var _hull_mat: StandardMaterial3D
+var _crew_root: Node3D
+var _crew_nodes: Array[Dictionary] = []
+var _npr = null
+var _status_msg := ""
+
+func setup(npr_pipeline) -> void:
+	_npr = npr_pipeline
+	_build_visitor_plane()
+	_crew_root = Node3D.new()
+	_crew_root.name = "HarbourResidents"
+	add_child(_crew_root)
+
+func _std(col: Color, rough := 0.72, metal := 0.08) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	return m
+
+func _build_visitor_plane() -> void:
+	_plane_root = Node3D.new()
+	_plane_root.name = "VisitingTraderPlane"
+	_plane_root.visible = false
+	add_child(_plane_root)
+	_hull_mat = _std(Color("#d96a3b"), 0.58)
+	var wing_mat := _std(Palette.SAIL, 0.65)
+	var float_mat := _std(Color("#6b4932"), 0.8)
+	var brass_mat := _std(Palette.BRASS_BRIGHT, 0.3, 0.7)
+	var glass_mat := _std(Color("#366078"), 0.25)
+
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.5, 1.35, 6.4)
+	body.mesh = bm
+	body.material_override = _hull_mat
+	body.position = Vector3(0, 1.0, 0)
+	_plane_root.add_child(body)
+
+	var wing := MeshInstance3D.new()
+	var wm := BoxMesh.new()
+	wm.size = Vector3(9.4, 0.22, 1.75)
+	wing.mesh = wm
+	wing.material_override = wing_mat
+	wing.position = Vector3(0, 1.78, -0.5)
+	_plane_root.add_child(wing)
+
+	var tail := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(3.1, 0.16, 0.95)
+	tail.mesh = tm
+	tail.material_override = _hull_mat
+	tail.position = Vector3(0, 1.38, 2.85)
+	_plane_root.add_child(tail)
+
+	var fin := MeshInstance3D.new()
+	var fm := BoxMesh.new()
+	fm.size = Vector3(0.18, 1.25, 1.1)
+	fin.mesh = fm
+	fin.material_override = _hull_mat
+	fin.position = Vector3(0, 1.95, 2.8)
+	_plane_root.add_child(fin)
+
+	var canopy := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.15, 0.65, 1.45)
+	canopy.mesh = cm
+	canopy.material_override = glass_mat
+	canopy.position = Vector3(0, 1.72, -1.0)
+	_plane_root.add_child(canopy)
+
+	for sx in [-1.25, 1.25]:
+		var flt := MeshInstance3D.new()
+		var flm := BoxMesh.new()
+		flm.size = Vector3(0.55, 0.45, 4.3)
+		flt.mesh = flm
+		flt.material_override = float_mat
+		flt.position = Vector3(sx, -0.18, -0.2)
+		_plane_root.add_child(flt)
+		var strut := MeshInstance3D.new()
+		var stm := CylinderMesh.new()
+		stm.top_radius = 0.05
+		stm.bottom_radius = 0.05
+		stm.height = 1.25
+		strut.mesh = stm
+		strut.material_override = brass_mat
+		strut.position = Vector3(sx * 0.72, 0.42, -0.2)
+		_plane_root.add_child(strut)
+
+	var spinner := Node3D.new()
+	spinner.position = Vector3(0, 1.05, -3.32)
+	_plane_root.add_child(spinner)
+	for bi in 2:
+		var blade := MeshInstance3D.new()
+		var blm := BoxMesh.new()
+		blm.size = Vector3(2.15, 0.16, 0.05) if bi == 0 else Vector3(0.16, 2.15, 0.05)
+		blade.mesh = blm
+		blade.material_override = brass_mat
+		spinner.add_child(blade)
+	_plane_props = [spinner]
+	if _npr != null:
+		_npr.convert_subtree(_plane_root)
+
+func max_berths(bay_builder) -> int:
+	if bay_builder == null:
+		return 0
+	var bunks: int = bay_builder.count_with_tag("bunkhouse")
+	var shacks: int = bay_builder.count_with_tag("lookout") + bay_builder.count_with_tag("tavern") + bay_builder.count_with_tag("fuel")
+	return bunks * 2 + maxi(0, shacks)
+
+static func tier_label(tier: String) -> String:
+	match tier:
+		"fishing_slip": return "Tier 1 · Fishing Slip"
+		"seaplane_wharf": return "Tier 2 · Seaplane Wharf"
+		"trading_port": return "Tier 3 · Trading Port"
+		"sky_harbour": return "Tier 4 · Sky Harbour"
+		_: return "Tier 0 · Derelict Cove"
+
+static func _tier_rank(t: String) -> int:
+	var idx := BaySave.TIERS.find(t)
+	return maxi(0, idx)
+
+func evaluate_tier(save, bay_builder, bay_node) -> String:
+	if save == null or bay_builder == null:
+		return "derelict_cove"
+	var want := "derelict_cove"
+	var has_infra: bool = (bay_builder.count_with_tag("workbench") + bay_builder.count_with_tag("fuel") + bay_builder.count_with_tag("dock") + bay_builder.count_with_tag("winch")) >= 1
+	if bay_builder.placed.size() >= 2 and has_infra:
+		want = "fishing_slip"
+	if want == "fishing_slip" and bay_builder.count_with_tag("fuel") >= 1 and (bay_builder.count_with_tag("tavern") >= 1 or (bay_builder.count_with_tag("bunkhouse") >= 1 and save.trade_income > 0)):
+		if save.trade_income > 0 or save.residents.size() >= 1:
+			want = "seaplane_wharf"
+	if _tier_rank(save.tier) > _tier_rank(want):
+		want = save.tier
+	if want != save.tier:
+		save.tier = want
+		tier_just_promoted = want
+	if bay_node != null and bay_node.has_method("set_tier_state"):
+		bay_node.set_tier_state(save.tier)
+	return save.tier
+
+func haul_speed_multiplier(save) -> float:
+	if save == null:
+		return 1.0
+	var rig_hands := 0
+	for r in save.residents:
+		if str(r.get("id", "")) == "crew_maren":
+			rig_hands += 1
+	return 1.0 + float(rig_hands) * 0.35 + float(maxi(0, save.residents.size() - rig_hands)) * 0.12
+
+func sync_residents(save, bay_builder) -> void:
+	if _crew_root == null:
+		return
+	for c in _crew_root.get_children():
+		c.queue_free()
+	_crew_nodes.clear()
+	if save == null:
+		return
+	for i in save.residents.size():
+		var r: Dictionary = save.residents[i]
+		var rig := Node3D.new()
+		rig.name = "Resident_" + str(r["id"])
+		_crew_root.add_child(rig)
+		var coat_col := Color("#3b6482") if i % 3 == 0 else (Color("#8a4f38") if i % 3 == 1 else Color("#46755d"))
+		var torso := MeshInstance3D.new()
+		var tm := CapsuleMesh.new()
+		tm.radius = 0.24
+		tm.height = 0.85
+		torso.mesh = tm
+		torso.material_override = _std(coat_col, 0.78)
+		torso.position = Vector3(0, 1.05, 0)
+		rig.add_child(torso)
+		var head := MeshInstance3D.new()
+		var hm := SphereMesh.new()
+		hm.radius = 0.19
+		head.mesh = hm
+		head.material_override = _std(Color("#e8be96"), 0.72)
+		head.position = Vector3(0, 1.62, 0)
+		rig.add_child(head)
+		var cap := MeshInstance3D.new()
+		var cmm := CylinderMesh.new()
+		cmm.top_radius = 0.21
+		cmm.bottom_radius = 0.24
+		cmm.height = 0.16
+		cap.mesh = cmm
+		cap.material_override = _std(Palette.BRASS, 0.5)
+		cap.position = Vector3(0, 1.78, 0)
+		rig.add_child(cap)
+		for lx in [-0.11, 0.11]:
+			var leg := MeshInstance3D.new()
+			var lm := CylinderMesh.new()
+			lm.top_radius = 0.08
+			lm.bottom_radius = 0.08
+			lm.height = 0.75
+			leg.mesh = lm
+			leg.material_override = _std(Color("#2d3238"), 0.86)
+			leg.position = Vector3(lx, 0.38, 0)
+			rig.add_child(leg)
+		var wp_a := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 10.0 + float(i % 2) * 3.0)
+		var wp_b := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 44.0)
+		if bay_builder != null and not bay_builder.placed.is_empty():
+			var idx: int = i % bay_builder.placed.size()
+			wp_b = bay_builder.placed[idx]["pos"]
+		_crew_nodes.append({"node": rig, "a": wp_a, "b": wp_b, "phase": float(i) * 1.7})
+	if _npr != null:
+		_npr.convert_subtree(_crew_root)
+
+func _visitor_called(bay_builder) -> bool:
+	if bay_builder == null:
+		return false
+	return bay_builder.count_with_tag("fuel") >= 1 or bay_builder.count_with_tag("tavern") >= 1
+
+func step(dt: float, clock: float, save, bay_builder, bay_node) -> void:
+	evaluate_tier(save, bay_builder, bay_node)
+	if save != null and _crew_nodes.size() != save.residents.size():
+		sync_residents(save, bay_builder)
+
+	var attract := _visitor_called(bay_builder)
+	if visitor_state == "idle":
+		if attract:
+			visitor_state = "approaching"
+			visitor_progress = 0.0
+			var cap: Dictionary = VISITORS[visitor_idx % VISITORS.size()]
+			if _hull_mat != null:
+				_hull_mat.albedo_color = cap["hull_color"]
+			if _plane_root != null:
+				_plane_root.visible = true
+	elif visitor_state == "approaching":
+		visitor_progress = minf(1.0, visitor_progress + dt * 0.14)  # ~7s scenic approach & splashdown!
+		var p_start := VISITOR_DOCK_POS + Vector3(68.0, 26.0, -155.0)
+		var p_mid := VISITOR_DOCK_POS + Vector3(14.0, 1.2, -55.0)
+		if visitor_progress < 0.55:
+			var t := visitor_progress / 0.55
+			visitor_pos = p_start.lerp(p_mid, t)
+		else:
+			var t := (visitor_progress - 0.55) / 0.45
+			visitor_pos = p_mid.lerp(VISITOR_DOCK_POS, t)
+		visitor_yaw = atan2(-(VISITOR_DOCK_POS.x - visitor_pos.x), VISITOR_DOCK_POS.z - visitor_pos.z) + PI
+		if visitor_progress >= 1.0:
+			visitor_state = "docked"
+			visitor_timer = 0.0
+	elif visitor_state == "docked":
+		visitor_timer += dt
+		visitor_pos = VISITOR_DOCK_POS + Vector3(0.0, sin(clock * 1.9) * 0.09, 0.0)
+		visitor_yaw = 0.32
+	elif visitor_state == "departing":
+		visitor_progress = minf(1.0, visitor_progress + dt * 0.16)
+		visitor_pos = VISITOR_DOCK_POS.lerp(VISITOR_DOCK_POS + Vector3(-95.0, 32.0, -180.0), visitor_progress)
+		visitor_yaw = 0.48
+		if visitor_progress >= 1.0:
+			visitor_state = "idle"
+			visitor_idx = (visitor_idx + 1) % VISITORS.size()
+			if _plane_root != null:
+				_plane_root.visible = false
+
+	if _plane_root != null and _plane_root.visible:
+		_plane_root.position = visitor_pos
+		_plane_root.rotation = Vector3(0.0, -visitor_yaw, sin(clock * 1.4) * 0.03)
+		var spin := 1.4 if visitor_state == "docked" else 28.0
+		for p in _plane_props:
+			p.rotation.z += dt * spin
+
+	for cn in _crew_nodes:
+		var rig: Node3D = cn["node"]
+		var a: Vector3 = cn["a"]
+		var b: Vector3 = cn["b"]
+		var s := 0.5 + 0.5 * sin(clock * 0.38 + float(cn["phase"]))
+		var pos := a.lerp(b, s)
+		rig.position = pos
+		var dir := (b - a) * (1.0 if cos(clock * 0.38 + float(cn["phase"])) >= 0.0 else -1.0)
+		if dir.length_squared() > 0.01:
+			rig.rotation.y = atan2(dir.x, dir.z)
+
+func execute_trade(trade_id: String, save) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if visitor_state != "docked":
+		return {"ok": false, "reason": "Wait for Visiting Seaplane to dock"}
+	for t in TRADES:
+		if str(t["id"]) == trade_id:
+			var ins: Dictionary = t["inputs"]
+			for k in ins:
+				if int(save.resources.get(k, 0)) < int(ins[k]):
+					return {"ok": false, "reason": "Need %d %s" % [int(ins[k]), str(k).capitalize()]}
+			for k in ins:
+				save.resources[k] = int(save.resources[k]) - int(ins[k])
+			var earn := int(t["scrip"])
+			save.scrip += earn
+			save.trade_income += earn
+			return {"ok": true, "msg": "Traded with %s: +%d scrip!" % [current_captain_name(), earn]}
+	return {"ok": false, "reason": "Unknown trade"}
+
+func buy_blueprint(bp_id: String, save) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	for b in BLUEPRINTS:
+		if str(b["id"]) != bp_id:
+			continue
+		var unlocks: Array = b["unlocks"]
+		var all_owned := true
+		for uid in unlocks:
+			if not str(uid) in save.unlocked_blueprints:
+				all_owned = false
+		if all_owned:
+			return {"ok": false, "reason": "Already unlocked"}
+		var cost := int(b["cost_scrip"])
+		if int(save.scrip) < cost:
+			return {"ok": false, "reason": "Need %d scrip (trade goods [1-3] first)" % cost}
+		save.scrip -= cost
+		for uid in unlocks:
+			if not str(uid) in save.unlocked_blueprints:
+				save.unlocked_blueprints.append(str(uid))
+		return {"ok": true, "msg": "Unlocked %s!" % str(b["label"])}
+	return {"ok": false, "reason": "Unknown blueprint"}
+
+func next_available_recruit(save) -> Dictionary:
+	if save == null:
+		return RECRUIT_POOL[0]
+	for cand in RECRUIT_POOL:
+		var taken := false
+		for owned in save.residents:
+			if str(owned["id"]) == str(cand["id"]):
+				taken = true
+		if not taken:
+			return cand
+	return {}
+
+func hire_next_resident(save, bay_builder) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	var cap := max_berths(bay_builder)
+	if save.residents.size() >= cap:
+		return {"ok": false, "reason": "Full berths (%d/%d) — build Crew Bunkhouse!" % [save.residents.size(), cap]}
+	var cand := next_available_recruit(save)
+	if cand.is_empty():
+		return {"ok": false, "reason": "All harbour specialists hired!"}
+	var cost := int(cand["cost_scrip"])
+	if int(save.scrip) < cost:
+		return {"ok": false, "reason": "Need %d scrip to hire %s" % [cost, str(cand["name"])]}
+	save.scrip -= cost
+	save.residents.append({"id": str(cand["id"]), "name": str(cand["name"]), "role": str(cand["role"])})
+	sync_residents(save, bay_builder)
+	return {"ok": true, "msg": "Hired %s (%s)!" % [str(cand["name"]), str(cand["bonus"])]}
+
+func current_captain_name() -> String:
+	var c: Dictionary = VISITORS[visitor_idx % VISITORS.size()]
+	return "%s (%s)" % [str(c["name"]), str(c["origin"])]
+
+func near_visitor_or_desk(foot_pos: Vector3, bay_builder) -> bool:
+	if visitor_state == "docked" and Vector2(foot_pos.x - (FirstLightBay.CENTER.x - 1.5), foot_pos.z - (FirstLightBay.CENTER.z + 9.5)).length() <= 14.0:
+		return true
+	if bay_builder != null:
+		for tag in ["fuel", "tavern"]:
+			for rec in bay_builder.pieces_with_tag(tag):
+				var p: Vector3 = rec["pos"]
+				if absf(p.y - foot_pos.y) <= 2.6 and Vector2(p.x - foot_pos.x, p.z - foot_pos.z).length() <= 4.6:
+					return true
+	return false

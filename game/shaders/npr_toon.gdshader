@@ -8,6 +8,8 @@ render_mode diffuse_toon, specular_toon;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform float use_albedo_tex : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 uv_scale = vec2(1.0, 1.0);
+uniform vec2 uv_offset = vec2(0.0, 0.0);
 uniform float use_vertex_color : hint_range(0.0, 1.0) = 0.0;
 uniform float roughness_val : hint_range(0.0, 1.0) = 0.80;
 uniform float metallic_val : hint_range(0.0, 1.0) = 0.0;
@@ -19,7 +21,7 @@ uniform float toon_shadow_floor : hint_range(0.0, 1.0) = 0.38;
 void fragment() {
 	vec3 base = albedo_color.rgb;
 	if (use_albedo_tex > 0.5) {
-		vec4 t = texture(albedo_tex, UV);
+		vec4 t = texture(albedo_tex, fract(UV) * uv_scale + uv_offset);
 		base *= t.rgb;
 	}
 	if (use_vertex_color > 0.5) {

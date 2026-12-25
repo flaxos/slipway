@@ -20,7 +20,8 @@ var mode := "foot"          # "foot", "boat", or "craft"
 var foot_pos := Vector3.ZERO
 var foot_yaw := 0.0
 var tool_slot := 0          # 0 = Hammer, 1 = Hook, 2 = Lantern
-var skiff := {}             # BaySkiff snapshot {"x", "z", "yaw"}
+var cable_spools := 0       # Crafted haul spools (P3/P4)
+var skiff := {}             # BaySkiff snapshot {"x", "z", "yaw", "cargo"}
 var craft_id := "albatross"
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
@@ -28,6 +29,9 @@ var resources := {}
 var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
+var rig_links: Array = []   # rigging haul cableways (P4+)
+var unlocked_blueprints: Array[String] = []
+var residents: Array = []   # hired dock crew (P5+)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -49,7 +53,11 @@ func record() -> Dictionary:
 			"resources": resources.duplicate(),
 			"scrip": scrip,
 			"trade_income": trade_income,
+			"cable_spools": cable_spools,
 			"pieces": pieces.duplicate(true),
+			"rig_links": rig_links.duplicate(true),
+			"unlocked_blueprints": unlocked_blueprints.duplicate(),
+			"residents": residents.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -131,8 +139,59 @@ func restore(data: Variant) -> bool:
 		return false
 	if int(b["scrip"]) < 0 or int(b["trade_income"]) < 0 or int(b["scrip"]) > int(b["trade_income"]):
 		return false
+	var sp_val := 0
+	if b.has("cable_spools"):
+		if not _is_whole(b["cable_spools"]) or int(b["cable_spools"]) < 0 or int(b["cable_spools"]) > 999:
+			return false
+		sp_val = int(b["cable_spools"])
 	if not b.get("pieces") is Array:
 		return false
+	for raw_p in b["pieces"]:
+		if not raw_p is Dictionary:
+			return false
+		var pd: Dictionary = raw_p
+		if not pd.get("id") is String or not pd.get("kit_id") is String:
+			return false
+		var ppos: Variant = _vec3(pd.get("pos"))
+		if ppos == null or not _is_num(pd.get("yaw", 0.0)):
+			return false
+	var rl_val := []
+	if b.has("rig_links"):
+		if not b["rig_links"] is Array:
+			return false
+		for raw_l in b["rig_links"]:
+			if not raw_l is Dictionary:
+				return false
+			var ld: Dictionary = raw_l
+			if not ld.get("id") is String or not ld.get("from_id") is String or not ld.get("to_id") is String:
+				return false
+			if str(ld["from_id"]).is_empty() or str(ld["to_id"]).is_empty() or str(ld["from_id"]) == str(ld["to_id"]):
+				return false
+			rl_val.append({
+				"id": str(ld["id"]),
+				"from_id": str(ld["from_id"]),
+				"to_id": str(ld["to_id"]),
+				"progress": clampf(float(ld.get("progress", 0.0)), 0.0, 1.0),
+			})
+	var bp_val: Array[String] = []
+	if b.has("unlocked_blueprints"):
+		if not b["unlocked_blueprints"] is Array:
+			return false
+		for raw_bp in b["unlocked_blueprints"]:
+			if not raw_bp is String or str(raw_bp).is_empty():
+				return false
+			bp_val.append(str(raw_bp))
+	var res_val: Array = []
+	if b.has("residents"):
+		if not b["residents"] is Array:
+			return false
+		for raw_res in b["residents"]:
+			if not raw_res is Dictionary:
+				return false
+			var rd: Dictionary = raw_res
+			if not rd.get("id") is String or not rd.get("name") is String or not rd.get("role") is String:
+				return false
+			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"])})
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -150,7 +209,11 @@ func restore(data: Variant) -> bool:
 		resources[r] = int((res as Dictionary)[r])
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
+	cable_spools = sp_val
 	pieces = (b["pieces"] as Array).duplicate(true)
+	rig_links = rl_val
+	unlocked_blueprints = bp_val
+	residents = res_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 
