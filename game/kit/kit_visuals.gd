@@ -337,6 +337,25 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			_cyl(root, 0.42, 0.42, 0.18, Vector3(0, 5.65, 0), copper, 10, Vector3(PI * 0.5, 0, 0))
 			_box(root, Vector3(0.38, 0.46, 0.38), Vector3(0, 6.05, 0), glow)
 
+		"airship_mast":
+			_box(root, Vector3(5.5, 0.26, 5.5), Vector3(0, -0.13, 0), timber_dark)
+			_box(root, Vector3(4.0, 0.42, 4.0), Vector3(0, 0.21, 0), iron)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					_box(root, Vector3(0.36, 49.0, 0.36), Vector3(sx * 1.45, 24.5, sz * 1.45), iron, Vector3(sz * 0.022, 0, -sx * 0.022))
+			for cy in [10.0, 20.0, 30.0, 40.0, 47.2]:
+				_box(root, Vector3(3.6 - cy * 0.032, 0.36, 3.6 - cy * 0.032), Vector3(0, cy, 0), iron)
+			# Boarding lift cage & vertical elevator guide rail
+			_box(root, Vector3(1.5, 2.5, 1.5), Vector3(2.05, 1.35, 0), copper)
+			_box(root, Vector3(0.30, 48.0, 0.30), Vector3(2.0, 24.0, 0.8), brass)
+			# Monumental 48 m Observation Crow's Nest & Seaward Airship Boarding Boom
+			_box(root, Vector3(5.0, 0.36, 5.0), Vector3(0, 48.0, 0), timber)
+			_box(root, Vector3(5.2, 0.20, 5.2), Vector3(0, 47.75, 0), brass)
+			_box(root, Vector3(1.4, 0.32, 7.2), Vector3(0, 48.2, -5.2), brass)
+			_box(root, Vector3(0.75, 1.5, 0.75), Vector3(0, 50.6, 0), brass)
+			_box(root, Vector3(0.65, 0.72, 0.65), Vector3(0, 51.7, 0), glow)
+			_box(root, Vector3(0.16, 0.85, 2.4), Vector3(0, 50.2, 1.6), roof)
+
 		_:
 			_box(root, Vector3(3.0, 1.0, 3.0), Vector3(0, 0.5, 0), timber)
 

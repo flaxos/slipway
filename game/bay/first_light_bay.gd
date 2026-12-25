@@ -92,6 +92,7 @@ var _wharf_lanterns: Array[MeshInstance3D] = []
 var _tier1_group: Node3D
 var _tier2_group: Node3D
 var _tier3_group: Node3D
+var _tier4_group: Node3D
 var _active_tier := "derelict_cove"
 
 static var extra_surfaces: Array = []   ## Dynamically stamped clifftop / terrace walkable rectangles (W1+)
@@ -555,6 +556,19 @@ func _build_tier_props() -> void:
 		_cyl(_tier3_group, 0.65, 0.95, 5.5, Vector3(lx, 2.5, -52.0), _rust, 8)
 		_box(_tier3_group, Vector3(0.75, 0.95, 0.75), Vector3(lx, 5.7, -52.0), _glass_lit)
 
+	_tier4_group = Node3D.new()
+	_tier4_group.name = "Tier5SkyHarbour"
+	_tier4_group.visible = false
+	add_child(_tier4_group)
+	# Twin illuminated Sky-Approach Channel Pylons & Admiralty Pennant Masts along Lookout Ridge
+	for cx in [-46.0, 46.0]:
+		_cyl(_tier4_group, 0.55, 0.92, 16.0, Vector3(cx, 7.6, -98.0), _rust, 8)
+		_box(_tier4_group, Vector3(1.1, 1.2, 1.1), Vector3(cx, 16.2, -98.0), _glass_lit)
+		_box(_tier4_group, Vector3(0.18, 0.9, 3.2), Vector3(cx, 14.5, -96.2), _std(Palette.VERMILION, 0.8))
+	for px in [8.2, 15.8]:
+		_cyl(_tier4_group, 0.14, 0.16, 4.5, Vector3(px, LOOKOUT_Y + 2.2, 91.5), _timber_dark, 6)
+		_box(_tier4_group, Vector3(0.10, 0.75, 1.9), Vector3(px, LOOKOUT_Y + 4.1, 90.4), _std(Palette.VERMILION, 0.8))
+
 func set_tier_state(tier: String) -> void:
 	_active_tier = tier
 	var lit := tier != "derelict_cove"
@@ -568,6 +582,8 @@ func set_tier_state(tier: String) -> void:
 		_tier2_group.visible = tier in ["seaplane_wharf", "trading_port", "sky_harbour"]
 	if _tier3_group != null:
 		_tier3_group.visible = tier in ["trading_port", "sky_harbour"]
+	if _tier4_group != null:
+		_tier4_group.visible = (tier == "sky_harbour")
 
 func _build_sea_ladder() -> void:
 	# Rusted iron & oak Sea Ladder bolted to west side of Wharf T-Head down into swim water.

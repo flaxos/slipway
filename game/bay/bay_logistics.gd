@@ -133,6 +133,7 @@ static func _anchor_height_for(kit_id: String) -> float:
 		"market_hall": return 3.15
 		"hangar_slip": return 3.85
 		"outpost_beacon": return 5.85
+		"airship_mast": return 48.0
 		_: return 2.2
 
 static func _role_for_tags(tags: Array) -> String:
@@ -147,7 +148,7 @@ func _max_span_for(id_a: String, id_b: String) -> float:
 		return MAX_OUTPOST_SPAN_M
 	var ka := str(endpoints.get(id_a, {}).get("kit_id", ""))
 	var kb := str(endpoints.get(id_b, {}).get("kit_id", ""))
-	if ka == "outpost_beacon" or kb == "outpost_beacon":
+	if ka == "outpost_beacon" or kb == "outpost_beacon" or ka == "airship_mast" or kb == "airship_mast":
 		return MAX_OUTPOST_SPAN_M
 	return MAX_SPAN_M
 

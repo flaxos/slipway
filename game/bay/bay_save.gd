@@ -35,6 +35,7 @@ var unlocked_blueprints: Array[String] = []
 var claimed_outposts: Array[String] = []
 var residents: Array = []   # hired dock crew (P5+)
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
+var sky_harbour_docked := false
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -64,6 +65,7 @@ func record() -> Dictionary:
 			"claimed_outposts": claimed_outposts.duplicate(),
 			"residents": residents.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
+			"sky_harbour_docked": sky_harbour_docked,
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -234,6 +236,8 @@ func restore(data: Variant) -> bool:
 				"hub_id": str(srd["hub_id"]),
 				"progress": clampf(float(srd.get("progress", 0.0)), 0.0, 1.0),
 			})
+	if b.has("sky_harbour_docked") and typeof(b["sky_harbour_docked"]) != TYPE_BOOL:
+		return false
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -261,6 +265,7 @@ func restore(data: Variant) -> bool:
 	claimed_outposts = op_val
 	residents = res_val
 	supply_routes = sr_val
+	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

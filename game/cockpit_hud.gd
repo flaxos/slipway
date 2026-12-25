@@ -588,7 +588,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
 		"flak_turret_dock": "Flak Turret", "hangar_slip": "Hangar Slip", "market_hall": "Market Hall",
-		"warehouse_depot": "Warehouse", "outpost_beacon": "Outpost Mast",
+		"warehouse_depot": "Warehouse", "outpost_beacon": "Outpost Mast", "airship_mast": "Sky Mast",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -786,6 +786,8 @@ func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: fl
 	if not primary.is_empty():
 		items.append({"primary": true, "key": int(primary["key"]), "key_label": str(primary["key_label"]), "verb": str(primary["verb"])})
 	for item in secondary:
+		if items.size() >= 2:
+			break
 		items.append({"primary": false, "key": int(item["key"]), "key_label": str(item["key_label"]), "verb": str(item["verb"])})
 
 	var sig := ""

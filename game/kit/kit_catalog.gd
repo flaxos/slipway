@@ -309,6 +309,20 @@ static func _specs() -> Array[Dictionary]:
 			"function_tags": ["outpost", "rig_node", "rig_mount", "beacon", "building"],
 			"sockets": _cardinal_sockets(1.4, 1.4, 0.0, deck_links),
 		},
+		{
+			"id": "airship_mast",
+			"display_name": "Airship Mooring Mast",
+			"category": "industry",
+			"summary": "Monumental 26 m riveted steel mooring pylon docking 310 m CSS Sovereign Dawn as Tier-5 Sky Harbour & mobile workshop.",
+			"cost": {"planks": 4, "fittings": 3, "brass": 3, "caldera_silk": 1},
+			"footprint": Vector3(5.6, 26.0, 5.6),
+			"walkable_half": Vector2(2.8, 2.8),
+			"walkable_top_y": 0.0,
+			"requires_blueprint": true,
+			"max_hp": 280,
+			"function_tags": ["airship_mast", "rig_node", "warehouse", "building"],
+			"sockets": _cardinal_sockets(2.8, 2.8, 0.0, deck_links),
+		},
 	]
 
 static func all_pieces() -> Array:

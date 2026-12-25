@@ -164,7 +164,7 @@ static func tier_label(tier: String) -> String:
 		"fishing_slip": return "Tier 1 · Fishing Slip"
 		"seaplane_wharf": return "Tier 2 · Seaplane Wharf"
 		"trading_port": return "Tier 3 · Trading Port"
-		"sky_harbour": return "Tier 4 · Sky Harbour"
+		"sky_harbour": return "Tier 5 · Sky Harbour"
 		_: return "Tier 0 · Derelict Cove"
 
 static func _tier_rank(t: String) -> int:

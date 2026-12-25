@@ -38,9 +38,11 @@ const BayAmbience = preload("res://game/bay/bay_ambience.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
+const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
 const HangarPanel = preload("res://game/bay/hangar_panel.gd")
+const SkyHarbourPanel = preload("res://game/bay/sky_harbour_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -100,12 +102,15 @@ var bay_ambience: BayAmbience
 var hubs: NeighbourHubs
 var fleet: BayFleet
 var outposts: BayOutposts
+var sky_harbour: BaySkyHarbour
 var visitor_panel: VisitorBoardPanel
 var hub_panel: HubPanel
 var hangar_panel: HangarPanel
+var sky_harbour_panel: SkyHarbourPanel
 var visitor_open := false
 var hub_open := false
 var hangar_open := false
+var sky_harbour_open := false
 var active_hub_id := ""
 var rig_anchor_id := ""
 var _logistics_summary := {}
@@ -331,6 +336,10 @@ func _make_world() -> void:
 	outposts.name = "BayOutposts"
 	add_child(outposts)
 	outposts.setup(npr)
+	sky_harbour = BaySkyHarbour.new()
+	sky_harbour.name = "BaySkyHarbour"
+	add_child(sky_harbour)
+	sky_harbour.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -508,6 +517,10 @@ func _make_hud() -> void:
 	layer.add_child(hangar_panel)
 	hangar_panel.action_chosen.connect(_on_hangar_action)
 	hangar_panel.close_requested.connect(func() -> void: _set_hangar_open(false))
+	sky_harbour_panel = SkyHarbourPanel.new()
+	layer.add_child(sky_harbour_panel)
+	sky_harbour_panel.action_chosen.connect(_on_sky_harbour_action)
+	sky_harbour_panel.close_requested.connect(func() -> void: _set_sky_harbour_open(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
@@ -555,6 +568,8 @@ func _start_session(args: PackedStringArray) -> void:
 	if fleet != null:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
+	if sky_harbour != null:
+		sky_harbour.sync_from_save(save, carrier, bay_builder)
 	if settings_panel != null:
 		settings_panel.sync_peaceful(save.peaceful_harbour)
 	pilot_walk.set_tool_slot(save.tool_slot)
@@ -859,6 +874,60 @@ func _on_hangar_action(action_id: String) -> void:
 			hangar_panel.set_status(reason)
 		flash(reason)
 
+func _set_sky_harbour_open(opened: bool) -> void:
+	sky_harbour_open = opened and mode == "foot" and sky_harbour != null and sky_harbour.has_mast(bay_builder)
+	if sky_harbour_panel != null:
+		sky_harbour_panel.visible = sky_harbour_open
+		if sky_harbour_open:
+			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, pilot_walk.surface_kind == "carrier")
+	audio_cues.sound("radio_click")
+
+func _on_sky_harbour_action(action_id: String) -> void:
+	if sky_harbour == null:
+		return
+	var res := {}
+	match action_id:
+		"dock_toggle":
+			res = sky_harbour.release_airship(carrier, save) if sky_harbour.dock_state != "patrol" else sky_harbour.call_airship(carrier, bay_builder, save)
+		"sky_smelt_bulk", "sky_rig_bulk":
+			res = sky_harbour.run_bulk_recipe(action_id, save)
+		"start_charter":
+			res = sky_harbour.start_charter(save)
+		"board_carrier":
+			if pilot_walk.surface_kind == "carrier" and sky_harbour.dock_state == "docked":
+				var base_p: Vector3 = sky_harbour.mast_pos(bay_builder) + Vector3(0.0, 0.0, 3.8)
+				var fy := FirstLightBay.walkable_floor(base_p)
+				base_p.y = fy if fy > -100.0 else FirstLightBay.DECK_Y
+				pilot_walk.enter(base_p, PI, "pontoon", "First Light Mooring Mast", base_p, Vector2(12000.0, 12000.0), base_p.y, sim.pos)
+				_set_sky_harbour_open(false)
+				audio_cues.sound("mooring")
+				flash("Rode Mooring Mast lift back to First Light Wharf.")
+				_save_now()
+				return
+			elif sky_harbour.dock_state == "docked":
+				var deck_p: Vector3 = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, 72.0))
+				pilot_walk.enter(deck_p, 0.0, "carrier", "CSS Sovereign Dawn (Moored)", deck_p, Vector2(12000.0, 12000.0), carrier.deck_world_y(), sim.pos)
+				_set_sky_harbour_open(false)
+				audio_cues.sound("mooring")
+				flash("Stepped aboard moored 310 m CSS Sovereign Dawn Flight Deck!")
+				_save_now()
+				return
+			else:
+				res = {"ok": false, "reason": "Moor CSS Sovereign Dawn [1] before boarding carrier deck"}
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		var msg := str(res.get("msg", "Done"))
+		flash(msg)
+		if sky_harbour_panel != null:
+			sky_harbour_panel.set_status(msg)
+			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, pilot_walk.surface_kind == "carrier")
+		_save_now()
+	else:
+		var reason := str(res.get("reason", "Unavailable"))
+		if sky_harbour_panel != null:
+			sky_harbour_panel.set_status(reason)
+		flash(reason)
+
 func _on_visitor_action(action_id: String) -> void:
 	if visitors == null:
 		return
@@ -963,6 +1032,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
 	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
 	keys[KEY_G] = Input.is_physical_key_pressed(KEY_G)
+	keys[KEY_K] = Input.is_physical_key_pressed(KEY_K)
 	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
 	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
 	keys[KEY_CTRL] = Input.is_physical_key_pressed(control_settings.key_for("fire_guns"))
@@ -1029,6 +1099,15 @@ func step_input(dt: float, input: Dictionary) -> void:
 		for i in h_map.size():
 			if pressed.has(KEY_1 + i):
 				_on_hangar_action(h_map[i])
+		return
+	if sky_harbour_open:
+		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_K) or pressed.has(KEY_F):
+			_set_sky_harbour_open(false)
+			return
+		var sh_map := ["dock_toggle", "sky_smelt_bulk", "sky_rig_bulk", "start_charter", "board_carrier"]
+		for i in sh_map.size():
+			if pressed.has(KEY_1 + i):
+				_on_sky_harbour_action(sh_map[i])
 		return
 	if pressed.has(KEY_N) and hubs != null:
 		var ct: Dictionary = hubs.cycle_compass_target()
@@ -1260,6 +1339,8 @@ func _try_place_active_piece() -> bool:
 	if fleet != null:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
+	if sky_harbour != null:
+		sky_harbour.sync_from_save(save, carrier, bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -1420,6 +1501,12 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		elif pressed.has(KEY_G):
 			_set_hangar_open(not hangar_open)
 			return
+		elif pressed.has(KEY_K):
+			if sky_harbour != null and sky_harbour.has_mast(bay_builder):
+				_set_sky_harbour_open(not sky_harbour_open)
+			else:
+				flash("Construct #21 Airship Mooring Mast [Tab -> Sky Mast] to open Sky Harbour ops.")
+			return
 		elif pressed.has(KEY_ESCAPE) and not rig_anchor_id.is_empty():
 			rig_anchor_id = ""
 			flash("Cleared cableway anchor.")
@@ -1463,6 +1550,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				return
 			if fleet != null and pilot_walk.travel_state == "ground" and fleet.near_hangar(pilot_walk.pos, bay_builder):
 				_set_hangar_open(true)
+				return
+			if sky_harbour != null and pilot_walk.travel_state == "ground" and (sky_harbour.near_mast(pilot_walk.pos, bay_builder) or (pilot_walk.surface_kind == "carrier" and sky_harbour.dock_state == "docked")):
+				_set_sky_harbour_open(true)
 				return
 			if hubs != null and pilot_walk.travel_state == "ground":
 				var nh: Dictionary = hubs.nearest_hub(pilot_walk.pos)
@@ -1665,6 +1755,13 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		_save_now()
 
 func _step_world(dt: float) -> void:
+	if sky_harbour != null:
+		sky_harbour.step(dt, clock, save, carrier, bay_builder)
+		if not sky_harbour.last_event_msg.is_empty():
+			flash(sky_harbour.last_event_msg)
+			audio_cues.sound("mooring")
+		if sky_harbour_open and sky_harbour_panel != null:
+			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, pilot_walk.surface_kind == "carrier")
 	carrier.tick(dt)
 	slipway_ambience.tick(dt)
 	if wreck_field != null:
@@ -1973,11 +2070,11 @@ func _update_hud(dt: float) -> void:
 					if not ep.is_empty():
 						var r_verb := ""
 						if rig_anchor_id.is_empty():
-							r_verb = "Anchor Cable at %s (%d spools)" % [str(ep["label"]), save.cable_spools]
+							r_verb = "Anchor Line (%d spools)" % save.cable_spools
 						elif rig_anchor_id == str(ep["id"]):
-							r_verb = "Cancel Cable Anchor"
+							r_verb = "Cancel Anchor"
 						else:
-							r_verb = "Link Cableway to %s (1 Spool)" % str(ep["label"])
+							r_verb = "Link Line (1 Spool)"
 						var p_rig := {"key": KEY_R, "key_label": "R", "verb": r_verb}
 						if pilot_walk.tool_slot == 1:
 							p_rig["key"] = KEY_F
@@ -2003,6 +2100,18 @@ func _update_hud(dt: float) -> void:
 							primary = p_out
 						else:
 							secondary.append(p_out)
+				if fleet != null and fleet.near_hangar(pilot_walk.pos, bay_builder):
+					var p_han := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Fleet Hangar [G]"}
+					if primary.is_empty():
+						primary = p_han
+					else:
+						secondary.append(p_han)
+				if sky_harbour != null and (sky_harbour.near_mast(pilot_walk.pos, bay_builder) or (pilot_walk.surface_kind == "carrier" and sky_harbour.dock_state == "docked")):
+					var p_sky := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Sky Harbour Mast [K]"}
+					if primary.is_empty():
+						primary = p_sky
+					else:
+						secondary.append(p_sky)
 				if pilot_walk.travel_state != "climb":
 					var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 					if not climb.is_empty():
