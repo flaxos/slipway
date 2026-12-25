@@ -40,6 +40,7 @@ const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
 const HangarPanel = preload("res://game/bay/hangar_panel.gd")
@@ -88,6 +89,7 @@ var bay: Node3D
 var grand_regions: Node3D
 var living_world: Node3D
 var frontier: ProcgenFrontier
+var frontier_content: FrontierContent
 var carrier = Leviathan.new()
 var carrier_view: Node3D
 var slipway_ambience = Slipway.new()
@@ -379,6 +381,10 @@ func _make_world() -> void:
 	frontier.name = "ProcgenFrontier"
 	add_child(frontier)
 	frontier.setup(npr)
+	frontier_content = FrontierContent.new()
+	frontier_content.name = "FrontierContent"
+	add_child(frontier_content)
+	frontier.set_poi_builder(frontier_content.build_chunk_poi)
 	living_world = LivingWorld.new()
 	living_world.name = "LivingWorld"
 	add_child(living_world)
@@ -576,6 +582,8 @@ func _start_session(args: PackedStringArray) -> void:
 		fleet.rebuild_from_save(save, bay_builder)
 	if sky_harbour != null:
 		sky_harbour.sync_from_save(save, carrier, bay_builder)
+	if frontier_content != null:
+		frontier_content.sync_from_save(save)
 	if settings_panel != null:
 		settings_panel.sync_peaceful(save.peaceful_harbour)
 	pilot_walk.set_tool_slot(save.tool_slot)
@@ -1347,6 +1355,8 @@ func _try_place_active_piece() -> bool:
 		fleet.rebuild_from_save(save, bay_builder)
 	if sky_harbour != null:
 		sky_harbour.sync_from_save(save, carrier, bay_builder)
+	if frontier_content != null:
+		frontier_content.sync_from_save(save)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -1682,6 +1692,14 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if not nhb.is_empty():
 				_set_hub_open(true, nhb)
 				return
+		if frontier_content != null and not frontier_content.nearest_interactable(skiff.pos, 48.0).is_empty():
+			var fres_b := frontier_content.interact_f(skiff.pos, 48.0, save, town_author)
+			if not fres_b.is_empty():
+				flash(str(fres_b.get("msg", fres_b.get("reason", ""))))
+				audio_cues.sound("mooring" if bool(fres_b.get("ok", false)) else "radio_click")
+				if bool(fres_b.get("ok", false)):
+					_save_now()
+				return
 		if wreck_field != null and skiff.cargo_count < 4:
 			var wc: Dictionary = wreck_field.nearest_crate(skiff.pos, 16.0)
 			if not wc.is_empty():
@@ -1725,11 +1743,28 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if not nhc.is_empty():
 				_set_hub_open(true, nhc)
 				return
-	if pressed.has(KEY_CTRL) and raids != null:
-		var gmsg: String = raids.fire_player_guns(sim.pos, sim.yaw, clock, bay_builder, save)
-		audio_cues.sound("cannon")
-		if not gmsg.is_empty():
-			flash(gmsg)
+		if pressed.has(KEY_F) and frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty() and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0):
+			var fres_c := frontier_content.interact_f(sim.pos, 64.0, save, town_author)
+			if not fres_c.is_empty():
+				flash(str(fres_c.get("msg", fres_c.get("reason", ""))))
+				audio_cues.sound("mooring" if bool(fres_c.get("ok", false)) else "radio_click")
+				if bool(fres_c.get("ok", false)):
+					_save_now()
+				return
+	if pressed.has(KEY_CTRL):
+		var hit_haven := {}
+		if frontier_content != null:
+			hit_haven = frontier_content.fire_at_haven(sim.pos, save)
+		if not hit_haven.is_empty():
+			audio_cues.sound("cannon")
+			flash(str(hit_haven.get("msg", "")))
+			if bool(hit_haven.get("cleared", false)):
+				_save_now()
+		elif raids != null:
+			var gmsg: String = raids.fire_player_guns(sim.pos, sim.yaw, clock, bay_builder, save)
+			audio_cues.sound("cannon")
+			if not gmsg.is_empty():
+				flash(gmsg)
 	var drift: Vector3 = sky_clock.wind_at(sim.pos, clock) + sky_clock.squall_wind_at(sim.pos, clock)
 	var deck_y: float = carrier.deck_height_at(sim.pos)
 	var runway_y: float = maxf(grand_regions.runway_height_at(sim.pos), deck_y)
@@ -1801,6 +1836,11 @@ func _step_world(dt: float) -> void:
 			flash(raids.last_event_msg)
 			if raids.state == "warning" or raids.state == "raid":
 				audio_cues.sound("radio_click")
+	if frontier_content != null:
+		frontier_content.step(dt, clock, focus_pos(), save)
+		if not frontier_content.last_event_msg.is_empty():
+			flash(frontier_content.last_event_msg)
+			audio_cues.sound("mooring")
 
 # ------------------------------------------------------------------------------------------------
 func _update_presentation(dt: float) -> void:
@@ -2161,6 +2201,12 @@ func _update_hud(dt: float) -> void:
 	elif hubs != null and (sim.wet or sim.speed < 18.0) and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}
+	elif frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty():
+		var f_poi := frontier_content.nearest_interactable(sim.pos, 64.0)
+		var f_lbl := "Salvage Rare Wreck" if str(f_poi["kind"]) == "wreck" else "Claim Frontier Island (3 Pl, 2 Ft, 2 Br)"
+		primary = {"key": KEY_F, "key_label": "F", "verb": f_lbl}
+	elif frontier_content != null and not save.peaceful_harbour and not frontier_content.nearest_active_haven(sim.pos, 260.0).is_empty():
+		primary = {"key": KEY_CTRL, "key_label": "Ctrl", "verb": "Engage Frontier Pirate Haven"}
 	elif can_step_ashore():
 		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step onto Sovereign Dawn Deck" if sim.on_deck else "Step ashore"}
 	elif sim.wet and sim.speed < 9.0:

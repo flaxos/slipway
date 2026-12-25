@@ -1244,3 +1244,23 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - South Sunbreak turquoise Frontier atoll plateau & seaside wharf tavern: [w2-04-south-atoll-frontier-dusk.png](evidence/w2-procgen-frontier/w2-04-south-atoll-frontier-dusk.png)
 
 **Deferred human validation and next dependency** — Interactive human playtest soaring across the Storm Wall transition and banking through procedural sandstone Frontier arches remains deferred to human validation. **Next ready dependency:** Sprint **W3 · Frontier content** (Frontier Pirate Havens, Rare Abyssal Wrecks, Claimable Frontier Islands, and Frontier Raids integrated into `BaySave` & `BayFleet`).
+
+## Sprint W3 · Frontier content (2026-12-25)
+
+**Version / files** — Interactive gameplay Points-of-Interest attached deterministically to streamed `ProcgenFrontier` chunks beyond the Storm Wall (`FrontierContent`: sunken **Rare Abyssal Wrecks** yielding `+4 Brass, +2 Caldera Silk, +2 Volcanic Ore`, defended **Frontier Pirate Havens** with orbiting Corsair Float-Raider patrols engageable via `[Ctrl]` nose guns while honouring `[F1] Peaceful Harbour` truce, and claimable **Frontier Island Outposts** built for `3 Planks, 2 Fittings, 2 Brass` generating ongoing `+Caldera Silk / +Volcanic Ore` convoy drops cleanly with zero invented scrip), persisted across `BaySave` (`frontier_claims`, `frontier_wrecks_looted`, `frontier_havens_cleared`) and evicted/respawned cleanly via `is_instance_valid` Variant guards on `feat/phase-c-frontier`:
+- Frontier POI & combat/convoy runtime: [game/frontier/frontier_content.gd](../game/frontier/frontier_content.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)
+- Verification suite: [tests/frontier_content_test.gd](../tests/frontier_content_test.gd)
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final edit under isolated `XDG_DATA_HOME`):**
+- [tests/frontier_content_test.gd](../tests/frontier_content_test.gd): **PASS** headless, native RTX 3060 Forward+ 1280×720 (`--captures=docs/evidence/w3-frontier-content`), and native `--low` Compatibility 1280×720 (verifies exact-once Abyssal Wreck salvage `+4 Brass, +2 Caldera Silk, +2 Volcanic Ore`, Corsair Haven `[Ctrl]` gun intercept `+3 Brass, +3 Scrap, +2 Fittings` & `Peaceful Harbour` truce suppression, claiming a Frontier Island Outpost with passive automated convoy cargo drops, `0 scrip` without trade, and cold reload persistence across all 3 states).
+- [tests/reusable_tech_test.gd](../tests/reusable_tech_test.gd), [tests/raids_defense_test.gd](../tests/raids_defense_test.gd), [tests/procgen_frontier_test.gd](../tests/procgen_frontier_test.gd): all **PASS** headless.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):** Vulkan Forward+ First Light Bay median **4.02 ms** (p95 **4.67 ms**), Chase sweep median **3.93 ms** (p95 **4.85 ms**, 3,107 calls, 441,562 primitives); OpenGL `--low` Compatibility First Light Bay median **4.78 ms** (p95 **6.52 ms**), Chase sweep median **4.61 ms** (p95 **5.28 ms**).
+- **Visually inspected native 1280×720 captures (`docs/evidence/w3-frontier-content/`):**
+  - Low-pass `Albatross` over sunken Rare Abyssal Wreck (`[F] Salvage Rare Wreck`): [w3-01-abyssal-wreck-salvage.png](evidence/w3-frontier-content/w3-01-abyssal-wreck-salvage.png)
+  - Frontier Pirate Haven crimson watchtower & orbiting Corsair Float-Raider (`[Ctrl] Engage`): [w3-02-pirate-haven-corsair-wing.png](evidence/w3-frontier-content/w3-02-pirate-haven-corsair-wing.png)
+  - Claimed Frontier Island brass extractor derrick with active supply drops: [w3-03-claimed-frontier-island.png](evidence/w3-frontier-content/w3-03-claimed-frontier-island.png)
+  - Cold save reload preserving claimed Frontier Derrick Tower & horizon skyline: [w3-04-cold-reload-claimed-frontier.png](evidence/w3-frontier-content/w3-04-cold-reload-claimed-frontier.png)
+
+**Deferred human validation and next dependency** — Interactive human playtest dogfighting Frontier Pirate Havens across procedurally placed sandstone arches remains deferred to human validation. **Next ready dependency:** Sprint **G5 · Scale & performance** (MultiMesh horizon impostors, HLOD distance budgets, streaming bounds verification, final dusk color pass, full end-to-end regression suite, updated `START_HERE.md` & Phase C stacked PR).

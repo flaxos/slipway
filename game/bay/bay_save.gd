@@ -33,6 +33,9 @@ var pieces: Array = []      # placed kit pieces (P2+)
 var rig_links: Array = []   # rigging haul cableways (P4+)
 var unlocked_blueprints: Array[String] = []
 var claimed_outposts: Array[String] = []
+var frontier_claims: Array[String] = []
+var frontier_wrecks_looted: Array[String] = []
+var frontier_havens_cleared: Array[String] = []
 var residents: Array = []   # hired dock crew (P5+)
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
 var sky_harbour_docked := false
@@ -63,6 +66,9 @@ func record() -> Dictionary:
 			"rig_links": rig_links.duplicate(true),
 			"unlocked_blueprints": unlocked_blueprints.duplicate(),
 			"claimed_outposts": claimed_outposts.duplicate(),
+			"frontier_claims": frontier_claims.duplicate(),
+			"frontier_wrecks_looted": frontier_wrecks_looted.duplicate(),
+			"frontier_havens_cleared": frontier_havens_cleared.duplicate(),
 			"residents": residents.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
 			"sky_harbour_docked": sky_harbour_docked,
@@ -209,6 +215,30 @@ func restore(data: Variant) -> bool:
 			if not raw_op is String or str(raw_op).is_empty():
 				return false
 			op_val.append(str(raw_op))
+	var fc_val: Array[String] = []
+	if b.has("frontier_claims"):
+		if not b["frontier_claims"] is Array:
+			return false
+		for raw_fc in b["frontier_claims"]:
+			if not raw_fc is String or str(raw_fc).is_empty():
+				return false
+			fc_val.append(str(raw_fc))
+	var fw_val: Array[String] = []
+	if b.has("frontier_wrecks_looted"):
+		if not b["frontier_wrecks_looted"] is Array:
+			return false
+		for raw_fw in b["frontier_wrecks_looted"]:
+			if not raw_fw is String or str(raw_fw).is_empty():
+				return false
+			fw_val.append(str(raw_fw))
+	var fh_val: Array[String] = []
+	if b.has("frontier_havens_cleared"):
+		if not b["frontier_havens_cleared"] is Array:
+			return false
+		for raw_fh in b["frontier_havens_cleared"]:
+			if not raw_fh is String or str(raw_fh).is_empty():
+				return false
+			fh_val.append(str(raw_fh))
 	var res_val: Array = []
 	if b.has("residents"):
 		if not b["residents"] is Array:
@@ -263,6 +293,9 @@ func restore(data: Variant) -> bool:
 	rig_links = rl_val
 	unlocked_blueprints = bp_val
 	claimed_outposts = op_val
+	frontier_claims = fc_val
+	frontier_wrecks_looted = fw_val
+	frontier_havens_cleared = fh_val
 	residents = res_val
 	supply_routes = sr_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
