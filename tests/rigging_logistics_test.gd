@@ -204,7 +204,10 @@ func run() -> void:
 	steer_walk(FirstLightBay.CENTER + Vector3(-18.0, FirstLightBay.BEACH_Y, 72.0), 360, true, 1.0)
 	scene.pilot_walk.yaw = PI
 	tap(KEY_B)
-	tap(KEY_TAB)  # Return from Page 2 back to Page 1 -> [0] watch_lantern_shack
+	for _t in 4:
+		if scene.build_idx < 10:
+			break
+		tap(KEY_TAB)  # Return from later pages back to Page 1 -> [0] watch_lantern_shack
 	tap(KEY_0)    # watch_lantern_shack (costs 4 driftwood, 2 scrap)
 	tap(KEY_F)
 	tap(KEY_B)

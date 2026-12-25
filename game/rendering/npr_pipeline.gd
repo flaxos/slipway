@@ -86,8 +86,8 @@ func apply_preset(world_root: Node3D, wanted_preset: String) -> void:
 		_env.adjustment_enabled = use_npr
 		if use_npr and active_lut != null:
 			_env.adjustment_color_correction = active_lut
-			_env.adjustment_contrast = 1.02
-			_env.adjustment_saturation = 1.03
+			_env.adjustment_contrast = 1.04
+			_env.adjustment_saturation = 1.06
 
 func update_biome_lut(pos: Vector3, force := false) -> void:
 	if _env == null or active_lut == null:

@@ -1,0 +1,345 @@
+extends "res://game/terrain/archipelago.gd"
+## Sprint W2 · Procedural Frontier Chunks Beyond the Outer Storm Wall.
+## Streams seeded, deterministic 900x900 m archipelago tiles constructed strictly from reusable
+## TerrainStamp primitives, KitVisuals port structures, and the 4 Grand Biome palettes.
+## Strictly avoids all authored landmarks and bounds memory via active chunk eviction.
+
+const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const Biomes = preload("res://game/biomes.gd")
+
+const CHUNK_SIZE := 900.0
+const FRONTIER_MIN_R := 4750.0  ## Past Storm Wall boundary, completely clear of all authored landmarks
+const LOAD_RING := 1            ## Loads 3x3 chunk neighbourhood (900m tiles -> ~2700m horizon)
+const KEEP_RING := 2            ## Evicts any chunk beyond 2 grid steps
+const WORLD_SEED := 241226
+
+var active_chunks: Dictionary = {}  ## Vector2i -> {node, spec, poi_state}
+var total_loaded := 0
+var total_unloaded := 0
+var _npr = null
+var _rock_mats: Dictionary = {}
+var _storm_wall_root: Node3D
+var _poi_callback: Callable = Callable()
+
+func setup(npr_pipeline) -> void:
+	_npr = npr_pipeline
+	_build_biome_rock_mats()
+	_build_storm_wall_markers()
+
+func set_poi_builder(cb: Callable) -> void:
+	_poi_callback = cb
+
+func _build_biome_rock_mats() -> void:
+	var base := shared_rock_material()
+	var tints := {
+		Biomes.SUNBREAK: Color("#7e8a70"),
+		Biomes.CALDERA: Color("#5e4838"),
+		Biomes.PIRATE_REEF: Color("#a85234"),
+		Biomes.CITADEL: Color("#4a5d76"),
+	}
+	for bid in tints:
+		if base is ShaderMaterial:
+			var dup := (base as ShaderMaterial).duplicate() as ShaderMaterial
+			dup.set_shader_parameter("base_tint", tints[bid])
+			_rock_mats[bid] = dup
+		else:
+			var sm := StandardMaterial3D.new()
+			sm.albedo_color = tints[bid]
+			sm.roughness = 0.88
+			_rock_mats[bid] = sm
+
+func _build_storm_wall_markers() -> void:
+	_storm_wall_root = Node3D.new()
+	_storm_wall_root.name = "StormWallBeacons"
+	add_child(_storm_wall_root)
+	var pylon_m := StandardMaterial3D.new()
+	pylon_m.albedo_color = Color("#39434c")
+	pylon_m.roughness = 0.65
+	pylon_m.metallic = 0.35
+	var glow_m := StandardMaterial3D.new()
+	glow_m.albedo_color = Color("#54f0c8")
+	glow_m.emission_enabled = true
+	glow_m.emission = Color("#54f0c8")
+	glow_m.emission_energy_multiplier = 2.0
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.6
+	cyl.bottom_radius = 3.4
+	cyl.height = 38.0
+	cyl.radial_segments = 8
+	var lantern := BoxMesh.new()
+	lantern.size = Vector3(2.8, 3.4, 2.8)
+	for i in 12:
+		var ang := float(i) * (TAU / 12.0) + 0.18
+		var pos := Vector3(cos(ang) * 4480.0, 0.0, sin(ang) * 4480.0)
+		var p_mi := MeshInstance3D.new()
+		p_mi.mesh = cyl
+		p_mi.material_override = pylon_m
+		p_mi.position = pos + Vector3(0.0, 17.0, 0.0)
+		_storm_wall_root.add_child(p_mi)
+		var l_mi := MeshInstance3D.new()
+		l_mi.mesh = lantern
+		l_mi.material_override = glow_m
+		l_mi.position = pos + Vector3(0.0, 37.5, 0.0)
+		_storm_wall_root.add_child(l_mi)
+	if _npr != null:
+		_npr.convert_subtree(_storm_wall_root)
+
+static func chunk_coord(world_pos: Vector3) -> Vector2i:
+	return Vector2i(
+		floori((world_pos.x + CHUNK_SIZE * 0.5) / CHUNK_SIZE),
+		floori((world_pos.z + CHUNK_SIZE * 0.5) / CHUNK_SIZE)
+	)
+
+static func chunk_center(cx: int, cz: int) -> Vector3:
+	return Vector3(float(cx) * CHUNK_SIZE, 0.0, float(cz) * CHUNK_SIZE)
+
+static func is_frontier_chunk(cx: int, cz: int) -> bool:
+	var c := chunk_center(cx, cz)
+	if Vector2(c.x, c.z).length() < FRONTIER_MIN_R:
+		return false
+	# Also ensure wide clearance around Highspire Citadel and Far Horizon massifs
+	if Vector2(c.x - Biomes.HIGHSPIRE_CITADEL.x, c.z - Biomes.HIGHSPIRE_CITADEL.z).length() < 920.0:
+		return false
+	if Vector2(c.x - 4350.0, c.z + 1450.0).length() < 780.0:
+		return false
+	if Vector2(c.x + 4350.0, c.z + 1850.0).length() < 780.0:
+		return false
+	return true
+
+static func _chunk_seed(cx: int, cz: int, salt := 0) -> int:
+	var h: int = (WORLD_SEED ^ (cx * 73856093) ^ (cz * 19349663) ^ (salt * 83492791)) & 0x7fffffff
+	return h if h != 0 else 1337
+
+## Deterministic pure blueprint for chunk (cx, cz). Guarantees identical output on repeated visits.
+static func describe_chunk(cx: int, cz: int) -> Dictionary:
+	if not is_frontier_chunk(cx, cz):
+		return {}
+	var c := chunk_center(cx, cz)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _chunk_seed(cx, cz, 1)
+	var biome_id: String = Biomes.dominant_id(c)
+	var crown_col := Color("#4e8758")
+	var arch_tag := "sunbreak_atoll"
+	match biome_id:
+		Biomes.CALDERA:
+			arch_tag = "caldera_spire"
+			crown_col = Color("#8f8358")
+		Biomes.PIRATE_REEF:
+			arch_tag = "arch_reef"
+			crown_col = Color("#a8653f")
+		Biomes.CITADEL:
+			arch_tag = "citadel_shanty"
+			crown_col = Color("#718899")
+
+	var stamps: Array[Dictionary] = []
+	var island_pos := c + Vector3(rng.randf_range(-160.0, 160.0), 0.0, rng.randf_range(-160.0, 160.0))
+	var main_h := rng.randf_range(26.0, 56.0)
+	var main_rx := rng.randf_range(38.0, 58.0)
+	var main_rz := rng.randf_range(34.0, 52.0)
+	var yaw := rng.randf_range(-PI, PI)
+
+	var dock_ang := rng.randf_range(-0.85, 0.85) + (PI if cx > 0 else 0.0)
+	var crown_y := main_h
+	# Primary island landform selected per biome & deterministic hash (never a blocky box!)
+	var pick := rng.randi() % 3
+	if biome_id == Biomes.PIRATE_REEF and pick == 0:
+		var arch_h := main_h * 0.65
+		crown_y = arch_h + 9.5
+		stamps.append({"kind": "sea_arch", "pos": island_pos, "span": rng.randf_range(38.0, 54.0), "height": arch_h, "yaw": yaw})
+	elif pick == 1:
+		stamps.append({"kind": "carved_mesa", "pos": island_pos, "half": Vector2(main_rx, main_rz), "height": main_h, "yaw": yaw, "cave_dir": dock_ang})
+	else:
+		stamps.append({"kind": "plateau", "pos": island_pos, "half": Vector2(main_rx, main_rz), "height": main_h, "yaw": yaw})
+
+	# Secondary jagged sea stack companions framing the cove
+	var stack_cnt := 2
+	for si in stack_cnt:
+		var ang := dock_ang + (1.25 if si == 0 else -1.35) + rng.randf_range(-0.25, 0.25)
+		var d := rng.randf_range(main_rx + 30.0, main_rx + 92.0)
+		var spos := island_pos + Vector3(cos(ang) * d, 0.0, sin(ang) * d)
+		stamps.append({"kind": "sea_stack", "pos": spos, "radius": rng.randf_range(15.0, 26.0), "height": rng.randf_range(24.0, 62.0), "phase": rng.randf_range(0.0, TAU)})
+
+	# Kit wharf, crane, watch shack & beacon cluster placed clearly on the seaward cove mouth & crown top
+	var d_rad := maxf(main_rx, main_rz) * 1.15 + 16.0
+	var dock_pos := island_pos + Vector3(cos(dock_ang) * d_rad, 1.05, sin(dock_ang) * d_rad)
+	var shore_fwd := Vector3(cos(dock_ang), 0.0, sin(dock_ang))
+	var shore_side := Vector3(-shore_fwd.z, 0.0, shore_fwd.x)
+	var kits: Array[Dictionary] = [
+		{"kit_id": "wharf_deck", "pos": dock_pos, "yaw": dock_ang},
+		{"kit_id": "wharf_deck", "pos": dock_pos + shore_fwd * 4.5, "yaw": dock_ang},
+		{"kit_id": "crane_davit", "pos": dock_pos + shore_fwd * 4.5 + shore_side * 1.4, "yaw": dock_ang + 0.5},
+		{"kit_id": "pylon_post", "pos": dock_pos - shore_side * 2.0, "yaw": dock_ang},
+		{"kit_id": "watch_lantern_shack", "pos": island_pos + Vector3(0.0, crown_y, 0.0), "yaw": dock_ang},
+		{"kit_id": "outpost_beacon", "pos": island_pos + shore_side * 8.0 + Vector3(0.0, crown_y, 0.0), "yaw": dock_ang},
+	]
+	if rng.randi() % 2 == 0:
+		kits.append({"kit_id": "tavern_hall", "pos": dock_pos - shore_fwd * 4.8 + shore_side * 3.8, "yaw": dock_ang})
+
+	# Deterministic Frontier Point-of-Interest (used in W3 content): 0=wreck, 1=haven, 2=outpost, 3=empty
+	var poi_roll := posmod(_chunk_seed(cx, cz, 7), 4)
+	var poi := "none"
+	if poi_roll == 0:
+		poi = "wreck"
+	elif poi_roll == 1:
+		poi = "haven"
+	elif poi_roll == 2:
+		poi = "outpost"
+
+	return {
+		"coord": Vector2i(cx, cz),
+		"id": "chunk_%d_%d" % [cx, cz],
+		"seed": rng.seed,
+		"biome_id": biome_id,
+		"archetype": arch_tag,
+		"crown_color": crown_col,
+		"center": c,
+		"island_pos": island_pos,
+		"island_height": main_h,
+		"dock_pos": dock_pos,
+		"stamps": stamps,
+		"kits": kits,
+		"poi": poi,
+	}
+
+func _load_chunk(key: Vector2i) -> void:
+	if active_chunks.has(key):
+		return
+	var spec := describe_chunk(key.x, key.y)
+	if spec.is_empty():
+		return
+	var root := Node3D.new()
+	root.name = "FrontierChunk_" + str(spec["id"])
+	add_child(root)
+
+	var bid := str(spec["biome_id"])
+	var rmat: Material = _rock_mats.get(bid, shared_rock_material())
+	var crown_col: Color = spec["crown_color"]
+
+	var st_arr: Array = spec["stamps"]
+	for i in st_arr.size():
+		var st: Dictionary = st_arr[i]
+		var kind := str(st["kind"])
+		var spos: Vector3 = st["pos"]
+		var lbl := "%s_%d" % [str(spec["id"]), i]
+		match kind:
+			"plateau":
+				TerrainStamp.build_plateau(root, Vector3.ZERO, lbl, spos, st["half"], float(st["height"]), rmat, crown_col, false)
+			"carved_mesa":
+				var hvec: Vector2 = st["half"]
+				var mh := float(st["height"])
+				var mesa_mi: MeshInstance3D = mesa_landform(lbl, spos, hvec, mh, float(st["yaw"]), 32, 16, 0.58, 0.34, float(st.get("cave_dir", 0.0)), 0.28, 0.0)
+				mesa_mi.material_override = rmat
+				if mesa_mi.get_parent() != null:
+					mesa_mi.reparent(root, false)
+				var crown_c := CylinderMesh.new()
+				crown_c.top_radius = hvec.x * 0.62
+				crown_c.bottom_radius = hvec.x * 0.66
+				crown_c.height = 0.8
+				crown_c.radial_segments = 16
+				var cmi := MeshInstance3D.new()
+				cmi.mesh = crown_c
+				var cm_mat := StandardMaterial3D.new()
+				cm_mat.albedo_color = crown_col
+				cm_mat.roughness = 0.88
+				cmi.material_override = cm_mat
+				cmi.position = spos + Vector3(0, mh + 0.1, 0)
+				root.add_child(cmi)
+			"sea_arch":
+				TerrainStamp.build_sea_arch(root, lbl, spos, float(st["span"]), float(st["height"]), float(st["yaw"]), rmat)
+			"sea_stack":
+				TerrainStamp.build_sea_stack(self, root, lbl, spos, float(st["radius"]), float(st["height"]), float(st["phase"]), rmat)
+
+	# Coastal sandbar apron at dock base so Kit wharf ties naturally into shoreline
+	var sand := MeshInstance3D.new()
+	var smesh := CylinderMesh.new()
+	smesh.top_radius = 18.0
+	smesh.bottom_radius = 28.0
+	smesh.height = 3.2
+	smesh.radial_segments = 16
+	sand.mesh = smesh
+	var sand_m := StandardMaterial3D.new()
+	sand_m.albedo_color = Palette.SAND_GOLD
+	sand_m.roughness = 0.94
+	sand.material_override = sand_m
+	sand.position = (spec["dock_pos"] as Vector3) * Vector3(1, 0, 1) + Vector3(0, -0.8, 0)
+	_tag_chunk_lod(sand, 1900.0)
+	root.add_child(sand)
+
+	var kit_arr: Array = spec["kits"]
+	for krec in kit_arr:
+		var kid := str(krec["kit_id"])
+		var knode: Node3D
+		if kid == "windmill_post":
+			knode = Node3D.new()
+			var mast := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.28; cm.bottom_radius = 0.45; cm.height = 8.0
+			mast.mesh = cm
+			var m_timb := StandardMaterial3D.new()
+			m_timb.albedo_color = Palette.TIMBER
+			mast.material_override = m_timb
+			mast.position = Vector3(0, 4.0, 0)
+			knode.add_child(mast)
+		else:
+			knode = KitVisuals.build_piece_node(kid, false, true)
+		knode.position = krec["pos"] as Vector3
+		knode.rotation.y = -float(krec["yaw"])
+		_tag_chunk_lod(knode, 1500.0)
+		root.add_child(knode)
+
+	var poi_meta := {}
+	if _poi_callback.is_valid():
+		poi_meta = _poi_callback.call(root, spec)
+	if _npr != null:
+		_npr.convert_subtree(root)
+	active_chunks[key] = {"node": root, "spec": spec, "poi": poi_meta}
+	total_loaded += 1
+
+func _unload_chunk(key: Vector2i) -> void:
+	if not active_chunks.has(key):
+		return
+	var entry: Dictionary = active_chunks[key]
+	var node: Node3D = entry["node"]
+	active_chunks.erase(key)
+	if node != null and is_instance_valid(node):
+		node.queue_free()
+	total_unloaded += 1
+
+static func _tag_chunk_lod(node: Node, max_dist: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.visibility_range_end = max_dist
+		gi.visibility_range_end_margin = 140.0
+	for c in node.get_children():
+		_tag_chunk_lod(c, max_dist)
+
+func update_streaming(focus_pos: Vector3, force_load := false) -> Dictionary:
+	var c_here := chunk_coord(focus_pos)
+	var loaded_now := 0
+	var unloaded_now := 0
+
+	# Evict stale chunks outside KEEP_RING so GPU & memory stay bounded!
+	var keys := active_chunks.keys()
+	for k in keys:
+		var kv: Vector2i = k
+		if maxi(absi(kv.x - c_here.x), absi(kv.y - c_here.y)) > KEEP_RING:
+			_unload_chunk(kv)
+			unloaded_now += 1
+
+	# Stream chunks near the frontier threshold (>= 3,800 m) or when explicitly forced
+	if force_load or Vector2(focus_pos.x, focus_pos.z).length() >= FRONTIER_MIN_R - CHUNK_SIZE * 1.15:
+		for dx in range(-LOAD_RING, LOAD_RING + 1):
+			for dz in range(-LOAD_RING, LOAD_RING + 1):
+				var key := Vector2i(c_here.x + dx, c_here.y + dz)
+				if is_frontier_chunk(key.x, key.y) and not active_chunks.has(key):
+					_load_chunk(key)
+					loaded_now += 1
+
+	return {
+		"active_chunks": active_chunks.size(),
+		"loaded_now": loaded_now,
+		"unloaded_now": unloaded_now,
+		"chunk": c_here,
+		"in_frontier": is_frontier_chunk(c_here.x, c_here.y),
+	}
