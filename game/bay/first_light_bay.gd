@@ -85,7 +85,12 @@ var _timber_dark: ShaderMaterial
 var _rust: Material
 var _sand: StandardMaterial3D
 var _glass_dead: StandardMaterial3D
+var _glass_lit: StandardMaterial3D
 var _rope: StandardMaterial3D
+var _wharf_lanterns: Array[MeshInstance3D] = []
+var _tier1_group: Node3D
+var _tier2_group: Node3D
+var _active_tier := "derelict_cove"
 
 static func _inside_surface(lp: Vector3, s: Array) -> bool:
 	if lp.x < float(s[0]) or lp.x > float(s[1]) or lp.z < float(s[2]) or lp.z > float(s[3]):
@@ -175,6 +180,11 @@ func _ready() -> void:
 	_rust = _make_rust()
 	_sand = _std(Color("#d9c08c"), 0.95)
 	_glass_dead = _std(Color("#3a4146"), 0.35)
+	_glass_lit = StandardMaterial3D.new()
+	_glass_lit.albedo_color = Color("#ffd479")
+	_glass_lit.emission_enabled = true
+	_glass_lit.emission = Color("#ffb347")
+	_glass_lit.emission_energy_multiplier = 2.0
 	_rope = _std(Color("#8a7350"), 0.92)
 	_build_landmass()
 	_build_beach()
@@ -186,6 +196,8 @@ func _ready() -> void:
 	_build_cliff_lookout_and_net()
 	_build_carry_crates()
 	_build_sign()
+	_build_tier_props()
+	set_tier_state("derelict_cove")
 
 func _std(col: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -309,10 +321,11 @@ func _build_wharf() -> void:
 	for corner in [Vector3(-6.2, 0, 5.8), Vector3(6.2, 0, 5.8), Vector3(-6.2, 0, 13.2), Vector3(6.2, 0, 13.2)]:
 		_cyl(wharf, 0.26, 0.3, 4.6, corner + Vector3(0, DECK_Y - 0.1, 0), _timber_dark, 7)
 		_cyl(wharf, 0.3, 0.3, 0.3, corner + Vector3(0, DECK_Y + 2.15, 0), _rope, 10)
-	# Dead harbour lanterns along the wharf (P5 will relight them as the bay comes alive).
+	# Dead harbour lanterns along the wharf (P5 relights them on Tier 1+).
+	_wharf_lanterns.clear()
 	for z in [46.0, 34.0, 22.0, 12.0]:
 		_cyl(wharf, 0.07, 0.09, 2.6, Vector3(1.95, DECK_Y + 1.3, z), _rust, 6)
-		_box(wharf, Vector3(0.32, 0.42, 0.32), Vector3(1.95, DECK_Y + 2.75, z), _glass_dead)
+		_wharf_lanterns.append(_box(wharf, Vector3(0.32, 0.42, 0.32), Vector3(1.95, DECK_Y + 2.75, z), _glass_dead))
 		_box(wharf, Vector3(0.42, 0.06, 0.42), Vector3(1.95, DECK_Y + 3.0, z), _rust)
 	# Mooring cleats and a frayed line trailing into the water.
 	for z in [10.5, 7.5]:
@@ -455,6 +468,57 @@ func _build_sign() -> void:
 	label.position = Vector3(0, 2.82, 0.08)
 	label.rotation.z = -0.06
 	post.add_child(label)
+
+func _build_tier_props() -> void:
+	_tier1_group = Node3D.new()
+	_tier1_group.name = "Tier1FishingSlip"
+	_tier1_group.visible = false
+	add_child(_tier1_group)
+	# Bright painted wooden fishing dory moored along west slip + hanging amber oil lantern on sign!
+	var hull_m := _std(Color("#c94a36"), 0.72)
+	var hull := SphereMesh.new()
+	hull.radius = 1.0
+	hull.height = 2.0
+	var dory := MeshInstance3D.new()
+	dory.mesh = hull
+	dory.material_override = hull_m
+	dory.scale = Vector3(1.25, 0.62, 3.6)
+	dory.position = Vector3(-9.8, 0.15, 29.0)
+	dory.rotation.y = 0.14
+	_tier1_group.add_child(dory)
+	_box(_tier1_group, Vector3(1.85, 0.12, 3.2), Vector3(-9.8, 0.52, 29.0), _timber, Vector3(0, 0.14, 0))
+	_cyl(_tier1_group, 0.07, 0.08, 3.2, Vector3(-9.8, 1.9, 29.8), _timber_dark, 6)
+	_box(_tier1_group, Vector3(0.28, 0.34, 0.28), Vector3(-9.8, 3.45, 29.8), _glass_lit)
+	_box(_tier1_group, Vector3(0.32, 0.38, 0.32), Vector3(-3.4, BEACH_Y + 3.5, 54.0), _glass_lit)
+
+	_tier2_group = Node3D.new()
+	_tier2_group.name = "Tier2SeaplaneWharf"
+	_tier2_group.visible = false
+	add_child(_tier2_group)
+	# Fairway golden channel beacons welcoming incoming seaplanes + Wharf pennant flag + festoons!
+	for bx in [-18.0, 20.0]:
+		for bz in [-26.0, -56.0]:
+			_cyl(_tier2_group, 0.48, 0.65, 1.1, Vector3(bx, 0.25, bz), _rust, 8)
+			_cyl(_tier2_group, 0.14, 0.16, 1.9, Vector3(bx, 1.5, bz), hull_m, 6)
+			_box(_tier2_group, Vector3(0.45, 0.50, 0.45), Vector3(bx, 2.55, bz), _glass_lit)
+	# Tall Wharf T-Head brass pennant mast + string of festoon lanterns overhead
+	_cyl(_tier2_group, 0.08, 0.12, 7.6, Vector3(5.6, DECK_Y + 3.8, 6.2), _timber, 7)
+	_box(_tier2_group, Vector3(2.4, 0.85, 0.06), Vector3(6.8, DECK_Y + 7.0, 6.2), _std(Palette.VERMILION, 0.8))
+	for zi in 7:
+		var zf := 12.0 + float(zi) * 6.0
+		_box(_tier2_group, Vector3(0.24, 0.28, 0.24), Vector3(-1.85, DECK_Y + 3.1, zf), _glass_lit)
+
+func set_tier_state(tier: String) -> void:
+	_active_tier = tier
+	var lit := tier != "derelict_cove"
+	var lmat: Material = _glass_lit if lit else _glass_dead
+	for m in _wharf_lanterns:
+		if m != null and is_instance_valid(m):
+			m.material_override = lmat
+	if _tier1_group != null:
+		_tier1_group.visible = lit
+	if _tier2_group != null:
+		_tier2_group.visible = tier in ["seaplane_wharf", "trading_port", "sky_harbour"]
 
 func _build_sea_ladder() -> void:
 	# Rusted iron & oak Sea Ladder bolted to west side of Wharf T-Head down into swim water.

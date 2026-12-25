@@ -32,6 +32,8 @@ const WreckField = preload("res://game/world/wreck_field.gd")
 const Workbench = preload("res://game/kit/workbench.gd")
 const WorkbenchPanel = preload("res://game/kit/workbench_panel.gd")
 const BayLogistics = preload("res://game/bay/bay_logistics.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -85,6 +87,9 @@ var pilot_walk: PilotWalk
 var skiff: BaySkiff
 var bay_builder: BayBuilder
 var logistics: BayLogistics
+var visitors: BayVisitors
+var visitor_panel: VisitorBoardPanel
+var visitor_open := false
 var rig_anchor_id := ""
 var _logistics_summary := {}
 var wreck_field: WreckField
@@ -285,6 +290,10 @@ func _make_world() -> void:
 	logistics.name = "BayLogistics"
 	add_child(logistics)
 	logistics.setup(npr)
+	visitors = BayVisitors.new()
+	visitors.name = "BayVisitors"
+	add_child(visitors)
+	visitors.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -450,6 +459,10 @@ func _make_hud() -> void:
 	layer.add_child(workbench_panel)
 	workbench_panel.recipe_chosen.connect(_on_craft_recipe)
 	workbench_panel.close_requested.connect(func() -> void: _set_workbench_open(false))
+	visitor_panel = VisitorBoardPanel.new()
+	layer.add_child(visitor_panel)
+	visitor_panel.action_chosen.connect(_on_visitor_action)
+	visitor_panel.close_requested.connect(func() -> void: _set_visitor_open(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
@@ -484,6 +497,9 @@ func _start_session(args: PackedStringArray) -> void:
 	if logistics != null:
 		logistics.load_from_save(save, bay, bay_builder)
 		_logistics_summary = logistics.hud_summary()
+	if visitors != null:
+		visitors.evaluate_tier(save, bay_builder, bay)
+		visitors.sync_residents(save, bay_builder)
 	pilot_walk.set_tool_slot(save.tool_slot)
 	if mode == "foot":
 		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
@@ -698,6 +714,39 @@ func _set_workbench_open(opened: bool) -> void:
 			workbench_panel.sync_from(save)
 	audio_cues.sound("radio_click")
 
+func _set_visitor_open(opened: bool) -> void:
+	visitor_open = opened and mode == "foot"
+	if visitor_panel != null:
+		visitor_panel.visible = visitor_open
+		if visitor_open:
+			visitor_panel.sync_from(save, visitors, bay_builder)
+	audio_cues.sound("radio_click")
+
+func _on_visitor_action(action_id: String) -> void:
+	if visitors == null:
+		return
+	var res := {}
+	if action_id == "bp_tier2_social":
+		res = visitors.buy_blueprint("bp_tier2_social", save)
+	elif action_id == "hire_crew":
+		res = visitors.hire_next_resident(save, bay_builder)
+	else:
+		res = visitors.execute_trade(action_id, save)
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		var msg := str(res.get("msg", "Done"))
+		flash(msg)
+		visitors.evaluate_tier(save, bay_builder, bay)
+		if visitor_panel != null:
+			visitor_panel.set_status(msg)
+			visitor_panel.sync_from(save, visitors, bay_builder)
+		_save_now()
+	else:
+		var reason := str(res.get("reason", "Unavailable"))
+		if visitor_panel != null:
+			visitor_panel.set_status(reason)
+		flash(reason)
+
 func _on_craft_recipe(recipe_id: String) -> void:
 	var res: Dictionary = Workbench.craft(recipe_id, save, bay_builder)
 	if bool(res.get("ok", false)):
@@ -773,6 +822,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_Q] = Input.is_physical_key_pressed(control_settings.key_for("tool_next"))
 	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
 	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
+	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
 	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
 	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
@@ -806,6 +856,18 @@ func step_input(dt: float, input: Dictionary) -> void:
 		for i in Workbench.RECIPES.size():
 			if pressed.has(KEY_1 + i):
 				_on_craft_recipe(str(Workbench.RECIPES[i]["id"]))
+		return
+	if visitor_open:
+		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_T) or pressed.has(KEY_F):
+			_set_visitor_open(false)
+			return
+		for i in BayVisitors.TRADES.size():
+			if pressed.has(KEY_1 + i):
+				_on_visitor_action(str(BayVisitors.TRADES[i]["id"]))
+		if pressed.has(KEY_4):
+			_on_visitor_action("bp_tier2_social")
+		if pressed.has(KEY_5):
+			_on_visitor_action("hire_crew")
 		return
 	clock += dt
 	flash_time = maxf(0.0, flash_time - dt)
@@ -962,7 +1024,7 @@ func _update_build_ghost() -> void:
 	_build_ghost_pos = snap["pos"]
 	_build_ghost_yaw = float(snap["yaw"])
 	_build_ghost_snapped = bool(snap["snapped"])
-	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources)
+	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints)
 	_build_ghost_valid = bool(chk["ok"])
 	_build_ghost_reason = str(chk["reason"])
 	if _build_ghost == null or not is_instance_valid(_build_ghost) or _build_ghost_id != str(kp.id):
@@ -1015,6 +1077,12 @@ func _try_place_active_piece() -> bool:
 	npr.convert_subtree(rec.get("node"))
 	if logistics != null:
 		logistics.refresh_endpoints(bay, bay_builder)
+	if visitors != null:
+		var old_tier := save.tier
+		var new_tier := visitors.evaluate_tier(save, bay_builder, bay)
+		if new_tier != old_tier:
+			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(new_tier))
+		visitors.sync_residents(save, bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -1147,6 +1215,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		elif pressed.has(KEY_R):
 			_try_rig_interact()
 			return
+		elif pressed.has(KEY_T):
+			_set_visitor_open(not visitor_open)
+			return
 		elif pressed.has(KEY_ESCAPE) and not rig_anchor_id.is_empty():
 			rig_anchor_id = ""
 			flash("Cleared cableway anchor.")
@@ -1176,6 +1247,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			var wb := _near_workbench()
 			if not wb.is_empty() and pilot_walk.travel_state == "ground":
 				_set_workbench_open(true)
+				return
+			if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
+				_set_visitor_open(true)
 				return
 			var salv := _nearest_salvage_node()
 			if not salv.is_empty() and pilot_walk.travel_state == "ground":
@@ -1345,8 +1419,15 @@ func _step_world(dt: float) -> void:
 	slipway_ambience.tick(dt)
 	if wreck_field != null:
 		wreck_field.tick(clock, dt)
+	var haul_mult := 1.0
+	if visitors != null:
+		visitors.step(dt, clock, save, bay_builder, bay)
+		haul_mult = visitors.haul_speed_multiplier(save)
+		if not visitors.tier_just_promoted.is_empty():
+			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(visitors.tier_just_promoted))
+			visitors.tier_just_promoted = ""
 	if logistics != null:
-		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id if mode == "foot" else "", pilot_walk.pos + Vector3(0.0, 1.35, 0.0))
+		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id if mode == "foot" else "", pilot_walk.pos + Vector3(0.0, 1.35, 0.0), haul_mult)
 
 # ------------------------------------------------------------------------------------------------
 func _update_presentation(dt: float) -> void:
@@ -1544,6 +1625,8 @@ func _update_hud(dt: float) -> void:
 		elif pilot_walk.surface_kind == "carrier":
 			phase = "Carrier Deck"
 	cockpit_hud.set_cable_gauge(save.cable_spools, maxi(4, save.cable_spools))
+	if visitors != null:
+		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0))
 	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools)
 	cockpit_hud.update_flight_instruments(phase, spd, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle if mode == "craft" else 0.0, 1.0, false, (sim.on_step and mode == "craft"))
 	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
@@ -1625,6 +1708,14 @@ func _update_hud(dt: float) -> void:
 							primary = p_rig
 						else:
 							secondary.append(p_rig)
+				if visitors != null and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
+					var p_vis := {"key": KEY_T, "key_label": "T", "verb": "Open Visitor Trade & Crew Board"}
+					if primary.is_empty():
+						p_vis["key"] = KEY_F
+						p_vis["key_label"] = ControlSettings.key_label(control_settings.key_for("interact"))
+						primary = p_vis
+					else:
+						secondary.append(p_vis)
 				if pilot_walk.travel_state != "climb":
 					var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 					if not climb.is_empty():
@@ -1660,7 +1751,8 @@ func _update_hud(dt: float) -> void:
 	if mode == "craft":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 	cockpit_hud.update_prompts(primary, secondary, coach, dt)
-	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · derelict cove" if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])
+	var tier_cue := BayVisitors.tier_label(save.tier).get_slice(" · ", 1).to_lower()
+	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · %s" % tier_cue if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])
 	cockpit_hud.tick_radio(dt)
 
 # ------------------------------------------------------------------------------------------------

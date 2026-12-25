@@ -14,6 +14,7 @@ extends Resource
 @export var requires_water := false
 @export var requires_land := false
 @export var min_tier := 0
+@export var requires_blueprint := false
 @export var max_hp := 100
 @export var function_tags: Array[String] = []
 ## Array of {"id": String, "offset": Vector3, "dir": Vector3, "accepts": Array[String]}
@@ -34,6 +35,7 @@ static func create(spec: Dictionary) -> Resource:
 	kp.requires_water = bool(spec.get("requires_water", false))
 	kp.requires_land = bool(spec.get("requires_land", false))
 	kp.min_tier = int(spec.get("min_tier", 0))
+	kp.requires_blueprint = bool(spec.get("requires_blueprint", false))
 	kp.max_hp = int(spec.get("max_hp", 100))
 	var tags: Array[String] = []
 	for t in spec.get("function_tags", []):

@@ -152,10 +152,12 @@ func resolve_snap(cursor_pos: Vector3, user_yaw: float, piece: Resource, max_sna
 				snapped = true
 	return {"pos": best_pos, "yaw": best_yaw, "snapped": snapped}
 
-func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}) -> Dictionary:
+func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = []) -> Dictionary:
 	if piece == null:
 		return {"ok": false, "reason": "No piece selected"}
 	if not town_author:
+		if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
+			return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]"}
 		for k in piece.cost:
 			if int(resources.get(k, 0)) < int(piece.cost[k]):
 				return {"ok": false, "reason": "Need %s" % piece.cost_text()}
@@ -176,7 +178,8 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false, bay_save = null) -> Dictionary:
 	var piece := KitCatalog.get_piece(kit_id)
 	var res: Dictionary = bay_save.resources if bay_save != null else {}
-	var chk := can_place(piece, pos, town_author, res)
+	var bps: Array = bay_save.unlocked_blueprints if bay_save != null else []
+	var chk := can_place(piece, pos, town_author, res, bps)
 	if not bool(chk["ok"]):
 		return {}
 	if not town_author and bay_save != null:

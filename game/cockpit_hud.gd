@@ -15,6 +15,7 @@ var control_hint: Label
 
 var craft_badge: Label
 var region_badge: Label
+var harbour_badge: Label
 var logistics_badge: Label
 var weather_badge: Label
 var scrip_badge: Label
@@ -162,6 +163,12 @@ func _build_top_left() -> void:
 	region_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
 	region_badge.add_theme_font_size_override("font_size", 11)
 	stack.add_child(region_badge)
+
+	harbour_badge = Label.new()
+	harbour_badge.text = "FIRST LIGHT · TIER 0 DERELICT COVE"
+	harbour_badge.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	harbour_badge.add_theme_font_size_override("font_size", 11)
+	stack.add_child(harbour_badge)
 
 	cue = Label.new()
 	cue.custom_minimum_size.x = 388
@@ -572,7 +579,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"rope_bridge": "Bridge", "stairs_flight": "Stairs", "pylon_post": "Pylon",
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
-		"cliff_cargo_lift": "Cliff Hoist",
+		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -665,6 +672,17 @@ func set_tow_gauge(tension: float, caption_txt: String) -> void:
 	tow_override_active = true
 	tow_override_val = clampf(tension, 0.0, 1.0)
 	tow_override_label = caption_txt
+
+func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_state: String, visitor_name: String) -> void:
+	if harbour_badge == null:
+		return
+	var v_bit := ""
+	if visitor_state == "docked":
+		v_bit = "  ·  ✈ %s DOCKED [T]" % visitor_name
+	elif visitor_state == "approaching":
+		v_bit = "  ·  ✈ %s INBOUND" % visitor_name
+	harbour_badge.text = "%s  ·  Crew %d/%d%s" % [tier_txt.to_upper(), crew_count, berths, v_bit]
+	harbour_badge.add_theme_color_override("font_color", Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
 
 func update_logistics_hud(summary: Dictionary, spools: int) -> void:
 	if logistics_badge == null:

@@ -538,7 +538,7 @@ func _place_span(seg: MeshInstance3D, a: Vector3, b: Vector3) -> void:
 	seg.basis = Basis(right, up, fwd)
 	seg.scale = Vector3(1.0, length, 1.0)
 
-func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO) -> Dictionary:
+func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0) -> Dictionary:
 	_bay_save = save
 	var active_count := 0
 	var idle_count := 0
@@ -550,7 +550,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 		if is_active:
 			active_count += 1
 			var prev_p := float(l.get("progress", 0.0))
-			var next_p := prev_p + dt / CYCLE_SECONDS
+			var next_p := prev_p + (dt * maxf(0.25, speed_mult)) / CYCLE_SECONDS
 			if next_p >= 1.0:
 				next_p = fmod(next_p, 1.0)
 				_credit_delivery(l, save, clock)

@@ -30,6 +30,8 @@ var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
 var rig_links: Array = []   # rigging haul cableways (P4+)
+var unlocked_blueprints: Array[String] = []
+var residents: Array = []   # hired dock crew (P5+)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -54,6 +56,8 @@ func record() -> Dictionary:
 			"cable_spools": cable_spools,
 			"pieces": pieces.duplicate(true),
 			"rig_links": rig_links.duplicate(true),
+			"unlocked_blueprints": unlocked_blueprints.duplicate(),
+			"residents": residents.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -169,6 +173,25 @@ func restore(data: Variant) -> bool:
 				"to_id": str(ld["to_id"]),
 				"progress": clampf(float(ld.get("progress", 0.0)), 0.0, 1.0),
 			})
+	var bp_val: Array[String] = []
+	if b.has("unlocked_blueprints"):
+		if not b["unlocked_blueprints"] is Array:
+			return false
+		for raw_bp in b["unlocked_blueprints"]:
+			if not raw_bp is String or str(raw_bp).is_empty():
+				return false
+			bp_val.append(str(raw_bp))
+	var res_val: Array = []
+	if b.has("residents"):
+		if not b["residents"] is Array:
+			return false
+		for raw_res in b["residents"]:
+			if not raw_res is Dictionary:
+				return false
+			var rd: Dictionary = raw_res
+			if not rd.get("id") is String or not rd.get("name") is String or not rd.get("role") is String:
+				return false
+			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"])})
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -189,6 +212,8 @@ func restore(data: Variant) -> bool:
 	cable_spools = sp_val
 	pieces = (b["pieces"] as Array).duplicate(true)
 	rig_links = rl_val
+	unlocked_blueprints = bp_val
+	residents = res_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

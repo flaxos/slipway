@@ -247,6 +247,34 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			_cyl(root, 0.35, 0.35, 0.8, Vector3(-1.35, 2.2, 1.35), copper, 10)
 			_box(root, Vector3(0.30, 0.34, 0.30), Vector3(1.42, 4.45, -1.42), glow)
 
+		"tavern_hall":
+			for cx in [-2.5, 2.5]:
+				for cz in [-2.3, 2.3]:
+					_cyl(root, 0.16, 0.20, 3.4, Vector3(cx, -1.7, cz), timber_dark, 7)
+					_cyl(root, 0.12, 0.13, 3.2, Vector3(cx, 1.6, cz), timber, 7)
+			_box(root, Vector3(5.5, 0.22, 5.1), Vector3(0, -0.11, 0), timber)
+			_box(root, Vector3(4.4, 2.6, 3.8), Vector3(0, 1.3, 0.3), timber_dark)
+			for gx in [-1.2, 1.2]:
+				_box(root, Vector3(0.95, 1.05, 0.10), Vector3(gx, 1.55, -1.62), glow)
+			_box(root, Vector3(2.8, 0.9, 0.75), Vector3(0, 0.45, -2.05), timber)
+			for side in [-1.0, 1.0]:
+				_box(root, Vector3(3.15, 0.18, 5.5), Vector3(side * 1.45, 3.35, 0), roof, Vector3(0, 0, -side * 0.38))
+			_cyl(root, 0.18, 0.22, 1.7, Vector3(-1.4, 4.05, 1.2), copper, 8)
+			for lx in [-2.0, -0.7, 0.7, 2.0]:
+				_box(root, Vector3(0.24, 0.30, 0.24), Vector3(lx, 2.75, -2.35), glow)
+
+		"crew_bunkhouse":
+			for cx in [-1.95, 1.95]:
+				for cz in [-1.95, 1.95]:
+					_cyl(root, 0.14, 0.18, 3.4, Vector3(cx, -1.7, cz), timber_dark, 7)
+			_box(root, Vector3(4.36, 0.20, 4.36), Vector3(0, -0.10, 0), timber)
+			_box(root, Vector3(3.5, 2.3, 3.4), Vector3(0, 1.15, 0.1), timber)
+			for gx in [-0.95, 0.95]:
+				_box(root, Vector3(0.75, 0.85, 0.10), Vector3(gx, 1.35, -1.62), glow)
+			for side in [-1.0, 1.0]:
+				_box(root, Vector3(2.55, 0.16, 4.3), Vector3(side * 1.12, 2.82, 0), roof, Vector3(0, 0, -side * 0.40))
+			_box(root, Vector3(0.30, 0.36, 0.30), Vector3(0, 2.15, -1.95), glow)
+
 		_:
 			_box(root, Vector3(3.0, 1.0, 3.0), Vector3(0, 0.5, 0), timber)
 
