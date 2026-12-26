@@ -25,6 +25,10 @@ const GrandRegions = preload("res://game/grand_regions.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const LeviathanView = preload("res://game/leviathan_view.gd")
+const CombatHarpoon = preload("res://game/combat_harpoon.gd")
+const CombatView = preload("res://game/combat_view.gd")
+const SkyFortress = preload("res://game/sky_fortress.gd")
+const SkyFortressView = preload("res://game/sky_fortress_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const BaySkiff = preload("res://game/world/bay_skiff.gd")
@@ -97,6 +101,16 @@ var frontier_content: FrontierContent
 var horizon_impostors: HorizonImpostors
 var carrier = Leviathan.new()
 var carrier_view: Node3D
+var combat = CombatHarpoon.new()
+var combat_view: Node3D
+var fortress = SkyFortress.new()
+var fortress_view: Node3D
+var ironhook_salvages_claimed := 0
+var _helm_power := 0.0
+var _helm_alt := 0.0
+var _helm_turn := 0.0
+var _prev_combat_defeats := 0
+var _prev_combat_prizes := 0
 var slipway_ambience = Slipway.new()
 var hub_views := {}
 var _hub_people: Array[Dictionary] = []
@@ -312,6 +326,8 @@ func person(parent: Node3D, coat: Color) -> Node3D:
 	return person_root
 
 func focus_pos() -> Vector3:
+	if mode == "carrier":
+		return carrier.pos + Vector3.UP * Leviathan.DECK_OFFSET_Y
 	if mode == "boat" and skiff != null:
 		return skiff.pos
 	return pilot_walk.pos if mode == "foot" else sim.pos
@@ -472,6 +488,12 @@ func _make_world() -> void:
 	carrier_view = LeviathanView.new()
 	carrier_view.name = "SovereignDawn"
 	add_child(carrier_view)
+	combat_view = CombatView.new()
+	combat_view.name = "SandboxCombatView"
+	add_child(combat_view)
+	fortress_view = SkyFortressView.new()
+	fortress_view.name = "TheIronhookDreadnought"
+	add_child(fortress_view)
 
 func _make_clouds() -> void:
 	cloud_mat = ShaderMaterial.new()
@@ -1038,7 +1060,7 @@ func _sync_map_panel() -> void:
 		return
 	var ct := _active_compass_target()
 	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
-	map_panel.sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, focus_pos(), heading, str(ct["name"]), ct["pos"] as Vector3)
+	map_panel.sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, focus_pos(), heading, str(ct["name"]), ct["pos"] as Vector3, fortress)
 
 func _set_map_open(opened: bool) -> void:
 	map_open = opened
@@ -1216,6 +1238,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
 	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
 	keys[KEY_G] = Input.is_physical_key_pressed(KEY_G)
+	keys[KEY_H] = Input.is_physical_key_pressed(KEY_H)
 	keys[KEY_K] = Input.is_physical_key_pressed(KEY_K)
 	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
 	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
@@ -1336,6 +1359,8 @@ func step_input(dt: float, input: Dictionary) -> void:
 		_step_foot(dt, input, pressed)
 	elif mode == "boat":
 		_step_boat(dt, input, pressed)
+	elif mode == "carrier":
+		_step_carrier(dt, input, pressed)
 	else:
 		_step_craft(dt, input, pressed)
 	_step_world(dt)
@@ -1547,6 +1572,8 @@ func set_town_author(enabled: bool) -> void:
 			studio_panel.select_tab("kit")
 			studio_panel.visible = true
 			_sync_studio_panel()
+		if cockpit_hud != null and cockpit_hud.get("radio_card") != null:
+			cockpit_hud.radio_card.visible = false
 	else:
 		if studio_panel != null:
 			studio_panel.visible = false
@@ -2084,6 +2111,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		elif pressed.has(KEY_Z) and pilot_walk.travel_state == "ground":
 			if _try_ride_zipline_or_lift():
 				return
+		elif pressed.has(KEY_H):
+			if toggle_carrier_helm():
+				return
 
 		if pressed.has(KEY_E):
 			if near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos)):
@@ -2272,7 +2302,172 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
 	pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, skiff.speed, dt)
 
+func can_take_carrier_helm() -> bool:
+	if mode == "carrier":
+		return true
+	if mode == "foot" and (pilot_walk.surface_kind == "carrier" or carrier.is_on_deck(pilot_walk.pos)):
+		return true
+	if mode == "craft" and (sim.on_deck or carrier.is_on_deck(sim.pos)):
+		return true
+	return false
+
+func toggle_carrier_helm() -> bool:
+	if mode == "carrier":
+		carrier.helm_active = false
+		_helm_power = 0.0
+		_helm_alt = 0.0
+		_helm_turn = 0.0
+		mode = "foot"
+		var deck_p: Vector3 = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, 10.0))
+		pilot_walk.enter(deck_p, carrier.yaw, "carrier", "CSS Sovereign Dawn", carrier.pos, Vector2(Leviathan.DECK_HALF_WID, Leviathan.DECK_HALF_LEN), carrier.deck_world_y(), sim.pos)
+		audio_cues.sound("mooring")
+		flash("Auto-helm engaged on CSS Sovereign Dawn — stepped out onto flight deck (press [E] to board %s)." % CRAFT_NAME)
+		_save_now()
+		return true
+	if not can_take_carrier_helm():
+		return false
+	if build_mode:
+		set_build_mode(false)
+	if sky_harbour != null and sky_harbour.dock_state == "docked":
+		sky_harbour.dock_state = "patrol"
+	carrier.external_control = false
+	carrier.helm_active = true
+	if carrier.is_on_deck(sim.pos) or sim.on_deck:
+		carrier.plane_parked = true
+		sim.on_deck = true
+		sim.speed = 0.0
+		carrier.parked_local = carrier.world_to_local(sim.pos)
+		carrier.parked_local.y = Leviathan.DECK_OFFSET_Y + 1.05
+		carrier.parked_local_yaw = wrapf(sim.yaw - carrier.yaw, -PI, PI)
+	if mode == "foot":
+		pilot_walk.exit()
+	mode = "carrier"
+	audio_cues.sound("mooring")
+	flash("Helm of 310 m CSS Sovereign Dawn! W/S Throttle · A/D Rudder · ↑/↓ Altitude · Space/Ctrl 6-Gun Broadside · H/E Disembark.")
+	return true
+
+func _step_carrier(dt: float, input: Dictionary, pressed: Dictionary) -> void:
+	if pressed.has(KEY_H):
+		toggle_carrier_helm()
+		return
+	if pressed.has(KEY_E):
+		carrier.helm_active = false
+		_helm_power = 0.0
+		_helm_alt = 0.0
+		_helm_turn = 0.0
+		mode = "craft"
+		if carrier.plane_parked:
+			sim.pos = carrier.local_to_world(carrier.parked_local)
+			sim.yaw = wrapf(carrier.yaw + carrier.parked_local_yaw, -PI, PI)
+			sim.on_deck = true
+			sim.wet = false
+			sim.speed = maxf(0.0, carrier.speed)
+		audio_cues.sound("prop")
+		flash("Launched to %s cockpit on CSS Sovereign Dawn runway — firewall W to scramble!" % CRAFT_NAME)
+		return
+	var p_in := float(input.get("power", 0.0))
+	if absf(p_in) < 0.01:
+		p_in = float(input.get("walk", 0.0))
+	var t_in := float(input.get("turn", 0.0))
+	if absf(t_in) < 0.01:
+		t_in = float(input.get("walk_turn", 0.0))
+	_helm_power = p_in
+	_helm_alt = float(input.get("nose", 0.0))
+	_helm_turn = t_in
+	if pressed.has(KEY_SPACE) or pressed.has(KEY_CTRL):
+		if save.peaceful_harbour:
+			flash("Peaceful Harbour is ON — carrier broadsides standing down.")
+		else:
+			var bres: Dictionary = fortress.fire_carrier_broadside(carrier, combat)
+			flash(str(bres.get("message", "")))
+			if bool(bres.get("ok", false)):
+				audio_cues.sound("cannon")
+
+func _fire_craft_harpoon() -> Dictionary:
+	var fwd := Vector3(sin(sim.yaw) * cos(sim.pitch), sin(sim.pitch), -cos(sim.yaw) * cos(sim.pitch)).normalized()
+	# 1) Strike 195 m Sky-Dreadnought "The Ironhook" (balloons / dorsal flak / belly vault) outside Sunbreak Truce!
+	if not save.peaceful_harbour and fortress.boss_alive and sim.pos.distance_to(fortress.boss_pos) <= 245.0:
+		if combat.in_safe_haven(sim.pos):
+			flash("SLIPWAY TRUCE: Harpoon combat lock active inside neutral Sunbreak Shoals.")
+			return {"ok": false, "truce": true}
+		var hres: Dictionary = fortress.try_harpoon_strike(sim.pos, fwd)
+		if bool(hres.get("handled", false)):
+			combat.effects.append({"kind": "explosion" if bool(hres.get("broken", false) or hres.get("defeated", false)) else "spark", "pos": hres.get("pos", fortress.boss_pos), "ttl": 0.6})
+			audio_cues.sound("cannon")
+			_sync_ironhook_salvage_drop()
+			flash(str(hres.get("message", "Harpoon struck The Ironhook!")))
+			return hres
+	# 2) Tether & yank Bay Corsair Raiders during active raid
+	if raids != null and not raids.raiders.is_empty():
+		var best_r := {}
+		var best_d := 165.0
+		for r in raids.raiders:
+			if float(r.get("hp", 0.0)) <= 0.0:
+				continue
+			var rp: Vector3 = r["pos"]
+			var to_r: Vector3 = rp - (sim.pos as Vector3)
+			var d: float = to_r.length()
+			if d < best_d and to_r.normalized().dot(fwd) >= 0.65:
+				best_d = d
+				best_r = r
+		if not best_r.is_empty():
+			best_r["hp"] = maxf(0.0, float(best_r["hp"]) - 45.0)
+			combat.effects.append({"kind": "spark", "pos": best_r["pos"], "ttl": 0.55})
+			audio_cues.sound("mooring")
+			flash("Harpoon tethered Corsair raider (-45 HP, speed yanked)!")
+			return {"ok": true, "mode": "raid_tether"}
+	# 3) Roaming outer-region Corsair Skiffs / Pirate Gunboat / Charter Convoy via CombatHarpoon (physical salvage, 0 scrip!)
+	if not save.peaceful_harbour:
+		var cres: Dictionary = combat.fire_harpoon(sim.pos, fwd)
+		if bool(cres.get("ok", false)) or bool(cres.get("truce", false)):
+			audio_cues.sound("mooring" if bool(cres.get("ok", false)) else "radio_click")
+			_sync_combat_salvage_drops()
+			flash(str(cres.get("message", "")))
+			return cres
+	# 4) Long-range Wreck Field Pod grapple (68 m harpoon reach!)
+	if wreck_field != null and craft_slung_crates.size() < 2 and sim.pos.y <= 48.0:
+		var wc: Dictionary = wreck_field.nearest_crate(sim.pos, 68.0)
+		if not wc.is_empty():
+			wreck_field.collect_crate(str(wc["id"]))
+			craft_slung_crates.append({"id": str(wc["id"]), "yield": (wc["yield"] as Dictionary).duplicate()})
+			audio_cues.sound("mooring")
+			flash("Harpoon reeled Brass Wreck Pod onto wing sling (%d/2)!" % craft_slung_crates.size())
+			return {"ok": true, "mode": "wreck_grapple"}
+	# 5) Aerial cliff/outpost rigging anchor bolt (85 m reach)
+	if logistics != null and _try_rig_interact_at(sim.pos, 85.0, 48.0):
+		return {"ok": true, "mode": "rig_anchor"}
+	flash("Harpoon fired clear — aim at The Ironhook, a Corsair, a Wreck Pod, or an Outpost Rig.")
+	return {"ok": false}
+
+func _sync_ironhook_salvage_drop() -> void:
+	if int(fortress.dreadnoughts_sunk) > ironhook_salvages_claimed:
+		var drops: int = int(fortress.dreadnoughts_sunk) - ironhook_salvages_claimed
+		ironhook_salvages_claimed = int(fortress.dreadnoughts_sunk)
+		save.resources["brass"] = mini(99999, int(save.resources.get("brass", 0)) + 6 * drops)
+		save.resources["volcanic_ore"] = mini(99999, int(save.resources.get("volcanic_ore", 0)) + 4 * drops)
+		save.resources["caldera_silk"] = mini(99999, int(save.resources.get("caldera_silk", 0)) + 4 * drops)
+		if logistics != null:
+			logistics.sync_stockpiles(save)
+		audio_cues.sound("mooring")
+		flash("THE IRONHOOK VAULT CRACKED! Salvaged +%d Brass, +%d Volcanic Ore, +%d Caldera Silk (trade for scrip!)." % [6 * drops, 4 * drops, 4 * drops])
+		_save_now()
+
+func _sync_combat_salvage_drops() -> void:
+	var new_def: int = int(combat.pirates_defeated) - _prev_combat_defeats
+	var new_prz: int = int(combat.prizes_snatched) - _prev_combat_prizes
+	if new_def > 0 or new_prz > 0:
+		_prev_combat_defeats = int(combat.pirates_defeated)
+		_prev_combat_prizes = int(combat.prizes_snatched)
+		var mats: int = new_def + new_prz
+		save.resources["scrap"] = mini(99999, int(save.resources.get("scrap", 0)) + 2 * mats)
+		save.resources["brass"] = mini(99999, int(save.resources.get("brass", 0)) + mats)
+		if logistics != null:
+			logistics.sync_stockpiles(save)
+
 func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
+	if pressed.has(KEY_H):
+		if toggle_carrier_helm():
+			return
 	if pressed.has(KEY_E):
 		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 105.0:
 			_unload_craft_cargo()
@@ -2280,7 +2475,11 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			return
 	if pressed.has(KEY_R):
 		_try_rig_interact_at(sim.pos, 42.0, 34.0)
-	if pressed.has(KEY_F) or pressed.has(KEY_SHIFT):
+	if pressed.has(KEY_SHIFT):
+		var h_out := _fire_craft_harpoon()
+		if bool(h_out.get("ok", false)) or bool(h_out.get("handled", false)) or bool(h_out.get("truce", false)):
+			return
+	if pressed.has(KEY_F):
 		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
 			_unload_craft_cargo()
 			return
@@ -2317,6 +2516,18 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			flash(str(hit_haven.get("msg", "")))
 			if bool(hit_haven.get("cleared", false)):
 				_save_now()
+		elif raids != null and not raids.raiders.is_empty():
+			var gmsg: String = raids.fire_player_guns(sim.pos, sim.yaw, clock, bay_builder, save)
+			audio_cues.sound("cannon")
+			if not gmsg.is_empty():
+				flash(gmsg)
+		elif not save.peaceful_harbour:
+			var fwd_g := Vector3(sin(sim.yaw) * cos(sim.pitch), sin(sim.pitch), -cos(sim.yaw) * cos(sim.pitch)).normalized()
+			var gres: Dictionary = combat.fire_nose_guns(sim.pos, fwd_g)
+			if bool(gres.get("ok", false)):
+				audio_cues.sound("cannon")
+			elif bool(gres.get("truce", false)):
+				flash(str(gres.get("message", "")))
 		elif raids != null:
 			var gmsg: String = raids.fire_player_guns(sim.pos, sim.yaw, clock, bay_builder, save)
 			audio_cues.sound("cannon")
@@ -2360,7 +2571,17 @@ func _step_world(dt: float) -> void:
 			audio_cues.sound("mooring")
 		if sky_harbour_open and sky_harbour_panel != null:
 			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, pilot_walk.surface_kind == "carrier")
-	carrier.tick(dt)
+	carrier.tick(dt, _helm_power if mode == "carrier" else 0.0, _helm_alt if mode == "carrier" else 0.0, _helm_turn if mode == "carrier" else 0.0)
+	if mode == "carrier" and carrier.plane_parked:
+		sim.pos = carrier.local_to_world(carrier.parked_local)
+		sim.yaw = wrapf(carrier.yaw + carrier.parked_local_yaw, -PI, PI)
+	if not save.peaceful_harbour:
+		var fp_c := focus_pos()
+		var safe_c: bool = combat.in_safe_haven(fp_c)
+		combat.tick(dt, fp_c, safe_c, carrier.pos, mode == "carrier", false)
+		fortress.tick(dt, combat, fp_c, safe_c, carrier.pos)
+		_sync_ironhook_salvage_drop()
+		_sync_combat_salvage_drops()
 	slipway_ambience.tick(dt)
 	if wreck_field != null:
 		wreck_field.tick(clock, dt)
@@ -2450,6 +2671,10 @@ func _update_camera(dt: float, forward: Vector3) -> void:
 			var height := 2.4 if pilot_walk.travel_state == "swim" else 3.1
 			goal = pilot_walk.pos - wf * dist + Vector3.UP * height
 			look = pilot_walk.pos + wf * 2.5 + Vector3.UP * (0.95 if pilot_walk.travel_state == "swim" else 1.45)
+	elif mode == "carrier":
+		var cf: Vector3 = carrier.forward()
+		goal = carrier.pos - cf * 195.0 + Vector3.UP * 82.0
+		look = carrier.pos + cf * 55.0 + Vector3.UP * 14.0
 	elif mode == "boat" and skiff != null:
 		var bf := Vector3(sin(skiff.yaw), 0.0, -cos(skiff.yaw))
 		goal = skiff.pos - bf * 9.2 + Vector3.UP * 4.1
@@ -2480,6 +2705,10 @@ func _snap_camera() -> void:
 		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 		cam.position = pilot_walk.pos - wf * 6.4 + Vector3.UP * 3.1
 		cam.look_at(pilot_walk.pos + wf * 2.5 + Vector3.UP * 1.45)
+	elif mode == "carrier":
+		var cf: Vector3 = carrier.forward()
+		cam.position = carrier.pos - cf * 195.0 + Vector3.UP * 82.0
+		cam.look_at(carrier.pos + cf * 55.0 + Vector3.UP * 14.0)
 	elif mode == "boat" and skiff != null:
 		var bf := Vector3(sin(skiff.yaw), 0.0, -cos(skiff.yaw))
 		cam.position = skiff.pos - bf * 9.2 + Vector3.UP * 4.1
@@ -2590,6 +2819,14 @@ func _sync_world_views(dt: float) -> void:
 		outposts.tick(dt)
 	living_world.tick(clock, carrier, dt)
 	carrier_view.sync(carrier, clock, dt)
+	if combat_view != null:
+		combat_view.visible = not save.peaceful_harbour
+		if combat_view.visible:
+			combat_view.sync(combat, focus_pos(), dt)
+	if fortress_view != null:
+		fortress_view.visible = (not save.peaceful_harbour) and fortress.boss_alive
+		if fortress_view.visible:
+			fortress_view.sync(fortress, clock, dt, focus_pos())
 	for hp in _hub_people:
 		var ap: AnimationPlayer = hp.get("anim") as AnimationPlayer
 		if ap != null and is_instance_valid(ap):
@@ -2608,7 +2845,9 @@ func _sync_world_views(dt: float) -> void:
 func _update_hud(dt: float) -> void:
 	var fp := focus_pos()
 	var mode_lbl := "On foot"
-	if mode == "craft":
+	if mode == "carrier":
+		mode_lbl = "CSS Sovereign Dawn · Helm"
+	elif mode == "craft":
 		mode_lbl = str(BayFleet.CRAFT_SPECS.get(save.craft_id, BayFleet.CRAFT_SPECS["albatross"])["name"])
 	elif mode == "boat":
 		mode_lbl = SKIFF_NAME
@@ -2621,7 +2860,7 @@ func _update_hud(dt: float) -> void:
 		cargo_kg = float(skiff.cargo_count) * 140.0
 	cockpit_hud.update_header(mode_lbl, save.scrip, cargo_kg, sky_clock.report_at(clock), flash_time > 0.0,
 		str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
-	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
+	var heading: float = carrier.yaw if mode == "carrier" else (sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw))
 	var ct := _active_compass_target()
 	var c_pos: Vector3 = ct["pos"]
 	var c_name: String = str(ct["name"])
@@ -2793,8 +3032,20 @@ func _update_hud(dt: float) -> void:
 								primary = p_lf
 							else:
 								secondary.append(p_lf)
+			if pilot_walk.surface_kind == "carrier":
+				var p_hlm := {"key": KEY_H, "key_label": "H", "verb": "Take CSS Sovereign Dawn Helm"}
+				if primary.is_empty():
+					primary = p_hlm
+				else:
+					secondary.append(p_hlm)
 			if primary.is_empty():
 				coach = "W/S move · Shift sprint · F salvage · B build kit · E board %s/%s" % [SKIFF_NAME, CRAFT_NAME]
+	elif mode == "carrier":
+		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
+		primary = {"key": KEY_SPACE, "key_label": "Space/Ctrl", "verb": "Fire 6-Gun Brass Broadside"}
+		secondary.append({"key": KEY_E, "key_label": "E", "verb": "Launch %s from Deck" % CRAFT_NAME})
+		secondary.append({"key": KEY_H, "key_label": "H", "verb": "Step onto Carrier Deck"})
+		coach = "W/S Carrier Throttle · A/D Rudder · ↑/↓ Alt (160–450 m) · Space/Ctrl 6-Gun Broadside"
 	elif mode == "boat":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		if skiff != null and skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
@@ -2850,11 +3101,14 @@ func _update_hud(dt: float) -> void:
 # ------------------------------------------------------------------------------------------------
 func capture_state() -> void:
 	save.clock = clock
-	save.mode = mode
+	save.mode = "foot" if mode == "carrier" else mode
 	save.tool_slot = pilot_walk.tool_slot
 	if mode == "foot":
 		save.foot_pos = pilot_walk.pos
 		save.foot_yaw = pilot_walk.yaw
+	elif mode == "carrier":
+		save.foot_pos = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, 10.0))
+		save.foot_yaw = carrier.yaw
 	if skiff != null:
 		save.skiff = skiff.snapshot()
 	if bay_builder != null:
