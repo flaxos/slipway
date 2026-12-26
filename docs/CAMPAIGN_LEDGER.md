@@ -1,5 +1,29 @@
 # Slipway & Spire campaign ledger
 
+## First Light Bay · First trader and stack consolidation
+
+**Build** — Godot 4.4.1. This branch descends from E3 (`c848236`) and contains all 35 open PR heads from #2 through #36. The baseline is 56 commits ahead of `main` (`4e23391`).
+
+**Player change** — Fresh games face the beach, Jack directs the player to salvage, and the on-foot HUD shows walking, building and trading controls. Hand-harvested piles retain their remaining charges and visuals across reload. Existing v1 saves open with fresh piles when they lack a salvage record.
+
+**Proof** — The replay walks from the normal spawn, harvests with F, opens Build Kit and aims with the mouse cursor to place a Shipwright Workbench and Fuel Dock. It watches Capt. Mara dock, mills and sells planks for 22 scrip, and returns along the wharf. Reload restores both builds, the Fishing Slip visuals, trade balance, depleted and partly harvested piles, and trader arrivals. The first placement took 18.10 seconds and the visitor docked at 25.50 seconds of simulated play, below the 180 and 900 second targets. Scrip stayed at zero up to the first sale.
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --audio-driver Dummy --resolution 1280x720 --quit-after 100 -- --no-save
+    mkdir -p /tmp/slipway-first-trader-shots
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/first_trader_test.gd -- --capture-dir=/tmp/slipway-first-trader-shots
+
+For Compatibility, add `--low` before the other launcher args and use a separate capture directory.
+
+**Headless verification** — First trader, bay boot, salvage/workbench, visitors/residents, campaign loop metrics and reusable tech all exited 0. The campaign gate reported 36.6 s to first placement, 44.1 s to first visitor, 60.0 s for rig delivery and a 48.0 s raid warning, with tiers 0–5 and trade-only scrip passing.
+
+**Native verification** — The normal launcher and both 1280×720 RTX 3060 replays exited 0 with disposable XDG roots. The normal save checksum matched before and after, and the no-save boot created no bay file. Godot logged an ObjectDB shutdown warning, and the Low replay also reported two GL texture leaks at shutdown.
+
+- Forward+ [before construction](evidence/first-trader/first-light-before.png) and [after the first trade](evidence/first-trader/first-light-after.png)
+- Compatibility [before construction](evidence/first-trader/low-first-light-before.png) and [after the first trade](evidence/first-trader/low-first-light-after.png)
+
+No human playtest was run. A future civilian sprint can exercise the Tavern and Bunkhouse path beyond the first trade using the same input-driven approach.
+
 ## S1 · Lanterns in the Kettle · 20 December 2026
 
 **Build** — Godot 4.4.1 Compatibility, career logbook v2. The launcher is `./play.sh`. Use `./play.sh -- --lanterns-preview` at the restored lift, or `./play.sh -- --no-save` from Jack’s. Normal logbooks were outside test scope.

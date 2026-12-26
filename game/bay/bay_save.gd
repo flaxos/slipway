@@ -5,6 +5,7 @@ extends RefCounted
 ## rejected file is never overwritten (the game boots fresh with saving blocked instead).
 ## Writes go to a temporary file that is validated and then renamed over the real save.
 
+const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Flight = preload("res://game/flight.gd")
 
 const FORMAT := "slipway-bay"
@@ -29,6 +30,7 @@ var owned_craft: Array[String] = ["albatross"]
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
 var resources := {}
+var salvage_spent: Dictionary = {}  # hand-harvested charges by stable beach pile ID
 var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
@@ -64,6 +66,7 @@ func record() -> Dictionary:
 		"bay": {
 			"tier": tier,
 			"resources": resources.duplicate(),
+			"salvage_spent": salvage_spent.duplicate(),
 			"scrip": scrip,
 			"trade_income": trade_income,
 			"cable_spools": cable_spools,
@@ -168,6 +171,13 @@ func restore(data: Variant) -> bool:
 	for r in RESOURCES:
 		var amount: Variant = (res as Dictionary).get(r)
 		if not _is_whole(amount) or int(amount) < 0 or int(amount) > 99999:
+			return false
+	var spent: Variant = b.get("salvage_spent", {})
+	if not spent is Dictionary:
+		return false
+	for id in spent:
+		var count: Variant = spent[id]
+		if not id is String or id.is_empty() or not _is_whole(count) or int(count) < 0 or int(count) > FirstLightBay.SALVAGE_CHARGES:
 			return false
 	if not _is_whole(b.get("scrip")) or not _is_whole(b.get("trade_income")):
 		return false
@@ -369,6 +379,7 @@ func restore(data: Variant) -> bool:
 	tier = str(b["tier"])
 	for r in RESOURCES:
 		resources[r] = int((res as Dictionary)[r])
+	salvage_spent = (spent as Dictionary).duplicate()
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
 	cable_spools = sp_val

@@ -155,6 +155,7 @@ var plane: Node3D
 var _held_crate: Dictionary = {}
 
 # P2 Build Mode & D4 World/Town Author Studio (F9)
+var _footer_mode := ""
 var build_mode := false
 var town_author := false
 var studio_tab := "kit"  ## "kit" | "stamps" | "prefabs"
@@ -686,7 +687,6 @@ func _make_hud() -> void:
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
 	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
-	cockpit_hud.control_hint.text = control_settings.footer_summary()
 
 # ------------------------------------------------------------------------------------------------
 func _start_session(args: PackedStringArray) -> void:
@@ -712,6 +712,9 @@ func _start_session(args: PackedStringArray) -> void:
 	if skiff != null and not save.skiff.is_empty():
 		skiff.restore(save.skiff)
 	mode = save.mode
+	for pile in bay.salvage_nodes:
+		pile["charges"] = int(pile["max_charges"]) - int(save.salvage_spent.get(pile["id"], 0))
+		bay.sync_salvage_pile(pile)
 	if terrain_stamps != null:
 		terrain_stamps.load_from_save(save)
 	if bay_builder != null:
@@ -751,7 +754,7 @@ func _start_session(args: PackedStringArray) -> void:
 	if save_blocked:
 		flash("Your bay logbook couldn’t be read, so it’s been left untouched. This session won’t save.")
 	elif load_status == "missing":
-		show_radio("First Light Bay — a cold cove with a rotten wharf and your battered Albatross. Walk the wharf, board her with E, and see what’s out there.")
+		show_radio("Welcome to First Light Bay. Follow the wharf to the beach for timber and scrap. Build a fuel dock and we’ll have our first trader.")
 
 func flash(message: String) -> void:
 	flash_text = message
@@ -1227,7 +1230,7 @@ func _unload_craft_cargo() -> int:
 	return cnt
 
 func _on_controls_changed() -> void:
-	cockpit_hud.control_hint.text = control_settings.footer_summary()
+	cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot")
 	npr.apply_preset(self, control_settings.graphics_preset)
 	_update_conditions(true)
 	if not no_save and not force_low_cli:
@@ -1471,20 +1474,18 @@ func _harvest_salvage_node(sn: Dictionary) -> void:
 	if sn.is_empty() or int(sn.get("charges", 0)) <= 0:
 		return
 	sn["charges"] = int(sn["charges"]) - 1
+	save.salvage_spent[sn["id"]] = int(sn["max_charges"]) - int(sn["charges"])
 	var yld: Dictionary = sn.get("yield", {})
 	var parts: Array[String] = []
 	for k in yld:
 		var amt := int(yld[k])
 		save.resources[k] = int(save.resources.get(k, 0)) + amt
 		parts.append("+%d %s" % [amt, str(k).capitalize()])
-	var n: Node3D = sn.get("node")
-	if n != null:
-		var sc := 0.35 + 0.65 * (float(sn["charges"]) / maxf(1.0, float(sn["max_charges"])))
-		n.scale = Vector3.ONE * sc
-		n.visible = int(sn["charges"]) > 0
+	bay.sync_salvage_pile(sn)
 	pilot_walk.swing_tool()
 	audio_cues.sound("mooring")
 	flash("Salvaged %s (%s)." % [str(sn["label"]), ", ".join(parts)])
+	_save_now()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not build_mode or settings_open or map_open or workbench_open or visitor_open or hub_open or hangar_open or sky_harbour_open:
@@ -2609,11 +2610,14 @@ func _step_world(dt: float) -> void:
 		wreck_field.tick(clock, dt)
 	var haul_mult := 1.0
 	if visitors != null:
+		var was_docked := visitors.visitor_state == "docked"
 		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics)
 		haul_mult = visitors.haul_speed_multiplier(save)
 		if not visitors.tier_just_promoted.is_empty():
 			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(visitors.tier_just_promoted))
 			visitors.tier_just_promoted = ""
+		elif not was_docked and visitors.visitor_state == "docked":
+			flash("%s has docked. Press T to open the trade board." % visitors.current_captain_name())
 		elif not visitors.last_job_msg.is_empty():
 			flash(visitors.last_job_msg)
 	if logistics != null:
@@ -2871,7 +2875,29 @@ func _sync_world_views(dt: float) -> void:
 	var salv_on: bool = logistics != null and not logistics.links.is_empty()
 	audio_cues.sync_spatial_harbour(zep_p, w_int, salv_on, w_int > 0.1, Blackwater.dreadnought_pos(clock))
 
+func _first_harbour_hint() -> String:
+	if save.trade_income > 0 or pilot_walk.travel_state != "ground":
+		return ""
+	var offset: Vector3 = pilot_walk.pos - FirstLightBay.CENTER
+	if absf(offset.x) > 50.0 or offset.z < 0.0 or offset.z > 96.0:
+		return ""
+	var build_key := ControlSettings.key_label(control_settings.key_for("build_mode"))
+	if bay_builder.count_with_tag("workbench") == 0:
+		if save.resources["driftwood"] < 7 or save.resources["scrap"] < 4:
+			return "Beach salvage · Driftwood at the end of the wharf · Rusted boiler farther inland"
+		return "[%s] Build Kit · [8] Shipwright Workbench · Aim at the beach or near the old wharf" % build_key
+	if bay_builder.count_with_tag("fuel") == 0:
+		if save.resources["driftwood"] < 2 or save.resources["scrap"] < 2:
+			return "Salvage 2 driftwood and 2 scrap for the fuel dock"
+		return "[%s] Build Kit · [9] Fuel Dock · A lit fuel dock draws a trader" % build_key
+	if visitors.visitor_state == "docked":
+		return "[T] Trade with %s · Mill timber on the workbench to sell planks" % visitors.current_captain_name().get_slice(" (", 0)
+	return "The fuel beacon is lit · Watch the water for a trader"
+
 func _update_hud(dt: float) -> void:
+	if mode != _footer_mode:
+		_footer_mode = mode
+		cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot")
 	var fp := focus_pos()
 	var mode_lbl := "On foot"
 	if mode == "carrier":
@@ -3021,11 +3047,9 @@ func _update_hud(dt: float) -> void:
 							primary = p_rig
 						else:
 							secondary.append(p_rig)
-				if visitors != null and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
+				if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
 					var p_vis := {"key": KEY_T, "key_label": "T", "verb": "Open Visitor Trade & Crew Board"}
 					if primary.is_empty():
-						p_vis["key"] = KEY_F
-						p_vis["key_label"] = ControlSettings.key_label(control_settings.key_for("interact"))
 						primary = p_vis
 					else:
 						secondary.append(p_vis)
@@ -3080,7 +3104,7 @@ func _update_hud(dt: float) -> void:
 				else:
 					secondary.append(p_hlm)
 			if primary.is_empty():
-				coach = "W/S move · Shift sprint · F salvage · B build kit · E board %s/%s" % [SKIFF_NAME, CRAFT_NAME]
+				coach = _first_harbour_hint()
 	elif mode == "carrier":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		primary = {"key": KEY_SPACE, "key_label": "Space/Ctrl", "verb": "Fire 6-Gun Brass Broadside"}

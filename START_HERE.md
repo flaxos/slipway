@@ -8,7 +8,7 @@ Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot) spanning 
     ./play.sh --low             # Compatibility Low preset (OpenGL, skips Forward+ outlines/LUTs)
     ./play.sh -- --no-save      # disposable session: nothing is read from or written to your bay save
 
-You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside.
+You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside. Follow the wharf inland for driftwood and boiler scrap. Use **B**, then **8** for the Shipwright Workbench or **9** for the Fuel Dock. Aim near the existing wharf or on the beach, then press **F** or click when the preview turns mint. When the trader docks, mill driftwood into planks at the workbench and open the trade board with **T**.
 
 | Where | Keys |
 |---|---|
@@ -19,9 +19,13 @@ You start **on foot** on the rotten wharf of **First Light Bay**, south-west of 
 | Afloat / On Carrier Deck | Taxi alongside a dock, or land on **CSS Sovereign Dawn** deck (`50 m` moored or airborne), slow down and press **E** to step ashore |
 | Anywhere | **M** Interactive Bay & Claims Map (**1–9** or click to pin compass), **F1** controls, axes, `Peaceful Harbour` toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
 
-Your bay saves to `user://slipway-bay-v1.json` when you board, step ashore, land, build, claim sites, every few seconds, and on a normal window close. Corrupted files are rejected untouched. Control preferences live separately in `user://slipway-controls-v1.json`.
+Your bay saves to `user://slipway-bay-v1.json` when you salvage from the beach, board, step ashore, land, build, claim sites, every few seconds, and on a normal window close. Corrupted files are rejected untouched. Control preferences live separately in `user://slipway-controls-v1.json`.
 
 ## Tests
+
+Replay the first trader from a new disposable save:
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd
 
 Always use an isolated user-data folder so your real bay save is never touched:
 

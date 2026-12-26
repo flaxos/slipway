@@ -20,9 +20,10 @@ const MOORING_YAW := 0.0
 ## Weathered utility Harbour Skiff moors on the sheltered west flank of the wharf.
 const SKIFF_MOORING := CENTER + Vector3(-5.2, 0.0, 17.5)
 const SKIFF_MOORING_YAW := 0.0
-## New saves start on foot at the head of the wharf, looking out over the cove at the seaplane.
+## New saves start on foot at the head of the wharf, facing the beach salvage.
 const FOOT_SPAWN := CENTER + Vector3(-0.6, 1.05, 31.0)
-const FOOT_SPAWN_YAW := 0.34
+const FOOT_SPAWN_YAW := PI
+const SALVAGE_CHARGES := 4
 const BEACH_Y := 1.25
 const DECK_Y := 1.05
 const LOOKOUT_Y := 10.6
@@ -471,8 +472,8 @@ func _build_salvage_piles() -> void:
 			"label": str(spec["label"]),
 			"world_pos": CENTER + (spec["pos"] as Vector3),
 			"yield": (spec["yield"] as Dictionary).duplicate(),
-			"charges": 4,
-			"max_charges": 4,
+			"charges": SALVAGE_CHARGES,
+			"max_charges": SALVAGE_CHARGES,
 			"cooldown": 0.0,
 			"node": pile,
 		})
@@ -489,6 +490,12 @@ func _build_salvage_piles() -> void:
 			pile.add_child(heap)
 			for j in 4:
 				_box(pile, Vector3(1.2, 0.06, 0.7), Vector3(sin(float(j) * 2.0) * 0.9, 0.5 + float(j) * 0.12, cos(float(j) * 1.4) * 0.8), _rust, Vector3(0.4 * float(j), float(j), 0.2))
+
+func sync_salvage_pile(pile: Dictionary) -> void:
+	var node: Node3D = pile["node"]
+	var remaining := int(pile["charges"])
+	node.scale = Vector3.ONE * (0.35 + 0.65 * float(remaining) / float(pile["max_charges"]))
+	node.visible = remaining > 0
 
 func _build_drowned_pilings() -> void:
 	# Rows of drowned pilings show where a bigger harbour once stood (room for the player's new docks).

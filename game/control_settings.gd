@@ -135,7 +135,15 @@ func apply_axes(raw_power: float, raw_nose: float, raw_turn: float, mouse_pitch 
 	t = clampf(t * turn_sensitivity, -1.45, 1.45)
 	return {"power": clampf(p, -1.0, 1.0), "nose": n, "turn": t}
 
-func footer_summary() -> String:
+func footer_summary(on_foot := false) -> String:
+	if on_foot:
+		return "%s/%s Walk · %s/%s Turn · %s Sprint · %s Interact · %s Build Kit · %s Board · %s Map" % [
+			key_label(key_for("throttle_up")), key_label(key_for("throttle_down")),
+			key_label(key_for("turn_left")), key_label(key_for("turn_right")),
+			key_label(key_for("harpoon")), key_label(key_for("interact")),
+			key_label(key_for("build_mode")), key_label(key_for("walk_deck")),
+			key_label(key_for("chart_table")),
+		]
 	var th_k := "%s/%s" % [key_label(key_for("pitch_up" if swap_pitch_throttle else "throttle_up")), key_label(key_for("pitch_down" if swap_pitch_throttle else "throttle_down"))]
 	var pt_k := "%s/%s" % [key_label(key_for("throttle_up" if swap_pitch_throttle else "pitch_up")), key_label(key_for("throttle_down" if swap_pitch_throttle else "pitch_down"))]
 	var tr_k := "%s/%s" % [key_label(key_for("turn_left")), key_label(key_for("turn_right"))]
