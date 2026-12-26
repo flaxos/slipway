@@ -315,16 +315,27 @@ func _gunner_count(save) -> int:
 			c += 1
 	return c
 
+static func raid_wave_size(save, bay_builder) -> int:
+	var tier := str(save.tier) if save != null else "derelict_cove"
+	if tier == "sky_harbour":
+		return 4
+	if tier == "trading_port":
+		return 3
+	var pieces_count: int = bay_builder.placed.size() if bay_builder != null else 0
+	if tier == "seaplane_wharf" or pieces_count >= 5:
+		return 2
+	return 1
+
 func _spawn_raid_wave(save, bay_builder) -> void:
 	_clear_raiders()
 	state = "raid"
 	raid_timer = 0.0
 	_damage_cd = 2.5
-	var pieces_count: int = bay_builder.placed.size() if bay_builder != null else 0
-	var count := 2 if (pieces_count >= 5 or (save != null and save.tier == "seaplane_wharf")) else 1
+	var count: int = raid_wave_size(save, bay_builder)
+	var spread := 0.34
 	for i in count:
 		var kind := "skiff" if i % 2 == 0 else "floatplane"
-		var angle := -PI * 0.28 + float(i) * 0.52
+		var angle := -spread * 0.5 * float(count - 1) + float(i) * spread
 		var start_p := FirstLightBay.CENTER + Vector3(sin(angle) * 185.0, 0.2 if kind == "skiff" else 22.0, -cos(angle) * 185.0)
 		var r_props: Array[Node3D] = []
 		var mesh := _build_raider_mesh(kind, r_props)
@@ -518,7 +529,8 @@ func step(dt: float, clock: float, save, bay_builder) -> void:
 		for i in range(raiders.size() - 1, -1, -1):
 			var r: Dictionary = raiders[i]
 			var p: Vector3 = r["pos"]
-			var dest := target_bay + Vector3(float(i) * 18.0 - 9.0, 0.2 if str(r["kind"]) == "skiff" else 16.0, -45.0)
+			var lane_x := (float(i) - float(maxi(1, raiders.size()) - 1) * 0.5) * 16.0
+			var dest := target_bay + Vector3(lane_x, 0.2 if str(r["kind"]) == "skiff" else 16.0, -45.0)
 			var spd := 9.5 if str(r["kind"]) == "skiff" else 18.0
 			var to_d := dest - p
 			if to_d.length() > 8.0:

@@ -731,7 +731,7 @@ func _start_session(args: PackedStringArray) -> void:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
 	if sky_harbour != null:
-		sky_harbour.sync_from_save(save, carrier, bay_builder)
+		sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	if settings_panel != null:
@@ -1103,6 +1103,10 @@ func _on_sky_harbour_action(action_id: String) -> void:
 			res = sky_harbour.run_bulk_recipe(action_id, save)
 		"start_charter":
 			res = sky_harbour.start_charter(save)
+		"refit_broadsides":
+			res = sky_harbour.buy_carrier_refit("broadsides", save, fortress)
+		"refit_hangar_crane":
+			res = sky_harbour.buy_carrier_refit("hangar_crane", save, fortress)
 		"board_carrier":
 			if pilot_walk.surface_kind == "carrier" and sky_harbour.dock_state == "docked":
 				var base_p: Vector3 = sky_harbour.mast_pos(bay_builder) + Vector3(0.0, 0.0, 3.8)
@@ -1344,7 +1348,7 @@ func step_input(dt: float, input: Dictionary) -> void:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_K) or pressed.has(KEY_F):
 			_set_sky_harbour_open(false)
 			return
-		var sh_map := ["dock_toggle", "sky_smelt_bulk", "sky_rig_bulk", "start_charter", "board_carrier"]
+		var sh_map := ["dock_toggle", "sky_smelt_bulk", "sky_rig_bulk", "start_charter", "board_carrier", "refit_broadsides", "refit_hangar_crane"]
 		for i in sh_map.size():
 			if pressed.has(KEY_1 + i):
 				_on_sky_harbour_action(sh_map[i])
@@ -1833,7 +1837,7 @@ func _try_place_active_piece() -> bool:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
 	if sky_harbour != null:
-		sky_harbour.sync_from_save(save, carrier, bay_builder)
+		sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	_refresh_socket_markers()
@@ -2455,13 +2459,18 @@ func _sync_ironhook_salvage_drop() -> void:
 	if int(fortress.dreadnoughts_sunk) > ironhook_salvages_claimed:
 		var drops: int = int(fortress.dreadnoughts_sunk) - ironhook_salvages_claimed
 		ironhook_salvages_claimed = int(fortress.dreadnoughts_sunk)
-		save.resources["brass"] = mini(99999, int(save.resources.get("brass", 0)) + 6 * drops)
-		save.resources["volcanic_ore"] = mini(99999, int(save.resources.get("volcanic_ore", 0)) + 4 * drops)
-		save.resources["caldera_silk"] = mini(99999, int(save.resources.get("caldera_silk", 0)) + 4 * drops)
+		var crane_bonus: int = 2 if (fortress != null and bool(fortress.upgrade_hangar_crane)) else 0
+		var brass_gain: int = (6 + crane_bonus) * drops
+		var ore_gain: int = (4 + crane_bonus) * drops
+		var silk_gain: int = 4 * drops
+		save.resources["brass"] = mini(99999, int(save.resources.get("brass", 0)) + brass_gain)
+		save.resources["volcanic_ore"] = mini(99999, int(save.resources.get("volcanic_ore", 0)) + ore_gain)
+		save.resources["caldera_silk"] = mini(99999, int(save.resources.get("caldera_silk", 0)) + silk_gain)
 		if logistics != null:
 			logistics.sync_stockpiles(save)
 		audio_cues.sound("mooring")
-		flash("THE IRONHOOK VAULT CRACKED! Salvaged +%d Brass, +%d Volcanic Ore, +%d Caldera Silk (trade for scrip!)." % [6 * drops, 4 * drops, 4 * drops])
+		var bonus_tag := " [+Crane Gantry Bonus]" if crane_bonus > 0 else ""
+		flash("THE IRONHOOK VAULT CRACKED! Salvaged +%d Brass, +%d Volcanic Ore, +%d Caldera Silk%s (trade for scrip!)." % [brass_gain, ore_gain, silk_gain, bonus_tag])
 		_save_now()
 
 func _sync_combat_salvage_drops() -> void:
@@ -2607,6 +2616,7 @@ func _step_world(dt: float) -> void:
 		elif not visitors.last_job_msg.is_empty():
 			flash(visitors.last_job_msg)
 	if logistics != null:
+		logistics.sync_endpoint_health(bay_builder)
 		var preview_end: Vector3 = pilot_walk.pos + Vector3(0.0, 1.35, 0.0)
 		if mode == "boat" and skiff != null:
 			preview_end = skiff.pos + Vector3(0.0, 1.5, 0.0)
@@ -2885,12 +2895,24 @@ func _update_hud(dt: float) -> void:
 	cockpit_hud.update_compass(heading, bearing, c_name, c_range, c_range > 45.0 or compass_pin_custom or (hubs != null and hubs.compass_idx > 0))
 	var phase := "On foot"
 	var spd := 0.0
-	if mode == "craft":
+	var alt_m := maxf(0.0, fp.y - Flight.WATERLINE)
+	var vs_val := 0.0
+	var thr_val := 0.0
+	if mode == "carrier" and carrier != null:
+		phase = "Carrier Helm"
+		spd = absf(carrier.speed)
+		alt_m = maxf(0.0, carrier.deck_world_y() - Flight.WATERLINE)
+		vs_val = clampf((carrier.target_alt - carrier.pos.y) * 0.45, -8.0, 8.0)
+		thr_val = carrier.throttle
+	elif mode == "craft":
 		phase = "On deck" if sim.on_deck else ("On the step" if sim.on_step else ("Afloat" if sim.wet else "Airborne"))
 		spd = sim.speed
+		vs_val = sim.vs
+		thr_val = sim.throttle
 	elif mode == "boat" and skiff != null:
 		phase = "Underway" if absf(skiff.speed) > 0.5 else "Skiff Moored"
 		spd = absf(skiff.speed)
+		thr_val = clampf(absf(skiff.speed) / 14.0, 0.0, 1.0)
 	elif mode == "foot":
 		spd = pilot_walk.last_speed
 		if build_mode:
@@ -2913,7 +2935,7 @@ func _update_hud(dt: float) -> void:
 	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
-	cockpit_hud.update_flight_instruments(phase, spd, maxf(0.0, fp.y - Flight.WATERLINE), sim.vs if mode == "craft" else 0.0, sim.throttle if mode == "craft" else 0.0, 1.0, false, (sim.on_step and mode == "craft"))
+	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
 	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
 		ControlSettings.key_label(control_settings.key_for("tool_1")),
 		ControlSettings.key_label(control_settings.key_for("tool_2")),
