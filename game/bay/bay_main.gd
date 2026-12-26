@@ -586,7 +586,18 @@ func _make_plane() -> void:
 		box(_slung_pod_node, Vector3(1.45, 1.15, 1.45), Vector3(0, -2.6, 0.0), Color("#8c5e36"))
 		box(_slung_pod_node, Vector3(1.55, 0.18, 1.55), Vector3(0, -2.1, 0.0), Palette.BRASS)
 
+func active_craft_spec() -> Dictionary:
+	return BayFleet.spec_for(save.craft_id if save != null else "albatross")
+
+func active_craft_name() -> String:
+	return str(active_craft_spec()["name"])
+
+func active_craft_sling_cap() -> int:
+	return BayFleet.sling_cap_for(save.craft_id if save != null else "albatross")
+
 func _swap_craft_visual(craft_id: String) -> void:
+	if sim != null:
+		sim.apply_tuning(BayFleet.tuning_for(craft_id))
 	if plane == null:
 		return
 	for c in plane.get_children():
@@ -974,7 +985,7 @@ func _set_hub_open(opened: bool, hub := {}) -> void:
 	if hub_panel != null:
 		hub_panel.visible = hub_open
 		if hub_open and visitors != null:
-			hub_panel.sync_from(hub, save, visitors.max_berths(bay_builder))
+			hub_panel.sync_from(hub, save, visitors.max_berths(bay_builder), clock)
 	audio_cues.sound("radio_click")
 
 func _on_hub_action(action_kind: String) -> void:
@@ -984,7 +995,7 @@ func _on_hub_action(action_kind: String) -> void:
 	var res := {}
 	match action_kind:
 		"specialty": res = hubs.do_specialty(active_hub_id, save)
-		"trade": res = hubs.do_trade(active_hub_id, save)
+		"trade": res = hubs.do_trade(active_hub_id, save, clock)
 		"blueprint": res = hubs.do_blueprint(active_hub_id, save)
 		"recruit": res = hubs.do_recruit(active_hub_id, save, berths)
 	if bool(res.get("ok", false)):
@@ -995,7 +1006,7 @@ func _on_hub_action(action_kind: String) -> void:
 			visitors.sync_residents(save, bay_builder)
 		if hub_panel != null:
 			hub_panel.set_status(msg)
-			hub_panel.sync_from(hubs._by_id(active_hub_id), save, berths)
+			hub_panel.sync_from(hubs._by_id(active_hub_id), save, berths, clock)
 		_save_now()
 	else:
 		var reason := str(res.get("reason", "Unavailable"))
@@ -1060,7 +1071,7 @@ func _sync_map_panel() -> void:
 		return
 	var ct := _active_compass_target()
 	var heading: float = sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw)
-	map_panel.sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, focus_pos(), heading, str(ct["name"]), ct["pos"] as Vector3, fortress)
+	map_panel.sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, focus_pos(), heading, str(ct["name"]), ct["pos"] as Vector3, fortress, clock)
 
 func _set_map_open(opened: bool) -> void:
 	map_open = opened
@@ -1324,7 +1335,7 @@ func step_input(dt: float, input: Dictionary) -> void:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_G) or pressed.has(KEY_F):
 			_set_hangar_open(false)
 			return
-		var h_map := ["craft:albatross", "craft:moth", "craft:gannet", "craft:sovereign", "route:moth:wrens", "route:albatross:kiln"]
+		var h_map := ["craft:albatross", "craft:moth", "craft:gannet", "craft:sovereign", "route:moth:wrens", "route:albatross:kiln", "route:gannet:kiln", "route:sovereign:wrens"]
 		for i in h_map.size():
 			if pressed.has(KEY_1 + i):
 				_on_hangar_action(h_map[i])
@@ -2425,13 +2436,14 @@ func _fire_craft_harpoon() -> Dictionary:
 			flash(str(cres.get("message", "")))
 			return cres
 	# 4) Long-range Wreck Field Pod grapple (68 m harpoon reach!)
-	if wreck_field != null and craft_slung_crates.size() < 2 and sim.pos.y <= 48.0:
+	var pod_cap: int = active_craft_sling_cap()
+	if wreck_field != null and craft_slung_crates.size() < pod_cap and sim.pos.y <= 48.0:
 		var wc: Dictionary = wreck_field.nearest_crate(sim.pos, 68.0)
 		if not wc.is_empty():
 			wreck_field.collect_crate(str(wc["id"]))
 			craft_slung_crates.append({"id": str(wc["id"]), "yield": (wc["yield"] as Dictionary).duplicate()})
 			audio_cues.sound("mooring")
-			flash("Harpoon reeled Brass Wreck Pod onto wing sling (%d/2)!" % craft_slung_crates.size())
+			flash("Harpoon reeled Brass Wreck Pod onto %s wing sling (%d/%d)!" % [active_craft_name(), craft_slung_crates.size(), pod_cap])
 			return {"ok": true, "mode": "wreck_grapple"}
 	# 5) Aerial cliff/outpost rigging anchor bolt (85 m reach)
 	if logistics != null and _try_rig_interact_at(sim.pos, 85.0, 48.0):
@@ -2486,13 +2498,13 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		if pressed.has(KEY_F) and outposts != null and not outposts.nearest_unclaimed(sim.pos, 46.0).is_empty() and (sim.wet or sim.speed < 28.0 or sim.pos.y < 36.0):
 			_try_claim_outpost_at(sim.pos, 46.0)
 			return
-		elif wreck_field != null and craft_slung_crates.size() < 2 and sim.pos.y <= 32.0:
+		elif wreck_field != null and craft_slung_crates.size() < active_craft_sling_cap() and sim.pos.y <= 32.0:
 			var wc: Dictionary = wreck_field.nearest_crate(sim.pos, 46.0)
 			if not wc.is_empty():
 				wreck_field.collect_crate(str(wc["id"]))
 				craft_slung_crates.append({"id": str(wc["id"]), "yield": (wc["yield"] as Dictionary).duplicate()})
 				audio_cues.sound("mooring")
-				flash("Grappled Brass Wreck Pod underneath %s (%d/2). Fly home to First Light Bay!" % [CRAFT_NAME, craft_slung_crates.size()])
+				flash("Grappled Brass Wreck Pod underneath %s (%d/%d). Fly home to First Light Bay!" % [active_craft_name(), craft_slung_crates.size(), active_craft_sling_cap()])
 				return
 		if hubs != null and (sim.wet or sim.speed < 18.0):
 			var nhc: Dictionary = hubs.nearest_hub(sim.pos)
@@ -2605,10 +2617,12 @@ func _step_world(dt: float) -> void:
 		bay_ambience.step(dt, clock, bay, skiff)
 	if fleet != null:
 		var prev_del := fleet.deliveries_total
-		fleet.step(dt, clock, save)
+		fleet.step(dt, clock, save, logistics)
 		if fleet.deliveries_total > prev_del and not fleet.last_delivery_msg.is_empty():
 			flash(fleet.last_delivery_msg)
 			audio_cues.sound("mooring")
+	if hubs != null:
+		hubs.sync_boom_beacons(clock)
 	if raids != null:
 		var prev_rst := raids.state
 		raids.step(dt, clock, save, bay_builder)
@@ -3072,8 +3086,8 @@ func _update_hud(dt: float) -> void:
 	elif outposts != null and not outposts.nearest_unclaimed(sim.pos, 46.0).is_empty() and (sim.wet or sim.speed < 28.0 or sim.pos.y < 36.0):
 		var out_c := outposts.nearest_unclaimed(sim.pos, 46.0)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Claim %s (2 Planks, 2 Scrap, 1 Brass)" % str(out_c["name"])}
-	elif wreck_field != null and craft_slung_crates.size() < 2 and sim.pos.y <= 32.0 and not wreck_field.nearest_crate(sim.pos, 46.0).is_empty():
-		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brass Wreck Pod"}
+	elif wreck_field != null and craft_slung_crates.size() < active_craft_sling_cap() and sim.pos.y <= 32.0 and not wreck_field.nearest_crate(sim.pos, 46.0).is_empty():
+		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brass Wreck Pod (%d/%d)" % [craft_slung_crates.size(), active_craft_sling_cap()]}
 	elif hubs != null and (sim.wet or sim.speed < 18.0) and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}

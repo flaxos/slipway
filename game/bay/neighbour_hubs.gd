@@ -10,6 +10,8 @@ const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Palette = preload("res://game/palette.gd")
 
 const HUB_DOCK_RADIUS := 68.0
+const BOOM_PERIOD_S := 180.0
+const BOOM_BONUS_MULT := 1.35
 
 const HUBS := [
 	{
@@ -66,7 +68,23 @@ const HUBS := [
 
 var compass_idx := 0  ## 0 = First Light Bay, 1..5 = HUBS[0..4]
 var _markers: Node3D
+var _beacon_labels: Dictionary = {}
+var _beacon_lamps: Dictionary = {}
 var _npr = null
+
+static func boom_hub_id(clock: float) -> String:
+	var idx: int = int(floor(maxf(0.0, clock) / BOOM_PERIOD_S)) % HUBS.size()
+	return str(HUBS[idx]["id"])
+
+static func boom_time_left(clock: float) -> float:
+	return BOOM_PERIOD_S - fmod(maxf(0.0, clock), BOOM_PERIOD_S)
+
+static func boom_hub(clock: float) -> Dictionary:
+	var bid := boom_hub_id(clock)
+	for h in HUBS:
+		if str(h["id"]) == bid:
+			return h
+	return HUBS[0]
 
 func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
@@ -97,9 +115,10 @@ func setup(npr_pipeline) -> void:
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.65, 0.72, 0.65)
 		lantern.mesh = bm
-		lantern.material_override = lamp_m
+		lantern.material_override = lamp_m.duplicate()
 		lantern.position = Vector3(0, 3.3, 0)
 		marker.add_child(lantern)
+		_beacon_lamps[str(h["id"])] = lantern
 		var lbl := Label3D.new()
 		lbl.text = str(h["name"])
 		lbl.font_size = 72
@@ -108,8 +127,23 @@ func setup(npr_pipeline) -> void:
 		lbl.position = Vector3(0, 4.6, 0)
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		marker.add_child(lbl)
+		_beacon_labels[str(h["id"])] = lbl
 	if _npr != null:
 		_npr.convert_subtree(_markers)
+
+func sync_boom_beacons(clock: float) -> void:
+	var bid := boom_hub_id(clock)
+	var pulse := 0.5 + 0.5 * sin(clock * 4.2)
+	for h in HUBS:
+		var hid := str(h["id"])
+		var is_boom := (hid == bid)
+		var lbl: Label3D = _beacon_labels.get(hid)
+		if lbl != null and is_instance_valid(lbl):
+			lbl.text = "%s\n★ PORT BOOM +35%%" % str(h["name"]) if is_boom else str(h["name"])
+			lbl.modulate = Color("#ffe57f") if is_boom else Palette.BRASS_BRIGHT
+		var lamp: MeshInstance3D = _beacon_lamps.get(hid)
+		if lamp != null and is_instance_valid(lamp):
+			lamp.scale = Vector3.ONE * (1.28 + 0.16 * pulse if is_boom else 1.0)
 
 func _std(col: Color, rough := 0.8) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -156,7 +190,17 @@ func do_specialty(hub_id: String, save) -> Dictionary:
 		parts.append("+%d %s" % [int(give[k]), str(k).replace("_", " ").capitalize()])
 	return {"ok": true, "msg": "Loaded %s from %s!" % [", ".join(parts), str(h["name"])]}
 
-func do_trade(hub_id: String, save) -> Dictionary:
+func trade_payout(hub_id: String, clock := -1.0) -> Dictionary:
+	var h := _by_id(hub_id)
+	if h.is_empty():
+		return {"base": 0, "payout": 0, "is_boom": false}
+	var tr: Dictionary = h["trade"]
+	var base_earn: int = int(tr["scrip"])
+	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock))
+	var earn: int = roundi(float(base_earn) * BOOM_BONUS_MULT) if is_boom else base_earn
+	return {"base": base_earn, "payout": earn, "is_boom": is_boom}
+
+func do_trade(hub_id: String, save, clock := -1.0) -> Dictionary:
 	var h := _by_id(hub_id)
 	if h.is_empty() or save == null:
 		return {"ok": false, "reason": "No hub"}
@@ -167,10 +211,13 @@ func do_trade(hub_id: String, save) -> Dictionary:
 			return {"ok": false, "reason": "Need %d %s" % [int(ins[k]), str(k).replace("_", " ").capitalize()]}
 	for k in ins:
 		save.resources[k] = int(save.resources[k]) - int(ins[k])
-	var earn := int(tr["scrip"])
+	var pay_info: Dictionary = trade_payout(hub_id, clock)
+	var earn: int = int(pay_info["payout"])
+	var is_boom: bool = bool(pay_info["is_boom"])
 	save.scrip += earn
 	save.trade_income += earn
-	return {"ok": true, "msg": "Commerce with %s: +%d scrip!" % [str(h["name"]), earn]}
+	var suffix := " [PORT BOOM +35%!]" if is_boom else ""
+	return {"ok": true, "payout": earn, "is_boom": is_boom, "msg": "Commerce with %s: +%d scrip%s" % [str(h["name"]), earn, suffix]}
 
 func do_blueprint(hub_id: String, save) -> Dictionary:
 	var h := _by_id(hub_id)

@@ -20,10 +20,10 @@ func _ready() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -395
-	offset_right = 395
-	offset_top = -230
-	offset_bottom = 230
+	offset_left = -415
+	offset_right = 415
+	offset_top = -265
+	offset_bottom = 265
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 
@@ -59,7 +59,7 @@ func _ready() -> void:
 	_head_lbl.add_theme_font_size_override("font_size", 12)
 	col.add_child(_head_lbl)
 
-	var ids := ["craft:albatross", "craft:moth", "craft:gannet", "craft:sovereign", "route:moth:wrens", "route:albatross:kiln"]
+	var ids := ["craft:albatross", "craft:moth", "craft:gannet", "craft:sovereign", "route:moth:wrens", "route:albatross:kiln", "route:gannet:kiln", "route:sovereign:wrens"]
 	for aid in ids:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -74,7 +74,7 @@ func _ready() -> void:
 		_btns[aid] = btn
 
 	_status_lbl = Label.new()
-	_status_lbl.text = "Press [1-4] to Commission / Fly Seaplane, or [5-6] to Dispatch AI Pilot Supply Runs."
+	_status_lbl.text = "Press [1-4] to Commission / Fly Seaplane, or [5-8] to Dispatch Specialized AI Supply Runs."
 	_status_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	_status_lbl.add_theme_font_size_override("font_size", 11)
 	col.add_child(_status_lbl)
@@ -87,9 +87,10 @@ func set_status(msg: String) -> void:
 func sync_from(save, fleet) -> void:
 	if save == null:
 		return
-	var active_sp: Dictionary = BayFleet.CRAFT_SPECS.get(save.craft_id, BayFleet.CRAFT_SPECS["albatross"])
-	_head_lbl.text = "Active Slip: %s  ·  Owned Fleet: %d/4  ·  AI Routes: %d  ·  Scrip: %d  ·  Crew: %d" % [
-		str(active_sp["name"]), save.owned_craft.size(), save.supply_routes.size(), save.scrip, save.residents.size(),
+	var active_sp: Dictionary = BayFleet.spec_for(save.craft_id)
+	var sling_cap: int = BayFleet.sling_cap_for(save.craft_id)
+	_head_lbl.text = "Active Slip: %s (%d Sling Pods)  ·  Fleet: %d/4  ·  AI Routes: %d  ·  Scrip: %d  ·  Crew: %d" % [
+		str(active_sp["name"]), sling_cap, save.owned_craft.size(), save.supply_routes.size(), save.scrip, save.residents.size(),
 	]
 	var craft_order := ["albatross", "moth", "gannet", "sovereign"]
 	for i in craft_order.size():
@@ -98,6 +99,8 @@ func sync_from(save, fleet) -> void:
 		var owned: bool = (cid in save.owned_craft)
 		var active: bool = (save.craft_id == cid)
 		var tag := "ACTIVE SLIP ✓" if active else ("OWNED · Select [Fly]" if owned else "%d scrip · Buy & Fly" % int(sp["cost_scrip"]))
-		(_btns["craft:" + cid] as Button).text = "[%d] %s — %s" % [i + 1, str(sp["name"]), tag]
-	(_btns["route:moth:wrens"] as Button).text = "[5] Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk / flight)"
-	(_btns["route:albatross:kiln"] as Button).text = "[6] Dispatch AI Pilot: Albatross <-> Kiln Bay (+2 Volcanic Ore / flight)"
+		(_btns["craft:" + cid] as Button).text = "[%d] %s (%s) — %s" % [i + 1, str(sp["name"]), str(sp["summary"]), tag]
+	(_btns["route:moth:wrens"] as Button).text = "[5] Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk · 1.15x fast)"
+	(_btns["route:albatross:kiln"] as Button).text = "[6] Dispatch AI Pilot: Albatross <-> Kiln Bay (+2 Volcanic Ore · 1.0x std)"
+	(_btns["route:gannet:kiln"] as Button).text = "[7] Dispatch AI Pilot: Gannet Mk.II <-> Kiln Bay (+2 Volcanic Ore · 1.38x express)"
+	(_btns["route:sovereign:wrens"] as Button).text = "[8] Dispatch AI Pilot: Sovereign-6 <-> Wren's Grotto (+4 Caldera Silk · 2x heavy haul)"

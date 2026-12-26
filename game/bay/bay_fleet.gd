@@ -8,11 +8,97 @@ const Palette = preload("res://game/palette.gd")
 const CYCLE_SECONDS := 18.0
 
 const CRAFT_SPECS := {
-	"albatross": {"name": "Albatross", "glb": "res://game/assets/aircraft/albatross.glb", "cost_scrip": 0, "summary": "Starter Twin-Boom Diesel Flying Boat (Reliable Workhorse)"},
-	"moth": {"name": "Moth", "glb": "res://game/assets/aircraft/moth.glb", "cost_scrip": 30, "summary": "Nimble Single-Engine Courier Plane (+20% agility)"},
-	"gannet": {"name": "Gannet Mk.II", "glb": "res://game/assets/aircraft/gannet.glb", "cost_scrip": 42, "summary": "High-Speed Twin-Float Racer & Regional Haul Courier"},
-	"sovereign": {"name": "Sovereign-6", "glb": "res://game/assets/aircraft/sovereign.glb", "cost_scrip": 60, "summary": "Colossal Twin-Deck Sea Clipper & Heavy Cargo Boat"},
+	"albatross": {
+		"name": "Albatross",
+		"glb": "res://game/assets/aircraft/albatross.glb",
+		"cost_scrip": 0,
+		"summary": "Balanced Twin-Boom Flying Boat · 214 km/h · 2 Sling Pods",
+		"sling_cap": 2,
+		"ai_speed_mult": 1.0,
+		"ai_yield_mult": 1,
+		"tuning": {
+			"thrust_scale": 1.0,
+			"water_drag_scale": 1.0,
+			"step_enter_speed": 19.0,
+			"step_exit_speed": 16.0,
+			"max_speed": 72.0,
+			"smooth_vs_limit": 3.8,
+			"outfit_mass_kg": 0.0,
+			"green_boost_scale": 1.0,
+			"turn_scale": 1.0,
+		},
+	},
+	"moth": {
+		"name": "Moth",
+		"glb": "res://game/assets/aircraft/moth.glb",
+		"cost_scrip": 30,
+		"summary": "Agile STOL Courier · 240 km/h · +24% Turn · +15% AI Speed",
+		"sling_cap": 2,
+		"ai_speed_mult": 1.15,
+		"ai_yield_mult": 1,
+		"tuning": {
+			"thrust_scale": 1.12,
+			"water_drag_scale": 0.92,
+			"step_enter_speed": 16.0,
+			"step_exit_speed": 13.5,
+			"max_speed": 76.0,
+			"smooth_vs_limit": 4.4,
+			"outfit_mass_kg": -600.0,
+			"green_boost_scale": 1.0,
+			"turn_scale": 1.24,
+		},
+	},
+	"gannet": {
+		"name": "Gannet Mk.II",
+		"glb": "res://game/assets/aircraft/gannet.glb",
+		"cost_scrip": 42,
+		"summary": "High-Speed Twin-Float Racer · 281 km/h · +38% AI Express",
+		"sling_cap": 2,
+		"ai_speed_mult": 1.38,
+		"ai_yield_mult": 1,
+		"tuning": {
+			"thrust_scale": 1.48,
+			"water_drag_scale": 0.82,
+			"step_enter_speed": 18.0,
+			"step_exit_speed": 15.0,
+			"max_speed": 92.0,
+			"smooth_vs_limit": 4.1,
+			"outfit_mass_kg": -300.0,
+			"green_boost_scale": 1.10,
+			"turn_scale": 1.32,
+		},
+	},
+	"sovereign": {
+		"name": "Sovereign-6",
+		"glb": "res://game/assets/aircraft/sovereign.glb",
+		"cost_scrip": 60,
+		"summary": "Heavy Quad-Diesel Clipper · 196 km/h · 4 Sling Pods · 2x AI Haul",
+		"sling_cap": 4,
+		"ai_speed_mult": 0.88,
+		"ai_yield_mult": 2,
+		"tuning": {
+			"thrust_scale": 1.08,
+			"water_drag_scale": 1.08,
+			"step_enter_speed": 21.0,
+			"step_exit_speed": 18.0,
+			"max_speed": 66.0,
+			"smooth_vs_limit": 3.6,
+			"outfit_mass_kg": 1600.0,
+			"green_boost_scale": 1.0,
+			"turn_scale": 0.78,
+		},
+	},
 }
+
+static func spec_for(craft_id: String) -> Dictionary:
+	return CRAFT_SPECS.get(craft_id, CRAFT_SPECS["albatross"])
+
+static func tuning_for(craft_id: String) -> Dictionary:
+	var sp: Dictionary = spec_for(craft_id)
+	return (sp.get("tuning", {}) as Dictionary)
+
+static func sling_cap_for(craft_id: String) -> int:
+	return int(spec_for(craft_id).get("sling_cap", 2))
 
 const ROUTES := [
 	{"hub_id": "wrens", "name": "Wren's Grotto", "dest": Vector3(82.0, 42.0, -310.0), "yield": {"caldera_silk": 2}},
@@ -137,12 +223,15 @@ func rebuild_from_save(save, bay_builder) -> void:
 		_ai_root.add_child(node)
 		if _npr != null:
 			_npr.convert_subtree(node)
+		var sp_craft: Dictionary = spec_for(cid)
 		ai_pilots.append({
 			"id": str(r.get("id", cid)),
 			"craft_id": cid,
 			"hub_name": r_name,
 			"dest": dest,
 			"yield": r_yield,
+			"speed_mult": float(sp_craft.get("ai_speed_mult", 1.0)),
+			"yield_mult": int(sp_craft.get("ai_yield_mult", 1)),
 			"progress": float(r.get("progress", 0.0)),
 			"node": node,
 			"props": props,
@@ -164,20 +253,26 @@ func rebuild_from_save(save, bay_builder) -> void:
 		parked_nodes.append(m)
 		park_idx += 1
 
-func step(dt: float, clock: float, save) -> void:
+func step(dt: float, clock: float, save, logistics = null) -> void:
 	var home_air := FirstLightBay.CENTER + Vector3(-12.0, 1.2, -16.0)
 	for ap in ai_pilots:
-		var p := float(ap["progress"]) + dt / CYCLE_SECONDS
+		var spd_mult: float = float(ap.get("speed_mult", 1.0))
+		var y_mult: int = maxi(1, int(ap.get("yield_mult", 1)))
+		var p := float(ap["progress"]) + (dt * spd_mult) / CYCLE_SECONDS
 		if p >= 1.0:
 			p = fmod(p, 1.0)
 			if save != null:
 				var y: Dictionary = ap["yield"]
 				var got: Array[String] = []
 				for k in y:
-					save.resources[k] = mini(99999, int(save.resources.get(k, 0)) + int(y[k]))
-					got.append("+%d %s" % [int(y[k]), str(k).replace("_", " ").capitalize()])
+					var gain: int = int(y[k]) * y_mult
+					save.resources[k] = mini(99999, int(save.resources.get(k, 0)) + gain)
+					got.append("+%d %s" % [gain, str(k).replace("_", " ").capitalize()])
+				if logistics != null:
+					logistics.sync_stockpiles(save)
 				deliveries_total += 1
-				last_delivery_msg = "AI Supply %s returned from %s (%s)!" % [str(ap["craft_id"]).capitalize(), str(ap["hub_name"]), ", ".join(got)]
+				var sp_name: String = str(spec_for(str(ap["craft_id"]))["name"])
+				last_delivery_msg = "AI Supply %s returned from %s (%s)!" % [sp_name, str(ap["hub_name"]), ", ".join(got)]
 		ap["progress"] = p
 		if ap.has("save_ref"):
 			(ap["save_ref"] as Dictionary)["progress"] = snappedf(p, 0.001)

@@ -121,22 +121,29 @@ class _ChartCanvas extends Control:
 			if font != null:
 				draw_string(font, fpx + Vector2(8, 3), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
 
-		# 5 Authored Neighbour Hubs
+		# 5 Authored Neighbour Hubs (with live Port Boom +35% golden double-halo)
+		var boom_id: String = str(data.get("boom_hub_id", ""))
 		for h in NeighbourHubs.HUBS:
+			var hid := str(h["id"])
+			var is_boom := (not boom_id.is_empty() and hid == boom_id)
 			var hpos: Vector3 = h["pos"]
 			var hpx := _world_to_px(hpos)
+			if is_boom:
+				draw_arc(hpx, 11.5, 0.0, TAU, 22, Color("#ffd166", 0.92), 2.0)
+				draw_arc(hpx, 16.0, 0.0, TAU, 24, Color("#ffe999", 0.55), 1.3)
 			var pts := PackedVector2Array([hpx + Vector2(0, -6), hpx + Vector2(6, 0), hpx + Vector2(0, 6), hpx + Vector2(-6, 0)])
-			draw_colored_polygon(pts, Palette.BRASS_BRIGHT)
+			draw_colored_polygon(pts, Color("#ffe57f") if is_boom else Palette.BRASS_BRIGHT)
 			draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Palette.INK, 1.2)
 			var hname := str(h["name"])
 			_hit_points.append({"px": hpx, "label": hname, "pos": hpos})
 			if font != null:
-				var lbl_off := Vector2(8, 3)
-				if str(h["id"]) == "wrens":
-					lbl_off = Vector2(-84, -5)
-				elif str(h["id"]) == "jacks":
-					lbl_off = Vector2(8, 8)
-				draw_string(font, hpx + lbl_off, hname, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Palette.PARCHMENT)
+				var lbl_off := Vector2(18, 3) if is_boom else Vector2(8, 3)
+				if hid == "wrens":
+					lbl_off = Vector2(12, -10)
+				elif hid == "jacks":
+					lbl_off = Vector2(10, 9)
+				var tag := "%s ★BOOM" % hname if is_boom else hname
+				draw_string(font, hpx + lbl_off, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ffe57f") if is_boom else Palette.PARCHMENT)
 
 		# 4 Claimable Outpost Sites
 		for s in BayOutposts.SITES:
@@ -343,7 +350,7 @@ func trigger_pin_slot(slot_idx: int) -> bool:
 	pin_chosen.emit(str(e["label"]), e["pos"] as Vector3)
 	return true
 
-func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, player_pos: Vector3, player_yaw: float, pin_name: String, pin_pos: Vector3, fortress = null) -> void:
+func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, player_pos: Vector3, player_yaw: float, pin_name: String, pin_pos: Vector3, fortress = null, clock := 0.0) -> void:
 	if save == null:
 		return
 	var rigged_map := {}
@@ -384,10 +391,14 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 			if r.has("pos"):
 				raider_pos.append(r["pos"] as Vector3)
 
+	var boom_hub_d: Dictionary = NeighbourHubs.boom_hub(clock)
+	var boom_id: String = str(boom_hub_d["id"])
+	var boom_left: int = ceili(NeighbourHubs.boom_time_left(clock))
 	_canvas.data = {
 		"player_pos": player_pos,
 		"player_yaw": player_yaw,
 		"pin_pos": pin_pos,
+		"boom_hub_id": boom_id,
 		"claimed_outposts": save.claimed_outposts,
 		"rigged_outposts": rigged_map,
 		"carrier_pos": carrier.pos if carrier != null else Vector3(0, 260, -1400),
@@ -449,10 +460,12 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		var lbl := str(e["label"])
 		var d_m := roundi(Vector2((e["pos"] as Vector3).x - player_pos.x, (e["pos"] as Vector3).z - player_pos.z).length())
 		var is_sel := (lbl == pin_name)
-		_pin_buttons[i].text = "[%d] %s (%d m)%s" % [i + 1, lbl, d_m, "  ★" if is_sel else ""]
+		var is_boom_btn := (i >= 1 and i <= 5 and str(NeighbourHubs.HUBS[i - 1]["id"]) == boom_id)
+		var b_mark := "  [+35%]" if is_boom_btn else ""
+		_pin_buttons[i].text = "[%d] %s (%d m)%s%s" % [i + 1, lbl, d_m, b_mark, "  ★" if is_sel else ""]
 		_pin_buttons[i].add_theme_stylebox_override("normal", _plate_ok if is_sel else _plate_off)
 
 	var pin_dist := roundi(Vector2(pin_pos.x - player_pos.x, pin_pos.z - player_pos.z).length())
-	_pin_status_lbl.text = "Pinned Compass Beacon: %s (%d m)  ·  Frontier Claims: %d  ·  Wrecks: %d  ·  Havens Cleared: %d" % [
-		pin_name, pin_dist, save.frontier_claims.size(), save.frontier_wrecks_looted.size(), save.frontier_havens_cleared.size(),
+	_pin_status_lbl.text = "Pinned: %s (%d m)  ·  ★ Port Boom (+35%%): %s (%ds)  ·  Frontier Claims: %d · Wrecks: %d" % [
+		pin_name, pin_dist, str(boom_hub_d["name"]), boom_left, save.frontier_claims.size(), save.frontier_wrecks_looted.size(),
 	]
