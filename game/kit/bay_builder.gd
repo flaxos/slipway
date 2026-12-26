@@ -247,8 +247,8 @@ static func _is_structural_foundation(piece: Resource) -> bool:
 func _is_direct_anchor(piece: Resource, pos: Vector3, bay_save = null) -> bool:
 	if piece == null:
 		return false
-	# 1. Seabed Timber Piling Post anchors directly anywhere over cove/outpost waterline!
-	if piece.has_tag("piling") and pos.y <= FirstLightBay.DECK_Y + 2.2:
+	# 1. Seabed / Beach Timber Piling Post anchors directly up to 2nd-story stilt height (+3.2 m)!
+	if piece.has_tag("piling") and pos.y <= FirstLightBay.DECK_Y + 3.2:
 		return true
 	# 2. Directly resting on solid natural ground, beach, cliff plateau, outpost pad, or authored TerrainStamp!
 	var gy := ground_support_y(pos, bay_save)

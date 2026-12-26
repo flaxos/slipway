@@ -1560,3 +1560,32 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Harbour Visitor Board (`T`) showing live `[HIGH DEMAND]` pricing & `Hold 0/4` cargo counter: [d2-03-rotating-demand-board.png](evidence/d2-logistics-economy/d2-03-rotating-demand-board.png), [low_d2-03-rotating-demand-board.png](evidence/d2-logistics-economy/low_d2-03-rotating-demand-board.png)
 
 **Deferred human validation and next dependency** — Interactive playtest of manual crate hopper loading and multi-captain trade rotations remains optional/deferred per project rules. **Next ready dependency:** Sprint **D3 · Live Bay NavGraph (`A*`) & Task-Driven Autonomous Crew AI**.
+
+## Sprint D3 · Live Bay NavGraph (`A*`) & Task-Driven Autonomous Crew AI (2026-12-26)
+
+**Version / files** — Executed Sprint D3 of the approved Deep Simulation & Authoring Plan (`feat/deep-d3-navgraph-crew-ai`, stacked on `feat/deep-d2-logistics-economy`) replacing sine-wave resident loops with a live physical walkable `A*` navigation graph and task-driven autonomous Crew AI:
+- **#1 Live Bay Navigation Graph ([game/bay/bay_nav_graph.gd](../game/bay/bay_nav_graph.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)):**
+  - Pure GDScript `BayNavGraph` rebuilt automatically on `BayBuilder.bay_changed` across Old Wharf, Wharf T-Head, curved First Light Beach, Cliff Lookout, stamped `extra_surfaces`, and every placed walkable `KitPiece` (`wharf_deck`, `walkway_ramp`, `rope_bridge`, `stairs_flight`, `covered_pier`, `cliff_cargo_lift`, building porches).
+  - Enforces strict physical connectivity: midpoint floor checks prevent crossing open-water gaps, vertical `STEP_HEIGHT_MAX = 0.95 m` requires `stairs_flight` for elevated 2nd-story decks (`+2.4 m`, also allowing beach `piling_post` stilt height up to `+3.2 m` in [game/kit/bay_builder.gd](../game/kit/bay_builder.gd)), and placed `cliff_cargo_lift` shafts register fast vertical `kind = "lift"` ride edges preferred by deterministic `A*`.
+- **#2 Task-Driven Autonomous Crew AI & Unreachable Walkway Diagnostics ([game/bay/bay_visitors.gd](../game/bay/bay_visitors.gd), [game/bay/visitor_board_panel.gd](../game/bay/visitor_board_panel.gd)):**
+  - Replaced `sin()` patrols with full per-resident state machines (`IDLE -> WALKING -> WORKING -> CARRYING -> DELIVERING -> RIDING_LIFT`) driving `aviator.glb` animations (`Walk_Loop`, `Sprint_Loop`, `Carry_Walk`, `Carry_Idle`, `Fixing_Kneeling`, `Idle_Loop`) + visible held `CarryCrateMesh` and pulsing mechanic `RepairSparkMesh`:
+    - **`salvage`:** A*-walks to beach salvage pile -> harvests -> carries visible crate back across wharves/bridges to nearest reachable Depot -> deposits `+1` real material (`0` scrip!).
+    - **`mechanic`:** Detects damaged structures -> A*-walks right up to them (climbing `stairs_flight` or riding `cliff_cargo_lift` vertically in `RIDING_LIFT`!) -> kneels with sparks to mend `+10 HP`/cycle until `100%`.
+    - **`rigging`:** A*-walks to reachable Crane/Winch/Hoist/Pylon; `+35%` haul boost requires non-blocked reachability.
+    - **`gunner`:** Sprints (`Sprint_Loop`, `6.6 m/s`) along A* straight to `flak_turret_dock` on Corsair raid bell; surfaces live amber `WARN: No walkway to <Building>` on the Crew Job Board (`T`) whenever an island/cliff turret or station is disconnected, clearing immediately when a `rope_bridge` / `walkway_ramp` is snapped across the gap!
+- Verification & ledgers: [tests/deep_crew_navgraph_test.gd](../tests/deep_crew_navgraph_test.gd), [START_HERE.md](../START_HERE.md).
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final code edits under isolated `XDG_DATA_HOME`):**
+- [tests/deep_crew_navgraph_test.gd](../tests/deep_crew_navgraph_test.gd): **PASS** headless (`stairs=ok, island_warn->bridge_fix=ok, gunner_sprint=ok, salvager_carry_del=4, mechanic_lift_repairs=5, hp=45->95`), **PASS** native RTX 3060 Vulkan Forward+ 1280×720 (`--capture-dir docs/evidence/d3-navgraph-crew-ai`), and **PASS** native OpenGL `--low` Compatibility 1280×720.
+- **Full 31-Suite Headless Regression (`31 passed, 0 failed`):** All 30 prior suites + `deep_crew_navgraph_test` — **PASS**.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):**
+  - Vulkan Forward+ High: First Light Bay median **4.43 ms** (p95 **4.55 ms**, 2,902 calls); Kiln Bay median **4.53 ms** (p95 **4.65 ms**, 2,014 calls); Chase sweep median **4.54 ms** (p95 **6.07 ms**, 3,034 calls).
+  - OpenGL `--low` Compatibility: First Light Bay median **4.52 ms** (p95 **5.37 ms**, 3,150 calls); Kiln Bay median **3.73 ms** (p95 **4.67 ms**, 2,135 calls); Chase sweep median **4.84 ms** (p95 **5.30 ms**, 3,277 calls).
+- **Visually inspected native 1280×720 captures (`docs/evidence/d3-navgraph-crew-ai/`):**
+  - Crew Job Board (`T`) surfacing live amber `WARN: No walkway to Flak Watch Turret` for disconnected island pier: [d3-01-unreachable-turret-warning.png](evidence/d3-navgraph-crew-ai/d3-01-unreachable-turret-warning.png), [low_d3-01-unreachable-turret-warning.png](evidence/d3-navgraph-crew-ai/low_d3-01-unreachable-turret-warning.png)
+  - Snapped `rope_bridge` connecting Old Wharf to Island Flak Turret with Kip manning turret & Maren/Tomas walking timber piers: [d3-02-gunner-bridge-sprint-and-salvage-carry.png](evidence/d3-navgraph-crew-ai/d3-02-gunner-bridge-sprint-and-salvage-carry.png), [low_d3-02-gunner-bridge-sprint-and-salvage-carry.png](evidence/d3-navgraph-crew-ai/low_d3-02-gunner-bridge-sprint-and-salvage-carry.png)
+  - Shipwright Mechanic Tomas after riding Timber Cliff Cargo Lift up to Cliff Lookout to mend damaged Watch Shack: [d3-03-mechanic-cliff-lift-repair.png](evidence/d3-navgraph-crew-ai/d3-03-mechanic-cliff-lift-repair.png), [low_d3-03-mechanic-cliff-lift-repair.png](evidence/d3-navgraph-crew-ai/low_d3-03-mechanic-cliff-lift-repair.png)
+
+**Deferred human validation and next dependency** — Hands-on playtest watching crew A* routes across custom multi-story wharves and rope bridges remains optional/deferred per project rules. **Next ready dependency:** Sprint **D4 · Unified In-Game World & Town Authoring Studio (`F9`) & Prefab-Driven Procgen**.
