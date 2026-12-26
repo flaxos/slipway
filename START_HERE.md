@@ -35,7 +35,7 @@ Always use an isolated user-data folder so your real bay save is never touched:
              roadmap_systems_r11_test campaign_loop_metrics_test deep_structural_build_test \
              deep_logistics_economy_test deep_crew_navgraph_test deep_author_studio_test \
              deep_sandbox_wiring_test track_e1_fleet_hub_depth_test \
-             track_e2_flagship_raid_stakes_test; do
+             track_e2_flagship_raid_stakes_test track_e3_sandbox_warship_craft_test; do
       ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

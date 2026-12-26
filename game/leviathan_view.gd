@@ -15,6 +15,7 @@ var _mats: Dictionary = {}
 var _propulsors: Array[Node3D] = []
 var _radar: Node3D
 var _searchlight: Node3D
+var _port_searchlight: Node3D
 var _pennants: Array[Node3D] = []
 var _stern_lamps: Array[StandardMaterial3D] = []
 var _gun_turrets: Array[Node3D] = []
@@ -235,6 +236,21 @@ func _build_carrier() -> void:
 	searchlight_beam.rotation = Vector3(PI * 0.5 - 0.26, 0.0, 0.0)
 	searchlight_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_searchlight.add_child(searchlight_beam)
+	# Counter-sweeping Port Bow Searchlight Beam for balanced dusk silhouette
+	_port_searchlight = Node3D.new()
+	_port_searchlight.name = "CarrierPortSearchlight"
+	_port_searchlight.position = Vector3(-19.0, dy + 2.2, -74.0)
+	add_child(_port_searchlight)
+	_cyl(_port_searchlight, 0.9, 1.1, 1.8, Vector3.ZERO, brass, 10, Vector3(PI * 0.5, 0, 0))
+	_box(_port_searchlight, Vector3(1.4, 1.4, 0.35), Vector3(0, 0, -1.0), glow_amber)
+	var pbeam := MeshInstance3D.new()
+	pbeam.name = "CarrierPortSearchlightCone"
+	pbeam.mesh = bcone
+	pbeam.material_override = bmat
+	pbeam.position = Vector3(0.0, -7.2, -26.5)
+	pbeam.rotation = Vector3(PI * 0.5 - 0.24, 0.0, 0.0)
+	pbeam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_port_searchlight.add_child(pbeam)
 	_cyl(island, 0.8, 1.8, 18.0, Vector3(0, 31.0, 2.0), brass, 8)
 	# Flapping crimson flagship battle pennant streaming off the masthead!
 	var pen := Node3D.new()
@@ -360,6 +376,12 @@ func _tint_deck_crew(node: Node, coat_mat: Material, scarf_mat: Material) -> voi
 	for c in node.get_children():
 		_tint_deck_crew(c, coat_mat, scarf_mat)
 
+func has_visible_refits() -> Dictionary:
+	return {
+		"crane": _hangar_crane != null and _hangar_crane.visible,
+		"broadsides": _broadside_coils != null and _broadside_coils.visible,
+	}
+
 func sync_atmosphere(day: float, gold: float, twi: float) -> void:
 	if _steam_mat != null:
 		_steam_mat.set_shader_parameter("daylight", day)
@@ -381,6 +403,8 @@ func sync(carrier: Leviathan, clock: float, dt: float, fortress = null) -> void:
 		_radar.rotation.y += dt * 1.6
 	if _searchlight != null:
 		_searchlight.rotation.y = sin(clock * 0.75) * 0.65
+	if _port_searchlight != null:
+		_port_searchlight.rotation.y = -sin(clock * 0.62 + 1.1) * 0.58
 	for pen in _pennants:
 		pen.rotation.y = sin(clock * 4.8) * 0.18
 	for idx in _stern_lamps.size():

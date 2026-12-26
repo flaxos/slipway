@@ -21,6 +21,7 @@ var lantern_lights: Array[OmniLight3D] = []
 var dirigible_node: Node3D
 var dirigible_props: Array[Node3D] = []
 var dirigible_hawsers: Array[Node3D] = []
+var dirigible_exhaust: Array[GPUParticles3D] = []
 var dirigible_pos := FirstLightBay.CENTER + Vector3(0.0, 96.0, -210.0)
 
 var _fx_root: Node3D
@@ -161,6 +162,40 @@ func _build_courier_dirigible() -> void:
 			bl.material_override = brass_m
 			prop.add_child(bl)
 		dirigible_props.append(prop)
+		# Subtle sunlit vapour/diesel trail from each side nacelle
+		var ex := GPUParticles3D.new()
+		ex.name = "DirigibleExhaust_%s" % ("R" if sx > 0.0 else "L")
+		ex.position = Vector3(sx, -11.4, 5.8)
+		ex.amount = 14
+		ex.lifetime = 2.6
+		ex.preprocess = 1.6
+		ex.emitting = true
+		ex.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ex.visibility_aabb = AABB(Vector3(-8.0, -6.0, -2.0), Vector3(16.0, 14.0, 28.0))
+		var eproc := ParticleProcessMaterial.new()
+		eproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		eproc.emission_sphere_radius = 0.45
+		eproc.direction = Vector3(0.0, 0.25, 1.0).normalized()
+		eproc.spread = 16.0
+		eproc.initial_velocity_min = 2.8
+		eproc.initial_velocity_max = 5.2
+		eproc.gravity = Vector3(0.0, 0.65, 1.2)
+		eproc.scale_min = 0.7
+		eproc.scale_max = 1.3
+		var egrad := Gradient.new()
+		egrad.set_color(0, Color(0.96, 0.94, 0.90, 0.0))
+		egrad.add_point(0.22, Color(0.95, 0.93, 0.88, 0.52))
+		egrad.set_color(1, Color(0.86, 0.88, 0.92, 0.0))
+		var egt := GradientTexture1D.new()
+		egt.gradient = egrad
+		eproc.color_ramp = egt
+		ex.process_material = eproc
+		var eq := QuadMesh.new()
+		eq.size = Vector2(2.1, 2.1)
+		eq.material = _steam_puff_mat
+		ex.draw_pass_1 = eq
+		dirigible_node.add_child(ex)
+		dirigible_exhaust.append(ex)
 	dirigible_hawsers.clear()
 	for hz in [-24.0, 16.0]:
 		var piv := Node3D.new()
