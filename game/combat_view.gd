@@ -6,15 +6,29 @@ extends Node3D
 const Combat = preload("res://game/combat_harpoon.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
+const BayFleet = preload("res://game/bay/bay_fleet.gd")
+const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
+const VOL_CONE_SHADER := preload("res://game/terrain/volumetric_cone.gdshader")
 
 var _mats: Dictionary = {}
-var _actor_nodes: Dictionary = {}  # id -> {root, cargo_pod, prop}
+var _actor_nodes: Dictionary = {}  # id -> {root, cargo_pod, props}
 var _proj_pool: Array[MeshInstance3D] = []
 var _fx_pool: Array[MeshInstance3D] = []
+var _gpu_bursts: Array[Dictionary] = []
+var _vfx_mat: ShaderMaterial
+var _npr = null
+var skiff_glb_count := 0
+var gpu_bursts_spawned := 0
 var _harpoon_mesh: ImmediateMesh
 var _harpoon_inst: MeshInstance3D
 
+func setup(npr_pipeline) -> void:
+	_npr = npr_pipeline
+
 func _ready() -> void:
+	_vfx_mat = ShaderMaterial.new()
+	_vfx_mat.shader = STEAM_PUFF_SHADER
+	_vfx_mat.render_priority = 2
 	_harpoon_mesh = ImmediateMesh.new()
 	_harpoon_inst = MeshInstance3D.new()
 	_harpoon_inst.mesh = _harpoon_mesh
@@ -75,6 +89,118 @@ func _box(parent: Node3D, sz: Vector3, p: Vector3, mat: Material) -> MeshInstanc
 	parent.add_child(mi)
 	return mi
 
+func _tint_corsair_gannet(node: Node, iron_m: Material, crim_m: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm != null:
+					if sm.resource_name == "SailclothCream":
+						mi.set_surface_override_material(si, iron_m)
+					elif sm.resource_name == "HandPaintedVermilion":
+						mi.set_surface_override_material(si, crim_m)
+	for c in node.get_children():
+		_tint_corsair_gannet(c, iron_m, crim_m)
+
+func _make_exhaust_plume(local_pos: Vector3, is_pirate: bool) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.name = "WarshipSternExhaust"
+	p.position = local_pos
+	p.amount = 22
+	p.lifetime = 3.2
+	p.preprocess = 2.0
+	p.emitting = true
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-12.0, -6.0, -4.0), Vector3(24.0, 20.0, 42.0))
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc.emission_sphere_radius = 1.1
+	proc.direction = Vector3(0.0, 0.35, 1.0).normalized()
+	proc.spread = 18.0
+	proc.initial_velocity_min = 3.5
+	proc.initial_velocity_max = 6.5
+	proc.gravity = Vector3(0.0, 1.2, 1.6)
+	proc.scale_min = 0.85
+	proc.scale_max = 1.45
+	var sc := Curve.new()
+	sc.add_point(Vector2(0.0, 0.55))
+	sc.add_point(Vector2(0.5, 1.45))
+	sc.add_point(Vector2(1.0, 2.35))
+	var sct := CurveTexture.new()
+	sct.curve = sc
+	proc.scale_curve = sct
+	var grad := Gradient.new()
+	if is_pirate:
+		grad.set_color(0, Color(0.26, 0.22, 0.24, 0.0))
+		grad.add_point(0.18, Color(0.24, 0.20, 0.22, 0.74))
+		grad.add_point(0.65, Color(0.32, 0.28, 0.30, 0.44))
+		grad.set_color(1, Color(0.36, 0.34, 0.36, 0.0))
+	else:
+		grad.set_color(0, Color(0.95, 0.94, 0.90, 0.0))
+		grad.add_point(0.18, Color(0.94, 0.92, 0.88, 0.68))
+		grad.add_point(0.65, Color(0.82, 0.84, 0.88, 0.38))
+		grad.set_color(1, Color(0.76, 0.80, 0.86, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = grad
+	proc.color_ramp = gt
+	p.process_material = proc
+	var q := QuadMesh.new()
+	q.size = Vector2(3.8, 3.8)
+	q.material = _vfx_mat
+	p.draw_pass_1 = q
+	return p
+
+func _spawn_gpu_burst(pos: Vector3, fkind: String) -> void:
+	if _vfx_mat == null or _gpu_bursts.size() >= 16:
+		return
+	var is_exp := (fkind == "explosion")
+	var p := GPUParticles3D.new()
+	p.name = "CombatGPUBurst"
+	p.position = pos
+	p.amount = 36 if is_exp else 20
+	p.lifetime = 1.25 if is_exp else 0.75
+	p.one_shot = true
+	p.explosiveness = 0.92
+	p.emitting = true
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-18.0, -18.0, -18.0), Vector3(36.0, 36.0, 36.0))
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc.emission_sphere_radius = 1.4 if is_exp else 0.75
+	proc.direction = Vector3(0.0, 0.45, 0.0)
+	proc.spread = 180.0
+	proc.initial_velocity_min = 5.5 if is_exp else 3.0
+	proc.initial_velocity_max = 15.0 if is_exp else 8.5
+	proc.gravity = Vector3(0.0, 2.0, 0.0)
+	proc.damping_min = 2.6
+	proc.damping_max = 4.2
+	proc.scale_min = 0.85
+	proc.scale_max = 1.65
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 0.86, 0.42, 0.96))
+	grad.add_point(0.28, Color(0.98, 0.44, 0.16, 0.88))
+	grad.add_point(0.62, Color(0.22, 0.20, 0.24, 0.68))
+	grad.set_color(1, Color(0.20, 0.20, 0.22, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = grad
+	proc.color_ramp = gt
+	p.process_material = proc
+	var q := QuadMesh.new()
+	var qsz := 4.8 if is_exp else 2.4
+	q.size = Vector2(qsz, qsz)
+	q.material = _vfx_mat
+	p.draw_pass_1 = q
+	add_child(p)
+	_gpu_bursts.append({"node": p, "ttl": p.lifetime + 0.25})
+	gpu_bursts_spawned += 1
+
+func sync_atmosphere(day: float, gold: float, twi: float) -> void:
+	if _vfx_mat != null:
+		_vfx_mat.set_shader_parameter("daylight", maxf(day, 0.46))
+		_vfx_mat.set_shader_parameter("golden", gold)
+		_vfx_mat.set_shader_parameter("twilight", twi)
+
 func _build_actor(a: Dictionary) -> Dictionary:
 	var root := Node3D.new()
 	root.name = str(a["id"])
@@ -84,28 +210,36 @@ func _build_actor(a: Dictionary) -> Dictionary:
 	var dark_hull := _mat("pir_dark", Color("#2a2628"), 0.78)
 	var brass := _mat("pir_brass", Palette.BRASS, 0.38, 0.62)
 	var cream := _mat("pir_cream", Palette.PARCHMENT, 0.82)
-	var ochre := _mat("chr_ochre", Color("#c89342"), 0.72, 0.25)
 	var glow := _mat("pir_glow", Palette.AMBER_GLOW, 0.35, 0.0, 1.65)
 	var cargo_pod: Node3D = null
-	var prop: Node3D = null
+	var props: Array[Node3D] = []
 
 	match kind:
 		"skiff":
-			# Hot-rodded Red-Pennant Corsair Float-Fighter!
-			_box(root, Vector3(2.2, 1.6, 10.5), Vector3.ZERO, crimson)
-			_box(root, Vector3(13.8, 0.32, 2.3), Vector3(0, 0.85, -0.6), crimson)
-			_box(root, Vector3(3.4, 0.36, 2.35), Vector3(0, 0.87, -0.6), cream)
-			_box(root, Vector3(4.5, 0.25, 1.1), Vector3(0, 0.8, 4.6), dark_hull)
-			_box(root, Vector3(0.28, 1.8, 1.5), Vector3(0, 1.5, 4.5), crimson)
-			for side in [-1.0, 1.0]:
-				_box(root, Vector3(0.9, 0.8, 5.2), Vector3(float(side) * 2.2, -1.6, -0.4), dark_hull)
-			prop = Node3D.new()
-			prop.position = Vector3(0, 0.1, -5.6)
-			root.add_child(prop)
-			_box(prop, Vector3(0.28, 3.2, 0.14), Vector3.ZERO, brass)
+			# Sculpted Red-Pennant Corsair Float-Fighter (tinted Blender gannet.glb with fallback!)
+			var fighter := BayFleet.load_craft_model("gannet", props)
+			if fighter != null and fighter.get_child_count() > 0:
+				fighter.name = "CorsairSkiffGannetGLB"
+				fighter.scale = Vector3.ONE * 1.18
+				_tint_corsair_gannet(fighter, dark_hull, crimson)
+				root.add_child(fighter)
+				skiff_glb_count += 1
+			else:
+				_box(root, Vector3(2.2, 1.6, 10.5), Vector3.ZERO, crimson)
+				_box(root, Vector3(13.8, 0.32, 2.3), Vector3(0, 0.85, -0.6), crimson)
+				_box(root, Vector3(3.4, 0.36, 2.35), Vector3(0, 0.87, -0.6), cream)
+				_box(root, Vector3(4.5, 0.25, 1.1), Vector3(0, 0.8, 4.6), dark_hull)
+				_box(root, Vector3(0.28, 1.8, 1.5), Vector3(0, 1.5, 4.5), crimson)
+				for side in [-1.0, 1.0]:
+					_box(root, Vector3(0.9, 0.8, 5.2), Vector3(float(side) * 2.2, -1.6, -0.4), dark_hull)
+				var prop := Node3D.new()
+				prop.position = Vector3(0, 0.1, -5.6)
+				root.add_child(prop)
+				_box(prop, Vector3(0.28, 3.2, 0.14), Vector3.ZERO, brass)
+				props.append(prop)
 
 		"gunboat", "convoy":
-			# Colossal 78–92 m Armed Airship with slung snatchable Cargo Pod underneath!
+			# Colossal 78–92 m Armed Airship with slung snatchable Cargo Pod, stern exhaust & searchlight!
 			var is_pirate := kind == "gunboat"
 			var bag_len := 78.0 if is_pirate else 92.0
 			var env := SphereMesh.new()
@@ -128,6 +262,27 @@ func _build_actor(a: Dictionary) -> Dictionary:
 			_box(root, Vector3(8.5, 6.2, 34.0), Vector3(0, -4.0, 0), dark_hull if is_pirate else brass)
 			_box(root, Vector3(8.8, 1.8, 22.0), Vector3(0, -3.6, 0), glow)
 			_box(root, Vector3(26.0, 0.8, 14.0), Vector3(0, 14.0, bag_len * 0.36), crimson if is_pirate else brass)
+			# Stern diesel/coal exhaust plume + sweeping bow dusk searchlight cone
+			root.add_child(_make_exhaust_plume(Vector3(0.0, -2.5, 19.0), is_pirate))
+			var bcone := CylinderMesh.new()
+			bcone.top_radius = 0.75
+			bcone.bottom_radius = 6.8
+			bcone.height = 46.0
+			bcone.radial_segments = 14
+			bcone.cap_top = false
+			bcone.cap_bottom = false
+			var bmat := ShaderMaterial.new()
+			bmat.shader = VOL_CONE_SHADER
+			bmat.set_shader_parameter("beam_color", Color("#ff865c") if is_pirate else Color("#ffe096"))
+			bmat.set_shader_parameter("intensity", 0.62)
+			var beam := MeshInstance3D.new()
+			beam.name = "WarshipSearchlightCone"
+			beam.mesh = bcone
+			beam.material_override = bmat
+			beam.position = Vector3(0.0, -22.0, -24.0)
+			beam.rotation = Vector3(0.45, 0.0, 0.0)
+			beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(beam)
 			# Slung Golden Cargo Pod suspended beneath the keel (snatchable with Harpoon!)
 			cargo_pod = Node3D.new()
 			cargo_pod.position = Vector3(0, -14.5, 0)
@@ -136,7 +291,9 @@ func _build_actor(a: Dictionary) -> Dictionary:
 			_box(cargo_pod, Vector3(5.6, 4.4, 7.2), Vector3.ZERO, brass)
 			_box(cargo_pod, Vector3(5.8, 1.4, 5.0), Vector3.ZERO, glow)
 
-	return {"root": root, "cargo_pod": cargo_pod, "prop": prop}
+	if _npr != null:
+		_npr.convert_subtree(root)
+	return {"root": root, "cargo_pod": cargo_pod, "props": props}
 
 func sync(combat: Combat, player_pos: Vector3, dt: float) -> void:
 	var seen: Dictionary = {}
@@ -153,8 +310,19 @@ func sync(combat: Combat, player_pos: Vector3, dt: float) -> void:
 			root.rotation = Vector3(0.0, -float(a["yaw"]), 0.0)
 			if v["cargo_pod"] != null:
 				(v["cargo_pod"] as Node3D).visible = bool(a["cargo_intact"])
-			if v["prop"] != null:
-				(v["prop"] as Node3D).rotation.z += dt * 42.0
+			var pr_arr: Array = v.get("props", [])
+			for pr_n in pr_arr:
+				if pr_n is Node3D and is_instance_valid(pr_n):
+					(pr_n as Node3D).rotation.z += dt * 42.0
+
+	for bi in range(_gpu_bursts.size() - 1, -1, -1):
+		var gb: Dictionary = _gpu_bursts[bi]
+		gb["ttl"] = float(gb["ttl"]) - dt
+		if float(gb["ttl"]) <= 0.0:
+			var bn: Node3D = gb["node"]
+			if bn != null and is_instance_valid(bn):
+				bn.queue_free()
+			_gpu_bursts.remove_at(bi)
 
 	# Render active golden & crimson tracer shells
 	var player_tracer := _mat("tr_gold", Color("#ffd66b"), 0.3, 0.0, 2.2)
@@ -175,20 +343,26 @@ func sync(combat: Combat, player_pos: Vector3, dt: float) -> void:
 		else:
 			mi.visible = false
 
-	# Render explosion sparks & crisp fiery amber brass flak muzzle bursts
+	# Spawn fiery GPU smoke/ember bursts for explosions & flak pops; keep tiny hot core flashes
 	var spark_m := _mat("fx_spark", Color("#ffbe54"), 0.4, 0.0, 2.5)
 	var exp_m := _mat("fx_exp", Color("#ff6430"), 0.4, 0.0, 2.8)
 	var flak_m := _mat("fx_flak", Color("#ffc052"), 0.4, 0.0, 2.6)
+	for fx in combat.effects:
+		if not bool(fx.get("_gpu_spawned", false)):
+			fx["_gpu_spawned"] = true
+			var fk := str(fx.get("kind", "spark"))
+			if fk == "explosion" or fk == "flak":
+				_spawn_gpu_burst(fx["pos"] as Vector3, fk)
 	for i in _fx_pool.size():
 		var fi := _fx_pool[i]
 		if i < combat.effects.size():
 			var fx: Dictionary = combat.effects[i]
 			var fkind := str(fx["kind"])
-			fi.visible = true
+			fi.visible = (fkind == "spark") or (float(fx["ttl"]) > 0.14)
 			fi.position = fx["pos"]
 			fi.material_override = exp_m if fkind == "explosion" else (flak_m if fkind == "flak" else spark_m)
-			var base_s := 8.5 if fkind == "explosion" else (1.85 if fkind == "flak" else 2.8)
-			fi.scale = Vector3.ONE * (base_s * clampf(float(fx["ttl"]) * 1.4, 0.35, 1.25))
+			var base_s := 2.4 if fkind == "explosion" else (1.15 if fkind == "flak" else 1.8)
+			fi.scale = Vector3.ONE * (base_s * clampf(float(fx["ttl"]) * 1.4, 0.25, 1.1))
 		else:
 			fi.visible = false
 

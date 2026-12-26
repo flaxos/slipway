@@ -491,6 +491,7 @@ func _make_world() -> void:
 	combat_view = CombatView.new()
 	combat_view.name = "SandboxCombatView"
 	add_child(combat_view)
+	combat_view.setup(npr)
 	fortress_view = SkyFortressView.new()
 	fortress_view.name = "TheIronhookDreadnought"
 	add_child(fortress_view)
@@ -2811,6 +2812,10 @@ func _update_conditions(force: bool) -> void:
 		raids.sync_atmosphere(day, gold, twi)
 	if carrier_view != null:
 		carrier_view.sync_atmosphere(day, gold, twi)
+	if combat_view != null:
+		combat_view.sync_atmosphere(day, gold, twi)
+	if fortress_view != null:
+		fortress_view.sync_atmosphere(day, gold, twi)
 	if frontier_content != null:
 		frontier_content.sync_atmosphere(day, gold, twi)
 	if outposts != null:
@@ -2842,7 +2847,7 @@ func _sync_world_views(dt: float) -> void:
 	if outposts != null:
 		outposts.tick(dt)
 	living_world.tick(clock, carrier, dt)
-	carrier_view.sync(carrier, clock, dt)
+	carrier_view.sync(carrier, clock, dt, fortress)
 	if combat_view != null:
 		combat_view.visible = not save.peaceful_harbour
 		if combat_view.visible:
