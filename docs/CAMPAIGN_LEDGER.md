@@ -1,5 +1,23 @@
 # Slipway & Spire campaign ledger
 
+## First Light Bay · Working Seaplane Wharf
+
+**Build** — Godot 4.4.1, based on `7555167`. The Visitor Board explains when another berth is needed, the early-harbour prompts cover crew, spools and buildings, and the rigging HUD reports what arrived at the depot. With the hook still equipped, F opens the workbench when no line is being anchored. R remains available for starting or finishing a line. A new Seaplane Wharf promotion requires a resident. Existing tiers are retained.
+
+**Save continuity** — `bay_main.gd` snapshots live cable buffers and moving cargo alongside player inventory on saves. `bay_logistics.gd` restores each crate to its saved buffer or cable span, including empty source buffers, and `bay_save.gd` accepts older saves with no in-transit cargo field. The validator rejects unknown cargo.
+
+**Input replay** — The extended first-trader script starts on the untouched wharf, walks and harvests with F, places kit with the build cursor, trades and hires through T, crafts spools, and rigs beach bollard → pylon → workbench using R. Two visible crates reach the workbench in 6.60 simulated seconds and provide the only timber for the next four planks. Maren staffs the pylon, the paid bunkhouse earns the Tier 2 lights and pennant, and Tomas walks to the bench and tends it. Scrip ends at 11 after 66 from three sales, 40 spent on crew and 15 on plans. A window-close save during a haul and a fresh scene restore the tier, crew, structures, resource stock, empty buffers and moving crate positions. The next deliveries credit one timber each and Tomas returns to his station.
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --working-harbour
+    mkdir -p /tmp/slipway-working-harbour-shots
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/first_trader_test.gd -- --working-harbour --capture-dir=/tmp/slipway-working-harbour-shots
+
+**Loop metrics** — The extended run placed the first piece at 17.80 s and docked the first trader at 25.20 s. Both spans were live, their cargo arrived within the 60 s gate, and two residents performed visible jobs. The separate campaign metrics suite passed tiers 0–5, the 48.0 s warning gate and trade-only scrip.
+
+**Headless verification** — First trader, working harbour, bay boot, salvage/workbench, rigging logistics, visitors/residents, deep logistics, deep crew navigation and campaign loop metrics passed on isolated user-data paths.
+
+**Native evidence** — The regular launcher booted at 1280×720 Forward+ on the RTX 3060 with `--no-save` and created no bay file. The native replay passed using a separate disposable save. [Working pylon and delivery HUD](evidence/working-harbour/working-line.png) and [Seaplane Wharf and bunkhouse after reload](evidence/working-harbour/seaplane-wharf-reloaded.png). Captures use a reframed camera at the replayed states. Godot reported its existing ObjectDB shutdown warning. Human playtesting and a native Low replay of this extension were deferred. The next civilian dependency is the Tavern and Trading Port path in a normal-input replay.
+
 ## First Light Bay · First trader and stack consolidation
 
 **Build** — Godot 4.4.1. This branch descends from E3 (`c848236`) and contains all 35 open PR heads from #2 through #36. The baseline is 56 commits ahead of `main` (`4e23391`).

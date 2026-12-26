@@ -270,7 +270,7 @@ func evaluate_tier(save, bay_builder, bay_node) -> String:
 	if bay_builder.placed.size() >= 2 and has_infra:
 		want = "fishing_slip"
 	if want == "fishing_slip" and bay_builder.count_with_tag("fuel") >= 1 and (bay_builder.count_with_tag("tavern") >= 1 or (bay_builder.count_with_tag("bunkhouse") >= 1 and save.trade_income > 0)):
-		if save.trade_income > 0 or save.residents.size() >= 1:
+		if not save.residents.is_empty():
 			want = "seaplane_wharf"
 	if want == "seaplane_wharf" and bay_builder.count_with_tag("hangar") >= 1 and (bay_builder.count_with_tag("market") >= 1 or bay_builder.count_with_tag("warehouse") >= 1):
 		want = "trading_port"

@@ -211,11 +211,16 @@ func restore(data: Variant) -> bool:
 				return false
 			if str(ld["from_id"]).is_empty() or str(ld["to_id"]).is_empty() or str(ld["from_id"]) == str(ld["to_id"]):
 				return false
+			var cargo: Variant = ld.get("carrying", "")
+			var progress: Variant = ld.get("progress", 0.0)
+			if not cargo is String or (cargo != "" and not cargo in RESOURCES) or not _is_num(progress):
+				return false
 			rl_val.append({
 				"id": str(ld["id"]),
 				"from_id": str(ld["from_id"]),
 				"to_id": str(ld["to_id"]),
-				"progress": clampf(float(ld.get("progress", 0.0)), 0.0, 1.0),
+				"progress": clampf(float(progress), 0.0, 1.0),
+				"carrying": cargo,
 			})
 	var nb_val: Dictionary = {}
 	if b.has("node_buffers"):

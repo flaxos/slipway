@@ -10,11 +10,14 @@ const DT := 0.05
 
 var _capture_dir := ""
 var _failures := 0
+var _working_harbour := false
 
 func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--capture-dir="):
 			_capture_dir = arg.trim_prefix("--capture-dir=")
+		elif arg == "--working-harbour":
+			_working_harbour = true
 	_run.call_deferred()
 
 func _check(ok: bool, message: String) -> void:
@@ -40,8 +43,10 @@ func _walk_to(scene, point: Vector3) -> void:
 	_check(Vector2(end.x - point.x, end.z - point.z).length() < 0.6 and scene.pilot_walk.travel_state == "ground",
 		"Walked to %s on foot (reached %s, %s)" % [point, end, scene.pilot_walk.travel_state])
 
-func _build(scene, key: int, point: Vector3, kit_id: String) -> void:
+func _build(scene, key: int, point: Vector3, kit_id: String, next_page := false) -> void:
 	_key(scene, KEY_B)
+	if next_page:
+		_key(scene, KEY_TAB)
 	_key(scene, key)
 	var aim := InputEventMouseMotion.new()
 	aim.position = scene.cam.unproject_position(point)
@@ -53,12 +58,12 @@ func _build(scene, key: int, point: Vector3, kit_id: String) -> void:
 	_check(found, "Placed %s with build mode, aim and F (%s)" % [kit_id, scene.flash_text])
 	_key(scene, KEY_B)
 
-func _snap(scene, filename: String) -> void:
+func _snap(scene, filename: String, eye := Vector3(-22.0, 12.0, 41.0), target := Vector3(2.0, 1.3, 11.0)) -> void:
 	if _capture_dir.is_empty():
 		return
 	var previous_view: Transform3D = scene.cam.global_transform
-	scene.cam.global_position = FirstLightBay.CENTER + Vector3(-22.0, 12.0, 41.0)
-	scene.cam.look_at(FirstLightBay.CENTER + Vector3(2.0, 1.3, 11.0))
+	scene.cam.global_position = FirstLightBay.CENTER + eye
+	scene.cam.look_at(FirstLightBay.CENTER + target)
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	_check(image != null and image.save_png(_capture_dir.path_join(filename)) == OK, "Captured " + filename)
@@ -77,15 +82,18 @@ func _run() -> void:
 	_check("Beach salvage" in scene.cockpit_hud.coach_label.text, "Fresh game points to beach salvage")
 	_check("W/S Walk" in scene.cockpit_hud.control_hint.text, "On-foot footer shows walking controls")
 	# Keep the wharf comparison framing identical before and after.
-	await _snap(scene, "first-light-before.png")
+	if not _working_harbour:
+		await _snap(scene, "first-light-before.png")
 	var t0: float = scene.clock
 	var c := FirstLightBay.CENTER
 	_walk_to(scene, c + Vector3(-0.5, FirstLightBay.DECK_Y, 57.0))
-	for pickup in 4:
+	var beach_charges := 2 if _working_harbour else 4
+	for pickup in beach_charges:
 		_key(scene, KEY_F)
-	_check(scene.save.resources["driftwood"] == 24, "Collected four driftwood charges with F")
-	_key(scene, KEY_F)
-	_check(scene.save.resources["driftwood"] == 24, "Depleted pile gave no extra driftwood")
+	_check(scene.save.resources["driftwood"] == 6 * beach_charges, "Collected driftwood charges with F")
+	if not _working_harbour:
+		_key(scene, KEY_F)
+		_check(scene.save.resources["driftwood"] == 24, "Depleted pile gave no extra driftwood")
 	_walk_to(scene, c + Vector3(13.0, FirstLightBay.BEACH_Y, 72.0))
 	_key(scene, KEY_F)
 	_check(scene.save.resources["scrap"] == 4, "Collected boiler scrap with F")
@@ -116,7 +124,8 @@ func _run() -> void:
 	_key(scene, KEY_ESCAPE)
 	_walk_to(scene, FirstLightBay.FOOT_SPAWN)
 	scene.step_input(DT, {})
-	await _snap(scene, "first-light-after.png")
+	if not _working_harbour:
+		await _snap(scene, "first-light-after.png")
 	var old_save: Dictionary = scene.save.record()
 	old_save["bay"].erase("salvage_spent")
 	var legacy := BaySave.new()
@@ -132,7 +141,8 @@ func _run() -> void:
 	_check(resumed.load_status == "ok" and resumed.bay_builder.placed.size() == 2, "Reload restored both player-built pieces")
 	_check(resumed.save.scrip == 22 and resumed.save.trade_income == 22, "Reload restored the trade once")
 	var pile: Dictionary = resumed.bay.salvage_nodes[0]
-	_check(int(pile["charges"]) == 0 and not pile["node"].visible, "Spent driftwood stayed depleted and hidden")
+	_check(int(pile["charges"]) == FirstLightBay.SALVAGE_CHARGES - beach_charges
+		and pile["node"].visible == _working_harbour, "Driftwood charges and pile visibility survived reload")
 	_check(int(resumed.bay.salvage_nodes[4]["charges"]) == 3, "Partially harvested boiler stayed depleted by one charge")
 	_check(resumed.bay._tier1_group.is_visible_in_tree(), "Reload restored the Fishing Slip visuals")
 	for tick in 40:
@@ -141,7 +151,148 @@ func _run() -> void:
 			break
 	_check(resumed.visitors.visitor_state == "docked" and resumed.visitors._plane_root.is_visible_in_tree(),
 		"Reload reopened the established harbour to trader traffic")
-	resumed.free()
+	if _working_harbour and _failures == 0:
+		await _continue_harbour(resumed)
+	else:
+		resumed.free()
 	if _failures == 0:
 		print("PASS: first_trader_test (first_piece=%.2fs, first_visitor=%.2fs, trade=22 scrip, built_pieces=2, reload=ok)" % [first_piece, first_visitor])
 	quit(0 if _failures == 0 else 1)
+
+func _continue_harbour(scene) -> void:
+	var c := FirstLightBay.CENTER
+	var wharf := c + Vector3(-1.0, FirstLightBay.DECK_Y, 16.0)
+	var pylon := c + Vector3(0.0, FirstLightBay.DECK_Y, 37.0)
+	var beach := c + Vector3(-0.5, FirstLightBay.DECK_Y, 57.0)
+	_key(scene, KEY_T)
+	_key(scene, KEY_5)
+	_key(scene, KEY_1)
+	_key(scene, KEY_4)
+	_check(scene.save.scrip == 9 and scene.save.trade_income == 44, "Hired Maren and bought building plans with earned scrip")
+	_check(scene.save.residents.size() == 1 and scene.save.residents[0]["id"] == "crew_maren", "Maren joined the crew")
+	_key(scene, KEY_ESCAPE)
+	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
+	_walk_to(scene, c + Vector3(13.0, FirstLightBay.BEACH_Y, 72.0))
+	_key(scene, KEY_F)
+	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
+	_walk_to(scene, pylon)
+	_build(scene, KEY_6, pylon + Vector3(-1.5, 0.0, 0.0), "pylon_post")
+	_walk_to(scene, wharf)
+	_key(scene, KEY_F)
+	_key(scene, KEY_2)
+	_key(scene, KEY_2)
+	_key(scene, KEY_4)
+	_check(scene.save.cable_spools == 2 and scene.save.resources["rope"] == 5 and scene.save.resources["driftwood"] == 0,
+		"Workbench crafted two cable spools and used the last hand-salvaged timber for rope")
+	_key(scene, KEY_ESCAPE)
+
+	_walk_to(scene, beach)
+	_key(scene, KEY_R)
+	_check(scene.rig_anchor_id == "node:bay_dw_beach", "R anchored the line to the beach salvage bollard")
+	_walk_to(scene, pylon)
+	_key(scene, KEY_R)
+	_key(scene, KEY_R)
+	_walk_to(scene, wharf)
+	_key(scene, KEY_R)
+	_check(scene.logistics.links.size() == 2 and scene.save.cable_spools == 0, "Linked beach, pylon and bench using exactly two spools")
+	var rig_start: float = scene.clock
+	var timber: int = scene.save.resources["driftwood"]
+	_key(scene, KEY_F)
+	_check(scene.workbench_open, "F opens the bench after rigging with the hook still equipped")
+	_key(scene, KEY_ESCAPE)
+	var cargo_mesh: Node3D
+	for tick in 1200:
+		scene.step_input(DT, {})
+		for link in scene.logistics.links:
+			var carrier_mesh: Node3D = scene.logistics._link_nodes[link["id"]]["crate"]
+			if not str(link["carrying"]).is_empty() and carrier_mesh.is_visible_in_tree():
+				cargo_mesh = carrier_mesh
+		if scene.logistics.delivered_total >= 2:
+			break
+	var rig_time: float = scene.clock - rig_start
+	_check(cargo_mesh != null and rig_time <= 60.0, "Visible cable cargo reached the bench within the loop target")
+	_check(scene.logistics.delivered_total == 2 and scene.save.resources["driftwood"] == timber + 2, "Two hauled crates credited exactly two timber")
+	_check(scene.logistics.delivered_total + scene.logistics.total_buffered_and_in_transit() == scene.logistics.produced_total,
+		"Source production equals delivered, buffered and moving cargo")
+	_check("Delivered +1 Driftwood" in scene.cockpit_hud.logistics_badge.text, "HUD identifies the delivered resource")
+	_check(scene.visitors.crew_status_summary(0)["stationed"] and "Manning" in scene.visitors.crew_status_summary(0)["task"]
+		and scene.visitors._crew_nodes[0]["node"].is_visible_in_tree(), "Maren visibly works at the pylon")
+	await _snap(scene, "working-line.png", Vector3(-10.0, 6.2, 45.0), Vector3(-1.0, 2.8, 30.0))
+
+	_key(scene, KEY_F)
+	_key(scene, KEY_1)
+	_check(scene.save.resources["driftwood"] == 0 and scene.save.resources["planks"] == 4, "Workbench milled four planks using only cable-delivered timber")
+	_key(scene, KEY_ESCAPE)
+	for tick in 1200:
+		scene.step_input(DT, {})
+		if scene.save.resources["driftwood"] >= 2:
+			break
+	_key(scene, KEY_F)
+	_key(scene, KEY_1)
+	_key(scene, KEY_ESCAPE)
+	_key(scene, KEY_T)
+	_key(scene, KEY_1)
+	_key(scene, KEY_ESCAPE)
+	_check(scene.save.scrip == 31 and scene.save.trade_income == 66, "A third sale earned the second resident's wages")
+	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
+	_walk_to(scene, c + Vector3(0.0, FirstLightBay.BEACH_Y, 72.0))
+	_build(scene, KEY_5, c + Vector3(-6.0, FirstLightBay.BEACH_Y, 69.0), "crew_bunkhouse", true)
+	_check(scene.save.tier == "seaplane_wharf" and scene.bay._tier2_group.is_visible_in_tree(), "Built bunkhouse and earned the visible Seaplane Wharf tier")
+	_key(scene, KEY_T)
+	_key(scene, KEY_5)
+	_key(scene, KEY_ESCAPE)
+	_check(scene.save.scrip == 11 and scene.save.residents.size() == 2, "Hired Tomas using trade income and new berths")
+	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
+	_walk_to(scene, wharf)
+	for tick in 600:
+		scene.step_input(DT, {})
+		var task: String = scene.visitors.crew_status_summary(1)["task"]
+		if "Tending" in task:
+			break
+	_check("Tending" in scene.visitors.crew_status_summary(1)["task"] and scene.visitors._crew_nodes[1]["node"].is_visible_in_tree(),
+		"Tomas walks to and visibly tends the workbench")
+
+	# Close and cold-boot during a haul. A moving crate must remain in exactly one place.
+	var cargo_live := false
+	for tick in 150:
+		scene.step_input(DT, {})
+		for link in scene.logistics.links:
+			cargo_live = cargo_live or (not str(link["carrying"]).is_empty() and float(link["progress"]) > 0.2)
+		if cargo_live:
+			break
+	_check(cargo_live, "Closing during a live shipment")
+	var stock: Dictionary = scene.save.resources.duplicate()
+	var cargo_before: int = scene.logistics.total_buffered_and_in_transit()
+	scene.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	var saved_links: Array = scene.save.rig_links.duplicate(true)
+	var saved_buffers: Dictionary = scene.save.node_buffers.duplicate(true)
+	var save_payload: Dictionary = scene.save.record()
+	var validator := BaySave.new()
+	save_payload["bay"]["rig_links"][0]["carrying"] = "imaginary_cargo"
+	_check(not validator.restore(save_payload), "Save validator rejects unknown cable cargo")
+	scene.free()
+	await process_frame
+
+	var loaded = Bay.instantiate()
+	loaded.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(loaded)
+	_check(loaded.load_status == "ok" and loaded.save.tier == "seaplane_wharf"
+		and loaded.bay._tier2_group.is_visible_in_tree() and loaded.bay_builder.count_with_tag("bunkhouse") == 1, "Cold reload kept tier, visuals and bunkhouse")
+	_check(loaded.save.scrip == 11 and loaded.save.trade_income == 66 and loaded.save.residents.size() == 2, "Cold reload kept paid crew and balance")
+	_check(loaded.save.resources == stock and loaded.logistics.node_buffers == saved_buffers
+		and loaded.logistics.total_buffered_and_in_transit() == cargo_before, "Cold reload neither lost nor refilled crate stock")
+	_check(loaded.logistics.links.size() == saved_links.size(), "Cold reload restored both cable spans")
+	for i in mini(loaded.logistics.links.size(), saved_links.size()):
+		_check(loaded.logistics.links[i]["carrying"] == saved_links[i]["carrying"]
+			and loaded.logistics.links[i]["progress"] == saved_links[i]["progress"], "Cold reload kept the cargo and its position on span %d" % i)
+	for tick in 600:
+		loaded.step_input(DT, {})
+		if loaded.logistics.delivered_total > 0 and "Tending" in loaded.visitors.crew_status_summary(1)["task"]:
+			break
+	_check(loaded.logistics.delivered_total > 0 and loaded.save.resources["driftwood"] == stock["driftwood"] + loaded.logistics.delivered_total,
+		"Restored line resumed crediting exactly one timber per delivery")
+	_check("Tending" in loaded.visitors.crew_status_summary(1)["task"], "Restored crew returned to the bench")
+	await _snap(loaded, "seaplane-wharf-reloaded.png", Vector3(-16.0, 7.5, 43.0), Vector3(-4.0, 1.8, 62.0))
+	loaded.free()
+	if _failures == 0:
+		print("PASS: working harbour (two-span delivery=%.2fs, two working residents, tier 2, in-flight cargo reload)" % rig_time)

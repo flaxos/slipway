@@ -10,6 +10,8 @@ Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot) spanning 
 
 You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside. Follow the wharf inland for driftwood and boiler scrap. Use **B**, then **8** for the Shipwright Workbench or **9** for the Fuel Dock. Aim near the existing wharf or on the beach, then press **F** or click when the preview turns mint. When the trader docks, mill driftwood into planks at the workbench and open the trade board with **T**.
 
+Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bunkhouse plans (**4**, 15 scrip). The Fuel Dock has the first crew berth. At the workbench, lay rope with **2** and wind cable spools with **4**. Press **R** at a salvage bollard and again at the workbench to rig a haul line, with a Rigging Winch Pylon (**B**, **6**) if you want Maren to staff an intermediate station. Watch the crates arrive, then mill the timber at the bench. A resident and a Tavern, or a resident and a Bunkhouse after a trade, advance a Fishing Slip with a Fuel Dock to Seaplane Wharf.
+
 | Where | Keys |
 |---|---|
 | On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (mouse-raycast aim, **Q/E** rot, **PgUp/PgDn** elev, **Tab** page, **X** safe refund), **R** rig cableway, **T** Visitors & Crew Job Board (**6–8** assign jobs), **G** Fleet Hangar, **K** Sky Harbour Mast, **H** Carrier Helm (aboard Sovereign Dawn), **1/2/3/Q** tool belt, **F9** Free-Fly World & Town Studio (Kit, Terrain Stamps, JSON v2 Prefabs), **E** board Skiff / Aircraft |
@@ -26,6 +28,10 @@ Your bay saves to `user://slipway-bay-v1.json` when you salvage from the beach, 
 Replay the first trader from a new disposable save:
 
     XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd
+
+Continue that replay through recruitment, cable hauling, the Seaplane Wharf, and cold reload:
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --working-harbour
 
 Always use an isolated user-data folder so your real bay save is never touched:
 

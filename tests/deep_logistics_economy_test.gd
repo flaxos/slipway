@@ -284,7 +284,7 @@ func _run() -> void:
 	# ------------------------------------------------------------------
 	# 5. BAYSAVE node_buffers PERSISTENCE & CORRUPTION REJECTION
 	# ------------------------------------------------------------------
-	scene.logistics._sync_save_links()
+	scene.logistics.sync_to_save()
 	var rec: Dictionary = scene.save.record()
 	var s2 := BaySave.new()
 	_check(s2.restore(rec), "BaySave restored D2 record with node_buffers cleanly")

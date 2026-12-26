@@ -1201,6 +1201,9 @@ func _near_workbench(reach := 4.4) -> Dictionary:
 			return rec
 	return {}
 
+func _hook_interacts_with_endpoint(workbench: Dictionary) -> bool:
+	return pilot_walk.tool_slot == 1 and (workbench.is_empty() or not rig_anchor_id.is_empty())
+
 func _unload_skiff_cargo() -> int:
 	if skiff == null or skiff.cargo_count <= 0:
 		return 0
@@ -1828,10 +1831,7 @@ func _try_place_active_piece() -> bool:
 	if logistics != null:
 		logistics.refresh_endpoints(bay, bay_builder, outposts, save)
 	if visitors != null:
-		var old_tier := save.tier
-		var new_tier := visitors.evaluate_tier(save, bay_builder, bay)
-		if new_tier != old_tier:
-			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(new_tier))
+		visitors.evaluate_tier(save, bay_builder, bay)
 		visitors.sync_residents(save, bay_builder)
 	if bay_ambience != null:
 		bay_ambience.rebuild_bay_effects(bay_builder, save)
@@ -2147,7 +2147,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if pilot_walk.is_carrying():
 				_drop_held_crate()
 				return
-			if pilot_walk.tool_slot == 1 and pilot_walk.travel_state == "ground" and logistics != null and not logistics.nearest_endpoint(pilot_walk.pos).is_empty():
+			var wb := _near_workbench()
+			if _hook_interacts_with_endpoint(wb) and pilot_walk.travel_state == "ground" and logistics != null and not logistics.nearest_endpoint(pilot_walk.pos).is_empty():
 				_try_rig_interact()
 				return
 			if pilot_walk.tool_slot == 0 and pilot_walk.travel_state == "ground" and raids != null and raids.damaged_count(bay_builder) > 0:
@@ -2161,7 +2162,6 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						if bool(rep.get("ok", false)):
 							_save_now()
 						return
-			var wb := _near_workbench()
 			if not wb.is_empty() and pilot_walk.travel_state == "ground":
 				_set_workbench_open(true)
 				return
@@ -2876,12 +2876,23 @@ func _sync_world_views(dt: float) -> void:
 	audio_cues.sync_spatial_harbour(zep_p, w_int, salv_on, w_int > 0.1, Blackwater.dreadnought_pos(clock))
 
 func _first_harbour_hint() -> String:
-	if save.trade_income > 0 or pilot_walk.travel_state != "ground":
+	if pilot_walk.travel_state != "ground":
 		return ""
 	var offset: Vector3 = pilot_walk.pos - FirstLightBay.CENTER
 	if absf(offset.x) > 50.0 or offset.z < 0.0 or offset.z > 96.0:
 		return ""
 	var build_key := ControlSettings.key_label(control_settings.key_for("build_mode"))
+	if save.trade_income > 0:
+		if not save.tier in ["derelict_cove", "fishing_slip"]:
+			return ""
+		if save.residents.is_empty() or not "crew_bunkhouse" in save.unlocked_blueprints:
+			return "[T] Visitor Board · Sell goods to hire crew and buy building plans"
+		if logistics.links.is_empty():
+			var interact := ControlSettings.key_label(control_settings.key_for("interact"))
+			if save.cable_spools == 0:
+				return "[%s] Workbench · Lay rope [2], then wind cable spools [4] for hauling" % interact
+			return "[R] Anchor at a beach salvage bollard, then [R] at the workbench to haul crates"
+		return "[%s] Build Kit · [Tab] Page 2 · Build the [5] Crew Bunkhouse or [4] Tavern" % build_key
 	if bay_builder.count_with_tag("workbench") == 0:
 		if save.resources["driftwood"] < 7 or save.resources["scrap"] < 4:
 			return "Beach salvage · Driftwood at the end of the wharf · Rusted boiler farther inland"
@@ -3008,7 +3019,7 @@ func _update_hud(dt: float) -> void:
 					secondary.append(item)
 			else:
 				var wb := _near_workbench()
-				if not wb.is_empty():
+				if not wb.is_empty() and not _hook_interacts_with_endpoint(wb):
 					var p_wb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Open Shipwright Workbench"}
 					if primary.is_empty():
 						primary = p_wb
@@ -3039,7 +3050,7 @@ func _update_hud(dt: float) -> void:
 						else:
 							r_verb = "Link Line (1 Spool)"
 						var p_rig := {"key": KEY_R, "key_label": "R", "verb": r_verb}
-						if pilot_walk.tool_slot == 1:
+						if _hook_interacts_with_endpoint(wb):
 							p_rig["key"] = KEY_F
 							p_rig["key_label"] = ControlSettings.key_label(control_settings.key_for("interact"))
 							primary = p_rig
@@ -3178,6 +3189,8 @@ func capture_state() -> void:
 		save.skiff = skiff.snapshot()
 	if bay_builder != null:
 		bay_builder.sync_to_save(save)
+	if logistics != null:
+		logistics.sync_to_save()
 	save.craft = sim.snapshot()
 
 func _save_now() -> void:

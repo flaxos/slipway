@@ -384,7 +384,7 @@ func deposit_manual_crate(world_pos: Vector3, res_id: String, amount: int, save,
 	if added == 0:
 		return {"ok": false, "reason": "%s hopper buffer full (%d/%d)" % [str(ep["label"]), buf.size(), NODE_BUFFER_CAP]}
 	recompute_network()
-	_sync_save_links()
+	sync_to_save()
 	return {"ok": true, "mode": "hopper", "label": str(ep["label"]), "msg": "Loaded +%d %s crate%s into %s rigging hopper!" % [added, rk.capitalize(), "s" if added > 1 else "", str(ep["label"])]}
 
 func _prune_orphaned_links() -> void:
@@ -396,7 +396,7 @@ func _prune_orphaned_links() -> void:
 			discarded_total += 1
 	if kept.size() != links.size():
 		links = kept
-		_sync_save_links()
+		sync_to_save()
 		_rebuild_visuals()
 
 func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
@@ -409,6 +409,8 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 	discarded_total = 0
 	delivered_total = 0
 	delivered_counts.clear()
+	last_delivery_text = ""
+	last_delivery_clock = -99.0
 	_next_seq = 1
 	if save != null and save.get("node_buffers") is Dictionary and not (save.node_buffers as Dictionary).is_empty():
 		for eid in save.node_buffers:
@@ -424,6 +426,7 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 			var fid := str(raw_l["from_id"])
 			var tid := str(raw_l["to_id"])
 			if endpoints.has(fid) and endpoints.has(tid) and fid != tid:
+				var cargo := str(raw_l.get("carrying", ""))
 				links.append({
 					"id": lid,
 					"from_id": fid,
@@ -432,16 +435,18 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 					"active": false,
 					"flow_forward": true,
 					"haul_res": "driftwood",
-					"carrying": "",
+					"carrying": cargo,
 					"idle_reason": "",
 				})
+				if not cargo.is_empty():
+					produced_total += 1
 				if lid.begins_with("rig_"):
 					_next_seq = maxi(_next_seq, int(lid.trim_prefix("rig_")) + 1)
 	recompute_network()
 	_rebuild_visuals()
 	_sync_stockpile_visuals(save)
 
-func _sync_save_links() -> void:
+func sync_to_save() -> void:
 	if _bay_save == null:
 		return
 	var arr: Array = []
@@ -451,13 +456,14 @@ func _sync_save_links() -> void:
 			"from_id": str(l["from_id"]),
 			"to_id": str(l["to_id"]),
 			"progress": snappedf(float(l.get("progress", 0.0)), 0.001),
+			"carrying": str(l.get("carrying", "")),
 		})
 	_bay_save.rig_links = arr
 	var nb_out: Dictionary = {}
 	for eid in node_buffers:
 		var buf: Array = node_buffers[eid]
-		if not buf.is_empty():
-			nb_out[str(eid)] = buf.duplicate()
+		# An empty source buffer must reload empty, without its initial crate stock.
+		nb_out[str(eid)] = buf.duplicate()
 	_bay_save.node_buffers = nb_out
 
 func nearest_endpoint(world_pos: Vector3, reach := ENDPOINT_REACH_M, v_tol := 4.8) -> Dictionary:
@@ -568,7 +574,7 @@ func add_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 	}
 	links.append(link)
 	recompute_network()
-	_sync_save_links()
+	sync_to_save()
 	_rebuild_visuals()
 	return {"ok": true, "link": link}
 
@@ -590,7 +596,7 @@ func unlink_nearest(world_pos: Vector3, reach: float, save, free_author := false
 			if not free_author and save != null:
 				save.cable_spools = mini(999, int(save.cable_spools) + 1)
 			recompute_network()
-			_sync_save_links()
+			sync_to_save()
 			_rebuild_visuals()
 			return {"ok": true, "label": label}
 	return {"ok": false, "reason": "No cable attached to %s" % str(ep["label"])}
@@ -609,12 +615,13 @@ func remove_links_for_piece(piece_id: String, save, free_author := false) -> int
 		if not free_author and save != null:
 			save.cable_spools = mini(999, int(save.cable_spools) + removed)
 		recompute_network()
-		_sync_save_links()
+		sync_to_save()
 		_rebuild_visuals()
 	return removed
 
 func recompute_network() -> void:
 	var adj: Dictionary = {}
+	var cargo_nodes := {}
 	for l in links:
 		var u := str(l["from_id"])
 		var v := str(l["to_id"])
@@ -622,6 +629,8 @@ func recompute_network() -> void:
 		if not adj.has(v): adj[v] = []
 		(adj[u] as Array).append(v)
 		(adj[v] as Array).append(u)
+		if not str(l.get("carrying", "")).is_empty():
+			cargo_nodes[u] = true
 
 	var seen: Dictionary = {}
 	var comp_info: Dictionary = {}
@@ -653,7 +662,7 @@ func recompute_network() -> void:
 		var dist_dep := _bfs_distances(depots, adj)
 		var has_hopper_cargo := false
 		for n in nodes:
-			if str(endpoints.get(n, {}).get("role", "")) != "depot" and not (node_buffers.get(n, []) as Array).is_empty():
+			if cargo_nodes.has(n) or (str(endpoints.get(n, {}).get("role", "")) != "depot" and not (node_buffers.get(n, []) as Array).is_empty()):
 				has_hopper_cargo = true
 				break
 		var hauls: bool = not depots.is_empty() and (not sources.is_empty() or has_hopper_cargo)

@@ -133,8 +133,11 @@ func sync_from(save, visitors, bay_builder) -> void:
 		crew_btn.text = "[5] Crew Roster Full (All specialists hired ✓)"
 		crew_btn.add_theme_stylebox_override("normal", _plate_off)
 	else:
-		crew_btn.text = "[5] Hire %s (%s · %s) — %d scrip" % [str(nxt["name"]), str(nxt["role"]), str(nxt["bonus"]), int(nxt["cost_scrip"])]
-		var can_h: bool = int(save.scrip) >= int(nxt["cost_scrip"]) and save.residents.size() < berths
+		var has_berth: bool = save.residents.size() < berths
+		var price := int(nxt["cost_scrip"])
+		var requirement := "%d scrip" % price if has_berth else "Build a Crew Bunkhouse for more berths"
+		crew_btn.text = "[5] Hire %s · %s · %s" % [str(nxt["name"]), str(nxt["role"]), requirement]
+		var can_h: bool = int(save.scrip) >= price and has_berth
 		crew_btn.add_theme_stylebox_override("normal", _plate_ok if can_h else _plate_off)
 
 	for ji in 3:

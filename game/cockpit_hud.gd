@@ -739,7 +739,10 @@ func update_logistics_hud(summary: Dictionary, spools: int) -> void:
 		logistics_badge.text = "⚠ RIGGING  ·  %d/%d HAULING · %d DAMAGED (50%%)  ·  %d spools" % [active, total, damaged, spools]
 		logistics_badge.add_theme_color_override("font_color", Color("#ff8f70"))
 	else:
-		logistics_badge.text = "RIGGING  ·  %d/%d HAULING (+%d/min · 0 idle)  ·  %d spools" % [active, total, rate, spools]
+		var latest := str(summary.get("last_delivery", "")).replace(" -> ", " to ")
+		logistics_badge.text = "RIGGING  ·  %d/%d LIVE  ·  %d/min  ·  %d idle  ·  %d spools" % [active, total, rate, idle, spools]
+		if not latest.is_empty():
+			logistics_badge.text += "\nDelivered " + latest
 		logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
