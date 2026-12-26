@@ -731,9 +731,13 @@ func update_logistics_hud(summary: Dictionary, spools: int) -> void:
 	var idle := int(summary.get("idle", 0))
 	var rate := int(summary.get("throughput_per_min", 0))
 	var warn := str(summary.get("warning", ""))
+	var damaged := int(summary.get("damaged", 0))
 	if idle > 0 and not warn.is_empty():
 		logistics_badge.text = "⚠ %s" % warn
 		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	elif damaged > 0:
+		logistics_badge.text = "⚠ RIGGING  ·  %d/%d HAULING · %d DAMAGED (50%%)  ·  %d spools" % [active, total, damaged, spools]
+		logistics_badge.add_theme_color_override("font_color", Color("#ff8f70"))
 	else:
 		logistics_badge.text = "RIGGING  ·  %d/%d HAULING (+%d/min · 0 idle)  ·  %d spools" % [active, total, rate, spools]
 		logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))

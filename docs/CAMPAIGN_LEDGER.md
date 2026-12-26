@@ -1673,3 +1673,31 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Port Orlov `HubPanel` paying exact `+65 scrip` (`+35%` Port Boom) with live countdown & Sovereign-6 AI delivery banner: [e1-04-hub-panel-port-boom.png](evidence/e1-fleet-hub-depth/e1-04-hub-panel-port-boom.png), [low/e1-04-hub-panel-port-boom.png](evidence/e1-fleet-hub-depth/low/e1-04-hub-panel-port-boom.png)
 
 **Deferred human validation and next dependency** — Interactive playtest comparing all 4 seaplanes and chasing rotating Port Booms remains optional/deferred per project rules. **Next ready dependency:** Sprint **E2 · Carrier Helm Telemetry Fix, Flagship Refit Upgrades (`K`) & Tier-Scaled Raid/Damage Stakes**.
+
+## Sprint E2 · Carrier Helm Telemetry Fix, Flagship Refit Upgrades (`K`) & Tier-Scaled Raid/Damage Stakes (2026-12-26)
+
+**Version / files** — Executed Track E Sprint E2 on `feat/track-e2-flagship-raid-stakes` (stacked on `feat/track-e1-fleet-hub-depth`), fixing live Carrier Helm airship instruments, exposing persisted Carrier Flagship Refits on `SkyHarbourPanel`, and deepening raid & damaged-logistics stakes while keeping trade-only scrip strictly enforced:
+- **#1 Live Carrier Helm Airship Telemetry ([game/bay/bay_main.gd](../game/bay/bay_main.gd)):**
+  - Wired `mode == "carrier"` directly into `cockpit_hud.update_flight_instruments(..., is_airship := true)` so taking the 310 m *CSS Sovereign Dawn* helm displays live **`CARRIER HELM`**, airship-scaled `SPD km/h`, flight-deck `ALT m`, signed **`PWR +N%`**, and **`TRIM`** gauges instead of stale `ON FOOT / 0 km/h`.
+- **#2 Persisted Flagship Refits on `SkyHarbourPanel` (`K`) ([game/bay/bay_save.gd](../game/bay/bay_save.gd), [game/bay/bay_sky_harbour.gd](../game/bay/bay_sky_harbour.gd), [game/bay/sky_harbour_panel.gd](../game/bay/sky_harbour_panel.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)):**
+  - Added strictly validated `carrier_upgrades: Array[String]` (`["broadsides", "hangar_crane"]`) to `BaySave` (corrupt entries reject the file untouched).
+  - Exposed **`[6] Refit: Brass Broadside Capacitors`** (`45 scrip` -> `40%` faster `1.3 s` reload & `65 dmg × 6` shells) and **`[7] Refit: Port Hangar Gantry Crane`** (`55 scrip` -> `+25%` trade-backed Bulk Sky Charter payout `65 → 81 scrip` & `+2 Brass / +2 Volcanic Ore` bonus physical salvage on cracking *The Ironhook*'s vault), synced cleanly into `SkyFortress` on purchase and cold save reload.
+- **#3 Tier-Scaled Raids & Real Damaged-Logistics Backpressure ([game/bay/bay_raids.gd](../game/bay/bay_raids.gd), [game/bay/bay_logistics.gd](../game/bay/bay_logistics.gd), [game/cockpit_hud.gd](../game/cockpit_hud.gd)):**
+  - Scaled raid wave size smoothly by Harbour Tier (`Tier 1 Fishing Slip → 1`, `Tier 2 Seaplane Wharf → 2`, `Tier 3 Trading Port → 3`, `Tier 5 Sky Harbour → 4` spread mixed Gunboat + Float-Raider armada).
+  - Synced live structure `hp_ratio` onto logistics endpoints: any relay/workbench/depot damaged below `50% HP` throttles attached cableways to **`50%` speed (`DAMAGED (50%)`)**, switches endpoint lamps to alert red, and flags **`⚠ RIGGING · N DAMAGED (50%)`** on the HUD until repaired by Hammer/Workbench Tier-1 repair or Mechanic AI.
+- Verification & ledgers: [tests/track_e2_flagship_raid_stakes_test.gd](../tests/track_e2_flagship_raid_stakes_test.gd), [START_HERE.md](../START_HERE.md).
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low).
+
+**Automated & native evidence (all run after final code edits under isolated `XDG_DATA_HOME`):**
+- [tests/track_e2_flagship_raid_stakes_test.gd](../tests/track_e2_flagship_raid_stakes_test.gd): **PASS** headless, **PASS** native RTX 3060 Vulkan Forward+ 1280×720 (`--captures=docs/evidence/e2-flagship-raid-stakes`), and **PASS** native OpenGL `--low` Compatibility 1280×720 (`--captures=docs/evidence/e2-flagship-raid-stakes/low`).
+- **Targeted E2 Regressions (`9 passed, 0 failed`):** `sky_harbour_test`, `raids_defense_test`, `bay_boot_test`, `rigging_logistics_test`, `deep_logistics_economy_test`, `deep_crew_navgraph_test`, `deep_sandbox_wiring_test`, `campaign_loop_metrics_test`, and `track_e1_fleet_hub_depth_test` — all **PASS**.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):**
+  - **Vulkan Forward+ High:** First Light Bay median **4.50 ms** (p95 **5.75 ms**, 2,902 calls); Kiln Bay median **3.22 ms** (p95 **3.83 ms**, 2,014 calls); Chase sweep median **3.74 ms** (p95 **5.87 ms**, 3,034 calls) — all p95 well under `< 8.3 ms`!
+  - **OpenGL `--low` Compatibility:** First Light Bay median **5.65 ms** (p95 **6.50 ms**, 3,150 calls); Kiln Bay median **4.15 ms** (p95 **5.07 ms**, 2,135 calls); Chase sweep median **4.77 ms** (p95 **5.81 ms**, 3,277 calls).
+- **Visually inspected native 1280×720 captures (`docs/evidence/e2-flagship-raid-stakes/`):**
+  - Tier-5 Sky Harbour 4-raider mixed Corsair armada closing on First Light Bay: [e2-01-tier5-four-raider-armada.png](evidence/e2-flagship-raid-stakes/e2-01-tier5-four-raider-armada.png), [low/e2-01-tier5-four-raider-armada.png](evidence/e2-flagship-raid-stakes/low/e2-01-tier5-four-raider-armada.png)
+  - `SkyHarbourPanel` (`K`) with `[6–7]` Flagship Refits `INSTALLED ✓` & `+81 scrip [+25% Crane]` Bulk Charter: [e2-02-sky-harbour-flagship-refits.png](evidence/e2-flagship-raid-stakes/e2-02-sky-harbour-flagship-refits.png), [low/e2-02-sky-harbour-flagship-refits.png](evidence/e2-flagship-raid-stakes/low/e2-02-sky-harbour-flagship-refits.png)
+  - 310 m *CSS Sovereign Dawn* firing upgraded `65 dmg × 6` broadside at *The Ironhook* with live **`CARRIER HELM` (`91 km/h`, `305 m`, `PWR +97%`, `TRIM -3.0`)** telemetry: [e2-03-carrier-helm-live-telemetry.png](evidence/e2-flagship-raid-stakes/e2-03-carrier-helm-live-telemetry.png), [low/e2-03-carrier-helm-live-telemetry.png](evidence/e2-flagship-raid-stakes/low/e2-03-carrier-helm-live-telemetry.png)
+
+**Deferred human validation and next dependency** — Interactive playtest defending a Tier-5 Sky Harbour against a 4-raider wave and refitting *CSS Sovereign Dawn* remains optional/deferred per project rules. **Next ready dependency:** Sprint **E3 · Sculpted Sandbox Warship & Airship Craft Uplift + Final Quality Gate**.

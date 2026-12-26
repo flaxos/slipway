@@ -30,6 +30,19 @@ const BULK_RECIPES := [
 
 const CHARTER_COST := {"caldera_silk": 1, "volcanic_ore": 1}
 
+const REFIT_SPECS := {
+	"broadsides": {
+		"name": "Brass Broadside Capacitors",
+		"cost_scrip": 45,
+		"summary": "40% faster broadside reload & 65 dmg x 6 shells",
+	},
+	"hangar_crane": {
+		"name": "Port Hangar Gantry Crane",
+		"cost_scrip": 55,
+		"summary": "+25% Bulk Sky Charter payout (81 scrip) & +2 Ironhook vault salvage",
+	},
+}
+
 var dock_state := "patrol"  ## "patrol" | "approaching" | "docked"
 var approach_t := 0.0
 var _approach_from := Vector3.ZERO
@@ -124,9 +137,37 @@ func near_mast(pos: Vector3, bay_builder, reach := 9.0) -> bool:
 	var mp := mast_pos(bay_builder)
 	return Vector2(pos.x - mp.x, pos.z - mp.z).length() <= reach
 
-func sync_from_save(save, carrier, bay_builder) -> void:
+func charter_payout(save) -> int:
+	if save != null and "hangar_crane" in save.carrier_upgrades:
+		return roundi(float(CHARTER_PAY) * 1.25)
+	return CHARTER_PAY
+
+func apply_refits(save, fortress) -> void:
+	if save == null or fortress == null:
+		return
+	fortress.upgrade_broadsides = ("broadsides" in save.carrier_upgrades)
+	fortress.upgrade_hangar_crane = ("hangar_crane" in save.carrier_upgrades)
+
+func buy_carrier_refit(refit_id: String, save, fortress = null) -> Dictionary:
+	if save == null or not REFIT_SPECS.has(refit_id):
+		return {"ok": false, "reason": "Unknown carrier refit"}
+	if dock_state != "docked":
+		return {"ok": false, "reason": "Moor CSS Sovereign Dawn [1] at Mast first to install Flagship Refits"}
+	var sp: Dictionary = REFIT_SPECS[refit_id]
+	if refit_id in save.carrier_upgrades:
+		return {"ok": false, "reason": "%s is already installed on CSS Sovereign Dawn" % str(sp["name"])}
+	var cost: int = int(sp["cost_scrip"])
+	if int(save.scrip) < cost:
+		return {"ok": false, "reason": "Need %d scrip to install %s" % [cost, str(sp["name"])]}
+	save.scrip -= cost
+	save.carrier_upgrades.append(refit_id)
+	apply_refits(save, fortress)
+	return {"ok": true, "msg": "Refitted CSS Sovereign Dawn: %s (%s)!" % [str(sp["name"]), str(sp["summary"])]}
+
+func sync_from_save(save, carrier, bay_builder, fortress = null) -> void:
 	if save == null or carrier == null:
 		return
+	apply_refits(save, fortress)
 	if save.sky_harbour_docked and has_mast(bay_builder):
 		dock_state = "docked"
 		carrier.external_control = true
@@ -213,7 +254,8 @@ func start_charter(save) -> Dictionary:
 		save.resources[k] = int(save.resources[k]) - int(CHARTER_COST[k])
 	charter_active = true
 	charter_progress = 0.0
-	return {"ok": true, "msg": "Launched Bulk Airship Charter (+%d scrip market settlement in %.0fs)!" % [CHARTER_PAY, CHARTER_DURATION]}
+	var pay: int = charter_payout(save)
+	return {"ok": true, "msg": "Launched Bulk Airship Charter (+%d scrip market settlement in %.0fs)!" % [pay, CHARTER_DURATION]}
 
 func _place_span(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
 	var dir := b - a
@@ -295,7 +337,8 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 			charter_active = false
 			charter_progress = 0.0
 			charters_completed += 1
+			var pay: int = charter_payout(save)
 			if save != null:
-				save.scrip += CHARTER_PAY
-				save.trade_income += CHARTER_PAY
-			last_event_msg = "Bulk Sky Charter Settled: +%d scrip (%d completed)!" % [CHARTER_PAY, charters_completed]
+				save.scrip += pay
+				save.trade_income += pay
+			last_event_msg = "Bulk Sky Charter Settled: +%d scrip (%d completed)!" % [pay, charters_completed]

@@ -214,6 +214,7 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null) 
 			var eid := "piece:" + str(rec["id"])
 			var ppos: Vector3 = rec["pos"]
 			var ah := _anchor_height_for(str(kp.id))
+			var hp_ratio := clampf(float(rec.get("hp", kp.max_hp)) / float(maxi(1, kp.max_hp)), 0.0, 1.0)
 			endpoints[eid] = {
 				"id": eid,
 				"role": role,
@@ -222,6 +223,7 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null) 
 				"pos": ppos,
 				"anchor": ppos + Vector3(0.0, ah, 0.0),
 				"yield": {},
+				"hp_ratio": hp_ratio,
 			}
 	var outp = bay_outposts if bay_outposts != null else _last_outposts
 	var sv = save if save != null else _bay_save
@@ -824,12 +826,25 @@ func _place_span(seg: MeshInstance3D, a: Vector3, b: Vector3) -> void:
 	seg.basis = Basis(right, up, fwd)
 	seg.scale = Vector3(1.0, length, 1.0)
 
+func sync_endpoint_health(bay_builder) -> void:
+	if bay_builder == null:
+		return
+	for rec in bay_builder.placed:
+		var eid := "piece:" + str(rec["id"])
+		if not endpoints.has(eid):
+			continue
+		var kp: Resource = KitCatalog.get_piece(str(rec["kit_id"]))
+		if kp == null:
+			continue
+		(endpoints[eid] as Dictionary)["hp_ratio"] = clampf(float(rec.get("hp", kp.max_hp)) / float(maxi(1, kp.max_hp)), 0.0, 1.0)
+
 func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0) -> Dictionary:
 	_bay_save = save
 	var active_count := 0
 	var idle_count := 0
 	var buffer_full_count := 0
 	var starved_count := 0
+	var damaged_links := 0
 	var first_idle_msg := ""
 	var connected_sources := {}
 	for l in links:
@@ -876,11 +891,19 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 
 			if not carry.is_empty():
 				hauling_now = true
-				l["status"] = "HAULING"
+				var up_hp: float = float(up_ep.get("hp_ratio", 1.0))
+				var dn_hp: float = float(dn_ep.get("hp_ratio", 1.0))
+				var is_dmg_slow: bool = (up_hp < 0.5 or dn_hp < 0.5)
+				var dmg_mult: float = 0.5 if is_dmg_slow else 1.0
+				if is_dmg_slow:
+					damaged_links += 1
+					l["status"] = "DAMAGED (50%)"
+				else:
+					l["status"] = "HAULING"
 				var up_k := str(up_ep.get("kit_id", ""))
 				var dn_k := str(dn_ep.get("kit_id", ""))
 				var powered_boost := 1.4 if (up_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"] or dn_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"]) else 1.0
-				var next_p := float(l.get("progress", 0.0)) + (dt * maxf(0.25, speed_mult) * powered_boost) / CYCLE_SECONDS
+				var next_p := float(l.get("progress", 0.0)) + (dt * maxf(0.25, speed_mult) * powered_boost * dmg_mult) / CYCLE_SECONDS
 				if next_p >= 1.0:
 					if dn_is_depot:
 						_deposit_at_depot(carry, dn_ep, save, clock)
@@ -924,7 +947,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				pm.look_at(p1 if p == vn["pulleys"][0] else p0, Vector3.UP)
 				if hauling_now:
 					pm.rotate_object_local(Vector3.RIGHT, clock * 3.4)
-			var lcol_mat := _active_lamp_mat if is_active else _idle_lamp_mat
+			var is_dmg_link: bool = (str(l.get("status", "")) == "DAMAGED (50%)")
+			var lcol_mat := _active_lamp_mat if (is_active and not is_dmg_link) else _idle_lamp_mat
 			for lm in vn["lanterns"]:
 				var lmm: MeshInstance3D = lm
 				lmm.material_override = lcol_mat
@@ -954,10 +978,13 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	var warn := ""
 	if idle_count > 0:
 		warn = "IDLE LINE (%d): %s" % [idle_count, first_idle_msg]
+	elif damaged_links > 0:
+		warn = "DAMAGED LINE (%d at 50%% speed — repair!)" % damaged_links
 	return {
 		"total": links.size(),
 		"active": active_count,
 		"idle": idle_count,
+		"damaged": damaged_links,
 		"buffer_full": buffer_full_count,
 		"starved": starved_count,
 		"throughput_per_min": rate_pm,

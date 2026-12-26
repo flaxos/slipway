@@ -14,6 +14,7 @@ const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
+const CARRIER_UPGRADES := ["broadsides", "hangar_crane"]
 const WORLD_LIMIT := 12000.0
 
 var clock := 150.0
@@ -41,6 +42,7 @@ var frontier_wrecks_looted: Array[String] = []
 var frontier_havens_cleared: Array[String] = []
 var residents: Array = []   # hired dock crew (P5+)
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
+var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (E2+)
 var sky_harbour_docked := false
 var peaceful_harbour := false
 
@@ -76,6 +78,7 @@ func record() -> Dictionary:
 			"frontier_havens_cleared": frontier_havens_cleared.duplicate(),
 			"residents": residents.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
+			"carrier_upgrades": carrier_upgrades.duplicate(),
 			"sky_harbour_docked": sky_harbour_docked,
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
@@ -337,6 +340,15 @@ func restore(data: Variant) -> bool:
 				"hub_id": str(srd["hub_id"]),
 				"progress": clampf(float(srd.get("progress", 0.0)), 0.0, 1.0),
 			})
+	var cu_val: Array[String] = []
+	if b.has("carrier_upgrades"):
+		if not b["carrier_upgrades"] is Array:
+			return false
+		for raw_cu in b["carrier_upgrades"]:
+			if not raw_cu is String or not str(raw_cu) in CARRIER_UPGRADES:
+				return false
+			if not str(raw_cu) in cu_val:
+				cu_val.append(str(raw_cu))
 	if b.has("sky_harbour_docked") and typeof(b["sky_harbour_docked"]) != TYPE_BOOL:
 		return false
 	var settings: Variant = d.get("settings")
@@ -371,6 +383,7 @@ func restore(data: Variant) -> bool:
 	frontier_havens_cleared = fh_val
 	residents = res_val
 	supply_routes = sr_val
+	carrier_upgrades = cu_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
