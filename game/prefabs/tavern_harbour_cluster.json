@@ -1,0 +1,14 @@
+{
+	"prefab": "tavern_harbour_cluster",
+	"version": 2,
+	"description": "Bustling lantern-lit harbour quay with Slipway Tavern, Crew Bunkhouse & Fuel Pump Dock.",
+	"stamps": [],
+	"pieces": [
+		{"kit_id": "wharf_deck", "offset": [0.0, 0.0, 0.0], "yaw": 0.0},
+		{"kit_id": "wharf_deck", "offset": [4.0, 0.0, 0.0], "yaw": 0.0},
+		{"kit_id": "wharf_deck", "offset": [-4.0, 0.0, 0.0], "yaw": 0.0},
+		{"kit_id": "fuel_pump_dock", "offset": [-4.0, 0.0, -4.0], "yaw": 0.0},
+		{"kit_id": "tavern_hall", "offset": [3.8, 0.0, 3.6], "yaw": 0.0},
+		{"kit_id": "crew_bunkhouse", "offset": [-3.8, 0.0, 3.6], "yaw": 0.0}
+	]
+}

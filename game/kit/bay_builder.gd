@@ -523,8 +523,8 @@ func repair_all(bay_save = null) -> int:
 	return repaired
 
 # ------------------------------------------------------------------------------------------------
-# Dev Town Author Mode: Export & Import Prefabs cleanly (used across P2, P7-P10, and W2 procgen!)
-func export_prefab(prefab_name: String, origin: Vector3) -> Dictionary:
+# Dev Town Author Mode: Export & Import v1/v2 Prefabs cleanly (used across Studio, P2, P7-P10, and W2 procgen!)
+func export_prefab(prefab_name: String, origin: Vector3, stamp_manager = null) -> Dictionary:
 	var entries: Array = []
 	for p in placed:
 		var v: Vector3 = (p["pos"] as Vector3) - origin
@@ -533,10 +533,11 @@ func export_prefab(prefab_name: String, origin: Vector3) -> Dictionary:
 			"offset": [snappedf(v.x, 0.05), snappedf(v.y, 0.05), snappedf(v.z, 0.05)],
 			"yaw": snappedf(float(p["yaw"]), 0.001),
 		})
-	return {"prefab": prefab_name, "version": 1, "pieces": entries}
+	var stamps_out: Array = stamp_manager.export_stamps(origin) if (stamp_manager != null and stamp_manager.has_method("export_stamps")) else []
+	return {"prefab": prefab_name, "version": 2, "stamps": stamps_out, "pieces": entries}
 
-func save_prefab_file(prefab_name: String, path: String, origin: Vector3) -> Error:
-	var payload := export_prefab(prefab_name, origin)
+func save_prefab_file(prefab_name: String, path: String, origin: Vector3, stamp_manager = null) -> Error:
+	var payload := export_prefab(prefab_name, origin, stamp_manager)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
@@ -544,17 +545,21 @@ func save_prefab_file(prefab_name: String, path: String, origin: Vector3) -> Err
 	f.close()
 	return OK
 
-func load_prefab_file(path: String, origin: Vector3, rot_yaw := 0.0, replace := false, bay_save = null) -> int:
+func load_prefab_file(path: String, origin: Vector3, rot_yaw := 0.0, replace := false, bay_save = null, stamp_manager = null) -> int:
 	if not FileAccess.file_exists(path):
 		return 0
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not parsed is Dictionary:
 		return 0
-	return import_prefab(parsed as Dictionary, origin, rot_yaw, replace, bay_save)
+	return import_prefab(parsed as Dictionary, origin, rot_yaw, replace, bay_save, stamp_manager)
 
-func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace := false, bay_save = null) -> int:
+func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace := false, bay_save = null, stamp_manager = null) -> int:
 	if replace:
 		clear_all()
+		if stamp_manager != null and stamp_manager.has_method("clear_all"):
+			stamp_manager.clear_all(bay_save)
+	if stamp_manager != null and data.has("stamps") and data["stamps"] is Array:
+		stamp_manager.import_stamps(data["stamps"] as Array, origin, rot_yaw, bay_save)
 	var basis := Basis(Vector3.UP, -rot_yaw)
 	var count := 0
 	for item in data.get("pieces", []):
@@ -570,7 +575,8 @@ func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace :=
 		_next_seq += 1
 		_spawn_entry(pid, kit_id, wpos, wyaw, KitCatalog.get_piece(kit_id).max_hp)
 		count += 1
+	recompute_support(bay_save)
 	if bay_save != null:
 		sync_to_save(bay_save)
-		bay_changed.emit()
+	bay_changed.emit()
 	return count

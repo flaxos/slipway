@@ -1589,3 +1589,31 @@ The south shoulder now has a surveyed approach and visible forecast on Ada’s b
   - Shipwright Mechanic Tomas after riding Timber Cliff Cargo Lift up to Cliff Lookout to mend damaged Watch Shack: [d3-03-mechanic-cliff-lift-repair.png](evidence/d3-navgraph-crew-ai/d3-03-mechanic-cliff-lift-repair.png), [low_d3-03-mechanic-cliff-lift-repair.png](evidence/d3-navgraph-crew-ai/low_d3-03-mechanic-cliff-lift-repair.png)
 
 **Deferred human validation and next dependency** — Hands-on playtest watching crew A* routes across custom multi-story wharves and rope bridges remains optional/deferred per project rules. **Next ready dependency:** Sprint **D4 · Unified In-Game World & Town Authoring Studio (`F9`) & Prefab-Driven Procgen**.
+
+## Sprint D4 · Unified In-Game World & Town Authoring Studio (`F9`) & Prefab-Driven Procgen (2026-12-26)
+
+**Version / files** — Executed Sprint D4 of the approved Deep Simulation & Authoring Plan (`feat/deep-d4-author-studio-procgen`, stacked on `feat/deep-d3-navgraph-crew-ai`) delivering a real in-game Free-Fly World & Town Studio, runtime authorable Terrain Stamps, unified JSON v2 Prefabs, and prefab-driven Frontier Procgen ("One kit, three users"):
+- **#1 Live Authorable Terrain Stamps ([game/terrain/terrain_stamp_manager.gd](../game/terrain/terrain_stamp_manager.gd), [game/bay/bay_save.gd](../game/bay/bay_save.gd)):**
+  - Added `TerrainStampManager` supporting all 5 `TerrainStamp` landforms (`plateau`, `sea_stack`, `carved_mesa`, `sea_arch`, `cliff_shelf`) with live width/height scaling, rotation, `ShoreContact` terrain colliders, walkable plateau tops + build sockets, automatic `BayBuilder.ground_support_y()` + `BayNavGraph` registration, `NprPipeline` conversion, and strictly validated optional `terrain_stamps` save persistence (rejecting malformed kinds/scales untouched).
+- **#2 Unified JSON v2 Prefab Schema & 4 Curated Starters ([game/kit/bay_builder.gd](../game/kit/bay_builder.gd), [game/prefabs/](../game/prefabs/)):**
+  - Upgraded `BayBuilder` prefab export/import to `version: 2` (`"stamps"` + `"pieces"`, backward-compatible with `v1`) and authored 4 starter prefabs ready to stamp in-game and streamed by Procgen: `fishing_shanty_pier.json`, `tavern_harbour_cluster.json`, `cliffside_watch_bastion.json`, and `carved_mesa_cove.json`.
+- **#3 In-Game `F9` World & Town Studio Drawer + Free-Fly Camera ([game/bay/author_studio_panel.gd](../game/bay/author_studio_panel.gd), [game/bay/bay_main.gd](../game/bay/bay_main.gd)):**
+  - `F9` now opens a compact riveted-brass 3-tab Studio Drawer (`Kit (21)`, `Landforms (5)` with `[`/`]` scale & ghost preview, `Prefabs` with one-click stamp & Save-Current-Bay-to-JSON-v2) paired with a true Free-Fly Studio Camera (`WASD` fly, `Space`/`C` elevate, `Arrows` orbit, `Q`/`E` rotate, `F`/Left-Click place, `X` delete) that keeps the grounded aviator stationary.
+- **#4 Prefab-Driven `ProcgenFrontier` ([game/frontier/procgen_frontier.gd](../game/frontier/procgen_frontier.gd)):**
+  - Wired `ProcgenFrontier.describe_chunk()` to load and deterministically stamp the curated `res://game/prefabs/*.json` prefabs (rotated to cove dock heading and crown elevation) instead of hardcoded arrays.
+- Verification & ledgers: [tests/deep_author_studio_test.gd](../tests/deep_author_studio_test.gd), [START_HERE.md](../START_HERE.md).
+
+**Disposable launch flags** — `./play.sh -- --no-save` (Forward+ High) or `./play.sh --low -- --no-save` (Compatibility Low). Press `F9` in bay to open World & Town Studio.
+
+**Automated & native evidence (all run after final code edits under isolated `XDG_DATA_HOME`):**
+- [tests/deep_author_studio_test.gd](../tests/deep_author_studio_test.gd): **PASS** headless (`free_fly=ok, terrain_stamps=ok, v2_prefabs=4, save_validate=ok, procgen_prefab=tavern_harbour_cluster`), **PASS** native RTX 3060 Vulkan Forward+ 1280×720 (`--capture-dir docs/evidence/d4-author-studio`), and **PASS** native OpenGL `--low` Compatibility 1280×720.
+- **Full 32-Suite Headless Regression (`32 passed, 0 failed`):** All 31 prior suites + `deep_author_studio_test` — **PASS**.
+- **Uncapped RTX 3060 GPU Benchmark ([tests/bay_benchmark.gd](../tests/bay_benchmark.gd), `--disable-vsync --smoke`, 1280×720):**
+  - Vulkan Forward+ High: First Light Bay median **4.41 ms** (p95 **4.48 ms**, 2,902 calls); Kiln Bay median **4.44 ms** (p95 **4.55 ms**, 2,014 calls); Chase sweep median **4.48 ms** (p95 **7.00 ms**, 3,034 calls).
+  - OpenGL `--low` Compatibility: First Light Bay median **4.59 ms** (p95 **5.06 ms**, 3,150 calls); Kiln Bay median **3.95 ms** (p95 **4.58 ms**, 2,135 calls); Chase sweep median **4.95 ms** (p95 **5.54 ms**, 3,277 calls).
+- **Visually inspected native 1280×720 captures (`docs/evidence/d4-author-studio/`):**
+  - `F9` World & Town Studio (`Landforms (5)` tab, `1.20x` scale) overlooking live-authored Basalt Plateau crowned with Watch Shack + Flak Turret & Carved Mesa: [d4-01-studio-terrain-stamp-authoring.png](evidence/d4-author-studio/d4-01-studio-terrain-stamp-authoring.png), [low_d4-01-studio-terrain-stamp-authoring.png](evidence/d4-author-studio/low_d4-01-studio-terrain-stamp-authoring.png)
+  - `Prefabs` Library tab + rotated `cliffside_watch_bastion.json` stamped live beside Sea Arch: [d4-02-studio-prefab-library-stamp.png](evidence/d4-author-studio/d4-02-studio-prefab-library-stamp.png), [low_d4-02-studio-prefab-library-stamp.png](evidence/d4-author-studio/low_d4-02-studio-prefab-library-stamp.png)
+  - Streamed Frontier island (`chunk_6_0`, 5.4 km out) built directly from authored `tavern_harbour_cluster.json`: [d4-03-procgen-authored-prefab-island.png](evidence/d4-author-studio/d4-03-procgen-authored-prefab-island.png), [low_d4-03-procgen-authored-prefab-island.png](evidence/d4-author-studio/low_d4-03-procgen-authored-prefab-island.png)
+
+**Deferred human validation and next dependency** — Interactive playtest sculpting custom islands and saving bespoke JSON v2 towns in the `F9` Studio remains optional/deferred per project rules. **Next ready dependency:** Sprint **D5 · Live Sandbox Wiring — Carrier Helm (`H`), Multi-Purpose Harpoon (`Shift`) & *The Ironhook* Siege**.

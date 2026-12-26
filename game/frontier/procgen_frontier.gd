@@ -13,6 +13,30 @@ const FRONTIER_MIN_R := 4750.0  ## Past Storm Wall boundary, completely clear of
 const LOAD_RING := 1            ## Loads 3x3 chunk neighbourhood (900m tiles -> ~2700m horizon)
 const KEEP_RING := 2            ## Evicts any chunk beyond 2 grid steps
 const WORLD_SEED := 241226
+const CURATED_PREFAB_PATHS := [
+	"res://game/prefabs/fishing_shanty_pier.json",
+	"res://game/prefabs/tavern_harbour_cluster.json",
+	"res://game/prefabs/cliffside_watch_bastion.json",
+	"res://game/prefabs/carved_mesa_cove.json",
+]
+
+static var _prefab_cache: Array[Dictionary] = []
+static var _prefab_cache_loaded := false
+
+static func load_authored_prefabs() -> Array[Dictionary]:
+	if _prefab_cache_loaded:
+		return _prefab_cache
+	_prefab_cache_loaded = true
+	_prefab_cache.clear()
+	for p in CURATED_PREFAB_PATHS:
+		if not FileAccess.file_exists(p):
+			continue
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(p))
+		if parsed is Dictionary:
+			var d: Dictionary = (parsed as Dictionary).duplicate(true)
+			d["_source_path"] = p
+			_prefab_cache.append(d)
+	return _prefab_cache
 
 var active_chunks: Dictionary = {}  ## Vector2i -> {node, spec, poi_state}
 var total_loaded := 0
@@ -160,21 +184,49 @@ static func describe_chunk(cx: int, cz: int) -> Dictionary:
 		var spos := island_pos + Vector3(cos(ang) * d, 0.0, sin(ang) * d)
 		stamps.append({"kind": "sea_stack", "pos": spos, "radius": rng.randf_range(15.0, 26.0), "height": rng.randf_range(24.0, 62.0), "phase": rng.randf_range(0.0, TAU)})
 
-	# Kit wharf, crane, watch shack & beacon cluster placed clearly on the seaward cove mouth & crown top
+	# Sprint D4: Stamp authored JSON prefabs from game/prefabs/*.json rotated to the cove dock heading!
 	var d_rad := maxf(main_rx, main_rz) * 1.15 + 16.0
 	var dock_pos := island_pos + Vector3(cos(dock_ang) * d_rad, 1.05, sin(dock_ang) * d_rad)
 	var shore_fwd := Vector3(cos(dock_ang), 0.0, sin(dock_ang))
 	var shore_side := Vector3(-shore_fwd.z, 0.0, shore_fwd.x)
-	var kits: Array[Dictionary] = [
-		{"kit_id": "wharf_deck", "pos": dock_pos, "yaw": dock_ang},
-		{"kit_id": "wharf_deck", "pos": dock_pos + shore_fwd * 4.5, "yaw": dock_ang},
-		{"kit_id": "crane_davit", "pos": dock_pos + shore_fwd * 4.5 + shore_side * 1.4, "yaw": dock_ang + 0.5},
-		{"kit_id": "pylon_post", "pos": dock_pos - shore_side * 2.0, "yaw": dock_ang},
-		{"kit_id": "watch_lantern_shack", "pos": island_pos + Vector3(0.0, crown_y, 0.0), "yaw": dock_ang},
-		{"kit_id": "outpost_beacon", "pos": island_pos + shore_side * 8.0 + Vector3(0.0, crown_y, 0.0), "yaw": dock_ang},
-	]
-	if rng.randi() % 2 == 0:
-		kits.append({"kit_id": "tavern_hall", "pos": dock_pos - shore_fwd * 4.8 + shore_side * 3.8, "yaw": dock_ang})
+	var kits: Array[Dictionary] = []
+	var prefab_id := "fallback_cove"
+	var prefab_src := ""
+	var prefabs := load_authored_prefabs()
+	if not prefabs.is_empty():
+		var pf: Dictionary = prefabs[posmod(_chunk_seed(cx, cz, 3), prefabs.size())]
+		prefab_id = str(pf.get("prefab", "authored_prefab"))
+		prefab_src = str(pf.get("_source_path", ""))
+		var rot_b := Basis(Vector3.UP, -dock_ang)
+		for item in pf.get("pieces", []):
+			if not item is Dictionary:
+				continue
+			var kid := str(item.get("kit_id", ""))
+			var ov: Array = item.get("offset", [0.0, 0.0, 0.0])
+			if kid.is_empty() or ov.size() != 3:
+				continue
+			var oy := float(ov[1])
+			var local_v := Vector3(float(ov[0]), 0.0, float(ov[2]))
+			var wpos: Vector3
+			if oy >= 6.0:
+				wpos = island_pos + rot_b * Vector3(clampf(local_v.x, -12.0, 12.0), 0.0, clampf(local_v.z, -12.0, 12.0)) + Vector3(0.0, crown_y, 0.0)
+			else:
+				wpos = dock_pos + rot_b * local_v
+				wpos.y = 1.05
+			kits.append({
+				"kit_id": kid,
+				"pos": wpos,
+				"yaw": wrapf(float(item.get("yaw", 0.0)) + dock_ang, -PI, PI),
+			})
+	if kits.is_empty():
+		kits = [
+			{"kit_id": "wharf_deck", "pos": dock_pos, "yaw": dock_ang},
+			{"kit_id": "wharf_deck", "pos": dock_pos + shore_fwd * 4.5, "yaw": dock_ang},
+			{"kit_id": "crane_davit", "pos": dock_pos + shore_fwd * 4.5 + shore_side * 1.4, "yaw": dock_ang + 0.5},
+			{"kit_id": "pylon_post", "pos": dock_pos - shore_side * 2.0, "yaw": dock_ang},
+			{"kit_id": "watch_lantern_shack", "pos": island_pos + Vector3(0.0, crown_y, 0.0), "yaw": dock_ang},
+			{"kit_id": "outpost_beacon", "pos": island_pos + shore_side * 8.0 + Vector3(0.0, crown_y, 0.0), "yaw": dock_ang},
+		]
 
 	# Deterministic Frontier Point-of-Interest (used in W3 content): 0=wreck, 1=haven, 2=outpost, 3=empty
 	var poi_roll := posmod(_chunk_seed(cx, cz, 7), 4)
@@ -199,6 +251,8 @@ static func describe_chunk(cx: int, cz: int) -> Dictionary:
 		"dock_pos": dock_pos,
 		"stamps": stamps,
 		"kits": kits,
+		"prefab_id": prefab_id,
+		"prefab_source": prefab_src,
 		"poi": poi,
 	}
 
