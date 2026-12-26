@@ -365,6 +365,10 @@ func _make_world() -> void:
 	visitors.name = "BayVisitors"
 	add_child(visitors)
 	visitors.setup(npr)
+	bay_builder.bay_changed.connect(func() -> void:
+		if visitors != null:
+			visitors.rebuild_nav_graph(bay, bay_builder)
+	)
 	raids = BayRaids.new()
 	raids.name = "BayRaids"
 	add_child(raids)
@@ -2097,7 +2101,7 @@ func _step_world(dt: float) -> void:
 		wreck_field.tick(clock, dt)
 	var haul_mult := 1.0
 	if visitors != null:
-		visitors.step(dt, clock, save, bay_builder, bay, raids)
+		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics)
 		haul_mult = visitors.haul_speed_multiplier(save)
 		if not visitors.tier_just_promoted.is_empty():
 			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(visitors.tier_just_promoted))

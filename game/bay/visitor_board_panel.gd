@@ -143,9 +143,18 @@ func sync_from(save, visitors, bay_builder) -> void:
 			var r: Dictionary = save.residents[ji]
 			var jid := BayVisitors.resident_job(r)
 			var jlbl := str(BayVisitors.CREW_JOB_LABELS.get(jid, jid))
-			jb.text = "[%d] %s  ·  Job: %s  (Click to Cycle)" % [6 + ji, str(r["name"]), jlbl]
-			jb.add_theme_stylebox_override("normal", _plate_ok)
-			jb.add_theme_color_override("font_color", Palette.PARCHMENT)
+			var cst: Dictionary = visitors.crew_status_summary(ji)
+			var umsg := str(cst.get("unreachable_msg", ""))
+			var task_txt := str(cst.get("task", ""))
+			if not umsg.is_empty():
+				jb.text = "[%d] %s  ·  %s  ·  WARN: %s" % [6 + ji, str(r["name"]), jlbl, umsg]
+				jb.add_theme_stylebox_override("normal", _plate_off)
+				jb.add_theme_color_override("font_color", Color("#ffae52"))
+			else:
+				var extra := "  [%s]" % task_txt if not task_txt.is_empty() else ""
+				jb.text = "[%d] %s  ·  %s%s" % [6 + ji, str(r["name"]), jlbl, extra]
+				jb.add_theme_stylebox_override("normal", _plate_ok)
+				jb.add_theme_color_override("font_color", Palette.PARCHMENT)
 		else:
 			jb.text = "[%d] Open Crew Berth (%d/%d filled)" % [6 + ji, save.residents.size(), berths]
 			jb.add_theme_stylebox_override("normal", _plate_off)

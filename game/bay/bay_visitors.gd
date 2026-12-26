@@ -7,6 +7,8 @@ const BaySave = preload("res://game/bay/bay_save.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
+const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 
 const AVIATOR_GLB_PATH := "res://game/assets/aviator/aviator.glb"
 static var _aviator_tmpl: PackedScene = null
@@ -64,9 +66,9 @@ var visitor_yaw := 0.0
 
 var tier_just_promoted := ""
 var last_job_msg := ""
-var _salvage_timer := 0.0
-var _repair_timer := 0.0
+var nav_graph: RefCounted = null
 var _salvage_toggle := 0
+var _last_nav_sig := ""
 
 var _plane_root: Node3D
 var _plane_props: Array[Node3D] = []
@@ -79,10 +81,29 @@ var _status_msg := ""
 
 func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
+	nav_graph = BayNavGraph.new()
 	_build_visitor_plane()
 	_crew_root = Node3D.new()
 	_crew_root.name = "HarbourResidents"
 	add_child(_crew_root)
+
+func _nav_signature(bay_builder) -> String:
+	var n_extra := FirstLightBay.extra_surfaces.size()
+	if bay_builder == null:
+		return "0:%d" % n_extra
+	var parts: PackedStringArray = [str(bay_builder.placed.size()), str(n_extra)]
+	for p in bay_builder.placed:
+		parts.append(str(p.get("id", "")))
+	return ",".join(parts)
+
+func rebuild_nav_graph(bay_node, bay_builder) -> void:
+	if nav_graph == null:
+		nav_graph = BayNavGraph.new()
+	nav_graph.rebuild(bay_node, bay_builder)
+	_last_nav_sig = _nav_signature(bay_builder)
+	for cn in _crew_nodes:
+		cn["path"] = []
+		cn["path_idx"] = 0
 
 func _std(col: Color, rough := 0.72, metal := 0.08) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -302,8 +323,39 @@ func cycle_resident_job(res_idx: int, save, bay_builder) -> Dictionary:
 func haul_speed_multiplier(save) -> float:
 	if save == null:
 		return 1.0
-	var rig_hands := count_job(save, "rigging")
-	return 1.0 + float(rig_hands) * 0.35 + float(maxi(0, save.residents.size() - rig_hands)) * 0.12
+	var active_rig := 0
+	var other_crew := 0
+	for i in save.residents.size():
+		var job := resident_job(save.residents[i])
+		if job == "rigging":
+			var blocked: bool = (i < _crew_nodes.size() and not str(_crew_nodes[i].get("unreachable_msg", "")).is_empty())
+			if not blocked:
+				active_rig += 1
+		else:
+			other_crew += 1
+	return 1.0 + float(active_rig) * 0.35 + float(other_crew) * 0.12
+
+func crew_status_summary(res_idx: int) -> Dictionary:
+	if res_idx < 0 or res_idx >= _crew_nodes.size():
+		return {"state": "IDLE", "task": "", "unreachable_msg": "", "stationed": false}
+	var cn: Dictionary = _crew_nodes[res_idx]
+	return {
+		"state": str(cn.get("state", "IDLE")),
+		"task": str(cn.get("task", "")),
+		"unreachable_msg": str(cn.get("unreachable_msg", "")),
+		"stationed": bool(cn.get("stationed", false)),
+		"deliveries": int(cn.get("deliveries", 0)),
+		"repairs": int(cn.get("repairs", 0)),
+		"lift_rides": int(cn.get("lift_rides", 0)),
+	}
+
+func any_unreachable_warnings() -> Array[String]:
+	var out: Array[String] = []
+	for cn in _crew_nodes:
+		var msg := str(cn.get("unreachable_msg", ""))
+		if not msg.is_empty():
+			out.append(msg)
+	return out
 
 static func _set_owner_recursive(node: Node, owner: Node) -> void:
 	for c in node.get_children():
@@ -379,7 +431,7 @@ func sync_residents(save, bay_builder) -> void:
 				anim_player = _find_anim_player(inst)
 				if anim_player != null:
 					anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-					for clip in ["Walk_Loop", "Idle_Loop", "Fixing_Kneeling"]:
+					for clip in ["Walk_Loop", "Sprint_Loop", "Carry_Walk", "Carry_Idle", "Idle_Loop", "Fixing_Kneeling"]:
 						if anim_player.has_animation(clip):
 							var a := anim_player.get_animation(clip)
 							if a != null:
@@ -423,40 +475,63 @@ func sync_residents(save, bay_builder) -> void:
 				leg.material_override = _std(Color("#2d3238"), 0.86)
 				leg.position = Vector3(lx, 0.38, 0)
 				rig.add_child(leg)
-		var wp_a := FirstLightBay.CENTER + Vector3(-0.7 + float(i % 2) * 1.4, FirstLightBay.DECK_Y, 10.0 + float(i % 2) * 3.0)
-		var wp_b := FirstLightBay.CENTER + Vector3(-0.7 + float(i % 2) * 1.4, FirstLightBay.DECK_Y, 42.0)
-		var station_tags: Array[String] = []
-		if job == "rigging":
-			station_tags = ["crane", "winch", "rig_mount"]
-		elif job == "mechanic":
-			station_tags = ["workbench", "hangar"]
-		elif job == "gunner":
-			station_tags = ["turret", "lookout"]
-		var stationed := false
-		if job == "salvage":
-			wp_a = FirstLightBay.CENTER + Vector3(-12.0 + float(i) * 2.5, FirstLightBay.BEACH_Y, 56.0)
-			wp_b = FirstLightBay.CENTER + Vector3(12.0 - float(i) * 2.0, FirstLightBay.BEACH_Y, 58.0)
-			stationed = true
-		elif bay_builder != null:
-			for st_tag in station_tags:
-				var matches: Array = bay_builder.pieces_with_tag(st_tag)
-				if not matches.is_empty():
-					var bp: Vector3 = matches[i % matches.size()]["pos"]
-					if job == "mechanic" or job == "gunner":
-						wp_a = bp + Vector3(1.15, 0.0, 0.75)
-						wp_b = wp_a
-					else:
-						wp_a = bp + Vector3(-1.35, 0.0, -0.6)
-						wp_b = bp + Vector3(1.35, 0.0, 0.6)
-					stationed = true
-					break
-		if not stationed and bay_builder != null and not bay_builder.placed.is_empty():
-			var idx: int = i % bay_builder.placed.size()
-			var bp: Vector3 = bay_builder.placed[idx]["pos"]
-			# Patrol along the placed deck/shoreline footprint so crew never walk across open water gaps!
-			wp_a = bp + Vector3(-1.35, 0.0, -0.6)
-			wp_b = bp + Vector3(1.35, 0.0, 0.6)
-		_crew_nodes.append({"node": rig, "anim": anim_player, "a": wp_a, "b": wp_b, "phase": float(i) * 1.7, "job": job})
+		# Physical carried crate & mechanic repair spark indicator
+		var crate_m := MeshInstance3D.new()
+		crate_m.name = "CarryCrateMesh"
+		var cbm := BoxMesh.new()
+		cbm.size = Vector3(0.44, 0.34, 0.44)
+		crate_m.mesh = cbm
+		crate_m.material_override = _std(Color("#b68652"), 0.85)
+		crate_m.position = Vector3(0.0, 1.05, 0.38)
+		crate_m.visible = false
+		rig.add_child(crate_m)
+
+		var spark_m := MeshInstance3D.new()
+		spark_m.name = "RepairSparkMesh"
+		var ssm := SphereMesh.new()
+		ssm.radius = 0.14
+		spark_m.mesh = ssm
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = Color("#7cf2ff")
+		smat.emission_enabled = true
+		smat.emission = Color("#5ce8ff")
+		smat.emission_energy_multiplier = 2.4
+		spark_m.material_override = smat
+		spark_m.position = Vector3(0.0, 0.75, 0.48)
+		spark_m.visible = false
+		rig.add_child(spark_m)
+
+		# Spawn on solid base Wharf / Beach connected lattice so A* navigation always starts grounded
+		var spawn_pos := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.BEACH_Y, 57.5) if job == "salvage" else (
+			FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 20.0 + float(i % 3) * 6.0)
+		)
+		rig.position = spawn_pos
+		_crew_nodes.append({
+			"id": str(r["id"]),
+			"name": str(r.get("name", "Crew")),
+			"node": rig,
+			"anim": anim_player,
+			"crate_mesh": crate_m,
+			"spark_mesh": spark_m,
+			"pos": spawn_pos,
+			"yaw": 0.0,
+			"job": job,
+			"state": "IDLE",
+			"task": "Ready",
+			"path": [],
+			"path_idx": 0,
+			"work_timer": 0.0,
+			"target_pos": spawn_pos,
+			"target_piece_id": "",
+			"target_label": "",
+			"carry_res": "",
+			"unreachable_msg": "",
+			"stationed": false,
+			"deliveries": 0,
+			"repairs": 0,
+			"lift_rides": 0,
+			"patrol_idx": i,
+		})
 	if _npr != null:
 		_npr.convert_subtree(_crew_root)
 
@@ -505,41 +580,14 @@ func _visitor_called(bay_builder) -> bool:
 		return false
 	return bay_builder.count_with_tag("fuel") >= 1 or bay_builder.count_with_tag("tavern") >= 1
 
-func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null) -> void:
+func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null) -> void:
 	last_job_msg = ""
 	evaluate_tier(save, bay_builder, bay_node)
 	if save != null and _crew_nodes.size() != save.residents.size():
 		sync_residents(save, bay_builder)
-	# Passive Resident Crew Job Work (zero scrip awarded — only real materials & repairs!)
-	if save != null and not save.residents.is_empty():
-		var salvagers := count_job(save, "salvage")
-		if salvagers > 0:
-			_salvage_timer += dt * float(salvagers)
-			if _salvage_timer >= 22.0:
-				_salvage_timer = fmod(_salvage_timer, 22.0)
-				var mat_k := "driftwood" if (_salvage_toggle % 2 == 0) else "scrap"
-				_salvage_toggle += 1
-				save.resources[mat_k] = mini(99999, int(save.resources.get(mat_k, 0)) + 1)
-				last_job_msg = "Resident Beach Salvager brought in +1 %s." % mat_k.capitalize()
-		var mechanics := count_job(save, "mechanic")
-		if mechanics > 0 and bay_builder != null:
-			_repair_timer += dt * float(mechanics)
-			if _repair_timer >= 10.0:
-				_repair_timer = fmod(_repair_timer, 10.0)
-				for p in bay_builder.placed:
-					var cur_hp := int(p.get("hp", 100))
-					var max_hp := 120
-					var kc: GDScript = load("res://game/kit/kit_catalog.gd") as GDScript
-					var kp: Resource = kc.call("get_piece", str(p["kit_id"])) if kc != null else null
-					if kp != null:
-						max_hp = int(kp.max_hp)
-					if cur_hp < max_hp:
-						p["hp"] = mini(max_hp, cur_hp + 8)
-						bay_builder.sync_to_save(save)
-						if raids != null and raids.has_method("sync_damage_visuals"):
-							raids.sync_damage_visuals(bay_builder)
-						last_job_msg = "Resident Shipwright mended %s (%d/%d HP)." % [str(p["kit_id"]).replace("_", " ").capitalize(), int(p["hp"]), max_hp]
-						break
+	var cur_sig := _nav_signature(bay_builder)
+	if nav_graph == null or nav_graph.nodes.is_empty() or cur_sig != _last_nav_sig:
+		rebuild_nav_graph(bay_node, bay_builder)
 
 	var attract := _visitor_called(bay_builder)
 	var live_berth := active_dock_pos(bay_builder)
@@ -591,19 +639,329 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null) ->
 		for p in _plane_props:
 			p.rotation.z += dt * spin
 
-	for cn in _crew_nodes:
-		var rig: Node3D = cn["node"]
-		var a: Vector3 = cn["a"]
-		var b: Vector3 = cn["b"]
-		var s := 0.5 + 0.5 * sin(clock * 0.38 + float(cn["phase"]))
-		var pos := a.lerp(b, s)
-		rig.position = pos
-		var dir := (b - a) * (1.0 if cos(clock * 0.38 + float(cn["phase"])) >= 0.0 else -1.0)
-		if dir.length_squared() > 0.01:
-			rig.rotation.y = atan2(dir.x, dir.z)
-		var ap: AnimationPlayer = cn.get("anim", null) as AnimationPlayer
-		if ap != null and is_instance_valid(ap):
-			ap.advance(dt * 0.95)
+	for ci in _crew_nodes.size():
+		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics)
+
+func _set_resident_clip(cn: Dictionary, clip_name: String, dt: float) -> void:
+	var ap: AnimationPlayer = cn.get("anim", null) as AnimationPlayer
+	if ap == null or not is_instance_valid(ap):
+		return
+	var target := clip_name if ap.has_animation(clip_name) else ("Walk_Loop" if ap.has_animation("Walk_Loop") else "Idle_Loop")
+	if ap.has_animation(target) and ap.current_animation != target:
+		ap.play(target)
+	ap.advance(dt * (1.25 if target == "Sprint_Loop" else 1.0))
+
+func _assign_path(cn: Dictionary, goal_pos: Vector3) -> bool:
+	if nav_graph == null:
+		return false
+	var p: Array[Dictionary] = nav_graph.find_path(cn["pos"] as Vector3, goal_pos)
+	if p.is_empty():
+		return false
+	cn["path"] = p
+	cn["path_idx"] = 0
+	cn["target_pos"] = goal_pos
+	return true
+
+func _follow_path(cn: Dictionary, dt: float, speed: float) -> bool:
+	var path: Array = cn["path"]
+	var idx: int = int(cn["path_idx"])
+	if path.is_empty() or idx >= path.size():
+		return true
+	var wp: Dictionary = path[idx]
+	var target: Vector3 = wp["pos"]
+	var ekind := str(wp.get("edge_kind", "walk"))
+	var pos: Vector3 = cn["pos"]
+	var delta := target - pos
+	var dist := delta.length()
+	var move_spd := 5.4 if ekind == "lift" else (2.8 if ekind == "climb" else speed)
+	if ekind == "lift":
+		cn["state"] = "RIDING_LIFT"
+	if dist <= move_spd * dt + 0.14:
+		cn["pos"] = target
+		if ekind == "lift":
+			cn["lift_rides"] = int(cn.get("lift_rides", 0)) + 1
+		cn["path_idx"] = idx + 1
+		return int(cn["path_idx"]) >= path.size()
+	var step_v := delta / dist * (move_spd * dt)
+	cn["pos"] = pos + step_v
+	if Vector2(delta.x, delta.z).length() > 0.05:
+		cn["yaw"] = atan2(delta.x, delta.z)
+	return false
+
+func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array[String]) -> Dictionary:
+	if bay_builder == null or nav_graph == null:
+		return {}
+	var best_rec := {}
+	var best_path: Array[Dictionary] = []
+	var best_len := 99999.0
+	var first_any := {}
+	for t in tags:
+		for rec in bay_builder.pieces_with_tag(t):
+			if first_any.is_empty():
+				first_any = rec
+			var p: Array[Dictionary] = nav_graph.find_path(from_pos, rec["pos"] as Vector3)
+			if not p.is_empty():
+				var d := float(p.size())
+				if d < best_len:
+					best_len = d
+					best_rec = rec
+					best_path = p
+	return {"rec": best_rec, "path": best_path, "any": first_any}
+
+func _piece_display_name(rec: Dictionary) -> String:
+	var kp: Resource = KitCatalog.get_piece(str(rec.get("kit_id", "")))
+	if kp != null:
+		return str(kp.display_name)
+	return str(rec.get("kit_id", "Structure")).replace("_", " ").capitalize()
+
+func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, bay_builder, bay_node, raids, logistics) -> void:
+	var job := str(cn["job"])
+	var pos: Vector3 = cn["pos"]
+	var crate_m: MeshInstance3D = cn.get("crate_mesh") as MeshInstance3D
+	var spark_m: MeshInstance3D = cn.get("spark_mesh") as MeshInstance3D
+	var clip := "Idle_Loop"
+	if spark_m != null:
+		spark_m.visible = false
+
+	# 1) BEACH SALVAGER: A* walk -> salvage pile -> work -> physically carry crate -> A* walk to Depot -> deposit!
+	if job == "salvage":
+		var st := str(cn["state"])
+		if st == "IDLE":
+			cn["unreachable_msg"] = ""
+			var pile_pos := FirstLightBay.CENTER + Vector3(-4.0, FirstLightBay.BEACH_Y, 58.2)
+			var found_pile := false
+			if bay_node != null and bay_node.get("salvage_nodes") is Array:
+				var best_d := 99999.0
+				for sn in bay_node.salvage_nodes:
+					var sp: Vector3 = sn["world_pos"]
+					if nav_graph.is_reachable(pos, sp):
+						var d := pos.distance_to(sp)
+						if d < best_d:
+							best_d = d
+							pile_pos = sp
+							found_pile = true
+			if not found_pile and nav_graph.is_reachable(pos, pile_pos):
+				found_pile = true
+			if found_pile and _assign_path(cn, pile_pos):
+				cn["state"] = "WALKING"
+				cn["task"] = "Heading to Beach Salvage"
+			else:
+				cn["unreachable_msg"] = "No walkway to Beach Salvage"
+				cn["task"] = "Blocked"
+		elif st == "WALKING" or st == "RIDING_LIFT":
+			clip = "Idle_Loop" if st == "RIDING_LIFT" else "Walk_Loop"
+			if _follow_path(cn, dt, 4.4):
+				cn["state"] = "WORKING"
+				cn["work_timer"] = 0.0
+				cn["task"] = "Gathering Salvage"
+		elif st == "WORKING":
+			clip = "Fixing_Kneeling"
+			cn["work_timer"] = float(cn["work_timer"]) + dt
+			if float(cn["work_timer"]) >= 2.4:
+				var mat_k := "driftwood" if (_salvage_toggle % 2 == 0) else "scrap"
+				_salvage_toggle += 1
+				cn["carry_res"] = mat_k
+				var dep_q := _nearest_reachable_piece(cn["pos"] as Vector3, bay_builder, ["workbench", "warehouse"])
+				var goal_p := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 16.0)
+				var goal_lbl := "First Light Wharf"
+				if not (dep_q["rec"] as Dictionary).is_empty():
+					goal_p = dep_q["rec"]["pos"]
+					goal_lbl = _piece_display_name(dep_q["rec"])
+				cn["target_label"] = goal_lbl
+				if _assign_path(cn, goal_p):
+					cn["state"] = "CARRYING"
+					cn["task"] = "Carrying %s -> %s" % [mat_k.capitalize(), goal_lbl]
+				else:
+					cn["unreachable_msg"] = "No walkway to %s" % goal_lbl
+					cn["state"] = "IDLE"
+		elif st == "CARRYING":
+			clip = "Carry_Walk"
+			if _follow_path(cn, dt, 3.8):
+				cn["state"] = "DELIVERING"
+		elif st == "DELIVERING":
+			clip = "Carry_Idle"
+			var mat_k := str(cn.get("carry_res", "driftwood"))
+			if save != null:
+				save.resources[mat_k] = mini(99999, int(save.resources.get(mat_k, 0)) + 1)
+				if logistics != null and logistics.has_method("sync_stockpiles"):
+					logistics.sync_stockpiles(save)
+			cn["deliveries"] = int(cn.get("deliveries", 0)) + 1
+			last_job_msg = "%s carried +1 %s to %s." % [str(cn["name"]), mat_k.capitalize(), str(cn.get("target_label", "Depot"))]
+			cn["carry_res"] = ""
+			cn["state"] = "IDLE"
+			cn["task"] = "Delivered %s" % mat_k.capitalize()
+
+	# 2) SHIPWRIGHT MECHANIC: A* walk (including stairs & Cliff Cargo Lift!) to damaged piece -> kneel & mend +10 HP!
+	elif job == "mechanic":
+		var dmg_rec := {}
+		var dmg_max := 120
+		if bay_builder != null:
+			for p in bay_builder.placed:
+				var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+				var mhp: int = int(kp.max_hp) if kp != null else 120
+				if int(p.get("hp", mhp)) < mhp:
+					dmg_rec = p
+					dmg_max = mhp
+					break
+		if not dmg_rec.is_empty():
+			var dpid := str(dmg_rec["id"])
+			var dname := _piece_display_name(dmg_rec)
+			var dpos: Vector3 = dmg_rec["pos"]
+			if str(cn.get("target_piece_id", "")) != dpid or (str(cn["state"]) == "IDLE" and pos.distance_to(dpos) > 2.6):
+				if _assign_path(cn, dpos):
+					cn["target_piece_id"] = dpid
+					cn["target_label"] = dname
+					cn["unreachable_msg"] = ""
+					cn["state"] = "WALKING"
+					cn["task"] = "Heading to mend %s" % dname
+				else:
+					cn["unreachable_msg"] = "No walkway to %s" % dname
+					cn["task"] = "Blocked"
+					cn["state"] = "IDLE"
+			if str(cn["state"]) in ["WALKING", "RIDING_LIFT"]:
+				clip = "Idle_Loop" if str(cn["state"]) == "RIDING_LIFT" else "Walk_Loop"
+				if _follow_path(cn, dt, 4.8):
+					cn["state"] = "WORKING"
+					cn["work_timer"] = 0.0
+					cn["task"] = "Mending %s" % dname
+			elif str(cn["state"]) == "WORKING":
+				clip = "Fixing_Kneeling"
+				if spark_m != null:
+					spark_m.visible = (int(clock * 8.0) % 2 == 0)
+				cn["work_timer"] = float(cn["work_timer"]) + dt
+				if float(cn["work_timer"]) >= 2.5:
+					cn["work_timer"] = 0.0
+					dmg_rec["hp"] = mini(dmg_max, int(dmg_rec.get("hp", 50)) + 10)
+					if save != null:
+						bay_builder.sync_to_save(save)
+					if raids != null and raids.has_method("sync_damage_visuals"):
+						raids.sync_damage_visuals(bay_builder)
+					cn["repairs"] = int(cn.get("repairs", 0)) + 1
+					last_job_msg = "%s mended %s (%d/%d HP)." % [str(cn["name"]), dname, int(dmg_rec["hp"]), dmg_max]
+					if int(dmg_rec["hp"]) >= dmg_max:
+						cn["target_piece_id"] = ""
+						cn["state"] = "IDLE"
+		else:
+			cn["target_piece_id"] = ""
+			var wb_q := _nearest_reachable_piece(pos, bay_builder, ["workbench", "hangar"])
+			if not (wb_q["rec"] as Dictionary).is_empty():
+				cn["unreachable_msg"] = ""
+				var wp: Vector3 = wb_q["rec"]["pos"]
+				if pos.distance_to(wp) > 2.4:
+					if (cn["path"] as Array).is_empty():
+						_assign_path(cn, wp)
+					cn["state"] = "WALKING"
+					cn["task"] = "Returning to %s" % _piece_display_name(wb_q["rec"])
+					clip = "Walk_Loop"
+					if _follow_path(cn, dt, 4.0):
+						cn["state"] = "WORKING"
+				else:
+					cn["state"] = "WORKING"
+					cn["task"] = "Tending %s" % _piece_display_name(wb_q["rec"])
+					clip = "Fixing_Kneeling"
+			elif not (wb_q["any"] as Dictionary).is_empty():
+				cn["unreachable_msg"] = "No walkway to %s" % _piece_display_name(wb_q["any"])
+				cn["task"] = "Blocked"
+				cn["state"] = "IDLE"
+			else:
+				cn["unreachable_msg"] = ""
+				cn["task"] = "On Wharf Standby"
+				clip = "Idle_Loop"
+
+	# 3) RIGGING & CRANE HAND: A* walk to Crane/Winch/Pylon; +35% boost only when reachable & stationed!
+	elif job == "rigging":
+		var rq := _nearest_reachable_piece(pos, bay_builder, ["crane", "winch", "lift", "rig_node"])
+		if not (rq["rec"] as Dictionary).is_empty():
+			cn["unreachable_msg"] = ""
+			var rpos: Vector3 = rq["rec"]["pos"]
+			var rlbl := _piece_display_name(rq["rec"])
+			if pos.distance_to(rpos) > 2.5:
+				if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(rpos) > 1.5:
+					_assign_path(cn, rpos)
+				cn["state"] = "WALKING"
+				cn["stationed"] = false
+				cn["task"] = "Walking to %s" % rlbl
+				clip = "Walk_Loop"
+				if _follow_path(cn, dt, 4.4):
+					cn["state"] = "WORKING"
+					cn["stationed"] = true
+			else:
+				cn["state"] = "WORKING"
+				cn["stationed"] = true
+				cn["task"] = "Manning %s" % rlbl
+				clip = "Idle_Loop"
+		elif not (rq["any"] as Dictionary).is_empty():
+			cn["unreachable_msg"] = "No walkway to %s" % _piece_display_name(rq["any"])
+			cn["stationed"] = false
+			cn["task"] = "Blocked"
+			cn["state"] = "IDLE"
+			clip = "Idle_Loop"
+		else:
+			cn["unreachable_msg"] = ""
+			cn["stationed"] = true
+			cn["task"] = "Wharf Rigging Patrol"
+			_patrol_wharf(cn, idx, dt, 3.2)
+			clip = "Walk_Loop"
+
+	# 4) TURRET & LOOKOUT GUNNER: Sprints along A* to Flak Turret on Corsair raid alarm; warns if turret disconnected!
+	elif job == "gunner":
+		var alarm: bool = (raids != null and str(raids.state) in ["warning", "raid"])
+		var tq := _nearest_reachable_piece(pos, bay_builder, ["turret", "lookout"])
+		var has_turret: bool = bay_builder != null and not bay_builder.pieces_with_tag("turret").is_empty()
+		var tur_only := _nearest_reachable_piece(pos, bay_builder, ["turret"]) if has_turret else {}
+		if has_turret and (tur_only["rec"] as Dictionary).is_empty():
+			cn["unreachable_msg"] = "No walkway to %s" % _piece_display_name(tur_only["any"])
+			cn["stationed"] = false
+			cn["task"] = "Blocked"
+			cn["state"] = "IDLE"
+			clip = "Idle_Loop"
+		else:
+			cn["unreachable_msg"] = ""
+			var use_q := tur_only if (has_turret and not (tur_only["rec"] as Dictionary).is_empty()) else tq
+			if alarm and not (use_q["rec"] as Dictionary).is_empty():
+				var tpos: Vector3 = use_q["rec"]["pos"]
+				var tlbl := _piece_display_name(use_q["rec"])
+				if pos.distance_to(tpos) > 2.4:
+					if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(tpos) > 1.5:
+						_assign_path(cn, tpos)
+					cn["state"] = "WALKING"
+					cn["stationed"] = false
+					cn["task"] = "Sprinting to %s!" % tlbl
+					clip = "Sprint_Loop"
+					if _follow_path(cn, dt, 6.6):
+						cn["state"] = "WORKING"
+						cn["stationed"] = true
+						cn["task"] = "Manning %s" % tlbl
+				else:
+					cn["state"] = "WORKING"
+					cn["stationed"] = true
+					cn["task"] = "Manning %s" % tlbl
+					clip = "Idle_Loop"
+			else:
+				cn["stationed"] = false
+				cn["task"] = "Lookout Patrol"
+				_patrol_wharf(cn, idx, dt, 3.0)
+				clip = "Walk_Loop"
+
+	if crate_m != null:
+		crate_m.visible = (str(cn["state"]) in ["CARRYING", "DELIVERING"])
+	var rig: Node3D = cn["node"]
+	if rig != null and is_instance_valid(rig):
+		rig.position = cn["pos"]
+		rig.rotation.y = float(cn["yaw"])
+	_set_resident_clip(cn, clip, dt)
+
+func _patrol_wharf(cn: Dictionary, idx: int, dt: float, spd: float) -> void:
+	var pts := [
+		FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 12.0),
+		FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 44.0),
+		FirstLightBay.CENTER + Vector3(-4.0, FirstLightBay.DECK_Y, 10.0),
+	]
+	if (cn["path"] as Array).is_empty() or int(cn["path_idx"]) >= (cn["path"] as Array).size():
+		var next_i := (int(cn.get("patrol_idx", idx)) + 1) % pts.size()
+		cn["patrol_idx"] = next_i
+		_assign_path(cn, pts[next_i])
+	_follow_path(cn, dt, spd)
 
 func execute_trade(trade_id: String, save, bay_builder = null) -> Dictionary:
 	if save == null:
