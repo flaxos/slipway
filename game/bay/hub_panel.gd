@@ -7,6 +7,7 @@ signal close_requested()
 
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
+const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 
 var _title_lbl: Label
 var _sub_lbl: Label
@@ -83,21 +84,33 @@ func set_status(msg: String) -> void:
 	if _status_lbl != null:
 		_status_lbl.text = msg
 
-func sync_from(hub: Dictionary, save, berths: int) -> void:
+func sync_from(hub: Dictionary, save, berths: int, clock := -1.0) -> void:
 	if hub.is_empty() or save == null:
 		return
-	_title_lbl.text = "%s  ·  %s" % [str(hub["name"]).to_upper(), str(hub["subtitle"])]
+	var hid: String = str(hub["id"])
+	var is_boom: bool = (clock >= 0.0 and hid == NeighbourHubs.boom_hub_id(clock))
+	var boom_left: int = ceili(NeighbourHubs.boom_time_left(maxf(0.0, clock)))
+	var boom_tag := "  ·  ★ PORT BOOM +35%% (%ds)" % boom_left if is_boom else ""
+	_title_lbl.text = "%s  ·  %s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), boom_tag]
 	var r: Dictionary = save.resources
-	_sub_lbl.text = "Scrip: %d  ·  Crew: %d/%d  ·  Caldera Silk: %d  ·  Volcanic Ore: %d  ·  Brass: %d" % [
+	var active_boom: Dictionary = NeighbourHubs.boom_hub(maxf(0.0, clock))
+	var boom_note := "  ·  Boom: %s (+35%%)" % str(active_boom["name"]) if clock >= 0.0 else ""
+	_sub_lbl.text = "Scrip: %d  ·  Crew: %d/%d  ·  Silk: %d  ·  Ore: %d  ·  Brass: %d%s" % [
 		save.scrip, save.residents.size(), berths,
 		int(r.get("caldera_silk", 0)), int(r.get("volcanic_ore", 0)), int(r.get("brass", 0)),
+		boom_note,
 	]
 	var sp: Dictionary = hub["specialty"]
 	var tr: Dictionary = hub["trade"]
 	var bp: Dictionary = hub["blueprint"]
 	var rc: Dictionary = hub["recruit"]
 	(_btns["specialty"] as Button).text = "[1] %s" % str(sp["label"])
-	(_btns["trade"] as Button).text = "[2] %s" % str(tr["label"])
+	var base_scrip: int = int(tr["scrip"])
+	var live_scrip: int = roundi(float(base_scrip) * NeighbourHubs.BOOM_BONUS_MULT) if is_boom else base_scrip
+	var tr_lbl: String = str(tr["label"])
+	if is_boom:
+		tr_lbl = "%s -> +%d scrip [★ PORT BOOM +35%%]" % [tr_lbl.get_slice("(", 0).strip_edges(), live_scrip]
+	(_btns["trade"] as Button).text = "[2] %s" % tr_lbl
 	var bp_owned: bool = true
 	for uid in bp["unlocks"]:
 		if not str(uid) in save.unlocked_blueprints:
