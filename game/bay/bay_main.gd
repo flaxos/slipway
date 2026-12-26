@@ -47,6 +47,8 @@ const HubPanel = preload("res://game/bay/hub_panel.gd")
 const HangarPanel = preload("res://game/bay/hangar_panel.gd")
 const SkyHarbourPanel = preload("res://game/bay/sky_harbour_panel.gd")
 const BayMapPanel = preload("res://game/bay/bay_map_panel.gd")
+const TerrainStampManager = preload("res://game/terrain/terrain_stamp_manager.gd")
+const AuthorStudioPanel = preload("res://game/bay/author_studio_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
@@ -103,6 +105,8 @@ var _hub_people: Array[Dictionary] = []
 var pilot_walk: PilotWalk
 var skiff: BaySkiff
 var bay_builder: BayBuilder
+var terrain_stamps: TerrainStampManager
+var studio_panel: AuthorStudioPanel
 var logistics: BayLogistics
 var visitors: BayVisitors
 var raids: BayRaids
@@ -136,9 +140,18 @@ var _skiff_cargo_buffer: Array[Dictionary] = []
 var plane: Node3D
 var _held_crate: Dictionary = {}
 
-# P2 Build Mode & Dev Town Author Mode
+# P2 Build Mode & D4 World/Town Author Studio (F9)
 var build_mode := false
 var town_author := false
+var studio_tab := "kit"  ## "kit" | "stamps" | "prefabs"
+var studio_stamp_kind := "plateau"
+var studio_scale_w := 1.0
+var studio_scale_h := 1.0
+var studio_cam_pos := FirstLightBay.FOOT_SPAWN + Vector3(0.0, 14.0, 16.0)
+var studio_cam_yaw := 0.0
+var studio_cam_pitch := -0.45
+var _studio_moved := false
+var _stamp_ghost: MeshInstance3D
 var build_idx := 1  # wharf_deck default
 var build_yaw := 0.0
 var build_y_offset := 0.0
@@ -357,6 +370,18 @@ func _make_world() -> void:
 	bay_builder = BayBuilder.new()
 	bay_builder.name = "BayBuilder"
 	add_child(bay_builder)
+	terrain_stamps = TerrainStampManager.new()
+	terrain_stamps.name = "TerrainStampManager"
+	add_child(terrain_stamps)
+	terrain_stamps.setup(npr)
+	terrain_stamps.stamps_changed.connect(func() -> void:
+		if bay_builder != null:
+			bay_builder.recompute_support(save)
+		if visitors != null:
+			visitors.rebuild_nav_graph(bay, bay_builder)
+		if town_author:
+			_sync_studio_panel()
+	)
 	logistics = BayLogistics.new()
 	logistics.name = "BayLogistics"
 	add_child(logistics)
@@ -435,7 +460,7 @@ func _make_world() -> void:
 	add_child(frontier_content)
 	frontier.set_poi_builder(frontier_content.build_chunk_poi)
 	if bay_builder != null:
-		bay_builder.set_world_context(outposts, frontier_content)
+		bay_builder.set_world_context(outposts, frontier_content, terrain_stamps)
 	horizon_impostors = HorizonImpostors.new()
 	horizon_impostors.name = "HorizonImpostors"
 	add_child(horizon_impostors)
@@ -602,6 +627,27 @@ func _make_hud() -> void:
 	layer.add_child(map_panel)
 	map_panel.pin_chosen.connect(_on_map_pin_chosen)
 	map_panel.close_requested.connect(func() -> void: _set_map_open(false))
+	studio_panel = AuthorStudioPanel.new()
+	layer.add_child(studio_panel)
+	studio_panel.tab_changed.connect(_on_studio_tab_changed)
+	studio_panel.kit_selected.connect(func(idx: int) -> void:
+		build_idx = clampi(idx, 0, KitCatalog.all_pieces().size() - 1)
+		_update_build_ghost()
+		_sync_studio_panel()
+	)
+	studio_panel.stamp_kind_selected.connect(func(k: String) -> void:
+		studio_stamp_kind = k
+		_update_build_ghost()
+		_sync_studio_panel()
+	)
+	studio_panel.scale_adjusted.connect(func(dw: float, dh: float) -> void:
+		studio_scale_w = clampf(studio_scale_w + dw, 0.5, 2.5)
+		studio_scale_h = clampf(studio_scale_h + dh, 0.5, 2.5)
+		_update_build_ghost()
+		_sync_studio_panel()
+	)
+	studio_panel.action_requested.connect(_on_studio_action)
+	studio_panel.close_requested.connect(func() -> void: set_town_author(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
@@ -632,6 +678,8 @@ func _start_session(args: PackedStringArray) -> void:
 	if skiff != null and not save.skiff.is_empty():
 		skiff.restore(save.skiff)
 	mode = save.mode
+	if terrain_stamps != null:
+		terrain_stamps.load_from_save(save)
 	if bay_builder != null:
 		bay_builder.restore_from_save(save.pieces, save)
 	if outposts != null:
@@ -683,6 +731,8 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.pos.y + Leviathan.DECK_OFFSET_Y
 	var f := FirstLightBay.walkable_floor_near(pos, current)
+	if terrain_stamps != null:
+		f = maxf(f, terrain_stamps.walkable_floor_near(pos, current))
 	if bay_builder != null:
 		var kf := bay_builder.walkable_floor_y(pos, current)
 		if kf > f:
@@ -703,6 +753,8 @@ func walkable_at(pos: Vector3) -> bool:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.is_on_deck(pos)
 	if FirstLightBay.walkable_floor(pos) > -100.0:
+		return true
+	if terrain_stamps != null and terrain_stamps.walkable_floor_near(pos, pos.y) > -100.0:
 		return true
 	if bay_builder != null and bay_builder.has_walkable_at(pos):
 		return true
@@ -1175,6 +1227,13 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
 	keys[KEY_PAGEUP] = Input.is_physical_key_pressed(KEY_PAGEUP)
 	keys[KEY_PAGEDOWN] = Input.is_physical_key_pressed(KEY_PAGEDOWN)
+	keys[KEY_BRACKETLEFT] = Input.is_physical_key_pressed(KEY_BRACKETLEFT)
+	keys[KEY_BRACKETRIGHT] = Input.is_physical_key_pressed(KEY_BRACKETRIGHT)
+	keys[KEY_C] = Input.is_physical_key_pressed(KEY_C)
+	keys[KEY_LEFT] = Input.is_physical_key_pressed(KEY_LEFT)
+	keys[KEY_RIGHT] = Input.is_physical_key_pressed(KEY_RIGHT)
+	keys[KEY_UP] = Input.is_physical_key_pressed(KEY_UP)
+	keys[KEY_DOWN] = Input.is_physical_key_pressed(KEY_DOWN)
 	for kc in [KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]:
 		keys[kc] = Input.is_physical_key_pressed(kc)
 	step_input(dt, {
@@ -1406,7 +1465,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			_build_mouse_active = true
 			_build_mouse_pos = mb.position
-			_try_place_active_piece()
+			if town_author and studio_tab == "stamps":
+				_try_place_active_stamp()
+			else:
+				_try_place_active_piece()
 
 func raycast_build_cursor(screen_pos: Vector2, max_reach := 36.0) -> Dictionary:
 	if cam == null:
@@ -1470,25 +1532,153 @@ func set_build_mode(enabled: bool) -> void:
 
 func set_town_author(enabled: bool) -> void:
 	town_author = enabled
-	if enabled and not build_mode and mode == "foot":
-		set_build_mode(true)
-	elif build_mode:
-		_update_build_ghost()
-	flash("Town Author Mode: %s (unlimited free snap placement & prefab save/load)." % ("ON" if town_author else "OFF"))
+	if enabled:
+		studio_tab = "kit"
+		_studio_moved = false
+		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+		studio_cam_pos = pilot_walk.pos - wf * 14.0 + Vector3.UP * 14.0
+		studio_cam_yaw = pilot_walk.yaw
+		studio_cam_pitch = -0.45
+		if not build_mode and mode == "foot":
+			set_build_mode(true)
+		elif build_mode:
+			_update_build_ghost()
+		if studio_panel != null:
+			studio_panel.select_tab("kit")
+			studio_panel.visible = true
+			_sync_studio_panel()
+	else:
+		if studio_panel != null:
+			studio_panel.visible = false
+		if _stamp_ghost != null and is_instance_valid(_stamp_ghost):
+			_stamp_ghost.queue_free()
+			_stamp_ghost = null
+		if build_mode:
+			_update_build_ghost()
+	flash("World & Town Studio (F9): %s (Free-fly cam, Terrain Stamps & JSON v2 Prefabs)." % ("ON" if town_author else "OFF"))
+
+func _available_prefab_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for p in ProcgenFrontier.CURATED_PREFAB_PATHS:
+		if FileAccess.file_exists(p):
+			out.append({"name": p.get_file().get_basename(), "path": p, "source": "built-in"})
+	var udir := DirAccess.open("user://prefabs")
+	if udir != null:
+		udir.list_dir_begin()
+		var fn := udir.get_next()
+		while not fn.is_empty():
+			if fn.ends_with(".json"):
+				out.append({"name": fn.get_basename(), "path": "user://prefabs/" + fn, "source": "user"})
+			fn = udir.get_next()
+		udir.list_dir_end()
+	return out
+
+func _sync_studio_panel() -> void:
+	if studio_panel == null or not town_author:
+		return
+	var sc := terrain_stamps.placed.size() if terrain_stamps != null else 0
+	var pc := bay_builder.placed.size() if bay_builder != null else 0
+	studio_panel.sync_studio(build_idx, studio_stamp_kind, studio_scale_w, studio_scale_h, studio_cam_pos, sc, pc, _available_prefab_entries())
+
+func _on_studio_tab_changed(tid: String) -> void:
+	studio_tab = tid
+	_update_build_ghost()
+	_sync_studio_panel()
+
+func _studio_cursor_pos() -> Vector3:
+	if _build_mouse_active and cam != null:
+		var rc := raycast_build_cursor(_build_mouse_pos, 220.0 if town_author else 34.0)
+		if bool(rc.get("hit", false)):
+			return rc["pos"] as Vector3
+	if town_author and _studio_moved:
+		var fwd := Vector3(sin(studio_cam_yaw) * cos(studio_cam_pitch), sin(studio_cam_pitch), -cos(studio_cam_yaw) * cos(studio_cam_pitch)).normalized()
+		var plane_y := FirstLightBay.DECK_Y + build_y_offset
+		if fwd.y < -0.05:
+			var t := clampf((plane_y - studio_cam_pos.y) / fwd.y, 4.0, 180.0)
+			var hp := studio_cam_pos + fwd * t
+			var gy := bay_builder.ground_support_y(hp, save) if bay_builder != null else -1000.0
+			if gy > -100.0 and absf(build_y_offset) < 0.1:
+				hp.y = gy
+			return hp
+		return Vector3(studio_cam_pos.x + sin(studio_cam_yaw) * 28.0, plane_y, studio_cam_pos.z - cos(studio_cam_yaw) * 28.0)
+	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+	var c_pos: Vector3 = pilot_walk.pos + wf * 4.8
+	c_pos.y = (pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y) + build_y_offset
+	return c_pos
+
+func _try_place_active_stamp() -> Dictionary:
+	if terrain_stamps == null:
+		return {}
+	var cp := _studio_cursor_pos()
+	var rec := terrain_stamps.place_stamp(studio_stamp_kind, cp, build_yaw, studio_scale_w, studio_scale_h, save)
+	if not rec.is_empty():
+		audio_cues.sound("mooring")
+		var msg := "Stamped %s (%.1fx%.1f) at (%.0f, %.0f)." % [studio_stamp_kind, studio_scale_w, studio_scale_h, cp.x, cp.z]
+		flash(msg)
+		if studio_panel != null:
+			studio_panel.set_status(msg)
+		_sync_studio_panel()
+		_save_now()
+	return rec
+
+func _try_remove_nearest_stamp() -> Dictionary:
+	if terrain_stamps == null:
+		return {"ok": false}
+	var cp := _studio_cursor_pos()
+	var res := terrain_stamps.remove_nearest(cp, 55.0, save)
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		var msg := "Removed Terrain Stamp: %s." % str(res.get("label", ""))
+		flash(msg)
+		if studio_panel != null:
+			studio_panel.set_status(msg)
+		_sync_studio_panel()
+		_save_now()
+	else:
+		flash(str(res.get("reason", "No stamp nearby.")))
+	return res
+
+func _on_studio_action(action_id: String, payload: String) -> void:
+	if action_id == "place_stamp":
+		if not payload.is_empty():
+			studio_stamp_kind = payload
+		_try_place_active_stamp()
+	elif action_id == "remove_stamp":
+		_try_remove_nearest_stamp()
+	elif action_id == "save_prefab":
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://prefabs"))
+		var out_p := "user://prefabs/%s.json" % (payload if not payload.is_empty() else "studio_bay")
+		if save_town_prefab(payload, out_p, FirstLightBay.CENTER) == OK:
+			var msg := "Saved JSON v2 Prefab -> %s" % out_p
+			flash(msg)
+			if studio_panel != null:
+				studio_panel.set_status(msg)
+			_sync_studio_panel()
+	elif action_id == "stamp_prefab":
+		var cp := _studio_cursor_pos()
+		var cnt := load_town_prefab(payload, Vector3(cp.x, 0.0, cp.z), build_yaw, false)
+		var msg := "Stamped prefab %s (%d pieces + terrain)." % [payload.get_file().get_basename(), cnt]
+		flash(msg)
+		if studio_panel != null:
+			studio_panel.set_status(msg)
+		_sync_studio_panel()
+		_save_now()
 
 func save_town_prefab(prefab_name: String, path: String, origin := FirstLightBay.CENTER) -> Error:
 	if bay_builder == null:
 		return ERR_UNAVAILABLE
-	return bay_builder.save_prefab_file(prefab_name, path, origin)
+	return bay_builder.save_prefab_file(prefab_name, path, origin, terrain_stamps)
 
 func load_town_prefab(path: String, origin := FirstLightBay.CENTER, rot_yaw := 0.0, replace := true) -> int:
 	if bay_builder == null:
 		return 0
-	var count: int = bay_builder.load_prefab_file(path, origin, rot_yaw, replace, save)
+	var count: int = bay_builder.load_prefab_file(path, origin, rot_yaw, replace, save, terrain_stamps)
 	for rec in bay_builder.placed:
 		npr.convert_subtree(rec.get("node"))
 	if build_mode:
 		_refresh_socket_markers()
+	if town_author:
+		_sync_studio_panel()
 	return count
 
 func _active_kit_piece() -> Resource:
@@ -1500,16 +1690,40 @@ func _active_kit_piece() -> Resource:
 func _update_build_ghost() -> void:
 	if not build_mode or bay_builder == null:
 		return
+	var cursor: Vector3 = _studio_cursor_pos()
+	if town_author and studio_tab == "stamps":
+		if _build_ghost != null and is_instance_valid(_build_ghost):
+			_build_ghost.visible = false
+		if _stamp_ghost == null or not is_instance_valid(_stamp_ghost):
+			_stamp_ghost = MeshInstance3D.new()
+			_stamp_ghost.name = "StampGhostPreview"
+			var gm := StandardMaterial3D.new()
+			gm.albedo_color = Color("#46efc0", 0.38)
+			gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gm.emission_enabled = true
+			gm.emission = Color("#46efc0")
+			gm.emission_energy_multiplier = 0.85
+			_stamp_ghost.material_override = gm
+			add_child(_stamp_ghost)
+		var meta: Dictionary = TerrainStampManager.STAMP_META.get(studio_stamp_kind, TerrainStampManager.STAMP_META["plateau"])
+		var h: float = float(meta["height"]) * studio_scale_h
+		var w: float = (float(meta["half"].x) * 2.0 if meta.has("half") else (float(meta["span"]) if meta.has("span") else float(meta["radius"]) * 2.0)) * studio_scale_w
+		var d: float = (float(meta["half"].y) * 2.0 if meta.has("half") else w * 0.75) * studio_scale_w
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w, h, d)
+		_stamp_ghost.mesh = bm
+		_stamp_ghost.visible = true
+		_stamp_ghost.position = Vector3(cursor.x, h * 0.5, cursor.z)
+		_stamp_ghost.rotation.y = -build_yaw
+		_build_ghost_pos = Vector3(cursor.x, 0.0, cursor.z)
+		_build_ghost_valid = true
+		_build_ghost_support = "STAMP %.1fx%.1f" % [studio_scale_w, studio_scale_h]
+		return
+	if _stamp_ghost != null and is_instance_valid(_stamp_ghost):
+		_stamp_ghost.visible = false
 	var kp: Resource = _active_kit_piece()
 	if kp == null:
 		return
-	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
-	var cursor: Vector3 = pilot_walk.pos + wf * 4.8
-	cursor.y = (pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y) + build_y_offset
-	if _build_mouse_active and cam != null:
-		var rc := raycast_build_cursor(_build_mouse_pos, 140.0 if town_author else 34.0)
-		if bool(rc.get("hit", false)):
-			cursor = rc["pos"] as Vector3
 	var snap: Dictionary = bay_builder.resolve_snap(cursor, build_yaw, kp, 5.6)
 	_build_ghost_pos = snap["pos"]
 	_build_ghost_yaw = float(snap["yaw"])
@@ -1525,6 +1739,7 @@ func _update_build_ghost() -> void:
 		_build_ghost = KitVisuals.build_piece_node(_build_ghost_id, true, _build_ghost_valid)
 		add_child(_build_ghost)
 	else:
+		_build_ghost.visible = true
 		KitVisuals.update_ghost_tint(_build_ghost, _build_ghost_valid)
 	_build_ghost.position = _build_ghost_pos
 	_build_ghost.rotation.y = -_build_ghost_yaw
@@ -1750,6 +1965,54 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_F9):
 		set_town_author(not town_author)
 		return
+	if town_author and pressed.has(KEY_ESCAPE):
+		set_town_author(false)
+		return
+	if town_author:
+		var keys_d: Dictionary = input.get("keys", {})
+		var walk_a := float(input.get("walk", 0.0))
+		var turn_a := float(input.get("walk_turn", 0.0))
+		var elev := (1.0 if bool(keys_d.get(KEY_SPACE, false)) else 0.0) - (1.0 if (bool(keys_d.get(KEY_C, false)) or bool(keys_d.get(KEY_CTRL, false))) else 0.0)
+		var orb_y := (1.0 if bool(keys_d.get(KEY_RIGHT, false)) else 0.0) - (1.0 if bool(keys_d.get(KEY_LEFT, false)) else 0.0)
+		var orb_p := (1.0 if bool(keys_d.get(KEY_UP, false)) else 0.0) - (1.0 if bool(keys_d.get(KEY_DOWN, false)) else 0.0)
+		if absf(walk_a) > 0.01 or absf(turn_a) > 0.01 or absf(elev) > 0.01 or absf(orb_y) > 0.01 or absf(orb_p) > 0.01:
+			_studio_moved = true
+			var spd := 68.0 if bool(input.get("sprint", false)) else 34.0
+			studio_cam_yaw = wrapf(studio_cam_yaw + orb_y * 1.45 * dt, -PI, PI)
+			studio_cam_pitch = clampf(studio_cam_pitch + orb_p * 1.15 * dt, -1.28, -0.10)
+			var fwd := Vector3(sin(studio_cam_yaw), 0.0, -cos(studio_cam_yaw))
+			var right := Vector3(cos(studio_cam_yaw), 0.0, sin(studio_cam_yaw))
+			studio_cam_pos += (fwd * walk_a + right * turn_a) * spd * dt + Vector3.UP * elev * 24.0 * dt
+			studio_cam_pos.y = clampf(studio_cam_pos.y, 4.0, 180.0)
+			_update_build_ghost()
+			_sync_studio_panel()
+		if pressed.has(KEY_BRACKETLEFT):
+			studio_scale_w = clampf(studio_scale_w - 0.2, 0.5, 2.5)
+			studio_scale_h = clampf(studio_scale_h - 0.2, 0.5, 2.5)
+			_update_build_ghost()
+			_sync_studio_panel()
+		elif pressed.has(KEY_BRACKETRIGHT):
+			studio_scale_w = clampf(studio_scale_w + 0.2, 0.5, 2.5)
+			studio_scale_h = clampf(studio_scale_h + 0.2, 0.5, 2.5)
+			_update_build_ghost()
+			_sync_studio_panel()
+		if studio_tab == "stamps":
+			for si in TerrainStampManager.STAMP_KINDS.size():
+				if pressed.has(KEY_1 + si):
+					studio_stamp_kind = str(TerrainStampManager.STAMP_KINDS[si])
+					_update_build_ghost()
+					_sync_studio_panel()
+			if pressed.has(KEY_Q):
+				build_yaw = wrapf(build_yaw - PI * 0.25, -PI, PI)
+				_update_build_ghost()
+			elif pressed.has(KEY_E):
+				build_yaw = wrapf(build_yaw + PI * 0.25, -PI, PI)
+				_update_build_ghost()
+			if pressed.has(KEY_F):
+				_try_place_active_stamp()
+			elif pressed.has(KEY_X):
+				_try_remove_nearest_stamp()
+			return
 	if pressed.has(KEY_B) and pilot_walk.travel_state == "ground":
 		set_build_mode(not build_mode)
 		return
@@ -1785,6 +2048,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			_try_place_active_piece()
 		elif pressed.has(KEY_X):
 			_try_deconstruct_nearest()
+		if town_author:
+			return
 	else:
 		if pressed.has(KEY_1):
 			pilot_walk.set_tool_slot(0)
@@ -2169,6 +2434,12 @@ func _update_presentation(dt: float) -> void:
 func _update_camera(dt: float, forward: Vector3) -> void:
 	var goal: Vector3
 	var look: Vector3
+	if town_author:
+		var fwd_s := Vector3(sin(studio_cam_yaw) * cos(studio_cam_pitch), sin(studio_cam_pitch), -cos(studio_cam_yaw) * cos(studio_cam_pitch)).normalized()
+		cam.position = cam.position.lerp(studio_cam_pos, 1.0 - exp(-dt * 8.0))
+		cam.look_at(cam.position + fwd_s * 30.0)
+		cam.fov = lerpf(cam.fov, 62.0, 1.0 - exp(-dt * 5.0))
+		return
 	if mode == "foot":
 		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 		if build_mode:

@@ -33,6 +33,7 @@ var trade_income := 0       # lifetime scrip earned from visitor trades (scrip c
 var pieces: Array = []      # placed kit pieces (P2+)
 var rig_links: Array = []   # rigging haul cableways (P4+)
 var node_buffers: Dictionary = {}  # persisted discrete logistics node crate buffers (D2+)
+var terrain_stamps: Array = []     # persisted authored TerrainStamp landforms (D4+)
 var unlocked_blueprints: Array[String] = []
 var claimed_outposts: Array[String] = []
 var frontier_claims: Array[String] = []
@@ -67,6 +68,7 @@ func record() -> Dictionary:
 			"pieces": pieces.duplicate(true),
 			"rig_links": rig_links.duplicate(true),
 			"node_buffers": node_buffers.duplicate(true),
+			"terrain_stamps": terrain_stamps.duplicate(true),
 			"unlocked_blueprints": unlocked_blueprints.duplicate(),
 			"claimed_outposts": claimed_outposts.duplicate(),
 			"frontier_claims": frontier_claims.duplicate(),
@@ -219,6 +221,40 @@ func restore(data: Variant) -> bool:
 					return false
 				clean_arr.append(str(it))
 			nb_val[str(eid_k)] = clean_arr
+	var stamps_val: Array = []
+	if b.has("terrain_stamps"):
+		if not b["terrain_stamps"] is Array:
+			return false
+		var valid_kinds := ["plateau", "sea_stack", "carved_mesa", "sea_arch", "cliff_shelf"]
+		for raw_ts in b["terrain_stamps"]:
+			if not raw_ts is Dictionary:
+				return false
+			var td: Dictionary = raw_ts
+			if not td.has("id") or not td["id"] is String or str(td["id"]).is_empty():
+				return false
+			if not td.has("kind") or not td["kind"] is String or not str(td["kind"]) in valid_kinds:
+				return false
+			if not td.has("pos"):
+				return false
+			var tp: Variant = _vec3(td["pos"])
+			if tp == null:
+				return false
+			var tp_v: Vector3 = tp as Vector3
+			var tyaw := float(td.get("yaw", 0.0))
+			var sw := float(td.get("scale_w", 1.0))
+			var sh := float(td.get("scale_h", 1.0))
+			if is_nan(tyaw) or is_inf(tyaw) or is_nan(sw) or is_inf(sw) or is_nan(sh) or is_inf(sh):
+				return false
+			if sw < 0.35 or sw > 3.5 or sh < 0.35 or sh > 3.5:
+				return false
+			stamps_val.append({
+				"id": str(td["id"]),
+				"kind": str(td["kind"]),
+				"pos": [tp_v.x, tp_v.y, tp_v.z],
+				"yaw": tyaw,
+				"scale_w": sw,
+				"scale_h": sh,
+			})
 	var bp_val: Array[String] = []
 	if b.has("unlocked_blueprints"):
 		if not b["unlocked_blueprints"] is Array:
@@ -327,6 +363,7 @@ func restore(data: Variant) -> bool:
 	pieces = (b["pieces"] as Array).duplicate(true)
 	rig_links = rl_val
 	node_buffers = nb_val
+	terrain_stamps = stamps_val
 	unlocked_blueprints = bp_val
 	claimed_outposts = op_val
 	frontier_claims = fc_val
