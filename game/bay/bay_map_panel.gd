@@ -189,6 +189,20 @@ class _ChartCanvas extends Control:
 			draw_colored_polygon(tri, Color("#ef4b3a"))
 			draw_arc(rpx, 9.5, 0.0, TAU, 16, Color("#ff6e54", 0.85), 1.4)
 
+		# Sprint D5: Live 195 m Sky-Dreadnought "The Ironhook" marker in Red-Arch Pirate Reef!
+		if data.has("ironhook_pos"):
+			var ipos: Vector3 = data["ironhook_pos"]
+			var ipx := _world_to_px(ipos)
+			var ihp := roundi(float(data.get("ironhook_hp", 1.0)) * 100.0)
+			var diamond := PackedVector2Array([ipx + Vector2(0, -9), ipx + Vector2(9, 0), ipx + Vector2(0, 9), ipx + Vector2(-9, 0)])
+			draw_colored_polygon(diamond, Color("#c93028"))
+			draw_polyline(PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]]), Color("#ffd26a"), 1.6)
+			draw_arc(ipx, 14.0, 0.0, TAU, 20, Color("#ff5a44", 0.90), 1.6)
+			var ilbl := "THE IRONHOOK (%d%%)" % ihp
+			_hit_points.append({"px": ipx, "label": "The Ironhook (195m)", "pos": ipos})
+			if font != null:
+				draw_string(font, ipx + Vector2(12, 4), ilbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ff8870"))
+
 		# Active Compass Pin Reticle
 		if data.has("pin_pos"):
 			var ppx := _world_to_px(data["pin_pos"] as Vector3)
@@ -329,7 +343,7 @@ func trigger_pin_slot(slot_idx: int) -> bool:
 	pin_chosen.emit(str(e["label"]), e["pos"] as Vector3)
 	return true
 
-func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, player_pos: Vector3, player_yaw: float, pin_name: String, pin_pos: Vector3) -> void:
+func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, player_pos: Vector3, player_yaw: float, pin_name: String, pin_pos: Vector3, fortress = null) -> void:
 	if save == null:
 		return
 	var rigged_map := {}
@@ -383,6 +397,9 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		"raiders": raider_pos,
 		"frontier_pois": fpois,
 	}
+	if fortress != null and bool(fortress.boss_alive) and not save.peaceful_harbour:
+		_canvas.data["ironhook_pos"] = fortress.boss_pos
+		_canvas.data["ironhook_hp"] = fortress.boss_hp_fraction()
 	_canvas.queue_redraw()
 
 	var placed_n: int = bay_builder.placed.size() if bay_builder != null else 0
