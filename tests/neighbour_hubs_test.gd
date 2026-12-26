@@ -86,6 +86,13 @@ func _visit_craft_at_hub(hub_id: String) -> Vector3:
 			return hp
 	return Vector3.ZERO
 
+func _unload_craft_at_home() -> void:
+	scene.sim.pos = FirstLightBay.MOORING
+	scene.sim.speed = 0.0
+	scene.sim.throttle = 0.0
+	scene.sim.wet = true
+	tap(KEY_F)
+
 func run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--captures="):
@@ -129,10 +136,13 @@ func run() -> void:
 	tap(KEY_1)  # Load +2 Caldera Silk
 	tap(KEY_2)  # Sell 2 Planks (+26 scrip)
 	tap(KEY_3)  # Buy Blueprint Hangar Slip (-20 scrip -> 6 scrip left)
-	check(int(scene.save.resources["caldera_silk"]) >= 2 and "hangar_slip" in scene.save.unlocked_blueprints, "Wren's Grotto loaded Caldera Silk & unlocked hangar_slip blueprint")
+	check(scene.save.regional_loads.get("craft") == "wrens" and scene.save.resources["caldera_silk"] == 0
+		and "hangar_slip" in scene.save.unlocked_blueprints, "Wren's Grotto loaded Caldera Silk aboard and unlocked the hangar blueprint")
 	tap(KEY_ESCAPE)
 	_frame_cam(p_wrens, p_wrens + Vector3(-18.0, 9.0, 22.0))
 	await capture("p7-01-wrens-grotto-silk-run")
+	_unload_craft_at_home()
+	check(scene.save.resources["caldera_silk"] == 2 and not scene.save.regional_loads.has("craft"), "Home unload credited exactly two silk")
 
 	# 2. KILN BAY: Load Volcanic Ore + Unlock Airship Sky Mast Charter + Recruit Stoker Bran!
 	scene.save.resources["scrap"] += 4
@@ -143,11 +153,13 @@ func run() -> void:
 	tap(KEY_1)  # +2 Volcanic Ore
 	tap(KEY_2)  # Sell 2 Scrap + 1 Fitting (+38 scrip -> 44 scrip)
 	tap(KEY_4)  # Recruit Stoker Bran (-24 scrip -> 20 scrip)
-	check(int(scene.save.resources["volcanic_ore"]) >= 2 and scene.save.residents.size() == 1 and str(scene.save.residents[0]["name"]) == "Stoker Bran",
+	check(scene.save.regional_loads.get("craft") == "kiln" and scene.save.resources["volcanic_ore"] == 0
+		and scene.save.residents.size() == 1 and str(scene.save.residents[0]["name"]) == "Stoker Bran",
 		"Kiln Bay loaded Volcanic Ore & recruited Stoker Bran")
 	tap(KEY_ESCAPE)
 	_frame_cam(p_kiln + Vector3(-12, 2, 0), p_kiln + Vector3(-42.0, 12.0, 28.0))
 	await capture("p7-02-kiln-bay-volcanic-ore")
+	_unload_craft_at_home()
 
 	# 3. PORT ORLOV: Export 2 Caldera Silk (+48 scrip -> 68 scrip) + Buy Trading Port Market Hall Blueprint!
 	var p_orlov := _visit_craft_at_hub("orlov")
@@ -172,10 +184,11 @@ func run() -> void:
 	tap(KEY_1)  # Salvage +2 Brass, +1 Volcanic Ore
 	tap(KEY_2)  # Fence 2 Volcanic Ore -> +44 scrip!
 	tap(KEY_3)  # Buy Outpost Signal Mast blueprint (-20 scrip)
-	check("outpost_beacon" in scene.save.unlocked_blueprints and int(scene.save.resources["brass"]) >= 2, "Blackwater Cove traded Ore & unlocked Outpost Signal Mast")
+	check("outpost_beacon" in scene.save.unlocked_blueprints and scene.save.regional_loads.get("craft") == "blackwater", "Blackwater Cove traded Ore & unlocked Outpost Signal Mast")
 	tap(KEY_ESCAPE)
 	_frame_cam(p_bw, p_bw + Vector3(14.0, 6.5, -24.0))
 	await capture("p7-04-blackwater-smuggler-cave")
+	_unload_craft_at_home()
 
 	# 5. Return to First Light Bay Workbench & Smelt remaining Volcanic Ore -> Brass & Scrap [6]!
 	scene.mode = "foot"

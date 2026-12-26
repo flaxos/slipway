@@ -6,11 +6,13 @@ const Bay = preload("res://game/bay/bay_main.tscn")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const BaySave = preload("res://game/bay/bay_save.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const DT := 0.05
 
 var _capture_dir := ""
 var _failures := 0
 var _working_harbour := false
+var _trade_journey := false
 
 func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
@@ -18,6 +20,9 @@ func _initialize() -> void:
 			_capture_dir = arg.trim_prefix("--capture-dir=")
 		elif arg == "--working-harbour":
 			_working_harbour = true
+		elif arg == "--trade-journey":
+			_working_harbour = true
+			_trade_journey = true
 	_run.call_deferred()
 
 func _check(ok: bool, message: String) -> void:
@@ -43,11 +48,15 @@ func _walk_to(scene, point: Vector3) -> void:
 	_check(Vector2(end.x - point.x, end.z - point.z).length() < 0.6 and scene.pilot_walk.travel_state == "ground",
 		"Walked to %s on foot (reached %s, %s)" % [point, end, scene.pilot_walk.travel_state])
 
-func _build(scene, key: int, point: Vector3, kit_id: String, next_page := false) -> void:
+func _build(scene, point: Vector3, kit_id: String) -> void:
+	var pieces := KitCatalog.all_pieces()
+	var slot := pieces.find(KitCatalog.get_piece(kit_id))
+	var page_count := ceili(float(pieces.size()) / 10.0)
+	var page := int(scene.build_idx / 10)
 	_key(scene, KEY_B)
-	if next_page:
+	for i in posmod(int(slot / 10) - page, page_count):
 		_key(scene, KEY_TAB)
-	_key(scene, key)
+	_key(scene, KEY_0 if slot % 10 == 9 else KEY_1 + slot % 10)
 	var aim := InputEventMouseMotion.new()
 	aim.position = scene.cam.unproject_position(point)
 	scene._unhandled_input(aim)
@@ -99,9 +108,9 @@ func _run() -> void:
 	_check(scene.save.resources["scrap"] == 4, "Collected boiler scrap with F")
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 19.0))
-	_build(scene, KEY_8, c + Vector3(-4.0, FirstLightBay.DECK_Y, 16.0), "workbench_shed")
+	_build(scene, c + Vector3(-4.0, FirstLightBay.DECK_Y, 16.0), "workbench_shed")
 	var first_piece: float = scene.clock - t0
-	_build(scene, KEY_9, c + Vector3(5.0, FirstLightBay.DECK_Y, 14.0), "fuel_pump_dock")
+	_build(scene, c + Vector3(5.0, FirstLightBay.DECK_Y, 14.0), "fuel_pump_dock")
 	for tick in 200:
 		if scene.visitors.visitor_state == "docked":
 			break
@@ -176,7 +185,7 @@ func _continue_harbour(scene) -> void:
 	_key(scene, KEY_F)
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
 	_walk_to(scene, pylon)
-	_build(scene, KEY_6, pylon + Vector3(-1.5, 0.0, 0.0), "pylon_post")
+	_build(scene, pylon + Vector3(-1.5, 0.0, 0.0), "pylon_post")
 	_walk_to(scene, wharf)
 	_key(scene, KEY_F)
 	_key(scene, KEY_2)
@@ -236,7 +245,7 @@ func _continue_harbour(scene) -> void:
 	_check(scene.save.scrip == 31 and scene.save.trade_income == 66, "A third sale earned the second resident's wages")
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.BEACH_Y, 72.0))
-	_build(scene, KEY_5, c + Vector3(-6.0, FirstLightBay.BEACH_Y, 69.0), "crew_bunkhouse", true)
+	_build(scene, c + Vector3(-6.0, FirstLightBay.BEACH_Y, 69.0), "crew_bunkhouse")
 	_check(scene.save.tier == "seaplane_wharf" and scene.bay._tier2_group.is_visible_in_tree(), "Built bunkhouse and earned the visible Seaplane Wharf tier")
 	_key(scene, KEY_T)
 	_key(scene, KEY_5)
@@ -293,6 +302,160 @@ func _continue_harbour(scene) -> void:
 		"Restored line resumed crediting exactly one timber per delivery")
 	_check("Tending" in loaded.visitors.crew_status_summary(1)["task"], "Restored crew returned to the bench")
 	await _snap(loaded, "seaplane-wharf-reloaded.png", Vector3(-16.0, 7.5, 43.0), Vector3(-4.0, 1.8, 62.0))
-	loaded.free()
 	if _failures == 0:
 		print("PASS: working harbour (two-span delivery=%.2fs, two working residents, tier 2, in-flight cargo reload)" % rig_time)
+	if _trade_journey and _failures == 0:
+		await _continue_trade_journey(loaded)
+	else:
+		loaded.free()
+
+func _motor_to(scene, target: Vector3, radius := 3.5) -> void:
+	for tick in 2600:
+		var offset: Vector3 = target - scene.skiff.pos
+		var distance := Vector2(offset.x, offset.z).length()
+		if distance < radius:
+			break
+		var heading_error := wrapf(atan2(offset.x, -offset.z) - scene.skiff.yaw, -PI, PI)
+		var power := clampf(distance / 12.0, 0.25, 1.0) if absf(heading_error) < 0.45 else 0.0
+		scene.step_input(DT, {"walk": power, "walk_turn": clampf(heading_error * 3.0, -1.0, 1.0), "sprint": distance > 30.0})
+	for tick in 25:
+		scene.step_input(DT, {})
+	_check(scene.skiff.pos.distance_to(target) < radius + 2.5, "Motored to %s (reached %s)" % [target, scene.skiff.pos])
+
+func _continue_trade_journey(scene) -> void:
+	var c := FirstLightBay.CENTER
+	var bench := c + Vector3(-1.0, FirstLightBay.DECK_Y, 16.0)
+	var shed := "warehouse_depot"
+	# The fitting Jack buys comes from beach salvage and the player-built bench.
+	_walk_to(scene, c + Vector3(0, FirstLightBay.DECK_Y, 57))
+	_walk_to(scene, c + Vector3(0, FirstLightBay.BEACH_Y, 75))
+	_walk_to(scene, c + Vector3(-24, FirstLightBay.BEACH_Y, 77))
+	_key(scene, KEY_1)
+	_key(scene, KEY_F)
+	_check(scene.save.resources["brass"] == 1, "Salvaged the west beach's brass with the hammer equipped")
+	_walk_to(scene, c + Vector3(0, FirstLightBay.BEACH_Y, 75))
+	_walk_to(scene, c + Vector3(0, FirstLightBay.DECK_Y, 57))
+	_walk_to(scene, bench)
+	for tick in 600:
+		if scene.save.resources["driftwood"] >= 2:
+			break
+		scene.step_input(DT, {})
+	_key(scene, KEY_F)
+	_key(scene, KEY_1)
+	_key(scene, KEY_3)
+	_key(scene, KEY_ESCAPE)
+	_check(scene.save.scrip == 11 and scene.save.trade_income == 66 and scene.save.resources["fittings"] == 2,
+		"Beach brass and scrap were forged into two fittings without awarding scrip")
+	_key(scene, KEY_E)
+	_check(scene.mode == "boat" and scene.skiff.seated, "Boarded the actual Harbour Skiff from the Old Wharf")
+	if scene.mode != "boat":
+		scene.free()
+		return
+	_check("W/S Motor" in scene.cockpit_hud.control_hint.text and "N Port" in scene.cockpit_hud.control_hint.text,
+		"Skiff footer shows motor and navigation controls")
+	_key(scene, KEY_N)
+	_check("Barnacle Jack" in scene._active_compass_target()["name"], "N charts the nearest trading port")
+	var start: float = scene.clock
+	# Leave to the west of the T-head, then cross the shoals to Jack's pier.
+	_motor_to(scene, c + Vector3(-12, 0, -13))
+	_motor_to(scene, Vector3(-13, 0, 29))
+	_check("Trade at Barnacle Jack" in scene.cockpit_hud._last_pill_sig, "Dockside HUD offers the trade interaction")
+	_key(scene, KEY_F)
+	_check(scene.hub_open and scene.active_hub_id == "jacks", "F opens Barnacle Jack's dockside board from the skiff")
+	if not scene.hub_open:
+		scene.free()
+		return
+	var timber: int = scene.save.resources["driftwood"]
+	var rope: int = scene.save.resources["rope"]
+	_key(scene, KEY_1)
+	_check(scene.save.regional_loads == {"skiff": "jacks"} and scene.save.resources["rope"] == rope - 1
+		and scene.save.resources["driftwood"] == timber, "One rope pays for four timber in the skiff locker, outside the bay stockpile")
+	_key(scene, KEY_1)
+	_check(scene.save.resources["rope"] == rope - 1 and "locker full" in scene.flash_text,
+		"A second press cannot lose rope or double-load a full locker")
+	var payout: int = scene.hubs.trade_payout("jacks", scene.clock)["payout"]
+	_key(scene, KEY_2)
+	_check(scene.save.resources["fittings"] == 1 and scene.save.scrip == 11 + payout and scene.save.trade_income == 66 + payout,
+		"Jack paid the posted price for exactly one brass fitting")
+	_key(scene, KEY_3)
+	await _snap(scene, "jacks-timber-trade.png", Vector3(308, 6.5, -587), Vector3(307, 1.0, -605))
+	_key(scene, KEY_3)
+	var balance := 11 + payout - 18
+	_check(shed in scene.save.unlocked_blueprints and scene.save.scrip == balance and scene.save.trade_income == 66 + payout,
+		"One 18-scrip purchase unlocks the warehouse without issuing new scrip")
+	_key(scene, KEY_ESCAPE)
+	_check(scene.skiff._cargo_crate_vis.is_visible_in_tree() and scene._active_compass_target()["name"] == "First Light Bay",
+		"Cargo appears aboard and the compass points home")
+	_motor_to(scene, Vector3(-83, 0, 150))
+	var skiff_at_sea: Vector3 = scene.skiff.pos
+	scene.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	var validator := BaySave.new()
+	var payload: Dictionary = scene.save.record()
+	_check(validator.restore(payload), "Loaded skiff save validates")
+	validator.resources["driftwood"] = 99998
+	var full_stock: Dictionary = scene.hubs.unload_specialty(validator, "skiff")
+	_check(not full_stock["ok"] and validator.resources["driftwood"] == 99998 and validator.regional_loads == {"skiff": "jacks"},
+		"Full stock rejects the whole consignment and leaves it aboard")
+	payload["bay"]["regional_loads"] = {"skiff": "unnamed_hub"}
+	_check(not validator.restore(payload), "Invalid cargo source is rejected")
+	payload["bay"].erase("regional_loads")
+	_check(validator.restore(payload) and validator.regional_loads.is_empty(), "Legacy v1 saves open with empty regional lockers")
+	scene.free()
+	await process_frame
+
+	var returned = Bay.instantiate()
+	returned.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(returned)
+	returned.step_input(0.0, {})
+	_check(returned.load_status == "ok" and returned.mode == "boat" and returned.skiff.seated
+		and returned.skiff.pos.is_equal_approx(skiff_at_sea) and returned.save.regional_loads == {"skiff": "jacks"}
+		and returned.skiff._cargo_crate_vis.is_visible_in_tree() and returned.save.scrip == balance,
+		"Cold reload at sea restores the loaded skiff, berth aboard and balance")
+	if returned.mode != "boat":
+		returned.free()
+		return
+	_motor_to(returned, c + Vector3(-13, 0, -12))
+	_motor_to(returned, FirstLightBay.SKIFF_MOORING)
+	await _snap(returned, "first-light-loaded-skiff.png", Vector3(-12, 5, 22), Vector3(-1, 1, 14))
+	var stock_before: int = returned.save.resources["driftwood"]
+	var delivered_before: int = returned.logistics.delivered_total
+	_key(returned, KEY_F)
+	_check(returned.save.regional_loads.is_empty() and not returned.skiff._cargo_crate_vis.visible
+		and returned.save.resources["driftwood"] == stock_before + 4 + returned.logistics.delivered_total - delivered_before,
+		"F unloads exactly four timber into home stock and clears the visible crate")
+	_check("First Light stockpile received 4 Driftwood" in returned.cockpit_hud.cue.text, "Home HUD reports the actual delivered timber")
+	await _snap(returned, "first-light-timber-delivery.png", Vector3(-12, 5, 22), Vector3(-1, 1, 14))
+	_key(returned, KEY_F)
+	_check(returned.save.resources["driftwood"] == stock_before + 4 + returned.logistics.delivered_total - delivered_before,
+		"Repeated unload grants no duplicate timber")
+	var trip_time: float = returned.clock - start
+	_key(returned, KEY_E)
+	_check(returned.mode == "foot" and returned.pilot_walk.surface_name == "Old Wharf", "E steps from the skiff onto the home wharf")
+	_walk_to(returned, bench)
+	while returned.save.resources["planks"] < 3:
+		var previous: int = returned.save.resources["planks"]
+		_key(returned, KEY_F)
+		_key(returned, KEY_1)
+		_key(returned, KEY_ESCAPE)
+		if returned.save.resources["planks"] == previous:
+			break
+	_walk_to(returned, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
+	_walk_to(returned, c + Vector3(0.0, FirstLightBay.BEACH_Y, 72.0))
+	var timber_before_build: int = returned.save.resources["driftwood"]
+	_build(returned, c + Vector3(7.0, FirstLightBay.BEACH_Y, 69.0), shed)
+	_check(returned.bay_builder.count_with_tag("warehouse") == 1 and returned.save.resources["driftwood"] == timber_before_build - 4,
+		"Build Kit spends four timber on the dockside blueprint's real warehouse")
+	_check(returned.save.tier == "seaplane_wharf" and "hangar plans" in returned._first_harbour_hint(),
+		"Trading Port guidance advances to the remaining hangar plans")
+	var completed := BaySave.new()
+	_check(completed.load_file() == "ok" and completed.regional_loads.is_empty()
+		and completed.scrip == balance and completed.pieces.any(func(piece: Dictionary) -> bool: return piece["kit_id"] == shed),
+		"Saved state durably records the warehouse, paid balance and empty locker")
+	if not _capture_dir.is_empty():
+		# Wait in place for dawn to show the warehouse's seaward face.
+		for tick in 1600:
+			returned.step_input(DT, {})
+	await _snap(returned, "first-light-warehouse.png", Vector3(16, 7, 59), Vector3(7, 2.4, 69))
+	returned.free()
+	if _failures == 0:
+		print("PASS: trade journey (Jack's round trip %.2fs, 1 Rope for 4 Driftwood, fitting sold for %d, 18-scrip plans, scrip=%d/%d, warehouse built, loaded skiff reload)" % [trip_time, payout, balance, 66 + payout])

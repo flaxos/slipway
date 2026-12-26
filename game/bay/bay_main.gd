@@ -67,6 +67,8 @@ const BOARD_RANGE := 18.0
 const SKIFF_BOARD_RANGE := 6.8
 const DECK_ASHORE_SPEED := 14.0
 const STEP_ASHORE_SPEED := 3.2
+const TRADE_DOCK_SPEED := 6.0
+const REGIONAL_CARGO_KG := 80.0
 const AUTOSAVE_SECONDS := 8.0
 
 var save := BaySave.new()
@@ -984,39 +986,68 @@ func _set_visitor_open(opened: bool) -> void:
 
 func _set_hub_open(opened: bool, hub := {}) -> void:
 	hub_open = opened and not hub.is_empty()
-	if hub_open:
-		active_hub_id = str(hub["id"])
+	active_hub_id = str(hub["id"]) if hub_open else ""
 	if hub_panel != null:
 		hub_panel.visible = hub_open
 		if hub_open and visitors != null:
-			hub_panel.sync_from(hub, save, visitors.max_berths(bay_builder), clock)
+			hub_panel.set_status("Bring a vessel alongside for cargo. Unload regional goods back at the First Light Wharf.")
+			hub_panel.sync_from(hub, save, visitors.max_berths(bay_builder), clock, _regional_vehicle())
+	cockpit_hud.set_board_open(hub_open)
 	audio_cues.sound("radio_click")
 
+func _regional_vehicle() -> String:
+	if mode == "boat" or (near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos))):
+		return "skiff"
+	if mode == "craft" or (near_craft() and sim.wet and sim.speed <= TRADE_DOCK_SPEED):
+		return "craft"
+	return ""
+
+func _regional_unload_ready() -> bool:
+	if mode == "boat":
+		return absf(skiff.speed) <= TRADE_DOCK_SPEED and not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty()
+	if mode == "craft":
+		return sim.wet and sim.speed <= TRADE_DOCK_SPEED and not FirstLightBay.nearest_step_ashore(sim.pos, 16.0).is_empty()
+	return false
+
+func _unload_regional() -> void:
+	var res: Dictionary = hubs.unload_specialty(save, _regional_vehicle())
+	if bool(res["ok"]):
+		logistics.sync_stockpiles(save)
+		audio_cues.sound("mooring")
+		_save_now()
+	flash(str(res.get("msg", res.get("reason", ""))))
+
 func _on_hub_action(action_kind: String) -> void:
-	if hubs == null or active_hub_id.is_empty():
+	if not hub_open or hubs == null or active_hub_id.is_empty():
 		return
 	var berths := visitors.max_berths(bay_builder) if visitors != null else 1
 	var res := {}
 	match action_kind:
-		"specialty": res = hubs.do_specialty(active_hub_id, save)
+		"specialty": res = hubs.do_specialty(active_hub_id, save, _regional_vehicle())
 		"trade": res = hubs.do_trade(active_hub_id, save, clock)
 		"blueprint": res = hubs.do_blueprint(active_hub_id, save)
 		"recruit": res = hubs.do_recruit(active_hub_id, save, berths)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		var msg := str(res.get("msg", "Done"))
+		if action_kind == "specialty":
+			compass_pin_custom = false
+			hubs.compass_idx = 0
+		elif action_kind == "trade":
+			logistics.sync_stockpiles(save)
 		flash(msg)
 		if visitors != null:
 			visitors.sync_residents(save, bay_builder)
 		if hub_panel != null:
 			hub_panel.set_status(msg)
-			hub_panel.sync_from(hubs._by_id(active_hub_id), save, berths, clock)
+			hub_panel.sync_from(NeighbourHubs._by_id(active_hub_id), save, berths, clock, _regional_vehicle())
 		_save_now()
 	else:
 		var reason := str(res.get("reason", "Unavailable"))
 		if hub_panel != null:
 			hub_panel.set_status(reason)
 		flash(reason)
+	_update_hud(0.0)
 
 func _set_hangar_open(opened: bool) -> void:
 	hangar_open = opened and mode == "foot"
@@ -1032,7 +1063,10 @@ func _on_hangar_action(action_id: String) -> void:
 	var res := {}
 	if action_id.begins_with("craft:"):
 		var cid := action_id.trim_prefix("craft:")
-		res = fleet.buy_or_select_craft(cid, save, bay_builder)
+		if cid != save.craft_id and save.regional_loads.has("craft"):
+			res = {"ok": false, "reason": "Unload the seaplane's regional cargo before switching aircraft."}
+		else:
+			res = fleet.buy_or_select_craft(cid, save, bay_builder)
 		if bool(res.get("ok", false)):
 			_swap_craft_visual(save.craft_id)
 			fleet.rebuild_from_save(save, bay_builder)
@@ -2285,13 +2319,16 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		_try_rig_interact_at(skiff.pos, 26.0, 16.0)
 		return
 	if pressed.has(KEY_F) and skiff != null:
+		if save.regional_loads.has("skiff") and _regional_unload_ready():
+			_unload_regional()
+			return
 		if skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
 			_unload_skiff_cargo()
 			return
 		if outposts != null and not outposts.nearest_unclaimed(skiff.pos, 32.0).is_empty():
 			_try_claim_outpost_at(skiff.pos, 32.0)
 			return
-		if hubs != null:
+		if hubs != null and absf(skiff.speed) <= TRADE_DOCK_SPEED:
 			var nhb: Dictionary = hubs.nearest_hub(skiff.pos)
 			if not nhb.is_empty():
 				_set_hub_open(true, nhb)
@@ -2503,6 +2540,9 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		if bool(h_out.get("ok", false)) or bool(h_out.get("handled", false)) or bool(h_out.get("truce", false)):
 			return
 	if pressed.has(KEY_F):
+		if save.regional_loads.has("craft") and _regional_unload_ready():
+			_unload_regional()
+			return
 		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
 			_unload_craft_cargo()
 			return
@@ -2517,7 +2557,7 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				audio_cues.sound("mooring")
 				flash("Grappled Brass Wreck Pod underneath %s (%d/%d). Fly home to First Light Bay!" % [active_craft_name(), craft_slung_crates.size(), active_craft_sling_cap()])
 				return
-		if hubs != null and (sim.wet or sim.speed < 18.0):
+		if hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED:
 			var nhc: Dictionary = hubs.nearest_hub(sim.pos)
 			if not nhc.is_empty():
 				_set_hub_open(true, nhc)
@@ -2569,6 +2609,7 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	var power := float(input.get("power", 0.0))
 	var nose := float(input.get("nose", 0.0))
 	var turn := float(input.get("turn", 0.0))
+	sim.cargo_kg = REGIONAL_CARGO_KG if save.regional_loads.has("craft") else 0.0
 	sim.tick(dt, power, nose, turn, false, drift, 0.0, shore.aircraft_motion, runway_y)
 	if sim.on_deck and carrier.is_on_deck(sim.pos):
 		sim.pos = carrier.carry_point(sim.pos)
@@ -2663,6 +2704,7 @@ func _update_presentation(dt: float) -> void:
 	if _slung_pod_node != null:
 		_slung_pod_node.visible = not craft_slung_crates.is_empty() and mode == "craft"
 	if skiff != null:
+		skiff.has_regional_cargo = save.regional_loads.has("skiff")
 		skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
 		if mode == "boat":
 			pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, skiff.speed, dt)
@@ -2882,6 +2924,12 @@ func _first_harbour_hint() -> String:
 	if absf(offset.x) > 50.0 or offset.z < 0.0 or offset.z > 96.0:
 		return ""
 	var build_key := ControlSettings.key_label(control_settings.key_for("build_mode"))
+	if save.tier == "seaplane_wharf":
+		if "warehouse_depot" not in save.unlocked_blueprints:
+			return "[N] Find Barnacle Jack’s Yard · Trade rope for timber and fittings for scrip"
+		if "hangar_slip" not in save.unlocked_blueprints:
+			return "[N] Find Wren’s Grotto for hangar plans · Hangar + warehouse unlock Trading Port"
+		return "[%s] Build a hangar and a warehouse or market to reach Trading Port" % build_key
 	if save.trade_income > 0:
 		if not save.tier in ["derelict_cove", "fishing_slip"]:
 			return ""
@@ -2908,7 +2956,7 @@ func _first_harbour_hint() -> String:
 func _update_hud(dt: float) -> void:
 	if mode != _footer_mode:
 		_footer_mode = mode
-		cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot")
+		cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot", mode == "boat")
 	var fp := focus_pos()
 	var mode_lbl := "On foot"
 	if mode == "carrier":
@@ -2924,6 +2972,9 @@ func _update_hud(dt: float) -> void:
 		cargo_kg = float(craft_slung_crates.size()) * 180.0
 	elif mode == "boat" and skiff != null:
 		cargo_kg = float(skiff.cargo_count) * 140.0
+	var regional_cargo := NeighbourHubs.cargo_label(save.regional_loads.get(_regional_vehicle(), "")) if mode in ["boat", "craft"] else ""
+	if not regional_cargo.is_empty():
+		cargo_kg += REGIONAL_CARGO_KG
 	cockpit_hud.update_header(mode_lbl, save.scrip, cargo_kg, sky_clock.report_at(clock), flash_time > 0.0,
 		str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
 	var heading: float = carrier.yaw if mode == "carrier" else (sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw))
@@ -3124,11 +3175,16 @@ func _update_hud(dt: float) -> void:
 		coach = "W/S Carrier Throttle · A/D Rudder · ↑/↓ Alt (160–450 m) · Space/Ctrl 6-Gun Broadside"
 	elif mode == "boat":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
-		if skiff != null and skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
+		var dock := hubs.nearest_hub(skiff.pos)
+		if not regional_cargo.is_empty() and _regional_unload_ready():
+			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Unload %s at First Light" % regional_cargo}
+		elif skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Unload %d Brass Wreck Crate" % skiff.cargo_count}
 		elif skiff != null and outposts != null and not outposts.nearest_unclaimed(skiff.pos, 32.0).is_empty():
 			var out_b := outposts.nearest_unclaimed(skiff.pos, 32.0)
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Claim %s (2 Planks, 2 Scrap, 1 Brass)" % str(out_b["name"])}
+		elif not dock.is_empty() and absf(skiff.speed) <= TRADE_DOCK_SPEED:
+			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Trade at %s" % dock["name"]}
 		elif wreck_field != null and skiff != null and skiff.cargo_count < 4 and not wreck_field.nearest_crate(skiff.pos, 16.0).is_empty():
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Haul Brass Wreck Crate onto Skiff"}
 		elif boat_near_craft():
@@ -3138,11 +3194,13 @@ func _update_hud(dt: float) -> void:
 			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:
 				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step ashore at %s" % str(spot.get("name", "Barnacle Jack’s"))}
 			else:
-				coach = "Motor NW to Brass Wreck Buoy (200 m) for Brass & Scrap, or return to Wharf"
+				coach = "[N] Select a port · Follow its bearing and ease off the motor before trading"
 		if skiff != null and logistics != null:
 			var ep_b := logistics.nearest_endpoint(skiff.pos, 26.0, 16.0)
 			if not ep_b.is_empty():
 				secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_b["label"])})
+	elif not regional_cargo.is_empty() and _regional_unload_ready():
+		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Unload %s at First Light" % regional_cargo}
 	elif not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Unload %d Wreck Pod%s at First Light" % [craft_slung_crates.size(), "s" if craft_slung_crates.size() > 1 else ""]}
 	elif outposts != null and not outposts.nearest_unclaimed(sim.pos, 46.0).is_empty() and (sim.wet or sim.speed < 28.0 or sim.pos.y < 36.0):
@@ -3150,7 +3208,7 @@ func _update_hud(dt: float) -> void:
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Claim %s (2 Planks, 2 Scrap, 1 Brass)" % str(out_c["name"])}
 	elif wreck_field != null and craft_slung_crates.size() < active_craft_sling_cap() and sim.pos.y <= 32.0 and not wreck_field.nearest_crate(sim.pos, 46.0).is_empty():
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brass Wreck Pod (%d/%d)" % [craft_slung_crates.size(), active_craft_sling_cap()]}
-	elif hubs != null and (sim.wet or sim.speed < 18.0) and not hubs.nearest_hub(sim.pos).is_empty():
+	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}
 	elif frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty():
@@ -3169,6 +3227,8 @@ func _update_hud(dt: float) -> void:
 			secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_c["label"])})
 	if mode == "craft":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
+	if not regional_cargo.is_empty() and not _regional_unload_ready():
+		coach = "Aboard · %s · Return alongside First Light Wharf to unload" % regional_cargo
 	cockpit_hud.update_prompts(primary, secondary, coach, dt)
 	var tier_cue := BayVisitors.tier_label(save.tier).get_slice(" · ", 1).to_lower()
 	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · %s" % tier_cue if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])

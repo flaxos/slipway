@@ -1,5 +1,25 @@
 # Slipway & Spire campaign ledger
 
+## First Light Bay · Barnacle Jack’s trade run
+
+**Build** — Godot 4.4.1, based on `10b2929` on the civilian review branch. The skiff HUD shows the motor, port selection and dockside interaction. The neighbour board puts specialty imports aboard the skiff or landed seaplane. The load stays aboard until F unloads it alongside First Light, where the HUD names the goods and their source. The skiff shows a crate while loaded. The trading screen updates the balance and plots home on the compass after loading.
+
+**Save and trade** — The bay logbook records one regional load per vessel by source port. An older v1 save opens with empty regional lockers. An unknown cargo source rejects the save. Buying with a full locker leaves the sale goods untouched. An overfull home stockpile leaves the whole cargo aboard. Unloading adds stock once, refreshes the depot visuals and clears the cargo in the same save. Existing cash-sale and blueprint prices still use the shared inventory and trade balance.
+
+**Normal-input replay** — From the new-game wharf through the working Seaplane Wharf, the replay salvaged brass, forged fittings, boarded the skiff with E and selected Barnacle Jack’s with N. It motored out and opened trade with F, bartered one rope for four driftwood, sold one fitting for 32 scrip and bought the warehouse plans for 18. Closing and reloading at sea kept the occupied skiff, its position, the load and the 25-scrip balance from 98 lifetime trade income. The replay returned, unloaded four timber, stepped ashore and paid four timber toward building the Harbour Supply Warehouse through the Build Kit. The existing Trading Port tier also requires a hangar. The home HUD now directs the player to Wren’s for those plans.
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --trade-journey
+    mkdir -p /tmp/slipway-trade-shots
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/first_trader_test.gd -- --trade-journey --capture-dir=/tmp/slipway-trade-shots
+
+**Loop metrics** — Jack’s round trip took 130.95 simulated seconds. The same replay hit 17.80 seconds for the first build, 25.20 seconds for the first trader and 6.60 seconds for the initial two-span cable haul. Repeated load, blueprint and unload inputs did not duplicate goods or money. A read of the final save confirmed the warehouse, empty locker and balance.
+
+**Verification** — All ten focused headless runs passed, including the trade journey, neighbour hubs, fleet and port booms, Trading Port fleet, campaign loop metrics, aviator traversal, bay boot, rigging logistics, deep logistics economy and reusable tech. The 1280×720 Forward+ replay passed on the RTX 3060. Every run used a disposable save path and the normal save checksum matched before and after. Godot emitted its existing ObjectDB shutdown warning.
+
+**Native captures** — Camera framing was adjusted at the replayed states. [Jack’s trade board](evidence/barnacle-jacks-trade/jacks-timber-trade.png), [loaded skiff beside the home workbench](evidence/barnacle-jacks-trade/first-light-loaded-skiff.png), [unloaded stock and receipt](evidence/barnacle-jacks-trade/first-light-timber-delivery.png), [warehouse at dawn](evidence/barnacle-jacks-trade/first-light-warehouse.png).
+
+**Scope of proof** — The normal-input round trip covers the skiff and Barnacle Jack’s. The five-port suite exercises seaplane trading and unloading from staged dock approaches. A flown round trip, a normal-input Tier 3 promotion via Wren’s and human playtesting remain unverified.
+
 ## First Light Bay · Working Seaplane Wharf
 
 **Build** — Godot 4.4.1, based on `7555167`. The Visitor Board explains when another berth is needed, the early-harbour prompts cover crew, spools and buildings, and the rigging HUD reports what arrived at the depot. With the hook still equipped, F opens the workbench when no line is being anchored. R remains available for starting or finishing a line. A new Seaplane Wharf promotion requires a resident. Existing tiers are retained.

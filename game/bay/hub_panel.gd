@@ -84,7 +84,7 @@ func set_status(msg: String) -> void:
 	if _status_lbl != null:
 		_status_lbl.text = msg
 
-func sync_from(hub: Dictionary, save, berths: int, clock := -1.0) -> void:
+func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "") -> void:
 	if hub.is_empty() or save == null:
 		return
 	var hid: String = str(hub["id"])
@@ -104,7 +104,8 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0) -> void:
 	var tr: Dictionary = hub["trade"]
 	var bp: Dictionary = hub["blueprint"]
 	var rc: Dictionary = hub["recruit"]
-	(_btns["specialty"] as Button).text = "[1] %s" % str(sp["label"])
+	var cargo := NeighbourHubs.cargo_label(save.regional_loads.get(vehicle, ""))
+	(_btns["specialty"] as Button).text = "[1] %s" % (str(sp["label"]) if cargo.is_empty() else "Aboard · %s · Unload at First Light Wharf" % cargo)
 	var base_scrip: int = int(tr["scrip"])
 	var live_scrip: int = roundi(float(base_scrip) * NeighbourHubs.BOOM_BONUS_MULT) if is_boom else base_scrip
 	var tr_lbl: String = str(tr["label"])

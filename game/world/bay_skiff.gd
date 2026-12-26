@@ -22,6 +22,7 @@ var roll := 0.0
 var pitch := 0.0
 var seated := false
 var cargo_count := 0
+var has_regional_cargo := false
 
 var seat_anchor: Node3D
 var _hull_root: Node3D
@@ -288,7 +289,7 @@ func sync_visual(clock: float, dt: float, dusk_mix := 0.4) -> void:
 		else:
 			oar.rotation = Vector3(0.0, 0.0, s * 0.08)
 	if _cargo_crate_vis != null:
-		_cargo_crate_vis.visible = cargo_count > 0
+		_cargo_crate_vis.visible = cargo_count > 0 or has_regional_cargo
 
 func snapshot() -> Dictionary:
 	return {"x": pos.x, "z": pos.z, "yaw": yaw, "cargo": cargo_count}

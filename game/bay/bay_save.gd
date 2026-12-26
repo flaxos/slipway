@@ -7,6 +7,7 @@ extends RefCounted
 
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Flight = preload("res://game/flight.gd")
+const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -31,6 +32,7 @@ var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
 var resources := {}
 var salvage_spent: Dictionary = {}  # hand-harvested charges by stable beach pile ID
+var regional_loads: Dictionary = {}  # one specialty consignment per vehicle, by source hub
 var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
@@ -67,6 +69,7 @@ func record() -> Dictionary:
 			"tier": tier,
 			"resources": resources.duplicate(),
 			"salvage_spent": salvage_spent.duplicate(),
+			"regional_loads": regional_loads.duplicate(),
 			"scrip": scrip,
 			"trade_income": trade_income,
 			"cable_spools": cable_spools,
@@ -178,6 +181,14 @@ func restore(data: Variant) -> bool:
 	for id in spent:
 		var count: Variant = spent[id]
 		if not id is String or id.is_empty() or not _is_whole(count) or int(count) < 0 or int(count) > FirstLightBay.SALVAGE_CHARGES:
+			return false
+	var loads: Variant = b.get("regional_loads", {})
+	if not loads is Dictionary:
+		return false
+	for vehicle in loads:
+		if vehicle not in ["skiff", "craft"] or not loads[vehicle] is String:
+			return false
+		if NeighbourHubs._by_id(loads[vehicle]).is_empty() or (vehicle == "skiff" and sk_val.is_empty()):
 			return false
 	if not _is_whole(b.get("scrip")) or not _is_whole(b.get("trade_income")):
 		return false
@@ -385,6 +396,7 @@ func restore(data: Variant) -> bool:
 	for r in RESOURCES:
 		resources[r] = int((res as Dictionary)[r])
 	salvage_spent = (spent as Dictionary).duplicate()
+	regional_loads = (loads as Dictionary).duplicate()
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
 	cable_spools = sp_val

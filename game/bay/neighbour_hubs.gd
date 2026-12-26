@@ -172,10 +172,14 @@ func nearest_hub(world_pos: Vector3, reach := HUB_DOCK_RADIUS) -> Dictionary:
 			best = h
 	return best
 
-func do_specialty(hub_id: String, save) -> Dictionary:
+func do_specialty(hub_id: String, save, vehicle: String) -> Dictionary:
 	var h := _by_id(hub_id)
 	if h.is_empty() or save == null:
 		return {"ok": false, "reason": "No hub"}
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Bring your skiff or a landed seaplane alongside to load cargo."}
+	if save.regional_loads.has(vehicle):
+		return {"ok": false, "reason": "Cargo locker full. Unload at First Light Wharf before taking another load."}
 	var sp: Dictionary = h["specialty"]
 	var cost: Dictionary = sp["cost"]
 	for k in cost:
@@ -183,12 +187,32 @@ func do_specialty(hub_id: String, save) -> Dictionary:
 			return {"ok": false, "reason": "Need %d %s" % [int(cost[k]), str(k).capitalize()]}
 	for k in cost:
 		save.resources[k] = int(save.resources[k]) - int(cost[k])
-	var give: Dictionary = sp["give"]
+	save.regional_loads[vehicle] = hub_id
+	return {"ok": true, "msg": "Loaded %s. Return to First Light Wharf to unload." % cargo_label(hub_id)}
+
+static func cargo_label(hub_id: String) -> String:
+	var h := _by_id(hub_id)
+	if h.is_empty():
+		return ""
+	var goods: Dictionary = h["specialty"]["give"]
 	var parts: Array[String] = []
-	for k in give:
-		save.resources[k] = mini(99999, int(save.resources.get(k, 0)) + int(give[k]))
-		parts.append("+%d %s" % [int(give[k]), str(k).replace("_", " ").capitalize()])
-	return {"ok": true, "msg": "Loaded %s from %s!" % [", ".join(parts), str(h["name"])]}
+	for k in goods:
+		parts.append("%d %s" % [int(goods[k]), str(k).replace("_", " ").capitalize()])
+	return " + ".join(parts)
+
+func unload_specialty(save, vehicle: String) -> Dictionary:
+	var hub_id: String = save.regional_loads.get(vehicle, "")
+	var h := _by_id(hub_id)
+	if h.is_empty():
+		return {"ok": false, "reason": "No regional cargo aboard."}
+	var goods: Dictionary = h["specialty"]["give"]
+	for k in goods:
+		if int(save.resources[k]) + int(goods[k]) > 99999:
+			return {"ok": false, "reason": "Stockpile full. Make room for %s." % cargo_label(hub_id)}
+	for k in goods:
+		save.resources[k] += int(goods[k])
+	save.regional_loads.erase(vehicle)
+	return {"ok": true, "msg": "First Light stockpile received %s from %s." % [cargo_label(hub_id), h["name"]]}
 
 func trade_payout(hub_id: String, clock := -1.0) -> Dictionary:
 	var h := _by_id(hub_id)
@@ -257,7 +281,7 @@ func do_recruit(hub_id: String, save, max_berths: int) -> Dictionary:
 	save.residents.append({"id": str(rec["id"]), "name": str(rec["name"]), "role": str(rec["role"])})
 	return {"ok": true, "msg": "Recruited %s from %s!" % [str(rec["name"]), str(h["name"])]}
 
-func _by_id(hub_id: String) -> Dictionary:
+static func _by_id(hub_id: String) -> Dictionary:
 	for h in HUBS:
 		if str(h["id"]) == hub_id:
 			return h
