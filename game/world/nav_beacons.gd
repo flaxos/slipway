@@ -780,6 +780,8 @@ func sync_player_outpost_beacons(bay_builder) -> void:
 	var sig := ""
 	var items: Array[Dictionary] = []
 	for p in bay_builder.placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		if str(p.get("kit_id", "")) == "outpost_beacon":
 			var pos: Vector3 = p["pos"]
 			sig += "%s:%.1f,%.1f,%.1f;" % [str(p["id"]), pos.x, pos.y, pos.z]

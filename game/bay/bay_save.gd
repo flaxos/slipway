@@ -8,12 +8,14 @@ extends RefCounted
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Flight = preload("res://game/flight.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
 const CARRIER_UPGRADES := ["broadsides", "hangar_crane"]
@@ -31,7 +33,13 @@ var owned_craft: Array[String] = ["albatross"]
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
 var resources := {}
-var salvage_spent: Dictionary = {}  # hand-harvested charges by stable beach pile ID
+var salvage_spent: Dictionary = {}  # hand-harvested / depleted charges by stable beach pile ID
+var source_partial_spent: Dictionary = {}  # partial unit offsets extracted from open charges (Sprint 02)
+var tide_rack_stock: Array[String] = ["driftwood", "driftwood", "scrap"]  # shared public tide catch (Sprint 02)
+var tide_next_clock := 240.0         # next scheduled public tide catch cycle (Sprint 02)
+var crane_states: Dictionary = {}    # persisted crane boom angles & suspended hook loads (Sprint 02)
+var person_memory: Dictionary = {}   # persistent per-person remembered events (Sprint 02+)
+var deposited_crates: Array[String] = [] # ambient carry_crates permanently deposited (Sprint 02+)
 var regional_loads: Dictionary = {}  # legacy inbound specialty consignment mirror per vehicle, by source hub
 var vehicle_cargo: Dictionary = {}   # physical manifested parcels aboard "skiff" / "craft" (Sprint 01+)
 var hub_states: Dictionary = {}      # persistent hub stock, washer repair, quotes & capacity (Sprint 01+)
@@ -75,6 +83,12 @@ func record() -> Dictionary:
 			"tier": tier,
 			"resources": resources.duplicate(),
 			"salvage_spent": salvage_spent.duplicate(),
+			"source_partial_spent": source_partial_spent.duplicate(),
+			"tide_rack_stock": tide_rack_stock.duplicate(),
+			"tide_next_clock": tide_next_clock,
+			"crane_states": crane_states.duplicate(true),
+			"person_memory": person_memory.duplicate(true),
+			"deposited_crates": deposited_crates.duplicate(),
 			"regional_loads": regional_loads.duplicate(),
 			"vehicle_cargo": vehicle_cargo.duplicate(true),
 			"hub_states": hub_states.duplicate(true),
@@ -199,6 +213,70 @@ func restore(data: Variant) -> bool:
 		var count: Variant = spent[id]
 		if not id is String or id.is_empty() or not _is_whole(count) or int(count) < 0 or int(count) > FirstLightBay.SALVAGE_CHARGES:
 			return false
+	var partial_val: Dictionary = {}
+	if b.has("source_partial_spent"):
+		var raw_ps: Variant = b["source_partial_spent"]
+		if not raw_ps is Dictionary:
+			return false
+		for pid_k in (raw_ps as Dictionary):
+			var pv: Variant = (raw_ps as Dictionary)[pid_k]
+			if not pid_k is String or not str(pid_k) in VALID_PILE_IDS or not _is_whole(pv) or int(pv) < 0 or int(pv) > 8:
+				return false
+			if int(pv) > 0 and int((spent as Dictionary).get(str(pid_k), 0)) >= FirstLightBay.SALVAGE_CHARGES:
+				return false
+			partial_val[str(pid_k)] = int(pv)
+	var tide_stock_val: Array[String] = ["driftwood", "driftwood", "scrap"]
+	if b.has("tide_rack_stock"):
+		var raw_ts_arr: Variant = b["tide_rack_stock"]
+		if not raw_ts_arr is Array or (raw_ts_arr as Array).size() > FirstLightBay.TIDE_RACK_CAP:
+			return false
+		tide_stock_val.clear()
+		for item_t in (raw_ts_arr as Array):
+			if not item_t is String or not str(item_t) in ["driftwood", "scrap"]:
+				return false
+			tide_stock_val.append(str(item_t))
+	var tide_clk_val := float(d["clock"]) + FirstLightBay.TIDE_CYCLE_S
+	if b.has("tide_next_clock"):
+		if not _is_num(b["tide_next_clock"]) or float(b["tide_next_clock"]) < 0.0:
+			return false
+		tide_clk_val = float(b["tide_next_clock"])
+	var pmem_val: Dictionary = {}
+	if b.has("person_memory"):
+		var raw_pm: Variant = b["person_memory"]
+		if not raw_pm is Dictionary or (raw_pm as Dictionary).size() > 64:
+			return false
+		for pmk in (raw_pm as Dictionary):
+			if not pmk is String or str(pmk).is_empty() or str(pmk).length() > 64:
+				return false
+			var inner_v: Variant = (raw_pm as Dictionary)[pmk]
+			if not inner_v is Dictionary or (inner_v as Dictionary).size() > 16:
+				return false
+			var clean_pm: Dictionary = {}
+			for ik in (inner_v as Dictionary):
+				if not ik is String or str(ik).is_empty() or str(ik).length() > 48:
+					return false
+				var iv: Variant = (inner_v as Dictionary)[ik]
+				if typeof(iv) == TYPE_BOOL:
+					clean_pm[str(ik)] = bool(iv)
+				elif _is_whole(iv):
+					clean_pm[str(ik)] = int(iv)
+				elif _is_num(iv):
+					clean_pm[str(ik)] = float(iv)
+				elif iv is String and (iv as String).length() <= 160:
+					clean_pm[str(ik)] = str(iv)
+				else:
+					return false
+			pmem_val[str(pmk)] = clean_pm
+	var dc_val: Array[String] = []
+	if b.has("deposited_crates"):
+		var raw_dc: Variant = b["deposited_crates"]
+		if not raw_dc is Array or (raw_dc as Array).size() > 32:
+			return false
+		for dci in (raw_dc as Array):
+			if not dci is String or str(dci).is_empty() or str(dci).length() > 64:
+				return false
+			if not str(dci) in dc_val:
+				dc_val.append(str(dci))
 	var loads: Variant = b.get("regional_loads", {})
 	if not loads is Dictionary:
 		return false
@@ -432,24 +510,115 @@ func restore(data: Variant) -> bool:
 		sp_val = int(b["cable_spools"])
 	if not b.get("pieces") is Array:
 		return false
+	var pieces_val: Array = []
+	var seen_pids: Dictionary = {}
+	var complete_crane_eids: Dictionary = {}
 	for raw_p in b["pieces"]:
 		if not raw_p is Dictionary:
 			return false
 		var pd: Dictionary = raw_p
-		if not pd.get("id") is String or not pd.get("kit_id") is String:
+		var pid_v: Variant = pd.get("id")
+		var kid_v: Variant = pd.get("kit_id")
+		if not pid_v is String or str(pid_v).is_empty() or seen_pids.has(str(pid_v)):
+			return false
+		if not kid_v is String or str(kid_v).is_empty():
+			return false
+		var kp_res := KitCatalog.get_piece(str(kid_v))
+		if kp_res == null:
 			return false
 		var ppos: Variant = _vec3(pd.get("pos"))
 		if ppos == null or not _is_num(pd.get("yaw", 0.0)):
 			return false
+		var hp_v: Variant = pd.get("hp", kp_res.max_hp)
+		if not _is_whole(hp_v) or int(hp_v) < 0 or int(hp_v) > kp_res.max_hp * 2:
+			return false
+		var st_s := "complete"
+		if pd.has("state"):
+			if not pd["state"] is String or not str(pd["state"]) in ["complete", "staged"]:
+				return false
+			st_s = str(pd["state"])
+		var deliv_clean: Dictionary = {}
+		if pd.has("delivered"):
+			if not pd["delivered"] is Dictionary:
+				return false
+			for dk in (pd["delivered"] as Dictionary):
+				var dq: Variant = (pd["delivered"] as Dictionary)[dk]
+				if not dk is String or not kp_res.cost.has(str(dk)) or not _is_whole(dq):
+					return false
+				var req_c := int(kp_res.cost[str(dk)])
+				if int(dq) < 0 or int(dq) > req_c:
+					return false
+				if int(dq) > 0:
+					deliv_clean[str(dk)] = int(dq)
+		var aprog := 1.0 if st_s == "complete" else 0.0
+		if pd.has("assembly_progress"):
+			if not _is_num(pd["assembly_progress"]) or float(pd["assembly_progress"]) < 0.0 or float(pd["assembly_progress"]) > 1.0:
+				return false
+			aprog = float(pd["assembly_progress"])
+			if st_s == "staged" and aprog > 0.0:
+				for ck in kp_res.cost:
+					if int(deliv_clean.get(str(ck), 0)) < int(kp_res.cost[ck]):
+						return false
+		seen_pids[str(pid_v)] = true
+		if st_s == "complete" and str(kid_v) == "crane_davit":
+			complete_crane_eids["piece:" + str(pid_v)] = true
+		var p_out := {
+			"id": str(pid_v),
+			"kit_id": str(kid_v),
+			"pos": [(ppos as Vector3).x, (ppos as Vector3).y, (ppos as Vector3).z],
+			"yaw": float(pd.get("yaw", 0.0)),
+			"hp": int(hp_v),
+		}
+		if st_s == "staged":
+			p_out["state"] = "staged"
+			p_out["delivered"] = deliv_clean
+			p_out["assembly_progress"] = aprog
+		pieces_val.append(p_out)
+	var crane_val: Dictionary = {}
+	if b.has("crane_states"):
+		var raw_cs: Variant = b["crane_states"]
+		if not raw_cs is Dictionary or (raw_cs as Dictionary).size() > 64:
+			return false
+		for ceid in (raw_cs as Dictionary):
+			if not ceid is String or not complete_crane_eids.has(str(ceid)):
+				return false
+			var crecv: Variant = (raw_cs as Dictionary)[ceid]
+			if not crecv is Dictionary:
+				return false
+			var crd: Dictionary = crecv
+			var sload: Variant = crd.get("suspended_load", "")
+			if not sload is String or (not str(sload).is_empty() and not str(sload) in RESOURCES):
+				return false
+			var c_ang: Variant = crd.get("angle", 0.0)
+			var c_prog: Variant = crd.get("swing_progress", 0.0)
+			var c_tgt: Variant = crd.get("target_eid", "")
+			if not _is_num(c_ang) or absf(float(c_ang)) > 100.0 or not _is_num(c_prog):
+				return false
+			if float(c_prog) < 0.0 or float(c_prog) > 1.0:
+				return false
+			if not c_tgt is String:
+				return false
+			var ct_s := str(c_tgt)
+			if not ct_s.is_empty() and not (ct_s.begins_with("piece:") or ct_s.begins_with("site:") or ct_s.begins_with("node:") or ct_s.begins_with("outpost:")):
+				return false
+			crane_val[str(ceid)] = {
+				"angle": float(c_ang),
+				"suspended_load": str(sload),
+				"target_eid": ct_s,
+				"swing_progress": float(c_prog),
+			}
 	var rl_val := []
 	if b.has("rig_links"):
 		if not b["rig_links"] is Array:
 			return false
+		var seen_lids: Dictionary = {}
 		for raw_l in b["rig_links"]:
 			if not raw_l is Dictionary:
 				return false
 			var ld: Dictionary = raw_l
-			if not ld.get("id") is String or not ld.get("from_id") is String or not ld.get("to_id") is String:
+			if not ld.get("id") is String or str(ld["id"]).is_empty() or seen_lids.has(str(ld["id"])):
+				return false
+			if not ld.get("from_id") is String or not ld.get("to_id") is String:
 				return false
 			if str(ld["from_id"]).is_empty() or str(ld["to_id"]).is_empty() or str(ld["from_id"]) == str(ld["to_id"]):
 				return false
@@ -457,11 +626,14 @@ func restore(data: Variant) -> bool:
 			var progress: Variant = ld.get("progress", 0.0)
 			if not cargo is String or (cargo != "" and not cargo in RESOURCES) or not _is_num(progress):
 				return false
+			if float(progress) < 0.0 or float(progress) > 1.0:
+				return false
+			seen_lids[str(ld["id"])] = true
 			rl_val.append({
 				"id": str(ld["id"]),
 				"from_id": str(ld["from_id"]),
 				"to_id": str(ld["to_id"]),
-				"progress": clampf(float(progress), 0.0, 1.0),
+				"progress": float(progress),
 				"carrying": cargo,
 			})
 	var nb_val: Dictionary = {}
@@ -473,7 +645,8 @@ func restore(data: Variant) -> bool:
 			if not eid_k is String or str(eid_k).is_empty():
 				return false
 			var arr_v: Variant = raw_nb[eid_k]
-			if not arr_v is Array or (arr_v as Array).size() > 16:
+			var max_buf := 4 if str(eid_k).begins_with("site:") else 6
+			if not arr_v is Array or (arr_v as Array).size() > max_buf:
 				return false
 			var clean_arr: Array[String] = []
 			for it in arr_v:
@@ -559,11 +732,14 @@ func restore(data: Variant) -> bool:
 	if b.has("residents"):
 		if not b["residents"] is Array:
 			return false
+		var seen_rids: Dictionary = {}
 		for raw_res in b["residents"]:
 			if not raw_res is Dictionary:
 				return false
 			var rd: Dictionary = raw_res
-			if not rd.get("id") is String or not rd.get("name") is String or not rd.get("role") is String:
+			if not rd.get("id") is String or str(rd["id"]).is_empty() or seen_rids.has(str(rd["id"])):
+				return false
+			if not rd.get("name") is String or not rd.get("role") is String:
 				return false
 			var job_s := ""
 			if rd.has("job"):
@@ -580,7 +756,16 @@ func restore(data: Variant) -> bool:
 					job_s = "salvage"
 				else:
 					job_s = "rigging"
-			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"]), "job": job_s})
+			var carry_s := ""
+			if rd.has("carry_res"):
+				if not rd["carry_res"] is String or (not str(rd["carry_res"]).is_empty() and not str(rd["carry_res"]) in RESOURCES):
+					return false
+				carry_s = str(rd["carry_res"])
+			seen_rids[str(rd["id"])] = true
+			var r_out := {"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"]), "job": job_s}
+			if not carry_s.is_empty():
+				r_out["carry_res"] = carry_s
+			res_val.append(r_out)
 	var sr_val: Array = []
 	if b.has("supply_routes"):
 		if not b["supply_routes"] is Array:
@@ -627,6 +812,12 @@ func restore(data: Variant) -> bool:
 	for r in RESOURCES:
 		resources[r] = int((res as Dictionary)[r])
 	salvage_spent = (spent as Dictionary).duplicate()
+	source_partial_spent = partial_val
+	tide_rack_stock = tide_stock_val
+	tide_next_clock = tide_clk_val
+	crane_states = crane_val
+	person_memory = pmem_val
+	deposited_crates = dc_val
 	regional_loads = (loads as Dictionary).duplicate()
 	vehicle_cargo = vcargo_val
 	hub_states = hstates_val
@@ -638,7 +829,7 @@ func restore(data: Variant) -> bool:
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
 	cable_spools = sp_val
-	pieces = (b["pieces"] as Array).duplicate(true)
+	pieces = pieces_val
 	rig_links = rl_val
 	node_buffers = nb_val
 	terrain_stamps = stamps_val

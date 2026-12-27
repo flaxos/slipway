@@ -796,7 +796,7 @@ func _continue_sky_harbour(scene) -> void:
 	_takeoff_heading(resumed, -PI * 0.5, 118.0)  # Take off West cleanly out Kiln Caldera mouth
 	_fly_waypoint(resumed, c + Vector3(18.0, 112.0, -520.0), 80.0, 54.0, 4800)
 	await _land_on_runway(resumed, "first_light", 105.0)
-	_taxi_to(resumed, c + Vector3(19.0, 0.9, 8.5), 5.0, 2.4)
+	_taxi_to(resumed, c + Vector3(20.5, 0.9, 7.5), 5.0, 2.4)
 	_check(resumed.can_step_ashore(), "Albatross moored slowly enough alongside Wharf T-Head to step ashore")
 	_key(resumed, KEY_E)  # Step ashore BEFORE unloading to test Friction #2 on-foot unload!
 	_check(resumed.mode == "foot" and resumed.save.regional_loads == {"craft": "kiln"},
@@ -873,7 +873,10 @@ func _continue_sky_harbour(scene) -> void:
 	_check(resumed.bay_builder.count_with_tag("market") == 1, "Built Trading Market Hall on West Beach")
 	await _snap(resumed, "04-tier3-trading-port-hangar-market.png", Vector3(-28.0, 14.5, 42.0), Vector3(4.0, 2.5, 67.0))
 
-	# 9. Prepare materials & Fly newly commissioned Moth to North Sea-Stack Outpost -> Claim [F] & Anchor Inter-Island Cableway [R]!
+	# 9. Prepare materials (if finite beach pile ran dry, gather 1 charge from South Beach Driftwood!) & Fly Moth to North Sea-Stack Outpost!
+	if resumed.save.resources["driftwood"] < 4:
+		_walk_to(resumed, c + Vector3(-10.0, FirstLightBay.BEACH_Y, 80.5))
+		_key(resumed, KEY_F)
 	_walk_to(resumed, wharf_entry)
 	_walk_to(resumed, bench)
 	for _w2 in 600:

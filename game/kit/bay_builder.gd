@@ -56,8 +56,21 @@ func restore_from_save(save_pieces: Array, bay_save = null) -> void:
 		var wyaw := float(d.get("yaw", 0.0))
 		var pid := str(d.get("id", make_piece_id(_next_seq)))
 		var hp := int(d.get("hp", piece.max_hp))
-		_spawn_entry(pid, kit_id, wpos, wyaw, hp)
-		_next_seq += 1
+		var st := str(d.get("state", "complete"))
+		if st != "staged":
+			st = "complete"
+		var deliv: Dictionary = {}
+		if d.get("delivered") is Dictionary:
+			for dk in (d["delivered"] as Dictionary):
+				var dv := int((d["delivered"] as Dictionary)[dk])
+				if dv > 0:
+					deliv[str(dk)] = dv
+		var aprog := float(d.get("assembly_progress", 1.0 if st == "complete" else 0.0))
+		_spawn_entry(pid, kit_id, wpos, wyaw, hp, st, deliv, aprog)
+		if pid.begins_with("kp_"):
+			_next_seq = maxi(_next_seq, int(pid.trim_prefix("kp_")) + 1)
+		else:
+			_next_seq += 1
 	recompute_support(bay_save)
 	if bay_save != null:
 		sync_to_save(bay_save)
@@ -68,17 +81,112 @@ func sync_to_save(bay_save) -> void:
 	var arr: Array = []
 	for p in placed:
 		var v: Vector3 = p["pos"]
-		arr.append({
+		var entry := {
 			"id": str(p["id"]),
 			"kit_id": str(p["kit_id"]),
 			"pos": [v.x, v.y, v.z],
 			"yaw": float(p["yaw"]),
 			"hp": int(p["hp"]),
-		})
+		}
+		var st := str(p.get("state", "complete"))
+		if st == "staged":
+			entry["state"] = "staged"
+			entry["delivered"] = (p.get("delivered", {}) as Dictionary).duplicate()
+			entry["assembly_progress"] = snappedf(float(p.get("assembly_progress", 0.0)), 0.001)
+		arr.append(entry)
 	bay_save.pieces = arr
 
-func _spawn_entry(pid: String, kit_id: String, wpos: Vector3, wyaw: float, hp: int) -> Dictionary:
-	var vis := KitVisuals.build_piece_node(kit_id, false)
+func _build_staged_node(kit_id: String, delivered: Dictionary, assembly_progress: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "StagedSite_" + kit_id
+	var piece := KitCatalog.get_piece(kit_id)
+	var fp: Vector3 = piece.footprint if piece != null else Vector3(3.4, 2.4, 3.4)
+	var scaf := KitVisuals.build_hero_prop("site_scaffold_frame")
+	if scaf != null:
+		scaf.name = "SiteScaffoldGLB"
+		scaf.scale = Vector3(clampf(fp.x / 4.0, 0.65, 2.2), 1.0, clampf(fp.z / 4.0, 0.65, 2.2))
+		root.add_child(scaf)
+	else:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color("#9b7c54")
+		var pad := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(maxf(2.4, fp.x * 0.85), 0.16, maxf(2.4, fp.z * 0.85))
+		pad.mesh = bm
+		pad.material_override = m
+		pad.position = Vector3(0.0, 0.08, 0.0)
+		root.add_child(pad)
+	var stack_root := Node3D.new()
+	stack_root.name = "MaterialStack"
+	root.add_child(stack_root)
+	var crate_m := BoxMesh.new()
+	crate_m.size = Vector3(0.62, 0.42, 0.62)
+	var mat_dw := StandardMaterial3D.new()
+	mat_dw.albedo_color = Color("#b8864c")
+	mat_dw.roughness = 0.86
+	var mat_sc := StandardMaterial3D.new()
+	mat_sc.albedo_color = Color("#6a737d")
+	mat_sc.roughness = 0.62
+	mat_sc.metallic = 0.25
+	for ci in 8:
+		var mi := MeshInstance3D.new()
+		mi.mesh = crate_m
+		mi.material_override = mat_dw if (ci % 2 == 0) else mat_sc
+		var layer := ci / 4
+		var idx := ci % 4
+		mi.position = Vector3(-0.42 + float(idx % 2) * 0.78, 0.26 + float(layer) * 0.44, -0.38 + float(idx / 2) * 0.76)
+		mi.visible = false
+		stack_root.add_child(mi)
+	var lbl := Label3D.new()
+	lbl.name = "ScaffoldLabel"
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.font_size = 24
+	lbl.pixel_size = 0.011
+	lbl.modulate = Color("#ffd57a")
+	lbl.outline_modulate = Color("#1e1712")
+	lbl.outline_size = 7
+	lbl.position = Vector3(0.0, 3.25, 0.0)
+	root.add_child(lbl)
+	_refresh_staged_node_visuals(root, kit_id, delivered, assembly_progress)
+	return root
+
+func _refresh_staged_node_visuals(root: Node3D, kit_id: String, delivered: Dictionary, assembly_progress: float) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	var piece := KitCatalog.get_piece(kit_id)
+	var total_deliv := 0
+	for dk in delivered:
+		total_deliv += int(delivered[dk])
+	var stack_root := root.get_node_or_null("MaterialStack")
+	if stack_root != null:
+		for i in stack_root.get_child_count():
+			var c := stack_root.get_child(i)
+			if c is MeshInstance3D:
+				(c as MeshInstance3D).visible = (i < mini(total_deliv, stack_root.get_child_count()))
+	var lbl := root.get_node_or_null("ScaffoldLabel") as Label3D
+	if lbl != null and piece != null:
+		var total_cost := 0
+		var needs: Array[String] = []
+		for ck in piece.cost:
+			var req := int(piece.cost[ck])
+			var have := int(delivered.get(ck, 0))
+			total_cost += req
+			if have < req:
+				needs.append("%d %s" % [req - have, str(ck).capitalize()])
+		if needs.is_empty():
+			var pct := roundi(clampf(assembly_progress, 0.0, 1.0) * 100.0)
+			lbl.text = "SITE: %s\nMATERIALS READY (%d/%d) · [F] Assemble (%d%%)" % [str(piece.display_name), total_deliv, total_cost, pct]
+			lbl.modulate = Color("#7ef5c4")
+		else:
+			lbl.text = "SITE: %s (%d/%d)\nNeeds: %s" % [str(piece.display_name), total_deliv, total_cost, ", ".join(needs)]
+			lbl.modulate = Color("#ffd57a")
+
+func _spawn_entry(pid: String, kit_id: String, wpos: Vector3, wyaw: float, hp: int, state := "complete", delivered := {}, assembly_progress := 1.0) -> Dictionary:
+	var vis: Node3D
+	if state == "staged":
+		vis = _build_staged_node(kit_id, delivered, assembly_progress)
+	else:
+		vis = KitVisuals.build_piece_node(kit_id, false)
 	vis.position = wpos
 	vis.rotation.y = -wyaw
 	add_child(vis)
@@ -88,6 +196,9 @@ func _spawn_entry(pid: String, kit_id: String, wpos: Vector3, wyaw: float, hp: i
 		"pos": wpos,
 		"yaw": wyaw,
 		"hp": hp,
+		"state": state,
+		"delivered": delivered.duplicate(),
+		"assembly_progress": clampf(assembly_progress, 0.0, 1.0),
 		"support_hops": 0,
 		"node": vis,
 	}
@@ -112,6 +223,8 @@ func all_world_sockets() -> Array[Dictionary]:
 			"owner_id": "first_light_plateau",
 		})
 	for p in placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		var piece := KitCatalog.get_piece(str(p["kit_id"]))
 		if piece == null:
 			continue
@@ -139,14 +252,15 @@ func _overlaps_placed(piece: Resource, pos: Vector3) -> bool:
 	var is_mount: bool = piece.has_tag("rig_mount") or piece.has_tag("crane") or piece.has_tag("workbench") or piece.has_tag("fuel") or piece.has_tag("building")
 	for p in placed:
 		var other := KitCatalog.get_piece(str(p["kit_id"]))
+		var other_done := (str(p.get("state", "complete")) == "complete")
 		var d_xz := Vector2(pos.x - (p["pos"] as Vector3).x, pos.z - (p["pos"] as Vector3).z).length()
 		var d_y := absf(pos.y - (p["pos"] as Vector3).y)
 		if d_y < 1.2 and d_xz < 1.4:
-			if is_mount and other != null and (other.has_tag("dock") or other.has_tag("piling")) and not other.has_tag("building") and not other.has_tag("crane") and not other.has_tag("rig_mount"):
+			if other_done and is_mount and other != null and (other.has_tag("dock") or other.has_tag("piling")) and not other.has_tag("building") and not other.has_tag("crane") and not other.has_tag("rig_mount"):
 				continue
-			if piece.has_tag("piling") and other != null and other.has_tag("dock") and not other.has_tag("building"):
+			if other_done and piece.has_tag("piling") and other != null and other.has_tag("dock") and not other.has_tag("building"):
 				continue
-			if piece.has_tag("dock") and not piece.has_tag("building") and other != null and other.has_tag("piling"):
+			if other_done and piece.has_tag("dock") and not piece.has_tag("building") and other != null and other.has_tag("piling"):
 				continue
 			return true
 	return false
@@ -428,6 +542,8 @@ func recompute_support(bay_save = null, exclude_id := "", extra_candidate := {})
 		changed = false
 		guard += 1
 		for a in items:
+			if str(a.get("state", "complete")) != "complete":
+				continue
 			var aid := str(a["id"])
 			if not hops.has(aid):
 				continue
@@ -521,26 +637,154 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 				return {"ok": false, "reason": "Need %s" % piece.cost_text(), "support": ""}
 		if not is_in_buildable_zone(pos, bay_save):
 			return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
-	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on deck or piling under deck)
-	var is_mount: bool = piece.has_tag("rig_mount") or piece.has_tag("crane") or piece.has_tag("workbench") or piece.has_tag("fuel") or piece.has_tag("building")
-	for p in placed:
-		var other := KitCatalog.get_piece(str(p["kit_id"]))
-		var d_xz := Vector2(pos.x - (p["pos"] as Vector3).x, pos.z - (p["pos"] as Vector3).z).length()
-		var d_y := absf(pos.y - (p["pos"] as Vector3).y)
-		if d_y < 1.2 and d_xz < 1.4:
-			if is_mount and other != null and (other.has_tag("dock") or other.has_tag("piling")) and not other.has_tag("building") and not other.has_tag("crane") and not other.has_tag("rig_mount"):
-				continue
-			if piece.has_tag("piling") and other != null and other.has_tag("dock") and not other.has_tag("building"):
-				continue
-			if piece.has_tag("dock") and not piece.has_tag("building") and other != null and other.has_tag("piling"):
-				continue
-			return {"ok": false, "reason": "Overlaps existing %s" % str(p["kit_id"]), "support": ""}
+	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on complete deck or piling under complete deck)
+	if _overlaps_placed(piece, pos):
+		return {"ok": false, "reason": "Overlaps existing piece", "support": ""}
 	if not town_author:
 		var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 		if not bool(sup["ok"]):
 			return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
 		return {"ok": true, "reason": "", "support": str(sup["label"])}
 	return {"ok": true, "reason": "", "support": "FREE AUTHOR"}
+
+func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save = null) -> Dictionary:
+	if piece == null:
+		return {"ok": false, "reason": "No piece selected", "support": ""}
+	if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
+		return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
+	if not is_in_buildable_zone(pos, bay_save):
+		return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
+	if _overlaps_placed(piece, pos):
+		return {"ok": false, "reason": "Overlaps existing piece", "support": ""}
+	var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
+	if not bool(sup["ok"]):
+		return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
+	return {"ok": true, "reason": "", "support": str(sup["label"])}
+
+func stake_site(kit_id: String, pos: Vector3, yaw: float, bay_save = null) -> Dictionary:
+	var piece := KitCatalog.get_piece(kit_id)
+	var bps: Array = bay_save.unlocked_blueprints if bay_save != null else []
+	var chk := can_stake(piece, pos, bps, bay_save)
+	if not bool(chk["ok"]):
+		return {}
+	var pid := make_piece_id(_next_seq)
+	_next_seq += 1
+	var rec := _spawn_entry(pid, kit_id, pos, yaw, piece.max_hp, "staged", {}, 0.0)
+	recompute_support(bay_save)
+	sync_to_save(bay_save)
+	bay_changed.emit()
+	return rec
+
+func find_piece(pid: String) -> Dictionary:
+	for p in placed:
+		if str(p["id"]) == pid:
+			return p
+	return {}
+
+func staged_sites() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for p in placed:
+		if str(p.get("state", "complete")) == "staged":
+			out.append(p)
+	return out
+
+func nearest_staged_site(world_pos: Vector3, reach := 5.8) -> Dictionary:
+	var best := {}
+	var best_d := reach
+	for p in placed:
+		if str(p.get("state", "complete")) != "staged":
+			continue
+		var pp: Vector3 = p["pos"]
+		if absf(pp.y - world_pos.y) > 3.2:
+			continue
+		var d := Vector2(pp.x - world_pos.x, pp.z - world_pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = p
+	return best
+
+func site_needed_counts(rec: Dictionary) -> Dictionary:
+	if str(rec.get("state", "complete")) != "staged":
+		return {}
+	var piece := KitCatalog.get_piece(str(rec.get("kit_id", "")))
+	if piece == null:
+		return {}
+	var deliv: Dictionary = rec.get("delivered", {})
+	var out: Dictionary = {}
+	for k in piece.cost:
+		var rem := int(piece.cost[k]) - int(deliv.get(k, 0))
+		if rem > 0:
+			out[str(k)] = rem
+	return out
+
+func site_needed_resource(rec: Dictionary) -> String:
+	var needs := site_needed_counts(rec)
+	if needs.is_empty():
+		return ""
+	return str(needs.keys()[0])
+
+func site_accepts_resource(rec: Dictionary, res_id: String) -> bool:
+	return int(site_needed_counts(rec).get(res_id, 0)) > 0
+
+func site_materials_ready(rec: Dictionary) -> bool:
+	if str(rec.get("state", "complete")) != "staged":
+		return false
+	return site_needed_counts(rec).is_empty()
+
+func deliver_to_site(pid: String, res_id: String, bay_save = null, amount := 1) -> Dictionary:
+	var rec := find_piece(pid)
+	if rec.is_empty() or str(rec.get("state", "complete")) != "staged":
+		return {"ok": false, "accepted": 0, "reason": "No staged site"}
+	var piece := KitCatalog.get_piece(str(rec["kit_id"]))
+	if piece == null:
+		return {"ok": false, "accepted": 0, "reason": "Unknown kit piece"}
+	var needs := site_needed_counts(rec)
+	var rem := int(needs.get(res_id, 0))
+	if rem <= 0:
+		return {"ok": false, "accepted": 0, "reason": "%s does not need %s" % [str(piece.display_name), res_id.capitalize()]}
+	var add_n := mini(maxi(1, amount), rem)
+	var deliv: Dictionary = rec["delivered"]
+	deliv[res_id] = int(deliv.get(res_id, 0)) + add_n
+	_refresh_staged_node_visuals(rec.get("node") as Node3D, str(rec["kit_id"]), deliv, float(rec.get("assembly_progress", 0.0)))
+	sync_to_save(bay_save)
+	return {
+		"ok": true,
+		"accepted": add_n,
+		"ready": site_materials_ready(rec),
+		"label": str(piece.display_name),
+		"msg": "Delivered +%d %s to %s site%s" % [add_n, res_id.capitalize(), str(piece.display_name), " — READY TO ASSEMBLE!" if site_materials_ready(rec) else "."],
+	}
+
+func assemble_site(pid: String, bay_save = null, amount := 1.0) -> Dictionary:
+	var rec := find_piece(pid)
+	if rec.is_empty() or str(rec.get("state", "complete")) != "staged":
+		return {"ok": false, "completed": false, "reason": "No staged site"}
+	var piece := KitCatalog.get_piece(str(rec["kit_id"]))
+	if piece == null:
+		return {"ok": false, "completed": false, "reason": "Unknown kit piece"}
+	if not site_materials_ready(rec):
+		var need_k := site_needed_resource(rec)
+		return {"ok": false, "completed": false, "reason": "Deliver remaining %s to %s pad first" % [need_k.capitalize(), str(piece.display_name)]}
+	var prog := clampf(float(rec.get("assembly_progress", 0.0)) + maxf(0.1, amount), 0.0, 1.0)
+	rec["assembly_progress"] = prog
+	if prog >= 1.0:
+		rec["state"] = "complete"
+		rec["hp"] = piece.max_hp
+		var old_n: Node3D = rec.get("node")
+		if old_n != null and is_instance_valid(old_n):
+			old_n.queue_free()
+		var vis := KitVisuals.build_piece_node(str(rec["kit_id"]), false)
+		vis.position = rec["pos"]
+		vis.rotation.y = -float(rec["yaw"])
+		add_child(vis)
+		rec["node"] = vis
+		recompute_support(bay_save)
+		sync_to_save(bay_save)
+		bay_changed.emit()
+		return {"ok": true, "completed": true, "node": vis, "rec": rec, "msg": "Assembled %s from delivered materials!" % str(piece.display_name)}
+	_refresh_staged_node_visuals(rec.get("node") as Node3D, str(rec["kit_id"]), rec["delivered"] as Dictionary, prog)
+	sync_to_save(bay_save)
+	return {"ok": true, "completed": false, "progress": prog, "msg": "Assembling %s (%d%%)..." % [str(piece.display_name), roundi(prog * 100.0)]}
 
 func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false, bay_save = null) -> Dictionary:
 	var piece := KitCatalog.get_piece(kit_id)
@@ -580,8 +824,13 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 		var rec: Dictionary = placed[i]
 		var piece := KitCatalog.get_piece(str(rec["kit_id"]))
 		if refund and piece != null and bay_save != null:
-			for k in piece.cost:
-				bay_save.resources[k] = int(bay_save.resources.get(k, 0)) + int(piece.cost[k])
+			if str(rec.get("state", "complete")) == "staged":
+				var deliv: Dictionary = rec.get("delivered", {})
+				for dk in deliv:
+					bay_save.resources[dk] = int(bay_save.resources.get(dk, 0)) + int(deliv[dk])
+			else:
+				for k in piece.cost:
+					bay_save.resources[k] = int(bay_save.resources.get(k, 0)) + int(piece.cost[k])
 		var n: Node3D = rec.get("node")
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -596,6 +845,8 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 func walkable_floor_y(world_pos: Vector3, current_y: float) -> float:
 	var best := -1000.0
 	for p in placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		var piece := KitCatalog.get_piece(str(p["kit_id"]))
 		if piece == null or piece.walkable_half == Vector2.ZERO:
 			continue
@@ -618,6 +869,8 @@ func walkable_floor_y(world_pos: Vector3, current_y: float) -> float:
 
 func has_walkable_at(world_pos: Vector3) -> bool:
 	for p in placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		var piece := KitCatalog.get_piece(str(p["kit_id"]))
 		if piece == null or piece.walkable_half == Vector2.ZERO:
 			continue
@@ -627,17 +880,28 @@ func has_walkable_at(world_pos: Vector3) -> bool:
 			return true
 	return false
 
-func count_with_tag(tag: String) -> int:
+func completed_count() -> int:
 	var c := 0
 	for p in placed:
+		if str(p.get("state", "complete")) == "complete":
+			c += 1
+	return c
+
+func count_with_tag(tag: String, include_staged := false) -> int:
+	var c := 0
+	for p in placed:
+		if not include_staged and str(p.get("state", "complete")) != "complete":
+			continue
 		var kp := KitCatalog.get_piece(str(p["kit_id"]))
 		if kp != null and kp.has_tag(tag) and int(p.get("hp", 100)) > 0:
 			c += 1
 	return c
 
-func pieces_with_tag(tag: String) -> Array[Dictionary]:
+func pieces_with_tag(tag: String, include_staged := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for p in placed:
+		if not include_staged and str(p.get("state", "complete")) != "complete":
+			continue
 		var kp := KitCatalog.get_piece(str(p["kit_id"]))
 		if kp != null and kp.has_tag(tag):
 			out.append(p)

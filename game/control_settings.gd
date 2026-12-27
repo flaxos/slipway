@@ -22,6 +22,7 @@ const ACTION_DEFS := [
 	{"id": "tool_3", "label": "Tool 3 · Oil Lantern", "default": KEY_3, "group": "actions"},
 	{"id": "tool_next", "label": "Cycle Belt Tool", "default": KEY_Q, "group": "actions"},
 	{"id": "build_mode", "label": "Build Kit Mode", "default": KEY_B, "group": "actions"},
+	{"id": "stake_site", "label": "Stake Staged Site (Build)", "default": KEY_V, "group": "actions"},
 	{"id": "deconstruct", "label": "Deconstruct / Refund", "default": KEY_X, "group": "actions"},
 	{"id": "rigging_view", "label": "Aerial Rigging View", "default": KEY_I, "group": "actions"},
 	{"id": "carrier_helm", "label": "310m Carrier Helm", "default": KEY_H, "group": "actions"},
@@ -137,8 +138,9 @@ func apply_axes(raw_power: float, raw_nose: float, raw_turn: float, mouse_pitch 
 
 func footer_summary(on_foot := false, on_skiff := false, in_build := false) -> String:
 	if in_build:
-		return "RMB Orbit · MMB/Shift+RMB Pan · Wheel Zoom · Q/E Rotate · LMB/%s Place · %s Refund · PgUp/Dn Elev · Tab Page · %s/Esc Exit" % [
+		return "RMB Orbit · MMB/Shift+RMB Pan · Wheel Zoom · Q/E Rotate · LMB/%s Place · %s Stake Site · %s Refund · PgUp/Dn Elev · Tab Page · %s/Esc Exit" % [
 			key_label(key_for("interact")),
+			key_label(key_for("stake_site")),
 			key_label(key_for("deconstruct")),
 			key_label(key_for("build_mode")),
 		]

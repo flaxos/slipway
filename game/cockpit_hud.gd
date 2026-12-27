@@ -723,11 +723,13 @@ func update_raid_hud(summary: Dictionary) -> void:
 	else:
 		raid_badge.visible = false
 
-func update_logistics_hud(summary: Dictionary, spools: int) -> void:
+func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = []) -> void:
 	if logistics_badge == null:
 		return
 	var total := int(summary.get("total", 0))
-	if total <= 0:
+	var cranes_held := int(summary.get("cranes_held", 0))
+	var prev: Dictionary = summary.get("preview", {})
+	if total <= 0 and cranes_held <= 0 and prev.is_empty() and crew_warns.is_empty():
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -736,18 +738,40 @@ func update_logistics_hud(summary: Dictionary, spools: int) -> void:
 	var rate := int(summary.get("throughput_per_min", 0))
 	var warn := str(summary.get("warning", ""))
 	var damaged := int(summary.get("damaged", 0))
-	if idle > 0 and not warn.is_empty():
+	if not prev.is_empty():
+		var dist_m := float(prev.get("dist", 0.0))
+		var max_m := float(prev.get("max_span", 145.0))
+		var sag_m := float(prev.get("sag", 0.5))
+		var clr_m := float(prev.get("clearance", 1.0))
+		var ok_p := bool(prev.get("valid", true))
+		var to_lbl := str(prev.get("to_label", ""))
+		var route_s := "%s -> %s" % [str(prev.get("from_label", "Anchor")), to_lbl] if not to_lbl.is_empty() else str(prev.get("from_label", "Anchor"))
+		var nxt_c := str(prev.get("next_crate", ""))
+		var nxt_tag := (" · next: " + nxt_c) if not nxt_c.is_empty() else ""
+		logistics_badge.text = "CABLE PREVIEW (%s) · %.0f/%.0fm · sag %.1fm · clr %.1fm · buf %d/%d%s" % [
+			route_s, dist_m, max_m, sag_m, clr_m,
+			int(prev.get("buffer_used", 0)), int(prev.get("buffer_cap", 6)), nxt_tag
+		]
+		logistics_badge.add_theme_color_override("font_color", Color("#5ce8d4") if ok_p else Color("#ff7566"))
+		return
+	if (idle > 0 or cranes_held > 0) and not warn.is_empty():
 		logistics_badge.text = "⚠ %s" % warn
 		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	elif damaged > 0:
 		logistics_badge.text = "⚠ RIGGING  ·  %d/%d HAULING · %d DAMAGED (50%%)  ·  %d spools" % [active, total, damaged, spools]
 		logistics_badge.add_theme_color_override("font_color", Color("#ff8f70"))
-	else:
+	elif total > 0:
 		var latest := str(summary.get("last_delivery", "")).replace(" -> ", " to ")
 		logistics_badge.text = "RIGGING  ·  %d/%d LIVE  ·  %d/min  ·  %d idle  ·  %d spools" % [active, total, rate, idle, spools]
 		if not latest.is_empty():
 			logistics_badge.text += "\nDelivered " + latest
 		logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	else:
+		logistics_badge.text = ""
+	if not crew_warns.is_empty():
+		var c_line := "⚠ %s" % crew_warns[0]
+		logistics_badge.text = (logistics_badge.text + "\n" + c_line) if not logistics_badge.text.is_empty() else c_line
+		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship

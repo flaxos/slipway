@@ -264,6 +264,8 @@ func rebuild_bay_effects(bay_builder, save) -> void:
 	var lamp_positions: Array[Vector3] = []
 	if bay_builder != null:
 		for rec in bay_builder.placed:
+			if str(rec.get("state", "complete")) != "complete":
+				continue
 			var kid := str(rec["kit_id"])
 			var p: Vector3 = rec["pos"]
 			if kid in ["workbench_shed", "brass_slip_winch"]:

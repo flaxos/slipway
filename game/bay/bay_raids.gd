@@ -321,7 +321,7 @@ static func raid_wave_size(save, bay_builder) -> int:
 		return 4
 	if tier == "trading_port":
 		return 3
-	var pieces_count: int = bay_builder.placed.size() if bay_builder != null else 0
+	var pieces_count: int = bay_builder.completed_count() if bay_builder != null else 0
 	if tier == "seaplane_wharf" or pieces_count >= 5:
 		return 2
 	return 1
@@ -396,6 +396,8 @@ func repair_with_t1(save, bay_builder) -> Dictionary:
 		return {"ok": false, "reason": "Nothing to repair"}
 	var damaged := 0
 	for p in bay_builder.placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
 		if kp != null and int(p.get("hp", kp.max_hp)) < kp.max_hp:
 			damaged += 1
@@ -414,6 +416,8 @@ func sync_damage_visuals(bay_builder) -> void:
 	if bay_builder == null:
 		return
 	for p in bay_builder.placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
 		var n: Node3D = p.get("node")
 		if kp == null or n == null or not is_instance_valid(n):
@@ -506,7 +510,7 @@ func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBa
 			clear_active("Peaceful Harbour paused raids.")
 		return
 
-	var wealth_ready: bool = bay_builder != null and (bay_builder.placed.size() >= 4 or (save != null and save.tier != "derelict_cove"))
+	var wealth_ready: bool = bay_builder != null and (bay_builder.completed_count() >= 4 or (save != null and save.tier != "derelict_cove"))
 	var player_near_bay: bool = Vector2(player_pos.x - FirstLightBay.CENTER.x, player_pos.z - FirstLightBay.CENTER.z).length() <= 260.0
 	if state == "calm":
 		if wealth_ready and player_near_bay:
@@ -589,6 +593,8 @@ func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBa
 				var rp: Vector3 = r["pos"]
 				if rp.distance_to(target_bay) <= 95.0:
 					for p in bay_builder.placed:
+						if str(p.get("state", "complete")) != "complete":
+							continue
 						var kp_p: Resource = KitCatalog.get_piece(str(p["kit_id"]))
 						if kp_p == null:
 							continue
@@ -612,6 +618,8 @@ func damaged_count(bay_builder) -> int:
 		return 0
 	var c := 0
 	for p in bay_builder.placed:
+		if str(p.get("state", "complete")) != "complete":
+			continue
 		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
 		if kp != null and int(p.get("hp", kp.max_hp)) < kp.max_hp:
 			c += 1
