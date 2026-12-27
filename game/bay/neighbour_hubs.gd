@@ -10,6 +10,7 @@ const Region = preload("res://game/region.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
+const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
 const Palette = preload("res://game/palette.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -29,9 +30,16 @@ const WRENS_TARGET_STOCK := 4
 const WRENS_BASE_PLANK_PRICE := 26
 const WRENS_SHIFT_BUDGET := 160
 const WRENS_REPAIR_PAYOUT := 20
+const KILN_TARGET_STOCK := 4
+const KILN_BASE_PARTS_PRICE := 38
+const KILN_SHIFT_BUDGET := 180
+const KILN_ORE_LOT_PRICE := 12
+const KILN_FUEL_DRUM_PRICE := 4
+const KILN_PUMP_PAYOUT := 24
 const QUOTE_LOCK_WINDOW_S := 180.0
 const WEATHER_EXTEND_S := 60.0
 const VALID_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const CARGO_KEYS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums"]
 
 const HUBS := [
 	{
@@ -62,8 +70,8 @@ const HUBS := [
 		"name": "Kiln Bay Furnace Slip",
 		"subtitle": "Volcanic Caldera Ore & Boiler Works",
 		"pos": Vector3(1149.0, 0.9, -261.0),
-		"specialty": {"label": "Load Volcanic Ore (+2 Volcanic Ore · Free Dock Load)", "give": {"volcanic_ore": 2}, "cost": {}},
-		"trade": {"label": "Sell 2 Scrap + 1 Fitting aboard (+38 scrip)", "inputs": {"scrap": 2, "fittings": 1}, "scrip": 38},
+		"specialty": {"label": "Buy 2 Volcanic Ore (12 scrip from marked bins)", "give": {"volcanic_ore": 2}, "cost": {}},
+		"trade": {"label": "Deliver 2 Scrap + 1 Fitting aboard (+38 base scrip)", "inputs": {"scrap": 2, "fittings": 1}, "scrip": 38},
 		"blueprint": {"id": "bp_foundry_smelter", "label": "Blueprint: Airship Sky Mast Charter", "cost_scrip": 24, "unlocks": ["airship_mast"]},
 		"recruit": {"id": "crew_bran", "name": "Stoker Bran", "role": "Boiler Engineer (+15% Haul & Steam)", "cost_scrip": 24},
 	},
@@ -157,11 +165,14 @@ static func _resource_label(rid: String, qty: int) -> String:
 		match rid:
 			"fittings": return "Fitting"
 			"planks": return "Plank"
+			"fuel_drums": return "Fuel Drum"
+	if rid == "fuel_drums":
+		return "Fuel Drums"
 	return rid.replace("_", " ").capitalize()
 
 static func format_items(items: Dictionary) -> String:
 	var parts: Array[String] = []
-	for k in VALID_RESOURCES:
+	for k in CARGO_KEYS:
 		var q := int(items.get(k, 0))
 		if q > 0:
 			parts.append("%d %s" % [q, _resource_label(str(k), q)])
@@ -201,7 +212,7 @@ static func ensure_hub_state(save, hub_id: String, clock := -1.0) -> Dictionary:
 			"stock_pos": 2,
 			"inbound_committed": 0,
 			"open_orders": 2,
-			"budget": WRENS_SHIFT_BUDGET if hub_id == "wrens" else JACKS_SHIFT_BUDGET,
+			"budget": KILN_SHIFT_BUDGET if hub_id == "kiln" else (WRENS_SHIFT_BUDGET if hub_id == "wrens" else JACKS_SHIFT_BUDGET),
 			"last_review_clock": start_clock,
 			"deliveries": 0,
 			"visits": 0,
@@ -220,6 +231,11 @@ static func ensure_hub_state(save, hub_id: String, clock := -1.0) -> Dictionary:
 			base_hs["shifts_since_repair"] = 0
 			base_hs["reserved_silk"] = 0
 			base_hs["refurbished"] = false
+		elif hub_id == "kiln":
+			base_hs["pump_repaired"] = false
+			base_hs["ore_bins"] = 2
+			base_hs["fuel_divert"] = false
+			base_hs["fuel_hulk_drums"] = 2
 		save.hub_states[hub_id] = base_hs
 	elif hub_id == "wrens":
 		var whs: Dictionary = save.hub_states["wrens"]
@@ -236,6 +252,12 @@ static func ensure_hub_state(save, hub_id: String, clock := -1.0) -> Dictionary:
 		if not whs.has("shifts_since_repair"): whs["shifts_since_repair"] = 0
 		if not whs.has("reserved_silk"): whs["reserved_silk"] = 0
 		if not whs.has("refurbished"): whs["refurbished"] = false
+	elif hub_id == "kiln":
+		var khs: Dictionary = save.hub_states["kiln"]
+		if not khs.has("pump_repaired"): khs["pump_repaired"] = false
+		if not khs.has("ore_bins"): khs["ore_bins"] = 2
+		if not khs.has("fuel_divert"): khs["fuel_divert"] = false
+		if not khs.has("fuel_hulk_drums"): khs["fuel_hulk_drums"] = 2
 	if clock >= 0.0:
 		advance_hub_reviews(save, clock)
 	return save.hub_states[hub_id]
@@ -294,6 +316,20 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - 1)
 					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
 					hs["budget"] = mini(260, int(hs.get("budget", 0)) + 80)
+			elif str(hid) == "kiln":
+				for _ki in shifts:
+					var rep_k := bool(hs.get("pump_repaired", false))
+					var base_ore := 4 if rep_k else 2
+					var div_k := bool(hs.get("fuel_divert", false))
+					var net_ore := base_ore
+					if div_k and rep_k and base_ore >= 1:
+						net_ore = base_ore - 1
+						hs["fuel_hulk_drums"] = mini(12, int(hs.get("fuel_hulk_drums", 0)) + 4)
+					var ore_cap := 4 if rep_k else 2
+					hs["ore_bins"] = mini(ore_cap, int(hs.get("ore_bins", 0)) + net_ore)
+					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - 1)
+					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
+					hs["budget"] = mini(300, int(hs.get("budget", 0)) + 90)
 	return events
 
 func step(save, clock: float) -> void:
@@ -303,6 +339,7 @@ func step(save, clock: float) -> void:
 		return
 	ensure_hub_state(save, "jacks", -1.0)
 	ensure_hub_state(save, "wrens", -1.0)
+	ensure_hub_state(save, "kiln", -1.0)
 	var events := advance_hub_reviews(save, clock)
 	if not events.is_empty():
 		last_expiry_msg = str(events[0]["msg"])
@@ -573,7 +610,7 @@ func sync_boom_beacons(clock: float) -> void:
 	var pulse := 0.5 + 0.5 * sin(clock * 4.2)
 	for h in HUBS:
 		var hid := str(h["id"])
-		var is_boom := (hid == bid and hid != "jacks" and hid != "wrens")
+		var is_boom := (hid == bid and hid != "jacks" and hid != "wrens" and hid != "kiln")
 		var lbl: Label3D = _beacon_labels.get(hid)
 		if lbl != null and is_instance_valid(lbl):
 			lbl.text = "%s\n★ PORT BOOM +35%%" % str(h["name"]) if is_boom else str(h["name"])
@@ -602,6 +639,8 @@ func active_compass_target() -> Dictionary:
 func nearest_hub(world_pos: Vector3, reach := HUB_DOCK_RADIUS) -> Dictionary:
 	if WrensLayout.is_at_wrens_precinct(world_pos) and world_pos.y <= 46.0:
 		return _by_id("wrens")
+	if KilnLayout.is_at_kiln_precinct(world_pos) and world_pos.y <= 28.0:
+		return _by_id("kiln")
 	var best := {}
 	var best_d := reach
 	for h in HUBS:
@@ -691,9 +730,14 @@ func unpack_one_to_home(save, vehicle: String, res_id: String, max_cap := 99999,
 	if int(goods.get(res_id, 0)) <= 0:
 		return {"ok": false, "reason": "No %s aboard." % _resource_label(res_id, 1)}
 	var cap := mini(99999, maxi(1, max_cap))
-	if int(save.resources.get(res_id, 0)) + 1 > cap:
-		return {"ok": false, "reason": "Stockpile full (%d/%d %s)." % [int(save.resources.get(res_id, 0)), cap, _resource_label(res_id, 2)]}
-	save.resources[res_id] = int(save.resources.get(res_id, 0)) + 1
+	if res_id == "fuel_drums":
+		if int(save.fuel_drums) + 1 > 999:
+			return {"ok": false, "reason": "Fuel reserve full (999 drums)."}
+		save.fuel_drums = int(save.fuel_drums) + 1
+	else:
+		if int(save.resources.get(res_id, 0)) + 1 > cap:
+			return {"ok": false, "reason": "Stockpile full (%d/%d %s)." % [int(save.resources.get(res_id, 0)), cap, _resource_label(res_id, 2)]}
+		save.resources[res_id] = int(save.resources.get(res_id, 0)) + 1
 	var rem := int(goods[res_id]) - 1
 	if rem <= 0:
 		goods.erase(res_id)
@@ -748,8 +792,12 @@ func unload_to_home(save, vehicle: String, max_cap := 99999, op_id := "") -> Dic
 	var goods: Dictionary = entry["items"]
 	var cap := mini(99999, maxi(1, max_cap))
 	for k in goods:
-		var cur := int(save.resources.get(k, 0))
 		var add := int(goods[k])
+		if str(k) == "fuel_drums":
+			if int(save.fuel_drums) + add > 999:
+				return {"ok": false, "reason": "Fuel tank full (%d/999 drums)." % int(save.fuel_drums)}
+			continue
+		var cur := int(save.resources.get(k, 0))
 		if cur + add > cap:
 			var rname := str(k).replace("_", " ").capitalize()
 			return {
@@ -757,7 +805,10 @@ func unload_to_home(save, vehicle: String, max_cap := 99999, op_id := "") -> Dic
 				"reason": "Stockpile full (%d/%d %s). Mill goods or build a Warehouse to make room for %s." % [cur, cap, rname, format_items(goods)],
 			}
 	for k in goods:
-		save.resources[k] = int(save.resources.get(k, 0)) + int(goods[k])
+		if str(k) == "fuel_drums":
+			save.fuel_drums = mini(999, int(save.fuel_drums) + int(goods[k]))
+		else:
+			save.resources[k] = int(save.resources.get(k, 0)) + int(goods[k])
 	var inbound_hub := str(entry.get("inbound_hub", ""))
 	var label := format_items(goods)
 	save.vehicle_cargo.erase(vehicle)
@@ -779,8 +830,8 @@ func lock_quote(hub_id: String, save, clock: float, window_s := QUOTE_LOCK_WINDO
 	var h := _by_id(hub_id)
 	if h.is_empty() or save == null:
 		return {"ok": false, "reason": "No hub"}
-	if hub_id not in ["jacks", "wrens"]:
-		return {"ok": false, "reason": "Quote locking is currently offered at Barnacle Jack's Yard and Wren's Grotto."}
+	if hub_id not in ["jacks", "wrens", "kiln"]:
+		return {"ok": false, "reason": "Quote locking is currently offered at Barnacle Jack's, Wren's Grotto, and Kiln Bay."}
 	if not op_id.is_empty() and save.completed_ops.has(op_id):
 		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
 		prev["duplicate"] = true
@@ -794,7 +845,7 @@ func lock_quote(hub_id: String, save, clock: float, window_s := QUOTE_LOCK_WINDO
 		return {"ok": false, "reason": "No open purchase order at %s right now." % str(h["name"])}
 	var base_earn := int((h["trade"] as Dictionary)["scrip"])
 	var eff_pos := int(hs.get("stock_pos", 2)) + int(hs.get("inbound_committed", 0))
-	var tgt := WRENS_TARGET_STOCK if hub_id == "wrens" else JACKS_TARGET_STOCK
+	var tgt := KILN_TARGET_STOCK if hub_id == "kiln" else (WRENS_TARGET_STOCK if hub_id == "wrens" else JACKS_TARGET_STOCK)
 	var price := stock_curve_price(base_earn, tgt, eff_pos)
 	if int(hs.get("budget", 0)) < price:
 		return {"ok": false, "reason": "%s purchasing budget is spent until next shift." % str(h["name"])}
@@ -835,7 +886,8 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 		return prev
 	if vehicle not in ["skiff", "craft"]:
 		return {"ok": false, "reason": "Bring your skiff or a landed seaplane alongside to load cargo."}
-	if not save.vehicle_inbound_hub(vehicle).is_empty():
+	var cur_inb_h: String = save.vehicle_inbound_hub(vehicle)
+	if not cur_inb_h.is_empty() and not (hub_id == "kiln" and cur_inb_h == "kiln"):
 		return {"ok": false, "reason": "Cargo locker full. Unload at First Light Wharf before taking another load."}
 	var eff_clock := clock if clock >= 0.0 else float(save.clock)
 	var hs := ensure_hub_state(save, hub_id, eff_clock)
@@ -843,6 +895,11 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 		return {"ok": false, "reason": "Jack's timber rack is empty (0 lots left). Repair the washer or return next shift."}
 	if hub_id == "wrens" and int(hs.get("silk_lots", 0)) <= 0:
 		return {"ok": false, "reason": "Wren's drying racks are empty (0 silk lots left). Wait for next shift or service the loom frame [6]."}
+	if hub_id == "kiln":
+		if int(hs.get("ore_bins", 0)) < 2:
+			return {"ok": false, "reason": "Kiln ore bins hold %d/4 ore (need 2 for a full order). Restore Ada's feed pump or wait next shift." % int(hs.get("ore_bins", 0))}
+		if int(save.scrip) < KILN_ORE_LOT_PRICE:
+			return {"ok": false, "reason": "Need %d scrip to buy 2 Volcanic Ore from Kiln bins (have %d)." % [KILN_ORE_LOT_PRICE, int(save.scrip)]}
 	var sp: Dictionary = h["specialty"]
 	var cost: Dictionary = (sp["cost"] as Dictionary).duplicate()
 	var give: Dictionary = sp["give"]
@@ -880,14 +937,18 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 			new_items[str(k)] = rem
 	for k in give:
 		new_items[str(k)] = int(new_items.get(str(k), 0)) + int(give[k])
-	var lot_id := str((save.vehicle_cargo.get(vehicle, {}) as Dictionary).get("lot_id", ""))
+	var prev_v_ent: Dictionary = save.vehicle_cargo.get(vehicle, {})
+	var lot_id := str(prev_v_ent.get("lot_id", ""))
 	if lot_id.is_empty():
 		lot_id = save.alloc_lot_id()
+	var merged_inb: Dictionary = (prev_v_ent.get("inbound_items", {}) as Dictionary).duplicate() if cur_inb_h == hub_id else {}
+	for k in give:
+		merged_inb[str(k)] = int(merged_inb.get(str(k), 0)) + int(give[k])
 	save.vehicle_cargo[vehicle] = {
 		"lot_id": lot_id,
 		"origin": hub_id,
 		"inbound_hub": hub_id,
-		"inbound_items": give.duplicate(),
+		"inbound_items": merged_inb,
 		"mark": "%s -> FL" % hub_short_mark(hub_id),
 		"items": new_items,
 	}
@@ -908,7 +969,11 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 			hs["refurbished"] = true
 			hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
 			on_wrens_work(save, "plank_delivery", eff_clock)
-	var sample_note := " (Finite first sample claimed — future lots cost 2 Planks aboard.)" if used_free_sample else ""
+	elif hub_id == "kiln":
+		save.scrip -= KILN_ORE_LOT_PRICE
+		hs["ore_bins"] = maxi(0, int(hs.get("ore_bins", 2)) - 2)
+		hs["visits"] = int(hs.get("visits", 0)) + 1
+	var sample_note := " (Finite first sample claimed — future lots cost 2 Planks aboard.)" if used_free_sample else (" (-%d scrip; %d/4 ore left in bins.)" % [KILN_ORE_LOT_PRICE, int(hs.get("ore_bins", 0))] if hub_id == "kiln" else "")
 	var res := {
 		"ok": true,
 		"lot_id": lot_id,
@@ -1065,6 +1130,292 @@ static func on_hangar_built(save, clock: float) -> Dictionary:
 		"body": "Sora: Word reached the cliff — First Light's Twin Seaplane Hangar is standing and %s! Look for our new long silk runs next time you bank past Wren's Headland." % detail,
 	}
 
+static func on_kiln_visit(save, clock: float) -> Dictionary:
+	## Sprint 05 · Ada's chapter 'The bell below the rim': observe facts; start at acknowledgement if pump already running!
+	if save == null:
+		return {}
+	var hs := ensure_hub_state(save, "kiln", clock)
+	var ch: Dictionary = save.chapters.get("bell_below_rim", {})
+	var st := str(ch.get("state", "unseen"))
+	if st == "complete":
+		return {}
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	if bool(hs.get("pump_repaired", false)):
+		var meth := str(hf.get("kiln_method", "towed_casting"))
+		save.chapters["bell_below_rim"] = {
+			"state": "complete",
+			"method": meth,
+			"commissioned_clock": maxf(0.0, clock),
+		}
+		var how := "recovering the lost feed-pump casting from the roadstead" if meth == "towed_casting" else "casting a replacement pump from your own brass and fittings"
+		return {
+			"speaker": "ada",
+			"title": "THE BELL BELOW THE RIM · ACKNOWLEDGED",
+			"body": "Ada: Hear that flywheel ringing off the caldera wall? Thank you for %s — all 4 ore bins are running and the tender is working the low channel." % how,
+		}
+	if st == "unseen":
+		save.chapters["bell_below_rim"] = {
+			"state": "active",
+			"method": "",
+			"commissioned_clock": 0.0,
+		}
+		return {
+			"speaker": "ada",
+			"title": "THE BELL BELOW THE RIM · ADA'S WORKS",
+			"body": "Ada: Welcome to Kiln Bay! Our main feed pump cracked — normal 2-ore orders still run quiet, or bring us back to 4 ore/shift by towing our lost roadstead casting [Shift/F] OR delivering 2 Fittings + 1 Brass [6].",
+		}
+	return {}
+
+func install_kiln_local_pump(save, vehicle: String, clock := -1.0, op_id := "") -> Dictionary:
+	## Sprint 05 · Cast a replacement feed pump for Ada from 2 Fittings + 1 Brass physically aboard.
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Bring your skiff or landed aircraft alongside with 2 Fittings + 1 Brass aboard."}
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var hs := ensure_hub_state(save, "kiln", eff_clock)
+	if bool(hs.get("pump_repaired", false)):
+		return {"ok": false, "reason": "Ada's feed pump is already running (4 ore/shift, flywheel & skips live)."}
+	var aboard: Dictionary = save.vehicle_items(vehicle)
+	var need_fit := 2
+	var need_br := 1
+	if int(aboard.get("fittings", 0)) < need_fit or int(aboard.get("brass", 0)) < need_br:
+		return {"ok": false, "reason": "Need 2 Fittings + 1 Brass aboard %s (or tow the lost casting from the roadstead)." % vehicle_label(vehicle)}
+	var entry: Dictionary = save.vehicle_cargo[vehicle]
+	var new_items: Dictionary = aboard.duplicate()
+	var inb_items: Dictionary = (entry.get("inbound_items", {}) as Dictionary).duplicate()
+	for req_k in {"fittings": need_fit, "brass": need_br}:
+		var rem := int(new_items[req_k]) - int({"fittings": need_fit, "brass": need_br}[req_k])
+		if rem <= 0:
+			new_items.erase(req_k)
+		else:
+			new_items[req_k] = rem
+		if inb_items.has(req_k):
+			var irem := int(inb_items[req_k]) - int({"fittings": need_fit, "brass": need_br}[req_k])
+			if irem <= 0:
+				inb_items.erase(req_k)
+			else:
+				inb_items[req_k] = irem
+	if new_items.is_empty():
+		save.vehicle_cargo.erase(vehicle)
+	else:
+		entry["items"] = new_items
+		entry["inbound_items"] = inb_items
+		if inb_items.is_empty():
+			entry["inbound_hub"] = ""
+			entry["origin"] = "first_light"
+		save.vehicle_cargo[vehicle] = entry
+	save.sync_regional_mirror()
+	hs["pump_repaired"] = true
+	hs["ore_bins"] = mini(4, int(hs.get("ore_bins", 0)) + 2)
+	hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+	hs["visits"] = int(hs.get("visits", 0)) + 1
+	var pay := mini(KILN_PUMP_PAYOUT, int(hs.get("budget", 0)))
+	var receipt_id := ""
+	if pay > 0:
+		hs["budget"] = maxi(0, int(hs.get("budget", 0)) - pay)
+		save.scrip += pay
+		save.trade_income += pay
+		receipt_id = str(save.record_receipt("kiln", "Kiln Bay Furnace Slip", {"fittings": 2, "brass": 1}, pay, eff_clock, op_id))
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	hf["kiln_method"] = "local_casting"
+	save.person_memory["harbour_facts"] = hf
+	save.chapters["bell_below_rim"] = {"state": "complete", "method": "local_casting", "commissioned_clock": maxf(0.0, eff_clock)}
+	var pay_txt := " (+%d scrip foundry fee)" % pay if pay > 0 else ""
+	var res := {
+		"ok": true,
+		"pump_started": true,
+		"method": "local_casting",
+		"payout": pay,
+		"receipt_id": receipt_id,
+		"chapter_radio": {
+			"speaker": "ada",
+			"title": "THE BELL BELOW THE RIM · PUMP ONLINE",
+			"body": "Ada: Cast and bolted from your own brass and fittings! Hear the shift whistle? The flywheel, lit ore skips, and 4-ore bins are running — and if you ever drag in that lost casting from the bay, it's still good foundry stock.",
+		},
+		"msg": "Cast replacement feed pump for Ada! Flywheel, shift whistle & 4 ore/shift online%s." % pay_txt,
+	}
+	save.record_completed_op(op_id, res)
+	return res
+
+func deliver_kiln_towed_casting(save, vehicle := "craft", clock := -1.0, op_id := "") -> Dictionary:
+	## Sprint 05 · Deliver Ada's recovered roadstead feed-pump casting via grapple & tow.
+	## Enforces physical towing proximity to Ada's Quay (zero remote delivery!) and physical parcel custody
+	## for dismantled spare castings (+2 Fittings + 1 Brass loaded aboard — zero remote First Light teleport!).
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	var kt: Dictionary = save.kiln_tow
+	if str(kt.get("casting_state", "floating")) != "towed":
+		return {"ok": false, "reason": "Grapple and tow the lost feed-pump casting from Kiln's roadstead first [Shift/F]."}
+	var towed_by := str(kt.get("towed_by", ""))
+	if vehicle not in ["skiff", "craft"] or towed_by != vehicle:
+		return {"ok": false, "reason": "Bring the vessel towing the feed-pump casting alongside Ada's Quay to deliver it."}
+	var cpos_arr: Variant = kt.get("pos", [KilnLayout.CASTING_START_POS.x, 0.9, KilnLayout.CASTING_START_POS.z])
+	var cpos := Vector3(float(cpos_arr[0]), 0.9, float(cpos_arr[2])) if (cpos_arr is Array and (cpos_arr as Array).size() == 3) else KilnLayout.CASTING_START_POS
+	var max_cast_d := KilnLayout.CASTING_DELIVERY_RANGE + KilnLayout.TOW_ROPE_LEN
+	var cast_d := Vector2(cpos.x - KilnLayout.SLIP_WATER_ANCHOR.x, cpos.z - KilnLayout.SLIP_WATER_ANCHOR.z).length()
+	if cast_d > max_cast_d:
+		return {"ok": false, "reason": "Tow the casting closer to Ada's Quay before delivering (%.0fm away — within %.0fm required)." % [cast_d, KilnLayout.CASTING_DELIVERY_RANGE]}
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var hs := ensure_hub_state(save, "kiln", eff_clock)
+	if bool(hs.get("pump_repaired", false)):
+		var inb_h: String = save.vehicle_inbound_hub(vehicle)
+		if not inb_h.is_empty() and inb_h != "kiln":
+			return {"ok": false, "reason": "Unload inbound cargo from %s at First Light Wharf before loading dismantled casting parts." % inb_h}
+		if vehicle_cargo_count(save, vehicle) + 3 > VEHICLE_CARGO_CAP:
+			return {"ok": false, "reason": "Free 3 cargo slots aboard %s to dismantle & haul the spare casting (+2 Fittings, +1 Brass)." % vehicle_label(vehicle)}
+		kt["casting_state"] = "stored_stock"
+		kt["towed_by"] = ""
+		kt["pos"] = [KilnLayout.SLIP_WATER_ANCHOR.x, 0.9, KilnLayout.SLIP_WATER_ANCHOR.z]
+		save.kiln_tow = kt
+		var aboard: Dictionary = save.vehicle_items(vehicle).duplicate()
+		aboard["fittings"] = int(aboard.get("fittings", 0)) + 2
+		aboard["brass"] = int(aboard.get("brass", 0)) + 1
+		var prev_e: Dictionary = save.vehicle_cargo.get(vehicle, {})
+		var inb_it: Dictionary = (prev_e.get("inbound_items", {}) as Dictionary).duplicate() if inb_h == "kiln" else {}
+		inb_it["fittings"] = int(inb_it.get("fittings", 0)) + 2
+		inb_it["brass"] = int(inb_it.get("brass", 0)) + 1
+		var lot_id := str(prev_e.get("lot_id", ""))
+		if lot_id.is_empty():
+			lot_id = save.alloc_lot_id()
+		save.vehicle_cargo[vehicle] = {
+			"lot_id": lot_id,
+			"origin": "kiln",
+			"inbound_hub": "kiln",
+			"inbound_items": inb_it,
+			"mark": "KILN -> FL",
+			"items": aboard,
+		}
+		save.sync_regional_mirror()
+		var res_sp := {
+			"ok": true,
+			"spare_stock": true,
+			"loaded_aboard": true,
+			"fittings": 2,
+			"brass": 1,
+			"msg": "Ada dismantled the spare recovered casting into useful stock (+2 Fittings, +1 Brass loaded aboard %s)!" % vehicle_label(vehicle),
+		}
+		save.record_completed_op(op_id, res_sp)
+		return res_sp
+	kt["casting_state"] = "delivered"
+	kt["towed_by"] = ""
+	kt["pos"] = [KilnLayout.SLIP_WATER_ANCHOR.x, 0.9, KilnLayout.SLIP_WATER_ANCHOR.z]
+	save.kiln_tow = kt
+	hs["pump_repaired"] = true
+	hs["ore_bins"] = mini(4, int(hs.get("ore_bins", 0)) + 2)
+	hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+	hs["visits"] = int(hs.get("visits", 0)) + 1
+	var pay := mini(KILN_PUMP_PAYOUT, int(hs.get("budget", 0)))
+	var receipt_id := ""
+	if pay > 0:
+		hs["budget"] = maxi(0, int(hs.get("budget", 0)) - pay)
+		save.scrip += pay
+		save.trade_income += pay
+		receipt_id = str(save.record_receipt("kiln", "Kiln Bay Furnace Slip", {"brass": 1}, pay, eff_clock, op_id))
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	hf["kiln_method"] = "towed_casting"
+	save.person_memory["harbour_facts"] = hf
+	save.chapters["bell_below_rim"] = {"state": "complete", "method": "towed_casting", "commissioned_clock": maxf(0.0, eff_clock)}
+	var pay_txt := " (+%d scrip salvage fee)" % pay if pay > 0 else ""
+	var res := {
+		"ok": true,
+		"pump_started": true,
+		"method": "towed_casting",
+		"payout": pay,
+		"receipt_id": receipt_id,
+		"chapter_radio": {
+			"speaker": "ada",
+			"title": "THE BELL BELOW THE RIM · PUMP ONLINE",
+			"body": "Ada: You dragged the original casting straight off the shoal! Listen to that bell and shift whistle — the copper flywheel is turning, lit ore skips are climbing the face, and 4 ore bins/shift are open.",
+		},
+		"msg": "Delivered Ada's recovered Feed-Pump Casting! Flywheel, shift whistle & 4 ore/shift online%s." % pay_txt,
+	}
+	save.record_completed_op(op_id, res)
+	return res
+
+func toggle_kiln_fuel_divert(save, clock := -1.0, op_id := "") -> Dictionary:
+	## Sprint 05 · Toggle Kiln's powered ore-to-fuel still (HARBOUR.md:84: requires Ada's feed pump running!).
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var hs := ensure_hub_state(save, "kiln", eff_clock)
+	var rep_k := bool(hs.get("pump_repaired", false))
+	if not rep_k and not bool(hs.get("fuel_divert", false)):
+		return {"ok": false, "reason": "Restore Ada's feed pump first [6 / Tow Casting] before firing the powered ore-to-fuel still."}
+	var next_div := not bool(hs.get("fuel_divert", false))
+	hs["fuel_divert"] = next_div
+	var ore_out := (3 if next_div else 4) if rep_k else 2
+	var msg := "Kiln Fuel Still ON — diverting 1 ore/shift into +4 sealed fuel drums (%d ore/shift left for export)." % ore_out if next_div else "Kiln Fuel Still OFF — full %d ore/shift routed to marked ore bins." % ore_out
+	var res := {"ok": true, "fuel_divert": next_div, "ore_per_shift": ore_out, "msg": msg}
+	save.record_completed_op(op_id, res)
+	return res
+
+func load_kiln_fuel_drums(save, vehicle: String, qty := 2, clock := -1.0, op_id := "") -> Dictionary:
+	## Sprint 05 · Purchase & physically load sealed fuel drums from Kiln Fuel Hulk (4 scrip/drum, debited ONCE!).
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Bring your skiff or landed aircraft alongside to load fuel drums."}
+	if not save.vehicle_inbound_hub(vehicle).is_empty() and save.vehicle_inbound_hub(vehicle) != "kiln":
+		return {"ok": false, "reason": "Unload inbound cargo from %s at First Light Wharf before loading fuel drums." % save.vehicle_inbound_hub(vehicle)}
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var hs := ensure_hub_state(save, "kiln", eff_clock)
+	var avail := int(hs.get("fuel_hulk_drums", 0))
+	if avail <= 0:
+		return {"ok": false, "reason": "Kiln Fuel Hulk is empty (0 drums). Divert 1 ore to the Fuel Still [7] and wait next shift."}
+	var free_slots := VEHICLE_CARGO_CAP - vehicle_cargo_count(save, vehicle)
+	if free_slots <= 0:
+		return {"ok": false, "reason": "%s locker full (%d/%d units)." % [vehicle_label(vehicle), vehicle_cargo_count(save, vehicle), VEHICLE_CARGO_CAP]}
+	var max_afford := int(save.scrip) / KILN_FUEL_DRUM_PRICE
+	if max_afford <= 0:
+		return {"ok": false, "reason": "Need at least %d scrip per sealed fuel drum (have %d)." % [KILN_FUEL_DRUM_PRICE, int(save.scrip)]}
+	var take := mini(maxi(1, qty), mini(avail, mini(free_slots, max_afford)))
+	var total_cost := take * KILN_FUEL_DRUM_PRICE
+	save.scrip -= total_cost
+	hs["fuel_hulk_drums"] = avail - take
+	hs["visits"] = int(hs.get("visits", 0)) + 1
+	var aboard: Dictionary = save.vehicle_items(vehicle).duplicate()
+	aboard["fuel_drums"] = int(aboard.get("fuel_drums", 0)) + take
+	var prev_entry: Dictionary = save.vehicle_cargo.get(vehicle, {})
+	var inb_items: Dictionary = (prev_entry.get("inbound_items", {}) as Dictionary).duplicate()
+	inb_items["fuel_drums"] = int(inb_items.get("fuel_drums", 0)) + take
+	var lot_id := str(prev_entry.get("lot_id", ""))
+	if lot_id.is_empty():
+		lot_id = save.alloc_lot_id()
+	save.vehicle_cargo[vehicle] = {
+		"lot_id": lot_id,
+		"origin": "kiln",
+		"inbound_hub": "kiln",
+		"inbound_items": inb_items,
+		"mark": "KILN -> FL",
+		"items": aboard,
+	}
+	save.sync_regional_mirror()
+	var res := {
+		"ok": true,
+		"drums": take,
+		"cost": total_cost,
+		"msg": "Loaded %d Sealed Fuel Drum%s from Kiln Hulk (-%d scrip; %d left on hulk). Unload at First Light Wharf." % [take, "" if take == 1 else "s", total_cost, int(hs["fuel_hulk_drums"])],
+	}
+	save.record_completed_op(op_id, res)
+	return res
+
 static func cargo_label(hub_id: String) -> String:
 	var h := _by_id(hub_id)
 	if h.is_empty():
@@ -1129,7 +1480,30 @@ func trade_payout(hub_id: String, clock := -1.0, save = null, use_fixed_base := 
 			"shifts_since_repair": int(hs.get("shifts_since_repair", 0)),
 			"refurbished": bool(hs.get("refurbished", false)),
 		}
-	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock) and hub_id != "jacks" and hub_id != "wrens")
+	if hub_id == "kiln" and save != null:
+		var hs := ensure_hub_state(save, "kiln", clock)
+		var pos := int(hs.get("stock_pos", 2))
+		var inb := int(hs.get("inbound_committed", 0))
+		var lq: Dictionary = hs.get("locked_quote", {})
+		var locked := (not lq.is_empty()) and (not use_fixed_base)
+		var earn := base_earn if use_fixed_base else (int(lq["price"]) if locked else stock_curve_price(base_earn, KILN_TARGET_STOCK, pos + inb))
+		return {
+			"base": base_earn,
+			"payout": earn,
+			"is_boom": false,
+			"stock_pos": pos,
+			"inbound_committed": inb,
+			"target": KILN_TARGET_STOCK,
+			"open_orders": int(hs.get("open_orders", 0)),
+			"budget": int(hs.get("budget", 0)),
+			"locked": locked,
+			"expires_in": maxf(0.0, float(lq.get("expires_at", 0.0)) - maxf(0.0, clock)) if locked else 0.0,
+			"pump_repaired": bool(hs.get("pump_repaired", false)),
+			"ore_bins": int(hs.get("ore_bins", 2)),
+			"fuel_divert": bool(hs.get("fuel_divert", false)),
+			"fuel_hulk_drums": int(hs.get("fuel_hulk_drums", 2)),
+		}
+	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock) and hub_id != "jacks" and hub_id != "wrens" and hub_id != "kiln")
 	var earn: int = roundi(float(base_earn) * BOOM_BONUS_MULT) if is_boom else base_earn
 	return {"base": base_earn, "payout": earn, "is_boom": is_boom}
 
@@ -1160,7 +1534,7 @@ func do_trade(hub_id: String, save, clock := -1.0, vehicle := "", op_id := "", u
 	var earn: int = int(pay_info["payout"])
 	var is_boom: bool = bool(pay_info["is_boom"])
 	var hs: Dictionary = {}
-	if hub_id in ["jacks", "wrens"]:
+	if hub_id in ["jacks", "wrens", "kiln"]:
 		hs = ensure_hub_state(save, hub_id, eff_clock)
 		if int(hs.get("open_orders", 0)) <= 0:
 			return {"ok": false, "reason": "No open purchase order at %s — return next shift." % str(h["name"])}
@@ -1225,6 +1599,17 @@ func do_trade(hub_id: String, save, clock := -1.0, vehicle := "", op_id := "", u
 		hs["visits"] = int(hs.get("visits", 0)) + 1
 		hs["refurbished"] = true
 		on_wrens_work(save, "plank_delivery", eff_clock)
+	elif hub_id == "kiln":
+		if not use_fixed_base:
+			var lq: Dictionary = hs.get("locked_quote", {})
+			if not lq.is_empty():
+				hs["inbound_committed"] = maxi(0, int(hs.get("inbound_committed", 0)) - int(lq.get("qty", 1)))
+				hs["locked_quote"] = {}
+		hs["stock_pos"] = int(hs.get("stock_pos", 2)) + 1
+		hs["open_orders"] = maxi(0, int(hs.get("open_orders", 1)) - 1)
+		hs["budget"] = maxi(0, int(hs.get("budget", 0)) - earn)
+		hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+		hs["visits"] = int(hs.get("visits", 0)) + 1
 	var receipt_id: String = str(save.record_receipt(hub_id, str(h["name"]), ins, earn, eff_clock, op_id))
 	var suffix := " [PORT BOOM +35%!]" if is_boom else ""
 	if repaired_now:

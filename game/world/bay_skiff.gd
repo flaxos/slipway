@@ -350,7 +350,7 @@ func sync_parcel_manifest(items: Dictionary, mark: String) -> void:
 		return
 	var has_timber := int(items.get("driftwood", 0)) > 0 or int(items.get("planks", 0)) > 0
 	var has_rope := int(items.get("rope", 0)) > 0
-	var has_crate := cargo_count > 0 or int(items.get("fittings", 0)) > 0 or int(items.get("scrap", 0)) > 0 or int(items.get("brass", 0)) > 0 or int(items.get("caldera_silk", 0)) > 0 or int(items.get("volcanic_ore", 0)) > 0 or (items.is_empty() and has_regional_cargo)
+	var has_crate := cargo_count > 0 or int(items.get("fittings", 0)) > 0 or int(items.get("scrap", 0)) > 0 or int(items.get("brass", 0)) > 0 or int(items.get("caldera_silk", 0)) > 0 or int(items.get("volcanic_ore", 0)) > 0 or int(items.get("fuel_drums", 0)) > 0 or (items.is_empty() and has_regional_cargo)
 	if _parcel_box_vis != null:
 		_parcel_box_vis.visible = has_crate or (not has_timber and not has_rope and has_regional_cargo)
 		_parcel_box_vis.position = Vector3(-0.18, 0.0, 0.0) if (has_rope and has_crate) else Vector3.ZERO
@@ -364,10 +364,10 @@ func sync_parcel_manifest(items: Dictionary, mark: String) -> void:
 			_parcel_tag_lbl.text = "WRECK SALVAGE x%d" % cargo_count if cargo_count > 0 else ""
 		else:
 			var parts: Array[String] = []
-			for k in ["fittings", "rope", "driftwood", "planks", "caldera_silk", "volcanic_ore", "brass", "scrap"]:
+			for k in ["fittings", "rope", "driftwood", "planks", "caldera_silk", "volcanic_ore", "brass", "scrap", "fuel_drums"]:
 				var q := int(items.get(k, 0))
 				if q > 0:
-					var nm := "Fitting" if (q == 1 and k == "fittings") else ("Plank" if (q == 1 and k == "planks") else str(k).replace("_", " ").capitalize())
+					var nm := "Fitting" if (q == 1 and k == "fittings") else ("Plank" if (q == 1 and k == "planks") else ("Fuel Drum" if (q == 1 and k == "fuel_drums") else ("Fuel Drums" if k == "fuel_drums" else str(k).replace("_", " ").capitalize())))
 					parts.append("%d %s" % [q, nm])
 			var hdr := "[%s]\n" % mark if not mark.is_empty() else ""
 			_parcel_tag_lbl.text = "%s%s" % [hdr, " + ".join(parts)]

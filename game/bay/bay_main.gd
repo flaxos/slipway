@@ -32,6 +32,7 @@ const SkyFortressView = preload("res://game/sky_fortress_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
+const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
 const BaySkiff = preload("res://game/world/bay_skiff.gd")
 const WreckField = preload("res://game/world/wreck_field.gd")
 const Workbench = preload("res://game/kit/workbench.gd")
@@ -153,6 +154,7 @@ var compass_pin_name := ""
 var compass_pin_pos := Vector3.ZERO
 var active_hub_id := ""
 var wrens_grotto = null
+var kiln_bay = null
 var rig_anchor_id := ""
 var _logistics_summary := {}
 var wreck_field: WreckField
@@ -502,6 +504,9 @@ func _make_world() -> void:
 		view.name = str(spec[0])
 		add_child(view)
 		hub_views[str(spec[0])] = view
+	kiln_bay = hub_views.get("KilnBay")
+	if npr != null and kiln_bay != null and kiln_bay.get("s5_root") != null:
+		npr.convert_subtree(kiln_bay.s5_root)
 	var cove: Node3D = preload("res://game/smuggler_cove_view.gd").new()
 	cove.name = "BlackwaterCove"
 	add_child(cove)
@@ -831,9 +836,12 @@ func _start_session(args: PackedStringArray) -> void:
 		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
 		if not on_deck_spawn and WrensLayout.is_at_wrens_precinct(save.foot_pos) and WrensLayout.walkable_floor_y(save.foot_pos, save.foot_pos.y) <= -100.0:
 			save.foot_pos = WrensLayout.FUNICULAR_TOP if save.foot_pos.y >= 14.0 else WrensLayout.FUNICULAR_BOTTOM
+		if not on_deck_spawn and KilnLayout.is_at_kiln_precinct(save.foot_pos) and KilnLayout.walkable_floor_y(save.foot_pos, save.foot_pos.y) <= -100.0:
+			save.foot_pos = KilnLayout.DOCK_STEP_POS
 		var kind := "carrier" if on_deck_spawn else "pontoon"
 		var wname := WrensLayout.surface_name(save.foot_pos)
-		var sname := "CSS Sovereign Dawn" if on_deck_spawn else (wname if not wname.is_empty() else FirstLightBay.surface_name(save.foot_pos))
+		var kname := KilnLayout.surface_name(save.foot_pos)
+		var sname := "CSS Sovereign Dawn" if on_deck_spawn else (wname if not wname.is_empty() else (kname if not kname.is_empty() else FirstLightBay.surface_name(save.foot_pos)))
 		pilot_walk.enter(save.foot_pos, save.foot_yaw, kind, sname, save.foot_pos, Vector2(12000.0, 12000.0), maxf(save.foot_pos.y, 1.05), sim.pos)
 		pilot_walk.pos = save.foot_pos
 	elif mode == "boat" and skiff != null:
@@ -872,6 +880,9 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 	var wf := WrensLayout.walkable_floor_y(pos, current)
 	if wf > -100.0:
 		return wf
+	var kf_kiln := KilnLayout.walkable_floor_y(pos, current)
+	if kf_kiln > -100.0:
+		return kf_kiln
 	var slip := Slipway.walkable_floor_y(pos, -1000.0)
 	if slip > -100.0:
 		return slip
@@ -893,6 +904,8 @@ func walkable_at(pos: Vector3) -> bool:
 			return true
 	if WrensLayout.walkable_floor_y(pos, pos.y) > -100.0:
 		return true
+	if KilnLayout.walkable_floor_y(pos, pos.y) > -100.0:
+		return true
 	if Blackwater.walkable_cave_floor_y(pos, 1.2) > -100.0:
 		return true
 	var jl := pos - Vector3(-9.0, 0.0, 6.0)
@@ -904,19 +917,28 @@ func _on_wrens_sea_pier() -> bool:
 	var p: Vector3 = pilot_walk.pos
 	return absf(p.y - WrensLayout.QUAY_Y) <= 2.5 and p.x >= 100.5 and p.x <= 125.5 and p.z >= -351.0 and p.z <= -342.0
 
+func _on_kiln_lower_pier() -> bool:
+	if pilot_walk == null:
+		return false
+	return KilnLayout.on_kiln_lower_pier(pilot_walk.pos)
+
 func near_craft() -> bool:
 	if mode != "foot":
 		return false
 	if pilot_walk.pos.distance_to(sim.pos) <= BOARD_RANGE:
 		return true
-	return _on_wrens_sea_pier() and sim.wet and sim.speed <= STEP_ASHORE_SPEED and not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty()
+	if _on_wrens_sea_pier() and sim.wet and sim.speed <= STEP_ASHORE_SPEED and not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty():
+		return true
+	return _on_kiln_lower_pier() and sim.wet and sim.speed <= STEP_ASHORE_SPEED and not KilnLayout.step_ashore_spot(sim.pos, 36.0).is_empty()
 
 func near_skiff() -> bool:
 	if mode != "foot" or skiff == null:
 		return false
 	if pilot_walk.pos.distance_to(skiff.pos) <= SKIFF_BOARD_RANGE:
 		return true
-	return _on_wrens_sea_pier() and not WrensLayout.step_ashore_spot(skiff.pos, 28.0).is_empty()
+	if _on_wrens_sea_pier() and not WrensLayout.step_ashore_spot(skiff.pos, 28.0).is_empty():
+		return true
+	return _on_kiln_lower_pier() and not KilnLayout.step_ashore_spot(skiff.pos, 36.0).is_empty()
 
 func boat_near_craft() -> bool:
 	return mode == "boat" and skiff != null and skiff.pos.distance_to(sim.pos) <= BOARD_RANGE
@@ -953,6 +975,7 @@ func can_step_ashore() -> bool:
 	return not FirstLightBay.nearest_step_ashore(sim.pos, BOARD_RANGE).is_empty() \
 		or not _built_step_ashore(sim.pos, BOARD_RANGE).is_empty() \
 		or not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty() \
+		or not KilnLayout.step_ashore_spot(sim.pos, 36.0).is_empty() \
 		or _jacks_step_point().length() > 0.0
 
 func _jacks_step_point(from_pos := Vector3.INF) -> Vector3:
@@ -1015,6 +1038,8 @@ func step_ashore_from_boat() -> bool:
 	var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
 	if spot.is_empty():
 		spot = WrensLayout.step_ashore_spot(skiff.pos, 28.0)
+	if spot.is_empty():
+		spot = KilnLayout.step_ashore_spot(skiff.pos, 36.0)
 	var jp := _jacks_step_point(skiff.pos)
 	var dest := Vector3.ZERO
 	var label := ""
@@ -1093,6 +1118,8 @@ func step_ashore() -> bool:
 		spot = _built_step_ashore(sim.pos, BOARD_RANGE)
 	if spot.is_empty():
 		spot = WrensLayout.step_ashore_spot(sim.pos, 28.0)
+	if spot.is_empty():
+		spot = KilnLayout.step_ashore_spot(sim.pos, 36.0)
 	var dest: Vector3 = spot["pos"] if not spot.is_empty() else _jacks_step_point()
 	var label: String = str(spot.get("name", "Barnacle Jack’s Yard"))
 	sim.throttle = 0.0
@@ -1151,6 +1178,11 @@ func _set_hub_open(opened: bool, hub := {}) -> void:
 		var sora_rc := NeighbourHubs.on_wrens_visit(save, has_h, clock)
 		if not sora_rc.is_empty():
 			show_radio(str(sora_rc["body"]), str(sora_rc["speaker"]), str(sora_rc["title"]))
+			_save_now()
+	elif hub_open and active_hub_id == "kiln":
+		var ada_rc := NeighbourHubs.on_kiln_visit(save, clock)
+		if not ada_rc.is_empty():
+			show_radio(str(ada_rc["body"]), str(ada_rc["speaker"]), str(ada_rc["title"]))
 			_save_now()
 	if hub_panel != null:
 		hub_panel.visible = hub_open
@@ -1261,6 +1293,15 @@ func _regional_vehicle() -> String:
 				return "craft"
 			if sk_w:
 				return "skiff"
+		if KilnLayout.is_at_kiln_precinct(pilot_walk.pos):
+			var sk_k: bool = skiff != null and KilnLayout.is_kiln_berth(skiff.pos)
+			var cr_k: bool = bool(sim.wet) and float(sim.speed) <= TRADE_DOCK_SPEED and KilnLayout.is_kiln_berth(sim.pos)
+			if sk_k and cr_k:
+				return "craft" if save.has_vehicle_cargo("craft") and not save.has_vehicle_cargo("skiff") else ("skiff" if pilot_walk.pos.distance_to(skiff.pos) <= pilot_walk.pos.distance_to(sim.pos) else "craft")
+			if cr_k:
+				return "craft"
+			if sk_k:
+				return "skiff"
 		var nh: Dictionary = hubs.nearest_hub(pilot_walk.pos)
 		if not nh.is_empty():
 			var hp: Vector3 = nh["pos"]
@@ -1329,11 +1370,25 @@ func _on_hub_action(action_kind: String) -> void:
 		"blueprint": res = hubs.do_blueprint(active_hub_id, save)
 		"recruit": res = hubs.do_recruit(active_hub_id, save, berths)
 		"lock_quote": res = hubs.lock_quote(active_hub_id, save, clock, NeighbourHubs.QUOTE_LOCK_WINDOW_S, op_id)
-		"repair_frame": res = hubs.repair_wrens_frame(save, veh, clock, op_id)
+		"repair_frame":
+			if active_hub_id == "kiln":
+				if _is_towing_kiln_casting(veh):
+					res = hubs.deliver_kiln_towed_casting(save, veh, clock, op_id)
+				else:
+					res = hubs.install_kiln_local_pump(save, veh, clock, op_id)
+			else:
+				res = hubs.repair_wrens_frame(save, veh, clock, op_id)
+		"kiln_divert": res = hubs.toggle_kiln_fuel_divert(save, clock, op_id)
+		"kiln_fuel": res = hubs.load_kiln_fuel_drums(save, veh, 2, clock, op_id)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
+		if bool(res.get("pump_started", false)):
+			audio_cues.sound("horn")
+		var ch_rc: Variant = res.get("chapter_radio", {})
+		if ch_rc is Dictionary and not (ch_rc as Dictionary).is_empty():
+			show_radio(str(ch_rc["body"]), str(ch_rc["speaker"]), str(ch_rc["title"]))
 		var msg := str(res.get("msg", "Done"))
-		if action_kind == "specialty":
+		if action_kind == "specialty" or action_kind == "kiln_fuel":
 			compass_pin_custom = false
 			hubs.compass_idx = 0
 		elif action_kind == "trade":
@@ -1377,6 +1432,11 @@ func _on_hangar_action(action_id: String) -> void:
 			res = fleet.buy_or_select_craft(cid, save, bay_builder)
 		if bool(res.get("ok", false)):
 			_swap_craft_visual(save.craft_id)
+			if mode == "foot" and sim != null and sim.pos.distance_to(FirstLightBay.MOORING) <= 65.0:
+				sim.pos = FirstLightBay.MOORING
+				sim.yaw = FirstLightBay.MOORING_YAW
+				sim.speed = 0.0
+				sim.wet = true
 			fleet.rebuild_from_save(save, bay_builder)
 	elif action_id.begins_with("route:"):
 		var parts := action_id.trim_prefix("route:").split(":")
@@ -1513,6 +1573,8 @@ func _on_visitor_action(action_id: String) -> void:
 		res = visitors.buy_fish_basket(save, true, clock)
 	elif action_id == "cook_meals":
 		res = visitors.cook_tavern_meals(save, bay_builder)
+	elif action_id == "barter_fuel_wood":
+		res = visitors.barter_fuel_drum(save)
 	elif action_id == "commuter_accept":
 		res = visitors.resolve_commuter_offer("accept", save, bay_builder, bay)
 	elif action_id == "commuter_defer":
@@ -1649,6 +1711,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_Y] = Input.is_physical_key_pressed(KEY_Y)
 	keys[KEY_I] = Input.is_physical_key_pressed(KEY_I)
 	keys[KEY_O] = Input.is_physical_key_pressed(KEY_O)
+	keys[KEY_P] = Input.is_physical_key_pressed(KEY_P)
 	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
 	keys[KEY_M] = Input.is_physical_key_pressed(control_settings.key_for("chart_table"))
 	keys[KEY_Z] = Input.is_physical_key_pressed(KEY_Z)
@@ -1717,6 +1780,8 @@ func step_input(dt: float, input: Dictionary) -> void:
 			_on_visitor_action("barter_fish_wood")
 		if pressed.has(KEY_O):
 			_on_visitor_action("cook_meals")
+		if pressed.has(KEY_P):
+			_on_visitor_action("barter_fuel_wood")
 		if pressed.has(KEY_Y) and not (save.pending_commuter as Dictionary).is_empty():
 			_on_visitor_action("commuter_accept")
 		if pressed.has(KEY_U) and not (save.pending_commuter as Dictionary).is_empty():
@@ -1753,6 +1818,11 @@ func step_input(dt: float, input: Dictionary) -> void:
 		elif active_hub_id == "wrens":
 			keys_map.append("lock_quote")
 			keys_map.append("repair_frame")
+		elif active_hub_id == "kiln":
+			keys_map.append("lock_quote")
+			keys_map.append("repair_frame")
+			keys_map.append("kiln_divert")
+			keys_map.append("kiln_fuel")
 		for i in keys_map.size():
 			if pressed.has(KEY_1 + i):
 				_on_hub_action(keys_map[i])
@@ -3058,6 +3128,10 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				if not WrensLayout.near_funicular(pilot_walk.pos, 2.8).is_empty():
 					if _try_ride_zipline_or_lift():
 						return
+			elif hubs != null and pilot_walk.travel_state == "ground" and KilnLayout.is_at_kiln_precinct(pilot_walk.pos):
+				if KilnLayout.near_ada_door(pilot_walk.pos, 6.2):
+					_set_hub_open(true, NeighbourHubs._by_id("kiln"))
+					return
 			elif hubs != null and pilot_walk.travel_state == "ground":
 				var nh: Dictionary = hubs.nearest_hub(pilot_walk.pos)
 				if not nh.is_empty():
@@ -3189,10 +3263,82 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				pilot_walk.grounded = true
 				pilot_walk.position = pilot_walk.pos
 			var w_nm := WrensLayout.surface_name(pilot_walk.pos)
-			var s_nm := w_nm if not w_nm.is_empty() else FirstLightBay.surface_name(pilot_walk.pos)
+			var k_nm := KilnLayout.surface_name(pilot_walk.pos)
+			var s_nm := w_nm if not w_nm.is_empty() else (k_nm if not k_nm.is_empty() else FirstLightBay.surface_name(pilot_walk.pos))
 			pilot_walk.surface_name = s_nm if not s_nm.is_empty() else "Built Wharf"
 	if build_mode:
 		_update_build_ghost()
+
+func _kiln_casting_state() -> String:
+	return str((save.kiln_tow as Dictionary).get("casting_state", "floating")) if save != null else "floating"
+
+func _kiln_casting_pos() -> Vector3:
+	if save == null:
+		return KilnLayout.CASTING_START_POS
+	var arr: Variant = (save.kiln_tow as Dictionary).get("pos", [KilnLayout.CASTING_START_POS.x, 0.9, KilnLayout.CASTING_START_POS.z])
+	if arr is Array and (arr as Array).size() == 3:
+		return Vector3(float(arr[0]), 0.9, float(arr[2]))
+	return KilnLayout.CASTING_START_POS
+
+func _set_kiln_casting_pos(p: Vector3) -> void:
+	if save == null:
+		return
+	save.kiln_tow["pos"] = [p.x, 0.9, p.z]
+
+func _near_floating_kiln_casting(v_pos: Vector3) -> bool:
+	if _kiln_casting_state() != "floating":
+		return false
+	var cp := _kiln_casting_pos()
+	return Vector2(v_pos.x - cp.x, v_pos.z - cp.z).length() <= KilnLayout.CASTING_GRAPPLE_RANGE
+
+func _is_towing_kiln_casting(veh: String) -> bool:
+	return _kiln_casting_state() == "towed" and str((save.kiln_tow as Dictionary).get("towed_by", "")) == veh
+
+func _kiln_casting_delivery_ready(veh: String, v_pos: Vector3, v_speed: float) -> bool:
+	if not _is_towing_kiln_casting(veh) or v_speed > TRADE_DOCK_SPEED + 2.5:
+		return false
+	return Vector2(v_pos.x - KilnLayout.SLIP_WATER_ANCHOR.x, v_pos.z - KilnLayout.SLIP_WATER_ANCHOR.z).length() <= KilnLayout.CASTING_DELIVERY_RANGE
+
+func _try_kiln_casting_grapple_or_release(veh: String, v_pos: Vector3, v_speed: float, wet_ok: bool) -> Dictionary:
+	if save == null:
+		return {"ok": false}
+	if _is_towing_kiln_casting(veh):
+		var cp := _kiln_casting_pos()
+		save.kiln_tow["casting_state"] = "floating"
+		save.kiln_tow["towed_by"] = ""
+		_set_kiln_casting_pos(cp)
+		audio_cues.sound("mooring")
+		flash("Released Ada's Feed-Pump Casting at (%.0f, %.0f) — return anytime to re-grapple." % [cp.x, cp.z])
+		_save_now()
+		return {"ok": true, "mode": "casting_release"}
+	if _kiln_casting_state() == "floating" and wet_ok and v_speed <= 14.0 and _near_floating_kiln_casting(v_pos):
+		save.kiln_tow["casting_state"] = "towed"
+		save.kiln_tow["towed_by"] = veh
+		audio_cues.sound("mooring")
+		flash("Grappled Ada's Lost Feed-Pump Casting! Tow east to Ada's Quay [F Deliver · Shift Release].")
+		_save_now()
+		return {"ok": true, "mode": "casting_grapple"}
+	return {"ok": false}
+
+func _try_deliver_kiln_casting(veh: String, v_pos: Vector3, v_speed: float) -> bool:
+	if hubs == null or not _kiln_casting_delivery_ready(veh, v_pos, v_speed):
+		return false
+	var op_id := "op_kiln_cast_%d" % save.next_lot_id
+	save.next_lot_id += 1
+	var res: Dictionary = hubs.deliver_kiln_towed_casting(save, veh, clock, op_id)
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		if bool(res.get("pump_started", false)):
+			audio_cues.sound("horn")
+		var ch_rc: Variant = res.get("chapter_radio", {})
+		if ch_rc is Dictionary and not (ch_rc as Dictionary).is_empty():
+			show_radio(str(ch_rc["body"]), str(ch_rc["speaker"]), str(ch_rc["title"]))
+		_sync_vessel_cargo_visuals()
+		flash(str(res.get("msg", "Delivered Feed-Pump Casting to Ada's Quay!")))
+		_save_now()
+		return true
+	flash(str(res.get("reason", "")))
+	return false
 
 func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	if pressed.has(KEY_E):
@@ -3200,10 +3346,22 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			_unload_skiff_cargo()
 		if step_ashore():
 			return
+	if pressed.has(KEY_SHIFT) and skiff != null:
+		if _is_towing_kiln_casting("skiff") or _near_floating_kiln_casting(skiff.pos):
+			var ct_b := _try_kiln_casting_grapple_or_release("skiff", skiff.pos, absf(skiff.speed), true)
+			if bool(ct_b.get("ok", false)):
+				return
 	if pressed.has(KEY_R) and skiff != null:
 		_try_rig_interact_at(skiff.pos, 26.0, 16.0)
 		return
 	if pressed.has(KEY_F) and skiff != null:
+		if _kiln_casting_delivery_ready("skiff", skiff.pos, absf(skiff.speed)):
+			if _try_deliver_kiln_casting("skiff", skiff.pos, absf(skiff.speed)):
+				return
+		if _near_floating_kiln_casting(skiff.pos):
+			var ct_bf := _try_kiln_casting_grapple_or_release("skiff", skiff.pos, absf(skiff.speed), true)
+			if bool(ct_bf.get("ok", false)):
+				return
 		if save.has_vehicle_cargo("skiff") and _regional_unload_ready():
 			_unload_regional("skiff")
 			return
@@ -3236,8 +3394,10 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				return
 	var power := float(input.get("walk", input.get("power", 0.0)))
 	var turn := float(input.get("walk_turn", input.get("turn", 0.0)))
-	var surge := bool(input.get("sprint", false)) or bool(input.get("keys", {}).get(KEY_SHIFT, false))
+	var surge := (bool(input.get("sprint", false)) or bool(input.get("keys", {}).get(KEY_SHIFT, false))) and not _is_towing_kiln_casting("skiff")
 	skiff.tick(dt, power, turn, surge, shore.aircraft_motion if shore != null else Callable())
+	if _is_towing_kiln_casting("skiff"):
+		skiff.speed = clampf(skiff.speed, -5.5, 9.5)
 	skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
 	pilot_walk.sync_seated_boat(skiff.seat_anchor.global_transform, skiff.speed, dt)
 
@@ -3323,6 +3483,10 @@ func _step_carrier(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				audio_cues.sound("cannon")
 
 func _fire_craft_harpoon() -> Dictionary:
+	if _is_towing_kiln_casting("craft") or (sim.wet and _near_floating_kiln_casting(sim.pos)):
+		var k_tow := _try_kiln_casting_grapple_or_release("craft", sim.pos, sim.speed, sim.wet)
+		if bool(k_tow.get("ok", false)):
+			return k_tow
 	var fwd := Vector3(sin(sim.yaw) * cos(sim.pitch), sin(sim.pitch), -cos(sim.yaw) * cos(sim.pitch)).normalized()
 	# 1) Strike 195 m Sky-Dreadnought "The Ironhook" (balloons / dorsal flak / belly vault) outside Sunbreak Truce!
 	if not save.peaceful_harbour and fortress.boss_alive and sim.pos.distance_to(fortress.boss_pos) <= 245.0:
@@ -3425,6 +3589,13 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		if bool(h_out.get("ok", false)) or bool(h_out.get("handled", false)) or bool(h_out.get("truce", false)):
 			return
 	if pressed.has(KEY_F):
+		if _kiln_casting_delivery_ready("craft", sim.pos, sim.speed):
+			if _try_deliver_kiln_casting("craft", sim.pos, sim.speed):
+				return
+		if sim.wet and _near_floating_kiln_casting(sim.pos):
+			var kt_cf := _try_kiln_casting_grapple_or_release("craft", sim.pos, sim.speed, sim.wet)
+			if bool(kt_cf.get("ok", false)):
+				return
 		if save.has_vehicle_cargo("craft") and _regional_unload_ready():
 			_unload_regional("craft")
 			return
@@ -3495,7 +3666,15 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 	var nose := float(input.get("nose", 0.0))
 	var turn := float(input.get("turn", 0.0))
 	sim.cargo_kg = REGIONAL_CARGO_KG if save.has_vehicle_cargo("craft") else 0.0
-	sim.tick(dt, power, nose, turn, false, drift, 0.0, shore.aircraft_motion, runway_y)
+	var kiln_tow_drag: float = (1.8 + 0.14 * float(sim.speed)) if (_is_towing_kiln_casting("craft") and bool(sim.wet)) else 0.0
+	sim.tick(dt, power, nose, turn, false, drift, kiln_tow_drag, shore.aircraft_motion, runway_y)
+	if _is_towing_kiln_casting("craft") and not sim.wet and sim.pos.y > 4.5:
+		var cp_air := _kiln_casting_pos()
+		save.kiln_tow["casting_state"] = "floating"
+		save.kiln_tow["towed_by"] = ""
+		_set_kiln_casting_pos(cp_air)
+		flash("Tow line parted on liftoff — Feed-Pump Casting stayed afloat at (%.0f, %.0f)." % [cp_air.x, cp_air.z])
+		_save_now()
 	if sim.on_deck and carrier.is_on_deck(sim.pos):
 		sim.pos = carrier.carry_point(sim.pos)
 		sim.yaw = wrapf(sim.yaw + float(carrier.last_yaw_delta), -PI, PI)
@@ -3615,6 +3794,18 @@ func _step_world(dt: float) -> void:
 				hub_panel.sync_from(NeighbourHubs._by_id(active_hub_id), save, visitors.max_berths(bay_builder) if visitors != null else 1, clock, _regional_vehicle(), hubs)
 		hubs.sync_boom_beacons(clock)
 		hubs.sync_hub_visuals(save, clock, dt)
+	if save != null and _kiln_casting_state() == "towed":
+		var tb := str((save.kiln_tow as Dictionary).get("towed_by", ""))
+		var anchor_v: Vector3 = sim.pos if tb == "craft" else (skiff.pos if tb == "skiff" and skiff != null else Vector3.ZERO)
+		if anchor_v != Vector3.ZERO:
+			var cp_now := _kiln_casting_pos()
+			var diff_xz := Vector3(cp_now.x - anchor_v.x, 0.0, cp_now.z - anchor_v.z)
+			var d_tow := diff_xz.length()
+			if d_tow > KilnLayout.TOW_ROPE_LEN:
+				var pulled := Vector3(anchor_v.x, 0.9, anchor_v.z) + diff_xz.normalized() * KilnLayout.TOW_ROPE_LEN
+				var cand := cp_now.lerp(pulled, clampf(dt * 8.5, 0.0, 1.0))
+				if shore == null or not shore.pod_inside_shore(Vector3(cand.x, 1.2, cand.z)):
+					_set_kiln_casting_pos(cand)
 	if wrens_grotto != null:
 		if mode == "foot" and pilot_walk != null and pilot_walk.zip_active and pilot_walk.zip_kind == "lift" and WrensLayout.is_at_wrens_precinct(pilot_walk.pos):
 			wrens_grotto.set_lift_override(pilot_walk.pos.y)
@@ -3874,7 +4065,23 @@ func _sync_world_views(dt: float) -> void:
 		var ap: AnimationPlayer = hp.get("anim") as AnimationPlayer
 		if ap != null and is_instance_valid(ap):
 			ap.advance(dt * 0.90)
-	(hub_views["KilnBay"] as Node3D).call("sync", clock)
+	if kiln_bay != null and kiln_bay.has_method("sync_kiln_state"):
+		var khs_v: Dictionary = save.hub_states.get("kiln", {}) if save != null else {}
+		var c_st := _kiln_casting_state()
+		var tb_v := str((save.kiln_tow as Dictionary).get("towed_by", "")) if save != null else ""
+		var t_anc: Vector3 = (sim.pos as Vector3) if (c_st == "towed" and tb_v == "craft") else ((skiff.pos as Vector3) if (c_st == "towed" and tb_v == "skiff" and skiff != null) else Vector3.ZERO)
+		kiln_bay.sync_kiln_state(
+			clock,
+			bool(khs_v.get("pump_repaired", false)),
+			int(khs_v.get("ore_bins", 2)),
+			bool(khs_v.get("fuel_divert", false)),
+			int(khs_v.get("fuel_hulk_drums", 2)),
+			c_st,
+			_kiln_casting_pos(),
+			t_anc
+		)
+	else:
+		(hub_views["KilnBay"] as Node3D).call("sync", clock)
 	(hub_views["FarLantern"] as Node3D).call("sync", clock)
 	(hub_views["PortOrlov"] as Node3D).call("sync", clock, false)
 	(hub_views["BentProp"] as Node3D).call("sync", clock, dt)
@@ -4219,6 +4426,13 @@ func _update_hud(dt: float) -> void:
 								primary = p_wfun
 							else:
 								secondary.append(p_wfun)
+					elif KilnLayout.is_at_kiln_precinct(pilot_walk.pos):
+						if KilnLayout.near_ada_door(pilot_walk.pos, 6.2):
+							var p_ada := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Enter Ada's Works (Ore, Feed Pump & Fuel Still)"}
+							if primary.is_empty():
+								primary = p_ada
+							else:
+								secondary.append(p_ada)
 					else:
 						var nh_foot: Dictionary = hubs.nearest_hub(pilot_walk.pos)
 						if not nh_foot.is_empty():
@@ -4268,7 +4482,11 @@ func _update_hud(dt: float) -> void:
 	elif mode == "boat":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		var dock := hubs.nearest_hub(skiff.pos)
-		if not regional_cargo.is_empty() and _regional_unload_ready():
+		if _kiln_casting_delivery_ready("skiff", skiff.pos, absf(skiff.speed)):
+			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Deliver Feed-Pump Casting to Ada's Quay"}
+		elif _near_floating_kiln_casting(skiff.pos):
+			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Grapple Ada's Lost Feed-Pump Casting"}
+		elif not regional_cargo.is_empty() and _regional_unload_ready():
 			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Unload %s at First Light" % regional_cargo}
 		elif skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Unload %d Brass Wreck Crate" % skiff.cargo_count}
@@ -4285,6 +4503,8 @@ func _update_hud(dt: float) -> void:
 			var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
 			if spot.is_empty():
 				spot = WrensLayout.step_ashore_spot(skiff.pos, 28.0)
+			if spot.is_empty():
+				spot = KilnLayout.step_ashore_spot(skiff.pos, 36.0)
 			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:
 				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step ashore at %s" % str(spot.get("name", "Barnacle Jack’s"))}
 			elif not dock.is_empty():
@@ -4293,10 +4513,16 @@ func _update_hud(dt: float) -> void:
 				coach = "[N] Select a port · Follow its bearing and ease off the motor before trading"
 		if _near_first_light_berth(skiff.pos, 16.0):
 			secondary.append({"key": KEY_L, "key_label": "L", "verb": "Load Skiff Parcel"})
+		if _is_towing_kiln_casting("skiff"):
+			secondary.append({"key": KEY_SHIFT, "key_label": "Shift", "verb": "Release Towed Casting"})
 		if skiff != null and logistics != null:
 			var ep_b := logistics.nearest_endpoint(skiff.pos, 26.0, 16.0)
 			if not ep_b.is_empty():
 				secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_b["label"])})
+	elif _kiln_casting_delivery_ready("craft", sim.pos, sim.speed):
+		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Deliver Feed-Pump Casting to Ada's Quay"}
+	elif sim.wet and _near_floating_kiln_casting(sim.pos):
+		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Grapple Ada's Lost Feed-Pump Casting [Shift/F]"}
 	elif not regional_cargo.is_empty() and _regional_unload_ready():
 		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Unload %s at First Light" % regional_cargo}
 	elif not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
@@ -4323,14 +4549,18 @@ func _update_hud(dt: float) -> void:
 			ashore_verb = "Step onto Wren's Crown Strip"
 		elif not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty():
 			ashore_verb = "Step ashore at Wren's Sea-Cave Pier"
+		elif not KilnLayout.step_ashore_spot(sim.pos, 36.0).is_empty():
+			ashore_verb = "Step ashore at Kiln Engine Quay Dock"
 		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": ashore_verb}
 	elif hubs != null and sim.wet and sim.speed > TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_fast := hubs.nearest_hub(sim.pos)
 		coach = "Ease throttle below %d km/h to trade at %s [F]" % [roundi(TRADE_DOCK_SPEED * 3.6), str(nh_fast["name"])]
 	elif sim.wet and sim.speed < 9.0:
 		coach = "Taxi alongside a dock or beach, then slow below %d km/h to step ashore" % roundi(STEP_ASHORE_SPEED * 3.6)
+	if mode == "craft" and _is_towing_kiln_casting("craft"):
+		secondary.append({"key": KEY_SHIFT, "key_label": "Shift", "verb": "Release Towed Casting"})
 	if mode == "craft" and can_step_ashore() and int(primary.get("key", 0)) != KEY_E:
-		var step_v := "Step onto Wren's Sea-Cave Pier" if not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty() else ("Step onto Wren's Crown Strip" if (sim.on_deck and WrensLayout.is_on_crown_strip(sim.pos)) else "Step ashore")
+		var step_v := "Step onto Wren's Sea-Cave Pier" if not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty() else ("Step onto Wren's Crown Strip" if (sim.on_deck and WrensLayout.is_on_crown_strip(sim.pos)) else ("Step ashore at Kiln Quay" if not KilnLayout.step_ashore_spot(sim.pos, 36.0).is_empty() else "Step ashore"))
 		secondary.append({"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": step_v})
 	if mode == "craft" and sim.wet and sim.speed <= TRADE_DOCK_SPEED and _near_first_light_berth(sim.pos, 22.0):
 		secondary.append({"key": KEY_L, "key_label": "L", "verb": "Load %s Parcel" % active_craft_name()})

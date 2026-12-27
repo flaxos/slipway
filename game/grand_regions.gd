@@ -397,7 +397,7 @@ func _build_caldera_hot_springs() -> void:
 		["CalderaNorthEastPeak", Vector3(c.x + 410.0, -6.0, c.z - 420.0), 220.0, 210.0, 462.0, -0.35, 7202],
 		["CalderaEastBastion", Vector3(c.x + 580.0, -6.0, c.z + 90.0), 230.0, 240.0, 418.0, 0.45, 7203],
 		["CalderaSouthEastButtress", Vector3(c.x + 260.0, -6.0, c.z + 520.0), 210.0, 185.0, 385.0, -0.20, 7204],
-		["CalderaWestSentinel", Vector3(c.x - 620.0, -6.0, c.z - 280.0), 185.0, 165.0, 355.0, 0.60, 7205],
+		["CalderaWestSentinel", Vector3(c.x - 620.0, -6.0, c.z - 540.0), 185.0, 165.0, 355.0, 0.60, 7205],
 		["SulfurRimMesa", Vector3(Biomes.SULFUR_SPRING.x - 290.0, -6.0, Biomes.SULFUR_SPRING.z - 220.0), 175.0, 155.0, 330.0, 0.15, 7206],
 		["AmberRimMesa", Vector3(Biomes.AMBER_SPRING.x + 280.0, -6.0, Biomes.AMBER_SPRING.z + 240.0), 170.0, 160.0, 315.0, -0.45, 7207],
 	]

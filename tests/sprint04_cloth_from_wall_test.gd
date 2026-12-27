@@ -375,8 +375,8 @@ func _part_a_deterministic_probes() -> void:
 	bad_lqp["bay"]["hub_states"] = {"wrens": {"inbound_committed": 1, "locked_quote": {"op_id": "q_hi", "price": 999, "expires_at": 300.0, "qty": 1}}}
 	_check(not v.restore(bad_lqp), "BaySave rejects inflated locked_quote price > 36 on Wren's")
 	var bad_lqh := base_payload.duplicate(true)
-	bad_lqh["bay"]["hub_states"] = {"kiln": {"inbound_committed": 1, "locked_quote": {"op_id": "q_k", "price": 20, "expires_at": 300.0, "qty": 1}}}
-	_check(not v.restore(bad_lqh), "BaySave rejects locked_quote on unsupported hub (kiln)")
+	bad_lqh["bay"]["hub_states"] = {"orlov": {"inbound_committed": 1, "locked_quote": {"op_id": "q_o", "price": 20, "expires_at": 300.0, "qty": 1}}}
+	_check(not v.restore(bad_lqh), "BaySave rejects locked_quote on unsupported hub (orlov)")
 	var bad_rs_j := base_payload.duplicate(true)
 	bad_rs_j["bay"]["hub_states"] = {"jacks": {"reserved_silk": 1, "inbound_committed": 1, "locked_quote": {"op_id": "q_j", "price": 32, "expires_at": 300.0, "qty": 1, "reserved_silk": 1}}}
 	_check(not v.restore(bad_rs_j), "BaySave rejects reserved_silk on non-Wren's hub")

@@ -485,6 +485,28 @@ func cook_tavern_meals(save, bay_builder) -> Dictionary:
 		"msg": "Tavern galley cooked 1 Fish Basket -> +%d hot shift meals (%d ready)!" % [MEALS_PER_BASKET, save.tavern_meals],
 	}
 
+const FUEL_BARTER_WOOD := 2
+
+func barter_fuel_drum(save) -> Dictionary:
+	## Sprint 05 · Mara barters replacement sealed capstan fuel drums for Driftwood (prevents fuel soft-lock!).
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if visitor_state != "docked":
+		return {"ok": false, "reason": "Wait for a trader to dock at your Fuel Dock to barter fuel drums."}
+	if int(save.fuel_drums) >= 999:
+		return {"ok": false, "reason": "Fuel drum rack full (999/999)"}
+	if int(save.resources.get("driftwood", 0)) < FUEL_BARTER_WOOD:
+		return {"ok": false, "reason": "Need %d Driftwood to barter 1 Sealed Fuel Drum with %s." % [FUEL_BARTER_WOOD, current_captain_name().get_slice(" (", 0)]}
+	save.resources["driftwood"] = int(save.resources["driftwood"]) - FUEL_BARTER_WOOD
+	save.fuel_drums = mini(999, int(save.fuel_drums) + 1)
+	return {
+		"ok": true,
+		"fuel_drums": int(save.fuel_drums),
+		"msg": "Bartered %d Driftwood with %s -> +1 Sealed Fuel Drum (%d drums, %d/12 capstan tokens)." % [
+			FUEL_BARTER_WOOD, current_captain_name(), int(save.fuel_drums), int(save.capstan_charges),
+		],
+	}
+
 func resolve_commuter_offer(choice: String, save, bay_builder, bay_node = null) -> Dictionary:
 	if save == null:
 		return {"ok": false, "reason": "No save"}

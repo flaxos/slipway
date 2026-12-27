@@ -123,7 +123,7 @@ class _ChartCanvas extends Control:
 
 		# 5 Authored Neighbour Hubs (with live Port Boom +35% golden double-halo on non-stock-curve hubs)
 		var boom_id: String = str(data.get("boom_hub_id", ""))
-		if boom_id in ["jacks", "wrens"]:
+		if boom_id in ["jacks", "wrens", "kiln"]:
 			boom_id = ""
 		for h in NeighbourHubs.HUBS:
 			var hid := str(h["id"])
@@ -395,7 +395,7 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 
 	var boom_hub_d: Dictionary = NeighbourHubs.boom_hub(clock)
 	var raw_boom_id: String = str(boom_hub_d["id"])
-	var boom_id: String = "" if raw_boom_id in ["jacks", "wrens"] else raw_boom_id
+	var boom_id: String = "" if raw_boom_id in ["jacks", "wrens", "kiln"] else raw_boom_id
 	var boom_left: int = ceili(NeighbourHubs.boom_time_left(clock))
 	_canvas.data = {
 		"player_pos": player_pos,

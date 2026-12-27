@@ -796,6 +796,7 @@ func _continue_sky_harbour(scene) -> void:
 	_takeoff_heading(resumed, -PI * 0.5, 118.0)  # Take off West cleanly out Kiln Caldera mouth
 	_fly_waypoint(resumed, c + Vector3(18.0, 112.0, -520.0), 80.0, 54.0, 4800)
 	await _land_on_runway(resumed, "first_light", 105.0)
+	_taxi_to(resumed, c + Vector3(24.0, 0.9, -12.0), 10.0, 4.0)
 	_taxi_to(resumed, c + Vector3(20.5, 0.9, 7.5), 5.0, 2.4)
 	_check(resumed.can_step_ashore(), "Albatross moored slowly enough alongside Wharf T-Head to step ashore")
 	_key(resumed, KEY_E)  # Step ashore BEFORE unloading to test Friction #2 on-foot unload!

@@ -15,6 +15,7 @@ const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums"]
 const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
@@ -24,6 +25,10 @@ const DRY_HOOK_STATES := ["unseen", "active", "complete"]
 const DRY_HOOK_METHODS := ["", "covered_davit", "cliff_lift"]
 const CLOTH_DOOR_STATES := ["unseen", "active", "complete"]
 const CLOTH_DOOR_METHODS := ["", "plank_delivery", "frame_repair"]
+const BELL_RIM_STATES := ["unseen", "active", "complete"]
+const BELL_RIM_METHODS := ["", "towed_casting", "local_casting"]
+const CASTING_STATES := ["floating", "towed", "delivered", "stored_stock"]
+const CAPSTAN_CHARGES_PER_DRUM := 12
 const SHIFT_SECONDS := 360.0
 const WORLD_LIMIT := 12000.0
 
@@ -75,7 +80,14 @@ var fish_seller_stock := 2     # finite fish baskets remaining on current reef f
 var fish_seller_next_clock := 155.0  # next deterministic reef fish-seller arrival/restock clock
 var pending_commuter: Dictionary = {}  # {id, name, role, job, status} awaiting player consent
 var settled_households: Array = []     # named settled households (1:1 subset of residents)
-var chapters: Dictionary = {}          # persistent fact-based chapter states (e.g. dry_hook)
+var chapters: Dictionary = {}          # persistent fact-based chapter states (e.g. dry_hook, cloth_over_door, bell_below_rim)
+var fuel_drums := 1                    # sealed fuel drums in home reserve (1 drum = 12 powered capstan transfers, Sprint 05)
+var capstan_charges := 12              # remaining powered transfer tokens in active capstan drum (0..12, Sprint 05)
+var kiln_tow: Dictionary = {           # persistent physical state of Ada's lost feed-pump casting (Sprint 05)
+	"casting_state": "floating",
+	"pos": [1037.0, 0.9, -257.0],
+	"towed_by": "",
+}
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
 var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (E2+)
 var sky_harbour_docked := false
@@ -137,6 +149,9 @@ func record() -> Dictionary:
 			"pending_commuter": pending_commuter.duplicate(true),
 			"settled_households": settled_households.duplicate(true),
 			"chapters": chapters.duplicate(true),
+			"fuel_drums": fuel_drums,
+			"capstan_charges": capstan_charges,
+			"kiln_tow": kiln_tow.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
 			"carrier_upgrades": carrier_upgrades.duplicate(),
 			"sky_harbour_docked": sky_harbour_docked,
@@ -339,7 +354,7 @@ func restore(data: Variant) -> bool:
 			var clean_items: Dictionary = {}
 			var total_u := 0
 			for rk in (raw_items as Dictionary):
-				if not rk is String or not str(rk) in RESOURCES:
+				if not rk is String or not str(rk) in CARGO_ITEMS:
 					return false
 				var qv: Variant = (raw_items as Dictionary)[rk]
 				if not _is_whole(qv) or int(qv) <= 0 or int(qv) > 64:
@@ -369,7 +384,7 @@ func restore(data: Variant) -> bool:
 				if not raw_ii is Dictionary:
 					return false
 				for ik in (raw_ii as Dictionary):
-					if not ik is String or not str(ik) in RESOURCES:
+					if not ik is String or not str(ik) in CARGO_ITEMS:
 						return false
 					var iq: Variant = (raw_ii as Dictionary)[ik]
 					if not _is_whole(iq) or int(iq) <= 0 or int(iq) > int(clean_items.get(str(ik), 0)):
@@ -424,20 +439,30 @@ func restore(data: Variant) -> bool:
 			var hd: Dictionary = hrec
 			if hd.has("washer_repaired") and typeof(hd["washer_repaired"]) != TYPE_BOOL:
 				return false
-			for bool_f in ["sample_claimed", "frame_broken", "refurbished"]:
+			for bool_f in ["sample_claimed", "frame_broken", "refurbished", "pump_repaired", "fuel_divert"]:
 				if hd.has(bool_f) and typeof(hd[bool_f]) != TYPE_BOOL:
 					return false
-			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk"]:
+			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk", "ore_bins", "fuel_hulk_drums"]:
 				if hd.has(int_f):
 					if not _is_whole(hd[int_f]) or int(hd[int_f]) < 0 or int(hd[int_f]) > 99999:
 						return false
 			if hd.has("silk_lots") and int(hd["silk_lots"]) > 4:
 				return false
+			if hd.has("ore_bins") and int(hd["ore_bins"]) > 4:
+				return false
+			if str(hid_k) == "kiln" and not bool(hd.get("pump_repaired", false)):
+				if hd.has("ore_bins") and int(hd["ore_bins"]) > 2:
+					return false
+				if bool(hd.get("fuel_divert", false)):
+					return false
+			if hd.has("fuel_hulk_drums") and int(hd["fuel_hulk_drums"]) > 12:
+				return false
 			if hd.has("timber_lots") and int(hd["timber_lots"]) > 4:
 				return false
 			if hd.has("open_orders") and int(hd["open_orders"]) > 3:
 				return false
-			if hd.has("budget") and int(hd["budget"]) > 260:
+			var max_hub_budget := 300 if str(hid_k) == "kiln" else 260
+			if hd.has("budget") and int(hd["budget"]) > max_hub_budget:
 				return false
 			if hd.has("weavers_active") and int(hd["weavers_active"]) > 2:
 				return false
@@ -459,12 +484,12 @@ func restore(data: Variant) -> bool:
 				if not raw_lq is Dictionary:
 					return false
 				if not (raw_lq as Dictionary).is_empty():
-					if not str(hid_k) in ["jacks", "wrens"]:
+					if not str(hid_k) in ["jacks", "wrens", "kiln"]:
 						return false
 					var lqd: Dictionary = raw_lq
 					if not lqd.get("op_id", "") is String or str(lqd.get("op_id", "")).is_empty():
 						return false
-					var max_lq_price := 45 if str(hid_k) == "jacks" else 36
+					var max_lq_price := 52 if str(hid_k) == "kiln" else (45 if str(hid_k) == "jacks" else 36)
 					if not _is_whole(lqd.get("price")) or int(lqd["price"]) < 1 or int(lqd["price"]) > max_lq_price:
 						return false
 					if not _is_num(lqd.get("expires_at")) or float(lqd["expires_at"]) < 0.0:
@@ -517,6 +542,11 @@ func restore(data: Variant) -> bool:
 				clean_hs["shifts_since_repair"] = int(hd.get("shifts_since_repair", 0))
 				clean_hs["reserved_silk"] = expected_rsilk
 				clean_hs["refurbished"] = bool(hd.get("refurbished", false))
+			if str(hid_k) == "kiln" or hd.has("pump_repaired") or hd.has("ore_bins"):
+				clean_hs["pump_repaired"] = bool(hd.get("pump_repaired", false))
+				clean_hs["ore_bins"] = int(hd.get("ore_bins", 2))
+				clean_hs["fuel_divert"] = bool(hd.get("fuel_divert", false))
+				clean_hs["fuel_hulk_drums"] = int(hd.get("fuel_hulk_drums", 2))
 			hstates_val[str(hid_k)] = clean_hs
 	var receipts_val: Array = []
 	var rcpt_sum := 0
@@ -546,7 +576,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var clean_ri: Dictionary = {}
 			for rk in (ritems as Dictionary):
-				if not rk is String or not str(rk) in RESOURCES or not _is_whole((ritems as Dictionary)[rk]) or int((ritems as Dictionary)[rk]) <= 0:
+				if not rk is String or not str(rk) in CARGO_ITEMS or not _is_whole((ritems as Dictionary)[rk]) or int((ritems as Dictionary)[rk]) <= 0:
 					return false
 				clean_ri[str(rk)] = int((ritems as Dictionary)[rk])
 			rcpt_sum += int(rrd["gross"])
@@ -681,11 +711,14 @@ func restore(data: Variant) -> bool:
 			var ct_s := str(c_tgt)
 			if not ct_s.is_empty() and not (ct_s.begins_with("piece:") or ct_s.begins_with("site:") or ct_s.begins_with("node:") or ct_s.begins_with("outpost:")):
 				return false
+			if crd.has("powered_token") and typeof(crd["powered_token"]) != TYPE_BOOL:
+				return false
 			crane_val[str(ceid)] = {
 				"angle": float(c_ang),
 				"suspended_load": str(sload),
 				"target_eid": ct_s,
 				"swing_progress": float(c_prog),
+				"powered_token": bool(crd.get("powered_token", false)) if not str(sload).is_empty() else false,
 			}
 	var rl_val := []
 	if b.has("rig_links"):
@@ -708,6 +741,8 @@ func restore(data: Variant) -> bool:
 				return false
 			if float(progress) < 0.0 or float(progress) > 1.0:
 				return false
+			if ld.has("powered_token") and typeof(ld["powered_token"]) != TYPE_BOOL:
+				return false
 			seen_lids[str(ld["id"])] = true
 			rl_val.append({
 				"id": str(ld["id"]),
@@ -715,6 +750,7 @@ func restore(data: Variant) -> bool:
 				"to_id": str(ld["to_id"]),
 				"progress": float(progress),
 				"carrying": cargo,
+				"powered_token": bool(ld.get("powered_token", false)) if not str(cargo).is_empty() else false,
 			})
 	var nb_val: Dictionary = {}
 	if b.has("node_buffers"):
@@ -1043,8 +1079,67 @@ func restore(data: Variant) -> bool:
 					"method": str(cdm),
 					"commissioned_clock": float(cdc),
 				}
+			elif str(ch_k) == "bell_below_rim":
+				var brs: Variant = chd.get("state", "unseen")
+				var brm: Variant = chd.get("method", "")
+				var brc: Variant = chd.get("commissioned_clock", 0.0)
+				if not brs is String or not str(brs) in BELL_RIM_STATES:
+					return false
+				if not brm is String or not str(brm) in BELL_RIM_METHODS:
+					return false
+				if not _is_num(brc) or float(brc) < 0.0:
+					return false
+				if str(brs) == "complete":
+					if str(brm).is_empty() or float(brc) > clk_f + 0.1:
+						return false
+					if not hstates_val.has("kiln") or not bool((hstates_val["kiln"] as Dictionary).get("pump_repaired", false)):
+						return false
+				elif str(brs) == "unseen":
+					if not str(brm).is_empty() or float(brc) > 0.0:
+						return false
+				else:
+					if float(brc) > 0.0:
+						return false
+				chap_val["bell_below_rim"] = {
+					"state": str(brs),
+					"method": str(brm),
+					"commissioned_clock": float(brc),
+				}
 			else:
 				return false
+	var fdr_val := 1
+	if b.has("fuel_drums"):
+		if not _is_whole(b["fuel_drums"]) or int(b["fuel_drums"]) < 0 or int(b["fuel_drums"]) > 999:
+			return false
+		fdr_val = int(b["fuel_drums"])
+	var cap_ch_val := CAPSTAN_CHARGES_PER_DRUM
+	if b.has("capstan_charges"):
+		if not _is_whole(b["capstan_charges"]) or int(b["capstan_charges"]) < 0 or int(b["capstan_charges"]) > CAPSTAN_CHARGES_PER_DRUM:
+			return false
+		cap_ch_val = int(b["capstan_charges"])
+	var ktow_val: Dictionary = {"casting_state": "floating", "pos": [1037.0, 0.9, -257.0], "towed_by": ""}
+	if b.has("kiln_tow"):
+		var raw_kt: Variant = b["kiln_tow"]
+		if not raw_kt is Dictionary:
+			return false
+		var ktd: Dictionary = raw_kt
+		var kcs: Variant = ktd.get("casting_state", "floating")
+		var ktb: Variant = ktd.get("towed_by", "")
+		if not kcs is String or not str(kcs) in CASTING_STATES:
+			return false
+		if not ktb is String or not str(ktb) in ["", "craft", "skiff"]:
+			return false
+		if (str(kcs) == "towed") != (not str(ktb).is_empty()):
+			return false
+		if str(ktb) == "skiff" and sk_val.is_empty():
+			return false
+		var kpos: Variant = _vec3(ktd.get("pos", [1037.0, 0.9, -257.0]))
+		if kpos == null:
+			return false
+		if str(kcs) in ["delivered", "stored_stock"] and (not hstates_val.has("kiln") or not bool((hstates_val["kiln"] as Dictionary).get("pump_repaired", false))):
+			return false
+		var kv: Vector3 = kpos as Vector3
+		ktow_val = {"casting_state": str(kcs), "pos": [kv.x, kv.y, kv.z], "towed_by": str(ktb)}
 	var sr_val: Array = []
 	if b.has("supply_routes"):
 		if not b["supply_routes"] is Array:
@@ -1129,6 +1224,9 @@ func restore(data: Variant) -> bool:
 	pending_commuter = pcom_val
 	settled_households = shh_val
 	chapters = chap_val
+	fuel_drums = fdr_val
+	capstan_charges = cap_ch_val
+	kiln_tow = ktow_val
 	supply_routes = sr_val
 	carrier_upgrades = cu_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
