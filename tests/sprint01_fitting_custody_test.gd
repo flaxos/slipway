@@ -184,7 +184,7 @@ func _verify_deterministic_probes() -> void:
 	qv.skiff = {"x": 0.0, "z": 0.0, "yaw": 0.0, "cargo": 0}
 	qv.resources["fittings"] = 2
 	qv.resources["planks"] = 2
-	_check(not bool(hubs.lock_quote("orlov", qv, 100.0)["ok"]), "Unsupported hubs reject quote lock instead of creating phantom reservations")
+	_check(not bool(hubs.lock_quote("unknown_port", qv, 100.0)["ok"]), "Unsupported hubs reject quote lock instead of creating phantom reservations")
 	var lq := hubs.lock_quote("jacks", qv, 100.0, 180.0, "lock_probe_1")
 	_check(bool(lq["ok"]) and int(lq["price"]) == 40 and int(qv.hub_states["jacks"]["inbound_committed"]) == 1,
 		"Quote lock reserves 40 scrip and increments inbound_committed")

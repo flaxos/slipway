@@ -27,6 +27,8 @@ var orlov_af_beacon: Node3D
 var refinery_steam: Array[Sprite3D] = []
 var funicular_start := Vector3.ZERO
 var funicular_top := Vector3.ZERO
+var orlov_awnings: Array[Node3D] = []
+var orlov_exchange_sign: Label3D
 
 func _crag(parent: Node3D, idx: int, pos: Vector3, scale_v: Vector3, rot_v := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -68,6 +70,7 @@ func _ready() -> void:
 
 	world.place_sign(slip + Vector3(-18.0, 14.5, -24.0), "PORT ORLOV · SEA CAVE")
 	world.place_sign(Region.ORLOV_MAST + Vector3(0.0, 11.0, 0.0), "ORLOV CROWN MAST")
+	_build_orlov_market_awnings()
 
 func block(at: Vector3, size: Vector3, tint: Color) -> void:
 	world.box(self, size, at, tint)
@@ -298,6 +301,35 @@ func puff() -> Sprite3D:
 	sp.pixel_size = 0.55
 	add_child(sp)
 	return sp
+
+func _build_orlov_market_awnings() -> void:
+	var slip := Region.ORLOV_SLIP
+	orlov_awnings.clear()
+	var silk_cols := [Color("#d99c42"), Color("#c95a3d"), Color("#e8c36e"), Color("#3e8582")]
+	for ai in 4:
+		var aw := Node3D.new()
+		aw.position = slip + Vector3(-28.8, 3.6, -26.5 + float(ai) * 4.8)
+		add_child(aw)
+		# Timber canopy posts + stretched Caldera Silk market awning + warm stall lantern
+		for sz in [-1.8, 1.8]:
+			world.barrel(aw, 0.09, 0.11, 3.0, Vector3(0.0, -0.3, sz), Palette.TIMBER, 6)
+		var cloth: MeshInstance3D = world.box(aw, Vector3(5.6, 0.22, 4.4), Vector3(0.8, 1.35, 0.0), silk_cols[ai % silk_cols.size()])
+		cloth.rotation.z = -0.22
+		world.box(aw, Vector3(0.46, 0.50, 0.46), Vector3(2.4, 0.78, 0.0), Palette.LANTERN, true)
+		aw.visible = false
+		orlov_awnings.append(aw)
+	orlov_exchange_sign = world.place_sign(slip + Vector3(-31.0, 10.6, -19.0), "ORLOV SILK EXCHANGE\nAWNINGS 0/4")
+	orlov_exchange_sign.font_size = 28
+	orlov_exchange_sign.pixel_size = 0.009
+	orlov_exchange_sign.outline_size = 8
+	orlov_exchange_sign.outline_modulate = Color("#12191c")
+
+func sync_orlov_state(clock: float, cormorant_moored_here: bool, awnings_built: int, open_orders: int, quote_price: int) -> void:
+	sync(clock, cormorant_moored_here)
+	for ai in orlov_awnings.size():
+		orlov_awnings[ai].visible = (ai < awnings_built)
+	if orlov_exchange_sign != null:
+		orlov_exchange_sign.text = "ORLOV SILK EXCHANGE\nAWNINGS %d/4 · %ds (%d ORDERS)" % [awnings_built, quote_price, open_orders]
 
 func sync(clock: float, cormorant_moored_here: bool) -> void:
 	# Smooth counterbalanced twin-track funicular motion

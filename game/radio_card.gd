@@ -55,6 +55,16 @@ const CAST := {
 		"skin": Color("#cf9a78"),
 		"prop": "visor",
 	},
+	"tessa": {
+		"name": "Tessa",
+		"role": "Harbormaster · Far Lantern Raft",
+		"accent": Color("#66c4b8"),
+		"coat": Color("#3b6e6c"),
+		"hat": Color("#c89342"),
+		"hair": Color("#4a3428"),
+		"skin": Color("#e0b692"),
+		"prop": "souwester",
+	},
 	"mara": {
 		"name": "Mara",
 		"role": "Ferry Skipper · Cinder Bell",

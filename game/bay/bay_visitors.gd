@@ -1060,16 +1060,27 @@ func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 		return
 	var harbour_active: bool = bay_builder != null and int(bay_builder.completed_count()) >= 1
 	var away_pos := FISH_SELLER_POS + Vector3(48.0, 0.0, -58.0)
+	var rc: Dictionary = save.reef_circuit
+	var reef_delayed := bool(rc.get("missed_delivery", false))
 	if fish_seller_state == "away":
-		if harbour_active and clock >= float(save.fish_seller_next_clock):
+		if harbour_active and clock >= float(save.fish_seller_next_clock) and not reef_delayed:
 			if int(save.fish_seller_stock) <= 0:
 				var extra_ord := mini(2, (save.settled_households as Array).size())
-				save.fish_seller_stock = mini(4, 2 + extra_ord)
-			fish_seller_state = "approaching"
-			fish_seller_progress = 0.0
-			fish_seller_pos = away_pos
-			if _fish_skiff_root != null:
-				_fish_skiff_root.visible = true
+				var fl_hs: Dictionary = save.hub_states.get("far_lantern", {})
+				if bool(fl_hs.get("second_pontoon", false)) or str(fl_hs.get("berth_priority", "unassigned")) == "ferry":
+					extra_ord = mini(2, extra_ord + 1)
+				var want := mini(4, 2 + extra_ord)
+				var atoll_avail := maxi(0, int(rc.get("atoll_baskets", 4)))
+				var drawn := mini(want, atoll_avail)
+				rc["atoll_baskets"] = maxi(0, atoll_avail - drawn)
+				save.reef_circuit = rc
+				save.fish_seller_stock = drawn
+			if int(save.fish_seller_stock) > 0:
+				fish_seller_state = "approaching"
+				fish_seller_progress = 0.0
+				fish_seller_pos = away_pos
+				if _fish_skiff_root != null:
+					_fish_skiff_root.visible = true
 	elif fish_seller_state == "approaching":
 		fish_seller_progress = minf(1.0, fish_seller_progress + dt * 0.28)
 		fish_seller_pos = away_pos.lerp(FISH_SELLER_POS, fish_seller_progress)
@@ -1279,7 +1290,10 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 		save.served_shifts_streak = int(save.served_shifts_streak) + 1
 		save.missed_shifts_streak = 0
 		last_shift_summary = "Shift #%d served (%d crew fed, %d visitor portions · streak %d)." % [save.shift_index, meals_served, last_shift_visitor_meals, save.served_shifts_streak]
-		if int(save.served_shifts_streak) >= 2 and n_res < acc:
+		var fl_hs_c: Dictionary = save.hub_states.get("far_lantern", {})
+		var fl_ferry_on := bool(fl_hs_c.get("second_pontoon", false)) or str(fl_hs_c.get("berth_priority", "")) == "ferry"
+		var need_streak := 1 if fl_ferry_on else 2
+		if int(save.served_shifts_streak) >= need_streak and n_res < acc:
 			var cur_pc: Dictionary = save.pending_commuter
 			var cur_st := str(cur_pc.get("status", ""))
 			if cur_pc.is_empty() or cur_st == "deferred" or cur_st == "commuter_route":
@@ -1293,9 +1307,9 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 						"job": str(cand["job"]),
 						"status": "offered",
 					}
-					last_job_msg = "%s has worked 2 served shifts and asks to settle into a spare bunk! Open [T] to Accept, Defer, or Keep Commuter Route." % str(cand["name"])
+					last_job_msg = "%s arrived%s and asks to settle into a spare bunk! Open [T] to Accept, Defer, or Keep Commuter Route." % [str(cand["name"]), " via Far Lantern Public Ferry" if fl_ferry_on else " after 2 served shifts"]
 					last_radio_speaker = "nora" if str(cand["id"]) == "commuter_nora" else "porter_bram"
-					last_radio_line = "Two steady suppers and a warm bunk open — mind if I settle in above the slip? Check the Visitor Board [T]."
+					last_radio_line = ("Caught the Far Lantern Public Ferry over for supper — mind if I settle into a spare bunk above the slip? Check [T]." if fl_ferry_on else "Two steady suppers and a warm bunk open — mind if I settle in above the slip? Check the Visitor Board [T].")
 	elif n_res > 0:
 		save.served_shifts_streak = 0
 		save.missed_shifts_streak = int(save.missed_shifts_streak) + 1

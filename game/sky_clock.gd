@@ -27,10 +27,13 @@ func mist_at(seconds: float) -> float:
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(305.0, 345.0, step) * (1.0 - smoothstep(418.0, 472.0, step))
 
-func squall_at(seconds: float) -> float:
+static func squall_level(seconds: float) -> float:
 	# Passing open-sea squall cell inside the 490..585s band (distinct from breeze & mist).
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(490.0, 514.0, step) * (1.0 - smoothstep(558.0, 586.0, step))
+
+func squall_at(seconds: float) -> float:
+	return squall_level(seconds)
 
 static func rain_level(seconds: float) -> float:
 	# Coastal rain shower synced with the passing squall window (475..588s in the 600s cycle).

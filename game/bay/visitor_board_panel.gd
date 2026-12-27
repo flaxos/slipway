@@ -226,6 +226,12 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 	if fish_docked:
 		b_scrip.text = "[9] Buy Fish (6s · %d left)" % int(save.fish_seller_stock)
 		b_wood.text = "[0] Barter Fish (2 Wood · %d left)" % int(save.fish_seller_stock)
+	elif bool((save.reef_circuit as Dictionary).get("missed_delivery", false)):
+		b_scrip.text = "[9] Fish Skiff HELD (Crosswind · Run Skiff to Atoll)"
+		b_wood.text = "[0] Fish Skiff HELD (Crosswind · Run Skiff to Atoll)"
+	elif int((save.reef_circuit as Dictionary).get("atoll_baskets", 0)) <= 0:
+		b_scrip.text = "[9] Atoll Reef Racks Empty (next catch on shift)"
+		b_wood.text = "[0] Atoll Reef Racks Empty (next catch on shift)"
 	else:
 		b_scrip.text = "[9] Fish Skiff away (~%ds)" % f_wait
 		b_wood.text = "[0] Fish Skiff away (~%ds)" % f_wait

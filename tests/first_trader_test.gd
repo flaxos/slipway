@@ -763,7 +763,7 @@ func _continue_sky_harbour(scene) -> void:
 	_taxi_to(resumed, Vector3(-1162.0, 0.9, -1362.0), 34.0, 5.2)
 	_key(resumed, KEY_F)
 	_check(resumed.hub_open and resumed.active_hub_id == "orlov", "F opens Port Orlov Citadel dockside board")
-	var orlov_pay: int = resumed.hubs.trade_payout("orlov", resumed.clock)["payout"]
+	var orlov_pay: int = resumed.hubs.trade_payout("orlov", resumed.clock, resumed.save)["payout"]
 	var scrip_pre_orlov: int = resumed.save.scrip
 	var inc_pre_orlov: int = resumed.save.trade_income
 	_key(resumed, KEY_2)  # Export 2 Caldera Silk (+48 or +65 boom scrip)

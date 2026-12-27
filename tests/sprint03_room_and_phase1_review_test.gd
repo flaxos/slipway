@@ -483,6 +483,12 @@ func _run_block3_society_edges_and_commuter() -> void:
 	scene.visitors.cycle_resident_job(0, scene.save, scene.bay_builder)
 
 	# 3C. Serve 2 consecutive shifts -> Commuter Nora offered -> Defer -> Keep Route -> Accept -> Frame-0 Cold Reload -> Next Shift!
+	# If B3B's shift jump landed inside the 490..585s coastal squall, advance to the next calm reef shift so Coral Atoll's finite circuit resumes cleanly!
+	if bool((scene.save.reef_circuit as Dictionary).get("missed_delivery", false)) or int((scene.save.reef_circuit as Dictionary).get("atoll_baskets", 0)) < 2:
+		scene.clock = maxf(scene.clock, float((scene.save.reef_circuit as Dictionary).get("last_reef_clock", 0.0)) + BayVisitors.SHIFT_SECONDS + 2.0)
+		if SkyClock.squall_level(scene.clock) > 0.15:
+			scene.clock += 100.0
+		step()
 	for _f in 2:
 		if scene.visitors.fish_seller_state != "docked":
 			scene.clock = maxf(scene.clock, float(scene.save.fish_seller_next_clock) + 1.0)
@@ -519,8 +525,10 @@ func _run_block3_society_edges_and_commuter() -> void:
 		"B3C: Cold reload preserved 4 residents & 4 crew avatars immediately on frame 0 (ZERO duplicates)")
 	check(scene.visitors.resident_ids_unique(scene.save) and scene.bay._cottage_awning_node.visible,
 		"B3C: Non-duplication invariant & lit awnings intact on cold reload")
-	# Next fish seller return -> settled household scales reef supply 2 -> 3!
-	scene.clock = maxf(scene.clock, float(scene.save.fish_seller_next_clock) + 2.0)
+	# Next calm reef shift return -> settled household scales finite Atoll reef supply 2 -> 3!
+	scene.clock = maxf(scene.clock, maxf(float(scene.save.fish_seller_next_clock) + 2.0, float((scene.save.reef_circuit as Dictionary).get("last_reef_clock", 0.0)) + BayVisitors.SHIFT_SECONDS + 2.0))
+	if SkyClock.squall_level(scene.clock) > 0.15:
+		scene.clock += 100.0
 	for _w in 720:
 		step()
 		if scene.visitors.fish_seller_state == "docked":
