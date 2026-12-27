@@ -1,66 +1,84 @@
 extends Node3D
-## Sprint P7 · Authored Archipelago Neighbour Hubs (Barnacle Jack's, Wren's Grotto,
-## Kiln Bay, Port Orlov & Blackwater Cove). Turn destinations into living neighbours for
-## specialty regional cargo (Caldera Silk, Volcanic Ore), high-value commerce, specialist
-## harbour crew recruitment, and Tier 3-5 blueprints.
+## Sprint P7 + Living Archipelago Sprint 01 · Authored Archipelago Neighbour Hubs
+## (Barnacle Jack's, Wren's Grotto, Kiln Bay, Port Orlov & Blackwater Cove).
+## Physical parcel custody: outbound sales and barters consume cargo physically loaded aboard
+## the docked skiff or seaplane, never remotely from First Light's home warehouse.
+## Barnacle Jack's Yard tracks persistent washer repair, finite washed timber lots, bounded
+## stock-curve fitting quotes, locked bids, idempotent receipts, and a live moving timber carriage.
 
 const Region = preload("res://game/region.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const LivingWorld = preload("res://game/living_world.gd")
 
 const HUB_DOCK_RADIUS := 68.0
 const BOOM_PERIOD_S := 180.0
 const BOOM_BONUS_MULT := 1.35
+const SHIFT_SECONDS := 360.0
+const VEHICLE_CARGO_CAP := 8
+const OPEN_WHARF_STORAGE_CAP := 120
+const WAREHOUSE_BONUS_CAP := 180
+const JACKS_TARGET_STOCK := 4
+const JACKS_BASE_FITTING_PRICE := 32
+const JACKS_SHIFT_BUDGET := 160
+const QUOTE_LOCK_WINDOW_S := 180.0
+const VALID_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 
 const HUBS := [
 	{
 		"id": "jacks",
+		"short": "JACK'S",
 		"name": "Barnacle Jack's Yard",
 		"subtitle": "Sunbreak Timber & Hardware Slip",
 		"pos": Vector3(0.0, 0.9, 10.0),
-		"specialty": {"label": "Load Driftwood Bundles (+4 Driftwood · 1 Rope)", "give": {"driftwood": 4}, "cost": {"rope": 1}},
-		"trade": {"label": "Sell 1 Brass Fitting (+32 scrip)", "inputs": {"fittings": 1}, "scrip": 32},
+		"specialty": {"label": "Barter Timber Lot (+4 Driftwood · 1 Rope aboard)", "give": {"driftwood": 4}, "cost": {"rope": 1}},
+		"trade": {"label": "Deliver 1 Brass Fitting aboard (+32 base scrip)", "inputs": {"fittings": 1}, "scrip": 32},
 		"blueprint": {"id": "bp_warehouse_depot", "label": "Blueprint: Timber Warehouse Depot", "cost_scrip": 18, "unlocks": ["warehouse_depot"]},
 		"recruit": {"id": "crew_ivo", "name": "Bosun Ivo", "role": "Flak & Yard Boss (+25% Turret fire)", "cost_scrip": 22},
 	},
 	{
 		"id": "wrens",
+		"short": "WREN",
 		"name": "Wren's Grotto",
 		"subtitle": "Solstice Silk & Windcraft Cove",
 		"pos": Vector3(82.0, 0.9, -310.0),
 		"specialty": {"label": "Load Caldera Silk (+2 Silk · Free Sample / Trade)", "give": {"caldera_silk": 2}, "cost": {}},
-		"trade": {"label": "Sell 2 Milled Planks (+26 scrip)", "inputs": {"planks": 2}, "scrip": 26},
+		"trade": {"label": "Sell 2 Milled Planks aboard (+26 scrip)", "inputs": {"planks": 2}, "scrip": 26},
 		"blueprint": {"id": "bp_hangar_slip", "label": "Blueprint: Twin-Door Seaplane Hangar", "cost_scrip": 20, "unlocks": ["hangar_slip"]},
 		"recruit": {"id": "crew_lin", "name": "Sora's Lin", "role": "Grotto Salvager (+25% Scrap yield)", "cost_scrip": 22},
 	},
 	{
 		"id": "kiln",
+		"short": "KILN",
 		"name": "Kiln Bay Furnace Slip",
 		"subtitle": "Volcanic Caldera Ore & Boiler Works",
 		"pos": Vector3(1149.0, 0.9, -261.0),
 		"specialty": {"label": "Load Volcanic Ore (+2 Volcanic Ore · Free Dock Load)", "give": {"volcanic_ore": 2}, "cost": {}},
-		"trade": {"label": "Sell 2 Scrap + 1 Fitting (+38 scrip)", "inputs": {"scrap": 2, "fittings": 1}, "scrip": 38},
+		"trade": {"label": "Sell 2 Scrap + 1 Fitting aboard (+38 scrip)", "inputs": {"scrap": 2, "fittings": 1}, "scrip": 38},
 		"blueprint": {"id": "bp_foundry_smelter", "label": "Blueprint: Airship Sky Mast Charter", "cost_scrip": 24, "unlocks": ["airship_mast"]},
 		"recruit": {"id": "crew_bran", "name": "Stoker Bran", "role": "Boiler Engineer (+15% Haul & Steam)", "cost_scrip": 24},
 	},
 	{
 		"id": "orlov",
+		"short": "ORLOV",
 		"name": "Port Orlov Citadel",
 		"subtitle": "Emerald Basin Commerce & Admiralty Wharf",
 		"pos": Vector3(-1180.0, 0.9, -1380.0),
-		"specialty": {"label": "Import High-Loom Caldera Silk (+2 Silk · 1 Brass)", "give": {"caldera_silk": 2}, "cost": {"brass": 1}},
-		"trade": {"label": "Export 2 Caldera Silk -> Orlov Market (+48 scrip)", "inputs": {"caldera_silk": 2}, "scrip": 48},
+		"specialty": {"label": "Import High-Loom Caldera Silk (+2 Silk · 1 Brass aboard)", "give": {"caldera_silk": 2}, "cost": {"brass": 1}},
+		"trade": {"label": "Export 2 Caldera Silk aboard -> Orlov Market (+48 scrip)", "inputs": {"caldera_silk": 2}, "scrip": 48},
 		"blueprint": {"id": "bp_trading_port_pack", "label": "Blueprint: Trading Port Market Hall", "cost_scrip": 22, "unlocks": ["market_hall", "hangar_slip"]},
 		"recruit": {"id": "crew_nadia", "name": "Nadia", "role": "Orlov Gunnery Officer", "cost_scrip": 25},
 	},
 	{
 		"id": "blackwater",
+		"short": "BLKWTR",
 		"name": "Blackwater Smuggler Cave",
 		"subtitle": "Subterranean Cavern & Relic Contraband Pier",
 		"pos": Vector3(-780.0, 0.9, 2390.0),
 		"specialty": {"label": "Salvage Cave Relics (+2 Brass +1 Volcanic Ore · Free)", "give": {"brass": 2, "volcanic_ore": 1}, "cost": {}},
-		"trade": {"label": "Fence 2 Volcanic Ore -> Blackwater (+44 scrip)", "inputs": {"volcanic_ore": 2}, "scrip": 44},
+		"trade": {"label": "Fence 2 Volcanic Ore aboard -> Blackwater (+44 scrip)", "inputs": {"volcanic_ore": 2}, "scrip": 44},
 		"blueprint": {"id": "bp_smuggler_mast", "label": "Blueprint: Outpost Signal Mast", "cost_scrip": 20, "unlocks": ["outpost_beacon"]},
 		"recruit": {"id": "crew_bruno", "name": "Bruno", "role": "Cavern Rig Master", "cost_scrip": 24},
 	},
@@ -71,6 +89,21 @@ var _markers: Node3D
 var _beacon_labels: Dictionary = {}
 var _beacon_lamps: Dictionary = {}
 var _npr = null
+
+# Barnacle Jack's Yard live visual machinery (Sprint 01)
+var jacks_yard_root: Node3D
+var jacks_washer_drum: Node3D
+var jacks_repair_collar: MeshInstance3D
+var jacks_washer_lamp: MeshInstance3D
+var jacks_washer_omni: OmniLight3D
+var jacks_washer_sign: Label3D
+var jacks_carriage: Node3D
+var jacks_lot_stacks: Array[Node3D] = []
+var jacks_steam_puffs: Array[MeshInstance3D] = []
+var _jacks_carriage_phase := 0.0
+var _jacks_drum_spin := 0.0
+var last_expiry_msg := ""
+var last_expired_hub := ""
 
 static func boom_hub_id(clock: float) -> String:
 	var idx: int = int(floor(maxf(0.0, clock) / BOOM_PERIOD_S)) % HUBS.size()
@@ -85,6 +118,136 @@ static func boom_hub(clock: float) -> Dictionary:
 		if str(h["id"]) == bid:
 			return h
 	return HUBS[0]
+
+static func legacy_specialty_items(hub_id: String) -> Dictionary:
+	match hub_id:
+		"jacks": return {"driftwood": 4}
+		"wrens": return {"caldera_silk": 2}
+		"kiln": return {"volcanic_ore": 2}
+		"orlov": return {"caldera_silk": 2}
+		"blackwater": return {"brass": 2, "volcanic_ore": 1}
+	return {}
+
+static func hub_short_mark(hub_id: String) -> String:
+	if hub_id == "first_light":
+		return "FL"
+	var h := _by_id(hub_id)
+	return str(h.get("short", hub_id.to_upper())) if not h.is_empty() else hub_id.to_upper()
+
+static func home_storage_cap(bay_builder) -> int:
+	if bay_builder == null:
+		return 99999
+	return OPEN_WHARF_STORAGE_CAP + bay_builder.count_with_tag("warehouse") * WAREHOUSE_BONUS_CAP
+
+static func stock_curve_price(base: int, target: int, position: int) -> int:
+	if target <= 0:
+		return base
+	var mult := clampf(1.0 + 0.5 * float(target - position) / float(target), 0.70, 1.35)
+	return roundi(float(base) * mult)
+
+static func _resource_label(rid: String, qty: int) -> String:
+	if qty == 1:
+		match rid:
+			"fittings": return "Fitting"
+			"planks": return "Plank"
+	return rid.replace("_", " ").capitalize()
+
+static func format_items(items: Dictionary) -> String:
+	var parts: Array[String] = []
+	for k in VALID_RESOURCES:
+		var q := int(items.get(k, 0))
+		if q > 0:
+			parts.append("%d %s" % [q, _resource_label(str(k), q)])
+	return " + ".join(parts)
+
+static func vehicle_label(vehicle: String, craft_name := "Seaplane") -> String:
+	return "Harbour Skiff" if vehicle == "skiff" else craft_name
+
+static func vehicle_cargo_count(save, vehicle: String) -> int:
+	if save == null or not save.vehicle_cargo.has(vehicle):
+		return 0
+	var items: Dictionary = (save.vehicle_cargo[vehicle] as Dictionary).get("items", {})
+	var total := 0
+	for k in items:
+		total += int(items[k])
+	return total
+
+static func vehicle_manifest_label(save, vehicle: String) -> String:
+	if save == null or not save.vehicle_cargo.has(vehicle):
+		return ""
+	var items: Dictionary = (save.vehicle_cargo[vehicle] as Dictionary).get("items", {})
+	return format_items(items)
+
+static func vehicle_mark(save, vehicle: String) -> String:
+	if save == null or not save.vehicle_cargo.has(vehicle):
+		return ""
+	return str((save.vehicle_cargo[vehicle] as Dictionary).get("mark", ""))
+
+static func ensure_hub_state(save, hub_id: String, clock := -1.0) -> Dictionary:
+	if save == null or _by_id(hub_id).is_empty():
+		return {}
+	if not save.hub_states.has(hub_id):
+		var start_clock := maxf(0.0, clock) if clock >= 0.0 else maxf(0.0, float(save.clock))
+		save.hub_states[hub_id] = {
+			"washer_repaired": false,
+			"timber_lots": 1 if hub_id == "jacks" else 2,
+			"stock_pos": 2,
+			"inbound_committed": 0,
+			"open_orders": 2,
+			"budget": JACKS_SHIFT_BUDGET,
+			"last_review_clock": start_clock,
+			"deliveries": 0,
+			"visits": 0,
+			"locked_quote": {},
+		}
+	if clock >= 0.0:
+		advance_hub_reviews(save, clock)
+	return save.hub_states[hub_id]
+
+static func advance_hub_reviews(save, clock: float) -> Array[String]:
+	var expired_msgs: Array[String] = []
+	if save == null or clock < 0.0:
+		return expired_msgs
+	for hid in save.hub_states:
+		var hs: Dictionary = save.hub_states[hid]
+		# Expire overdue locked quote (strict > so on-time arrival on expiry tick wins!).
+		var lq: Variant = hs.get("locked_quote", {})
+		if lq is Dictionary and not (lq as Dictionary).is_empty():
+			if clock > float((lq as Dictionary).get("expires_at", 0.0)):
+				var exp_price := int((lq as Dictionary).get("price", 0))
+				hs["inbound_committed"] = maxi(0, int(hs.get("inbound_committed", 0)) - int((lq as Dictionary).get("qty", 1)))
+				hs["locked_quote"] = {}
+				var h := _by_id(str(hid))
+				expired_msgs.append("Locked %d-scrip quote at %s expired — bid released; re-quote, divert, or return." % [exp_price, str(h.get("name", hid))])
+		var last_c := float(hs.get("last_review_clock", 0.0))
+		if clock - last_c >= SHIFT_SECONDS:
+			var shifts := int(floor((clock - last_c) / SHIFT_SECONDS))
+			hs["last_review_clock"] = last_c + float(shifts) * SHIFT_SECONDS
+			if str(hid) == "jacks":
+				var rep := bool(hs.get("washer_repaired", false))
+				var per_shift := 2 if rep else 1
+				var cap := 4 if rep else 2
+				hs["timber_lots"] = mini(cap, int(hs.get("timber_lots", 0)) + per_shift * shifts)
+				hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - shifts)
+				hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + shifts)
+				hs["budget"] = mini(260, int(hs.get("budget", 0)) + 80 * shifts)
+	return expired_msgs
+
+func step(save, clock: float) -> void:
+	last_expiry_msg = ""
+	if save == null:
+		return
+	ensure_hub_state(save, "jacks", -1.0)
+	var msgs := advance_hub_reviews(save, clock)
+	if not msgs.is_empty():
+		last_expiry_msg = msgs[0]
+		last_expired_hub = "jacks"
+
+static func next_review_seconds(save, hub_id: String, clock: float) -> float:
+	if save == null or not save.hub_states.has(hub_id):
+		return SHIFT_SECONDS
+	var last_c := float((save.hub_states[hub_id] as Dictionary).get("last_review_clock", 0.0))
+	return maxf(0.0, SHIFT_SECONDS - (maxf(0.0, clock) - last_c))
 
 func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
@@ -128,15 +291,224 @@ func setup(npr_pipeline) -> void:
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		marker.add_child(lbl)
 		_beacon_labels[str(h["id"])] = lbl
+	_build_jacks_living_yard()
 	if _npr != null:
 		_npr.convert_subtree(_markers)
+		if jacks_yard_root != null:
+			_npr.convert_subtree(jacks_yard_root)
+
+func _box(parent: Node3D, sz: Vector3, p: Vector3, m: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var bm := BoxMesh.new()
+	bm.size = sz
+	var mi := MeshInstance3D.new()
+	mi.mesh = bm
+	mi.material_override = m
+	mi.position = p
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+func _cyl(parent: Node3D, rt: float, rb: float, h: float, p: Vector3, m: Material, sides := 10, rot := Vector3.ZERO) -> MeshInstance3D:
+	var cm := CylinderMesh.new()
+	cm.top_radius = rt
+	cm.bottom_radius = rb
+	cm.height = h
+	cm.radial_segments = sides
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = m
+	mi.position = p
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+func _build_jacks_living_yard() -> void:
+	## Dresses Barnacle Jack's timber pier with a painted loading edge, repair pad,
+	## timber sluice washer (broken -> repaired with brass collar), live timber lot stacks,
+	## and overhead timber trestle with an animated moving timber carriage spanning the yard.
+	jacks_yard_root = Node3D.new()
+	jacks_yard_root.name = "JacksTimberWorks"
+	add_child(jacks_yard_root)
+
+	var timber: Material = LivingWorld.make_timber_material(Color("#6b4f39"), 0.78)
+	var timber_dk: Material = LivingWorld.make_timber_material(Color("#473222"), 0.86)
+	var vermilion := _std(Color("#c44a32"), 0.68)
+	var cream := _std(Color("#e8dec5"), 0.82)
+	var iron := _std(Color("#2b3138"), 0.54, 0.45)
+	var brass := _std(Palette.BRASS_BRIGHT, 0.30, 0.75)
+	var copper := _std(Color("#b65e32"), 0.42, 0.55)
+	var rope := _std(Color("#947c54"), 0.90)
+
+	# 1. Painted Loading Edge & Repair Pad along Jack's east deck (clear of lamp at (-6.0, 11.0))
+	_box(jacks_yard_root, Vector3(0.42, 0.06, 7.6), Vector3(-5.80, 0.98, 6.0), vermilion)
+	_box(jacks_yard_root, Vector3(0.16, 0.07, 7.2), Vector3(-6.16, 0.98, 6.0), cream)
+	_box(jacks_yard_root, Vector3(2.5, 0.14, 2.6), Vector3(-8.0, 1.02, 10.6), timber_dk)
+	_box(jacks_yard_root, Vector3(2.6, 0.05, 0.16), Vector3(-8.0, 1.10, 9.35), vermilion)
+	_box(jacks_yard_root, Vector3(2.6, 0.05, 0.16), Vector3(-8.0, 1.10, 11.85), vermilion)
+
+	# 2. Live Timber Lot Stacks (up to 4 strapped log bundles synced to hs["timber_lots"], north of repair pad)
+	jacks_lot_stacks.clear()
+	for i in 4:
+		var lot := Node3D.new()
+		lot.name = "JacksTimberLot_%d" % i
+		var lx := -7.2 - float(i / 2) * 1.45
+		var lz := 4.8 + float(i % 2) * 2.10
+		lot.position = Vector3(lx, 1.00, lz)
+		jacks_yard_root.add_child(lot)
+		for row in 2:
+			for col in 2:
+				_cyl(lot, 0.15, 0.16, 1.65, Vector3(-0.18 + float(col) * 0.36, 0.16 + float(row) * 0.28, 0.0), timber if (row + col) % 2 == 0 else timber_dk, 8, Vector3(PI * 0.5, 0.0, 0.0))
+		_box(lot, Vector3(0.82, 0.56, 0.08), Vector3(0.0, 0.30, -0.45), vermilion)
+		_box(lot, Vector3(0.82, 0.56, 0.08), Vector3(0.0, 0.30, 0.45), vermilion)
+		_box(lot, Vector3(0.10, 0.26, 0.48), Vector3(0.42, 0.32, 0.0), cream)
+		jacks_lot_stacks.append(lot)
+
+	# 3. Barnacle Jack's Timber Washer assembly (solidly on deck x in [-11.8, -8.8], clear of pier edge & trestle!)
+	var washer_base := Node3D.new()
+	washer_base.name = "JacksTimberWasher"
+	washer_base.position = Vector3(-10.2, 0.95, 0.2)
+	jacks_yard_root.add_child(washer_base)
+	var washer_glb := KitVisuals.build_hero_prop("timber_washer")
+	if washer_glb != null:
+		washer_base.add_child(washer_glb)
+	else:
+		_box(washer_base, Vector3(2.4, 1.8, 3.0), Vector3(0.0, 0.9, 0.0), timber_dk)
+	# Animated copper wash drum mounted in the bearing blocks (tilted when broken, spinning when repaired!)
+	jacks_washer_drum = Node3D.new()
+	jacks_washer_drum.name = "WasherCopperDrum"
+	jacks_washer_drum.position = Vector3(0.0, 2.26, 0.20)
+	washer_base.add_child(jacks_washer_drum)
+	_cyl(jacks_washer_drum, 0.58, 0.58, 1.68, Vector3.ZERO, copper, 12, Vector3(0.0, 0.0, PI * 0.5))
+	for paddle in 4:
+		var pa := float(paddle) * PI * 0.5
+		_box(jacks_washer_drum, Vector3(1.74, 0.14, 0.22), Vector3(0.0, sin(pa) * 0.58, cos(pa) * 0.58), iron, Vector3(-pa, 0.0, 0.0))
+	_cyl(jacks_washer_drum, 0.12, 0.12, 2.35, Vector3.ZERO, iron, 8, Vector3(0.0, 0.0, PI * 0.5))
+	# Gleaming Brass Fitting Repair Collar (appears on the bearing block once player delivers 1 Fitting!)
+	jacks_repair_collar = _cyl(washer_base, 0.26, 0.26, 0.44, Vector3(1.02, 2.26, 0.20), brass, 12, Vector3(0.0, 0.0, PI * 0.5))
+	jacks_repair_collar.visible = false
+	# Status lantern & sign above washer
+	var lamp_m := StandardMaterial3D.new()
+	lamp_m.albedo_color = Color("#ff5b36")
+	lamp_m.emission_enabled = true
+	lamp_m.emission = Color("#ff5b36")
+	lamp_m.emission_energy_multiplier = 2.0
+	jacks_washer_lamp = _box(washer_base, Vector3(0.36, 0.44, 0.36), Vector3(1.18, 3.10, 1.20), lamp_m)
+	jacks_washer_omni = OmniLight3D.new()
+	jacks_washer_omni.light_color = Color("#ff5b36")
+	jacks_washer_omni.light_energy = 1.4
+	jacks_washer_omni.omni_range = 8.0
+	jacks_washer_omni.position = Vector3(1.18, 3.15, 1.20)
+	washer_base.add_child(jacks_washer_omni)
+	jacks_washer_sign = Label3D.new()
+	jacks_washer_sign.text = "WASHER BROKEN · 1/SHIFT"
+	jacks_washer_sign.font_size = 36
+	jacks_washer_sign.pixel_size = 0.0082
+	jacks_washer_sign.modulate = Color("#ffb380")
+	jacks_washer_sign.position = Vector3(-0.6, 3.75, -1.2)
+	jacks_washer_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	washer_base.add_child(jacks_washer_sign)
+
+	# Soft drifting steam wisps from washer boiler chimney (active once repaired!)
+	jacks_steam_puffs.clear()
+	var sp := QuadMesh.new()
+	sp.size = Vector2(0.72, 0.72)
+	for pi in 4:
+		var puff_m := StandardMaterial3D.new()
+		puff_m.albedo_color = Color(0.96, 0.94, 0.90, 0.42)
+		puff_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		puff_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		puff_m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		var pm := MeshInstance3D.new()
+		pm.mesh = sp
+		pm.material_override = puff_m
+		pm.position = Vector3(-1.12, 3.45 + float(pi) * 0.65, -0.92)
+		pm.visible = false
+		washer_base.add_child(pm)
+		jacks_steam_puffs.append(pm)
+
+	# 4. Overhead Timber Trestle & Moving Timber Carriage spanning Jack's yard (z = 2.6 -> 10.6 at x = -8.0, clear of washer & lamp!)
+	for tz in [2.6, 6.6, 10.6]:
+		for side in [-0.95, 0.95]:
+			_box(jacks_yard_root, Vector3(0.22, 3.9, 0.22), Vector3(-8.0 + side, 2.75, tz), timber_dk, Vector3(0.0, 0.0, -side * 0.08))
+		_box(jacks_yard_root, Vector3(2.1, 0.26, 0.26), Vector3(-8.0, 4.68, tz), timber)
+	# Twin steel guide rails + haul rope along trestle
+	for rx in [-0.48, 0.48]:
+		_box(jacks_yard_root, Vector3(0.14, 0.18, 8.6), Vector3(-8.0 + rx, 4.55, 6.6), iron)
+	_cyl(jacks_yard_root, 0.04, 0.04, 8.4, Vector3(-8.0, 4.82, 6.6), rope, 6, Vector3(PI * 0.5, 0.0, 0.0))
+
+	jacks_carriage = Node3D.new()
+	jacks_carriage.name = "JacksMovingTimberCarriage"
+	jacks_carriage.position = Vector3(-8.0, 4.52, 2.8)
+	jacks_yard_root.add_child(jacks_carriage)
+	var car_glb := KitVisuals.build_hero_prop("timber_carriage")
+	if car_glb != null:
+		jacks_carriage.add_child(car_glb)
+	else:
+		_box(jacks_carriage, Vector3(1.1, 0.35, 1.8), Vector3(0.0, -0.2, 0.0), iron)
+		_box(jacks_carriage, Vector3(0.9, 0.55, 2.2), Vector3(0.0, -1.45, 0.0), timber)
+
+func sync_hub_visuals(save, clock: float, dt: float) -> void:
+	## Pure read-only visual consumer of committed save.hub_states (never mutates simulation state).
+	if jacks_yard_root == null:
+		return
+	var repaired := false
+	var lots := 1
+	if save != null and save.hub_states.has("jacks"):
+		var hs: Dictionary = save.hub_states["jacks"]
+		repaired = bool(hs.get("washer_repaired", false))
+		lots = int(hs.get("timber_lots", 1))
+	for i in jacks_lot_stacks.size():
+		jacks_lot_stacks[i].visible = (i < lots)
+	if jacks_repair_collar != null:
+		jacks_repair_collar.visible = repaired
+	if jacks_washer_lamp != null and jacks_washer_lamp.material_override is StandardMaterial3D:
+		var lm := jacks_washer_lamp.material_override as StandardMaterial3D
+		var col := Palette.AMBER_GLOW if repaired else Color("#ff5232")
+		lm.albedo_color = col
+		lm.emission = col
+		lm.emission_energy_multiplier = 2.1 if repaired else (1.0 + 0.9 * absf(sin(clock * 4.5)))
+	if jacks_washer_omni != null:
+		jacks_washer_omni.light_color = Palette.AMBER_GLOW if repaired else Color("#ff5232")
+		jacks_washer_omni.light_energy = 1.6 if repaired else 0.9
+	if jacks_washer_sign != null:
+		if repaired:
+			jacks_washer_sign.text = "WASHER LIVE · %d LOT%s" % [lots, "" if lots == 1 else "S"]
+			jacks_washer_sign.modulate = Color("#b8f5c8")
+		else:
+			jacks_washer_sign.text = "WASHER DOWN · NEED 1 FITTING"
+			jacks_washer_sign.modulate = Color("#ffb380")
+	if repaired:
+		_jacks_drum_spin += dt * 2.8
+		_jacks_carriage_phase += dt * 0.55
+		if jacks_washer_drum != null:
+			jacks_washer_drum.rotation = Vector3(_jacks_drum_spin, 0.0, 0.0)
+		if jacks_carriage != null:
+			var t := 0.5 - 0.5 * cos(_jacks_carriage_phase)
+			jacks_carriage.position = Vector3(-8.0, 4.52, lerpf(2.8, 10.2, t))
+			jacks_carriage.rotation = Vector3(sin(_jacks_carriage_phase) * 0.05, 0.0, 0.0)
+		for pi in jacks_steam_puffs.size():
+			var pm := jacks_steam_puffs[pi]
+			pm.visible = true
+			var cyc := fmod(clock * 0.55 + float(pi) * 0.25, 1.0)
+			pm.position = Vector3(-1.12 + cyc * 1.15 + sin(clock + float(pi)) * 0.14, 3.45 + cyc * 2.4, -0.92 + cyc * 0.75)
+			pm.scale = Vector3.ONE * (0.55 + cyc * 1.45)
+			if pm.material_override is StandardMaterial3D:
+				(pm.material_override as StandardMaterial3D).albedo_color.a = (1.0 - cyc) * 0.42
+	else:
+		if jacks_washer_drum != null:
+			jacks_washer_drum.rotation = Vector3(0.22, 0.0, 0.16)
+		if jacks_carriage != null:
+			jacks_carriage.position = Vector3(-8.0, 4.52, 2.8)
+			jacks_carriage.rotation = Vector3(0.0, 0.0, 0.08)
+		for pm in jacks_steam_puffs:
+			pm.visible = false
 
 func sync_boom_beacons(clock: float) -> void:
 	var bid := boom_hub_id(clock)
 	var pulse := 0.5 + 0.5 * sin(clock * 4.2)
 	for h in HUBS:
 		var hid := str(h["id"])
-		var is_boom := (hid == bid)
+		var is_boom := (hid == bid and hid != "jacks")
 		var lbl: Label3D = _beacon_labels.get(hid)
 		if lbl != null and is_instance_valid(lbl):
 			lbl.text = "%s\n★ PORT BOOM +35%%" % str(h["name"]) if is_boom else str(h["name"])
@@ -145,10 +517,11 @@ func sync_boom_beacons(clock: float) -> void:
 		if lamp != null and is_instance_valid(lamp):
 			lamp.scale = Vector3.ONE * (1.28 + 0.16 * pulse if is_boom else 1.0)
 
-func _std(col: Color, rough := 0.8) -> StandardMaterial3D:
+func _std(col: Color, rough := 0.8, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
+	m.metallic = metal
 	return m
 
 func cycle_compass_target() -> Dictionary:
@@ -172,76 +545,407 @@ func nearest_hub(world_pos: Vector3, reach := HUB_DOCK_RADIUS) -> Dictionary:
 			best = h
 	return best
 
-func do_specialty(hub_id: String, save, vehicle: String) -> Dictionary:
+## Physically pack goods from First Light's home stock into a moored vehicle's cargo parcel.
+func load_from_home(save, vehicle: String, items: Dictionary, dest_hint := "", op_id := "") -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Moored vessel required at First Light Loading Edge."}
+	var existing_inb: String = save.vehicle_inbound_hub(vehicle)
+	if not existing_inb.is_empty():
+		var eh := _by_id(existing_inb)
+		return {"ok": false, "reason": "Unload inbound cargo from %s [0 / F] before packing a new outbound parcel." % str(eh.get("name", existing_inb))}
+	if items.is_empty():
+		return {"ok": false, "reason": "Select goods to load."}
+	var add_units := 0
+	for k in items:
+		if not str(k) in VALID_RESOURCES:
+			return {"ok": false, "reason": "Unknown cargo: %s" % str(k)}
+		var q := int(items[k])
+		if q <= 0:
+			return {"ok": false, "reason": "Quantity must be positive."}
+		if int(save.resources.get(k, 0)) < q:
+			return {"ok": false, "reason": "Need %d %s in First Light stock (have %d)." % [q, str(k).replace("_", " ").capitalize(), int(save.resources.get(k, 0))]}
+		add_units += q
+	var cur_units := vehicle_cargo_count(save, vehicle)
+	if cur_units + add_units > VEHICLE_CARGO_CAP:
+		return {"ok": false, "reason": "%s locker full (%d/%d units)." % [vehicle_label(vehicle), cur_units, VEHICLE_CARGO_CAP]}
+	# Atomic transfer: home stockpile -> vehicle physical parcel
+	var entry: Dictionary = save.vehicle_cargo.get(vehicle, {})
+	var cur_items: Dictionary = {}
+	var lot_id := ""
+	var inbound_hub := ""
+	var origin := "first_light"
+	if not entry.is_empty():
+		cur_items = (entry.get("items", {}) as Dictionary).duplicate()
+		lot_id = str(entry.get("lot_id", ""))
+		inbound_hub = str(entry.get("inbound_hub", ""))
+		origin = str(entry.get("origin", "first_light"))
+	if lot_id.is_empty():
+		lot_id = save.alloc_lot_id()
+	for k in items:
+		var q := int(items[k])
+		save.resources[k] = int(save.resources[k]) - q
+		cur_items[str(k)] = int(cur_items.get(str(k), 0)) + q
+	var mark := "FL -> %s" % hub_short_mark(dest_hint) if not dest_hint.is_empty() else ("FL EXPORT" if inbound_hub.is_empty() else "%s + FL" % hub_short_mark(inbound_hub))
+	save.vehicle_cargo[vehicle] = {
+		"lot_id": lot_id,
+		"origin": origin,
+		"inbound_hub": inbound_hub,
+		"inbound_items": {},
+		"mark": mark,
+		"items": cur_items,
+	}
+	save.sync_regional_mirror()
+	var res := {
+		"ok": true,
+		"lot_id": lot_id,
+		"msg": "Loaded %s aboard %s (%s). Removed from home building stock." % [format_items(items), vehicle_label(vehicle), mark],
+	}
+	save.record_completed_op(op_id, res)
+	return res
+
+## Physically return 1 unit of a specific resource from a vehicle back to First Light home stock.
+func unpack_one_to_home(save, vehicle: String, res_id: String, max_cap := 99999, op_id := "") -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if not save.has_vehicle_cargo(vehicle):
+		return {"ok": false, "reason": "No cargo aboard."}
+	var entry: Dictionary = save.vehicle_cargo[vehicle]
+	var goods: Dictionary = (entry["items"] as Dictionary).duplicate()
+	if int(goods.get(res_id, 0)) <= 0:
+		return {"ok": false, "reason": "No %s aboard." % _resource_label(res_id, 1)}
+	var cap := mini(99999, maxi(1, max_cap))
+	if int(save.resources.get(res_id, 0)) + 1 > cap:
+		return {"ok": false, "reason": "Stockpile full (%d/%d %s)." % [int(save.resources.get(res_id, 0)), cap, _resource_label(res_id, 2)]}
+	save.resources[res_id] = int(save.resources.get(res_id, 0)) + 1
+	var rem := int(goods[res_id]) - 1
+	if rem <= 0:
+		goods.erase(res_id)
+	else:
+		goods[res_id] = rem
+	var inb_items: Dictionary = (entry.get("inbound_items", {}) as Dictionary).duplicate()
+	if inb_items.has(res_id):
+		var irem := int(inb_items[res_id]) - 1
+		if irem <= 0:
+			inb_items.erase(res_id)
+		else:
+			inb_items[res_id] = irem
+	if goods.is_empty():
+		save.vehicle_cargo.erase(vehicle)
+	else:
+		entry["items"] = goods
+		entry["inbound_items"] = inb_items
+		if inb_items.is_empty():
+			entry["inbound_hub"] = ""
+		save.vehicle_cargo[vehicle] = entry
+	save.sync_regional_mirror()
+	var res := {"ok": true, "msg": "Unpacked 1 %s back to First Light Wharf." % _resource_label(res_id, 1)}
+	save.record_completed_op(op_id, res)
+	return res
+
+## Physically unload all cargo aboard a vehicle back into First Light's home stockpile.
+## Atomic capacity check: if ANY commodity overflows max_cap, the entire consignment remains aboard.
+func unload_to_home(save, vehicle: String, max_cap := 99999, op_id := "") -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if not save.has_vehicle_cargo(vehicle):
+		# Fallback if a caller directly populated legacy regional_loads without vehicle_cargo
+		var leg_hub := str(save.regional_loads.get(vehicle, ""))
+		if leg_hub.is_empty():
+			return {"ok": false, "reason": "No regional cargo aboard."}
+		var leg_items := legacy_specialty_items(leg_hub)
+		if leg_items.is_empty():
+			return {"ok": false, "reason": "No regional cargo aboard."}
+		save.vehicle_cargo[vehicle] = {
+			"lot_id": save.alloc_lot_id(),
+			"origin": leg_hub,
+			"inbound_hub": leg_hub,
+			"mark": "%s -> FL" % hub_short_mark(leg_hub),
+			"items": leg_items,
+		}
+	var entry: Dictionary = save.vehicle_cargo[vehicle]
+	var goods: Dictionary = entry["items"]
+	var cap := mini(99999, maxi(1, max_cap))
+	for k in goods:
+		var cur := int(save.resources.get(k, 0))
+		var add := int(goods[k])
+		if cur + add > cap:
+			var rname := str(k).replace("_", " ").capitalize()
+			return {
+				"ok": false,
+				"reason": "Stockpile full (%d/%d %s). Mill goods or build a Warehouse to make room for %s." % [cur, cap, rname, format_items(goods)],
+			}
+	for k in goods:
+		save.resources[k] = int(save.resources.get(k, 0)) + int(goods[k])
+	var inbound_hub := str(entry.get("inbound_hub", ""))
+	var label := format_items(goods)
+	save.vehicle_cargo.erase(vehicle)
+	save.sync_regional_mirror()
+	var msg := ""
+	if not inbound_hub.is_empty():
+		var h := _by_id(inbound_hub)
+		msg = "First Light stockpile received %s from %s." % [label, str(h.get("name", inbound_hub))]
+	else:
+		msg = "Returned %s to First Light Wharf stockpile." % label
+	var res := {"ok": true, "msg": msg, "unloaded": goods.duplicate()}
+	save.record_completed_op(op_id, res)
+	return res
+
+func unload_specialty(save, vehicle: String, max_cap := 99999, op_id := "") -> Dictionary:
+	return unload_to_home(save, vehicle, max_cap, op_id)
+
+func lock_quote(hub_id: String, save, clock: float, window_s := QUOTE_LOCK_WINDOW_S, op_id := "") -> Dictionary:
 	var h := _by_id(hub_id)
 	if h.is_empty() or save == null:
 		return {"ok": false, "reason": "No hub"}
+	if hub_id != "jacks":
+		return {"ok": false, "reason": "Quote locking is currently offered at Barnacle Jack's Yard."}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	var hs := ensure_hub_state(save, hub_id, clock)
+	var cur_lq: Dictionary = hs.get("locked_quote", {})
+	if not cur_lq.is_empty():
+		return {"ok": false, "reason": "Quote already locked at %d scrip (%ds left)." % [int(cur_lq["price"]), ceili(maxf(0.0, float(cur_lq["expires_at"]) - clock))]}
+	var open_ord := int(hs.get("open_orders", 0))
+	if open_ord <= 0:
+		return {"ok": false, "reason": "No open purchase order at %s right now." % str(h["name"])}
+	var base_earn := int((h["trade"] as Dictionary)["scrip"])
+	var eff_pos := int(hs.get("stock_pos", 2)) + int(hs.get("inbound_committed", 0))
+	var price := stock_curve_price(base_earn, JACKS_TARGET_STOCK, eff_pos)
+	if int(hs.get("budget", 0)) < price:
+		return {"ok": false, "reason": "%s purchasing budget is spent until next shift." % str(h["name"])}
+	var lid := op_id if not op_id.is_empty() else "quote_%s_%d" % [hub_id, save.next_lot_id]
+	save.next_lot_id += 1
+	hs["inbound_committed"] = int(hs.get("inbound_committed", 0)) + 1
+	hs["locked_quote"] = {
+		"op_id": lid,
+		"price": price,
+		"expires_at": clock + window_s,
+		"qty": 1,
+	}
+	var res := {
+		"ok": true,
+		"price": price,
+		"expires_at": clock + window_s,
+		"msg": "Locked %s quote at %d scrip for %ds." % [str(h["name"]), price, roundi(window_s)],
+	}
+	save.record_completed_op(op_id, res)
+	return res
+
+func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id := "") -> Dictionary:
+	var h := _by_id(hub_id)
+	if h.is_empty() or save == null:
+		return {"ok": false, "reason": "No hub"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
 	if vehicle not in ["skiff", "craft"]:
 		return {"ok": false, "reason": "Bring your skiff or a landed seaplane alongside to load cargo."}
-	if save.regional_loads.has(vehicle):
+	if not save.vehicle_inbound_hub(vehicle).is_empty():
 		return {"ok": false, "reason": "Cargo locker full. Unload at First Light Wharf before taking another load."}
+	var hs := ensure_hub_state(save, hub_id, clock)
+	if hub_id == "jacks" and int(hs.get("timber_lots", 0)) <= 0:
+		return {"ok": false, "reason": "Jack's timber rack is empty (0 lots left). Repair the washer or return next shift."}
 	var sp: Dictionary = h["specialty"]
 	var cost: Dictionary = sp["cost"]
+	var give: Dictionary = sp["give"]
+	var aboard: Dictionary = save.vehicle_items(vehicle)
 	for k in cost:
-		if int(save.resources.get(k, 0)) < int(cost[k]):
-			return {"ok": false, "reason": "Need %d %s" % [int(cost[k]), str(k).capitalize()]}
+		var need := int(cost[k])
+		var have_aboard := int(aboard.get(k, 0))
+		if have_aboard < need:
+			var rname := str(k).replace("_", " ").capitalize()
+			var at_home := int(save.resources.get(k, 0))
+			if at_home >= need:
+				return {"ok": false, "reason": "No %s aboard %s — you have %d at First Light Wharf. Load it at the pier first [L]." % [rname, vehicle_label(vehicle), at_home]}
+			return {"ok": false, "reason": "Need %d %s aboard %s." % [need, rname, vehicle_label(vehicle)]}
+	var net_delta := 0
+	for k in give:
+		net_delta += int(give[k])
 	for k in cost:
-		save.resources[k] = int(save.resources[k]) - int(cost[k])
-	save.regional_loads[vehicle] = hub_id
-	return {"ok": true, "msg": "Loaded %s. Return to First Light Wharf to unload." % cargo_label(hub_id)}
+		net_delta -= int(cost[k])
+	if vehicle_cargo_count(save, vehicle) + net_delta > VEHICLE_CARGO_CAP:
+		return {"ok": false, "reason": "Cargo locker full. Make room before loading %s." % format_items(give)}
+	# Atomically consume barter inputs from vehicle locker and load specialty goods aboard.
+	var new_items: Dictionary = aboard.duplicate()
+	for k in cost:
+		var rem := int(new_items.get(k, 0)) - int(cost[k])
+		if rem <= 0:
+			new_items.erase(k)
+		else:
+			new_items[str(k)] = rem
+	for k in give:
+		new_items[str(k)] = int(new_items.get(str(k), 0)) + int(give[k])
+	var lot_id := str((save.vehicle_cargo.get(vehicle, {}) as Dictionary).get("lot_id", ""))
+	if lot_id.is_empty():
+		lot_id = save.alloc_lot_id()
+	save.vehicle_cargo[vehicle] = {
+		"lot_id": lot_id,
+		"origin": hub_id,
+		"inbound_hub": hub_id,
+		"inbound_items": give.duplicate(),
+		"mark": "%s -> FL" % hub_short_mark(hub_id),
+		"items": new_items,
+	}
+	save.sync_regional_mirror()
+	if hub_id == "jacks":
+		hs["timber_lots"] = maxi(0, int(hs.get("timber_lots", 1)) - 1)
+		hs["visits"] = int(hs.get("visits", 0)) + 1
+	var res := {
+		"ok": true,
+		"lot_id": lot_id,
+		"msg": "Loaded %s aboard %s. Return to First Light Wharf to unload." % [format_items(give), vehicle_label(vehicle)],
+	}
+	save.record_completed_op(op_id, res)
+	return res
 
 static func cargo_label(hub_id: String) -> String:
 	var h := _by_id(hub_id)
 	if h.is_empty():
 		return ""
-	var goods: Dictionary = h["specialty"]["give"]
-	var parts: Array[String] = []
-	for k in goods:
-		parts.append("%d %s" % [int(goods[k]), str(k).replace("_", " ").capitalize()])
-	return " + ".join(parts)
+	return format_items(h["specialty"]["give"])
 
-func unload_specialty(save, vehicle: String) -> Dictionary:
-	var hub_id: String = save.regional_loads.get(vehicle, "")
-	var h := _by_id(hub_id)
-	if h.is_empty():
-		return {"ok": false, "reason": "No regional cargo aboard."}
-	var goods: Dictionary = h["specialty"]["give"]
-	for k in goods:
-		if int(save.resources[k]) + int(goods[k]) > 99999:
-			return {"ok": false, "reason": "Stockpile full. Make room for %s." % cargo_label(hub_id)}
-	for k in goods:
-		save.resources[k] += int(goods[k])
-	save.regional_loads.erase(vehicle)
-	return {"ok": true, "msg": "First Light stockpile received %s from %s." % [cargo_label(hub_id), h["name"]]}
-
-func trade_payout(hub_id: String, clock := -1.0) -> Dictionary:
+func trade_payout(hub_id: String, clock := -1.0, save = null, use_fixed_base := false) -> Dictionary:
 	var h := _by_id(hub_id)
 	if h.is_empty():
 		return {"base": 0, "payout": 0, "is_boom": false}
 	var tr: Dictionary = h["trade"]
 	var base_earn: int = int(tr["scrip"])
-	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock))
+	if hub_id == "jacks" and save != null:
+		var hs := ensure_hub_state(save, "jacks", clock)
+		var pos := int(hs.get("stock_pos", 2))
+		var inb := int(hs.get("inbound_committed", 0))
+		var lq: Dictionary = hs.get("locked_quote", {})
+		var locked := (not lq.is_empty()) and (not use_fixed_base)
+		var earn := base_earn if use_fixed_base else (int(lq["price"]) if locked else stock_curve_price(base_earn, JACKS_TARGET_STOCK, pos + inb))
+		var rep := bool(hs.get("washer_repaired", false))
+		return {
+			"base": base_earn,
+			"payout": earn,
+			"is_boom": false,
+			"stock_pos": pos,
+			"inbound_committed": inb,
+			"target": JACKS_TARGET_STOCK,
+			"open_orders": int(hs.get("open_orders", 0)),
+			"budget": int(hs.get("budget", 0)),
+			"locked": locked,
+			"expires_in": maxf(0.0, float(lq.get("expires_at", 0.0)) - maxf(0.0, clock)) if locked else 0.0,
+			"washer_repaired": rep,
+			"timber_lots": int(hs.get("timber_lots", 0)),
+			"timber_cap": 4 if rep else 2,
+		}
+	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock) and hub_id != "jacks")
 	var earn: int = roundi(float(base_earn) * BOOM_BONUS_MULT) if is_boom else base_earn
 	return {"base": base_earn, "payout": earn, "is_boom": is_boom}
 
-func do_trade(hub_id: String, save, clock := -1.0) -> Dictionary:
+func do_trade(hub_id: String, save, clock := -1.0, vehicle := "", op_id := "", use_fixed_base := false) -> Dictionary:
 	var h := _by_id(hub_id)
 	if h.is_empty() or save == null:
 		return {"ok": false, "reason": "No hub"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Bring your skiff or landed seaplane alongside with cargo aboard to sell."}
 	var tr: Dictionary = h["trade"]
 	var ins: Dictionary = tr["inputs"]
+	var aboard: Dictionary = save.vehicle_items(vehicle)
 	for k in ins:
-		if int(save.resources.get(k, 0)) < int(ins[k]):
-			return {"ok": false, "reason": "Need %d %s" % [int(ins[k]), str(k).replace("_", " ").capitalize()]}
-	for k in ins:
-		save.resources[k] = int(save.resources[k]) - int(ins[k])
-	var pay_info: Dictionary = trade_payout(hub_id, clock)
+		var need := int(ins[k])
+		var have_aboard := int(aboard.get(k, 0))
+		if have_aboard < need:
+			var rname := str(k).replace("_", " ").capitalize()
+			var at_home := int(save.resources.get(k, 0))
+			if at_home >= need:
+				return {"ok": false, "reason": "No %s aboard %s — you have %d at First Light Wharf. Load it at the pier first [L]." % [rname, vehicle_label(vehicle), at_home]}
+			return {"ok": false, "reason": "Need %d %s aboard %s." % [need, rname, vehicle_label(vehicle)]}
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var pay_info: Dictionary = trade_payout(hub_id, eff_clock, save, use_fixed_base)
 	var earn: int = int(pay_info["payout"])
 	var is_boom: bool = bool(pay_info["is_boom"])
+	var hs: Dictionary = {}
+	if hub_id == "jacks":
+		hs = ensure_hub_state(save, "jacks", eff_clock)
+		if int(hs.get("open_orders", 0)) <= 0:
+			return {"ok": false, "reason": "No open fitting order at Barnacle Jack's — return next shift."}
+		if int(hs.get("budget", 0)) < earn:
+			return {"ok": false, "reason": "Jack's yard budget (%d scrip) cannot cover %d scrip until next shift." % [int(hs.get("budget", 0)), earn]}
+	# Atomically deduct physical cargo from the vessel locker & keep inbound_items/inbound_hub accurate.
+	var entry: Dictionary = save.vehicle_cargo[vehicle]
+	var new_items: Dictionary = aboard.duplicate()
+	var inb_items: Dictionary = (entry.get("inbound_items", {}) as Dictionary).duplicate()
+	for k in ins:
+		var rem := int(new_items.get(k, 0)) - int(ins[k])
+		if rem <= 0:
+			new_items.erase(k)
+		else:
+			new_items[str(k)] = rem
+		if inb_items.has(k):
+			var irem := int(inb_items[k]) - int(ins[k])
+			if irem <= 0:
+				inb_items.erase(k)
+			else:
+				inb_items[str(k)] = irem
+	if new_items.is_empty():
+		save.vehicle_cargo.erase(vehicle)
+	else:
+		entry["items"] = new_items
+		entry["inbound_items"] = inb_items
+		if inb_items.is_empty():
+			entry["inbound_hub"] = ""
+			if str(entry.get("origin", "")) != "first_light":
+				entry["origin"] = "first_light"
+		save.vehicle_cargo[vehicle] = entry
+	save.sync_regional_mirror()
 	save.scrip += earn
 	save.trade_income += earn
+	var repaired_now := false
+	if hub_id == "jacks":
+		if not use_fixed_base:
+			var lq: Dictionary = hs.get("locked_quote", {})
+			if not lq.is_empty():
+				hs["inbound_committed"] = maxi(0, int(hs.get("inbound_committed", 0)) - int(lq.get("qty", 1)))
+				hs["locked_quote"] = {}
+		hs["stock_pos"] = int(hs.get("stock_pos", 2)) + 1
+		hs["open_orders"] = maxi(0, int(hs.get("open_orders", 1)) - 1)
+		hs["budget"] = maxi(0, int(hs.get("budget", 0)) - earn)
+		hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+		hs["visits"] = int(hs.get("visits", 0)) + 1
+		if not bool(hs.get("washer_repaired", false)):
+			hs["washer_repaired"] = true
+			hs["timber_lots"] = mini(4, int(hs.get("timber_lots", 0)) + 1)
+			repaired_now = true
+	var receipt_id: String = str(save.record_receipt(hub_id, str(h["name"]), ins, earn, eff_clock, op_id))
 	var suffix := " [PORT BOOM +35%!]" if is_boom else ""
-	return {"ok": true, "payout": earn, "is_boom": is_boom, "msg": "Commerce with %s: +%d scrip%s" % [str(h["name"]), earn, suffix]}
+	if repaired_now:
+		suffix += " · Jack's timber washer repaired! Moving carriage online (2 timber lots/shift)."
+	var res := {
+		"ok": true,
+		"payout": earn,
+		"is_boom": is_boom,
+		"repaired_washer": repaired_now,
+		"receipt_id": receipt_id,
+		"msg": "Delivered to %s: +%d scrip%s" % [str(h["name"]), earn, suffix],
+	}
+	save.record_completed_op(op_id, res)
+	return res
 
 func do_blueprint(hub_id: String, save) -> Dictionary:
 	var h := _by_id(hub_id)
@@ -257,7 +961,7 @@ func do_blueprint(hub_id: String, save) -> Dictionary:
 		return {"ok": false, "reason": "Blueprint already unlocked"}
 	var cost := int(bp["cost_scrip"])
 	if int(save.scrip) < cost:
-		return {"ok": false, "reason": "Need %d scrip (trade goods [2] first)" % cost}
+		return {"ok": false, "reason": "Need %d scrip (deliver goods [2] first)" % cost}
 	save.scrip -= cost
 	for uid in unlocks:
 		if not str(uid) in save.unlocked_blueprints:

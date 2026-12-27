@@ -392,7 +392,8 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 				raider_pos.append(r["pos"] as Vector3)
 
 	var boom_hub_d: Dictionary = NeighbourHubs.boom_hub(clock)
-	var boom_id: String = str(boom_hub_d["id"])
+	var raw_boom_id: String = str(boom_hub_d["id"])
+	var boom_id: String = "" if raw_boom_id == "jacks" else raw_boom_id
 	var boom_left: int = ceili(NeighbourHubs.boom_time_left(clock))
 	_canvas.data = {
 		"player_pos": player_pos,
@@ -466,6 +467,7 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		_pin_buttons[i].add_theme_stylebox_override("normal", _plate_ok if is_sel else _plate_off)
 
 	var pin_dist := roundi(Vector2(pin_pos.x - player_pos.x, pin_pos.z - player_pos.z).length())
-	_pin_status_lbl.text = "Pinned: %s (%d m)  ·  ★ Port Boom (+35%%): %s (%ds)  ·  Frontier Claims: %d · Wrecks: %d" % [
-		pin_name, pin_dist, str(boom_hub_d["name"]), boom_left, save.frontier_claims.size(), save.frontier_wrecks_looted.size(),
+	var boom_status := "Jack's: Live Stock-Curve Market" if boom_id.is_empty() else "★ Port Boom (+35%%): %s (%ds)" % [str(boom_hub_d["name"]), boom_left]
+	_pin_status_lbl.text = "Pinned: %s (%d m)  ·  %s  ·  Frontier Claims: %d · Wrecks: %d" % [
+		pin_name, pin_dist, boom_status, save.frontier_claims.size(), save.frontier_wrecks_looted.size(),
 	]

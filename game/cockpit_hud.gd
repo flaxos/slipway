@@ -797,7 +797,7 @@ func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: fl
 	if not primary.is_empty():
 		items.append({"primary": true, "key": int(primary["key"]), "key_label": str(primary["key_label"]), "verb": str(primary["verb"])})
 	for item in secondary:
-		if items.size() >= 2:
+		if items.size() >= 3:
 			break
 		items.append({"primary": false, "key": int(item["key"]), "key_label": str(item["key_label"]), "verb": str(item["verb"])})
 

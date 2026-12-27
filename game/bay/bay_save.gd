@@ -32,7 +32,13 @@ var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
 var resources := {}
 var salvage_spent: Dictionary = {}  # hand-harvested charges by stable beach pile ID
-var regional_loads: Dictionary = {}  # one specialty consignment per vehicle, by source hub
+var regional_loads: Dictionary = {}  # legacy inbound specialty consignment mirror per vehicle, by source hub
+var vehicle_cargo: Dictionary = {}   # physical manifested parcels aboard "skiff" / "craft" (Sprint 01+)
+var hub_states: Dictionary = {}      # persistent hub stock, washer repair, quotes & capacity (Sprint 01+)
+var trade_receipts: Array = []       # durable gross trade receipts for reconciliation (Sprint 01+)
+var receipts_compacted_gross := 0    # carry-over gross from compacted or legacy pre-receipt income
+var completed_ops: Dictionary = {}   # durable bounded idempotent op_id outcomes (Sprint 01+)
+var next_lot_id := 1                 # monotonically advancing lot/parcel ID counter (Sprint 01+)
 var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
@@ -70,6 +76,12 @@ func record() -> Dictionary:
 			"resources": resources.duplicate(),
 			"salvage_spent": salvage_spent.duplicate(),
 			"regional_loads": regional_loads.duplicate(),
+			"vehicle_cargo": vehicle_cargo.duplicate(true),
+			"hub_states": hub_states.duplicate(true),
+			"trade_receipts": trade_receipts.duplicate(true),
+			"receipts_compacted_gross": receipts_compacted_gross,
+			"completed_ops": completed_ops.duplicate(true),
+			"next_lot_id": next_lot_id,
 			"scrip": scrip,
 			"trade_income": trade_income,
 			"cable_spools": cable_spools,
@@ -141,7 +153,12 @@ func restore(data: Variant) -> bool:
 				return false
 			if absf(float(sd["x"])) > WORLD_LIMIT or absf(float(sd["z"])) > WORLD_LIMIT:
 				return false
-			sk_val = {"x": float(sd["x"]), "z": float(sd["z"]), "yaw": wrapf(float(sd["yaw"]), -PI, PI)}
+			var sk_cargo := 0
+			if sd.has("cargo"):
+				if not _is_whole(sd["cargo"]) or int(sd["cargo"]) < 0 or int(sd["cargo"]) > 4:
+					return false
+				sk_cargo = int(sd["cargo"])
+			sk_val = {"x": float(sd["x"]), "z": float(sd["z"]), "yaw": wrapf(float(sd["yaw"]), -PI, PI), "cargo": sk_cargo}
 	var owned_val: Array[String] = ["albatross"]
 	if d.has("owned_craft"):
 		if not d["owned_craft"] is Array:
@@ -190,6 +207,220 @@ func restore(data: Variant) -> bool:
 			return false
 		if NeighbourHubs._by_id(loads[vehicle]).is_empty() or (vehicle == "skiff" and sk_val.is_empty()):
 			return false
+	var next_lot_val := 1
+	if b.has("next_lot_id"):
+		if not _is_whole(b["next_lot_id"]) or int(b["next_lot_id"]) < 1 or int(b["next_lot_id"]) > 9999999:
+			return false
+		next_lot_val = int(b["next_lot_id"])
+	var vcargo_val: Dictionary = {}
+	if b.has("vehicle_cargo"):
+		var raw_vc: Variant = b["vehicle_cargo"]
+		if not raw_vc is Dictionary:
+			return false
+		var seen_lots: Dictionary = {}
+		for veh_k in (raw_vc as Dictionary):
+			if veh_k not in ["skiff", "craft"]:
+				return false
+			if veh_k == "skiff" and sk_val.is_empty():
+				return false
+			var entry: Variant = (raw_vc as Dictionary)[veh_k]
+			if not entry is Dictionary:
+				return false
+			var ed: Dictionary = entry
+			var raw_items: Variant = ed.get("items")
+			if not raw_items is Dictionary or (raw_items as Dictionary).is_empty():
+				return false
+			var clean_items: Dictionary = {}
+			var total_u := 0
+			for rk in (raw_items as Dictionary):
+				if not rk is String or not str(rk) in RESOURCES:
+					return false
+				var qv: Variant = (raw_items as Dictionary)[rk]
+				if not _is_whole(qv) or int(qv) <= 0 or int(qv) > 64:
+					return false
+				clean_items[str(rk)] = int(qv)
+				total_u += int(qv)
+			if total_u <= 0 or total_u > NeighbourHubs.VEHICLE_CARGO_CAP:
+				return false
+			var orig_s: Variant = ed.get("origin", "first_light")
+			if not orig_s is String or (str(orig_s) != "first_light" and NeighbourHubs._by_id(str(orig_s)).is_empty()):
+				return false
+			var inb_s: Variant = ed.get("inbound_hub", "")
+			if not inb_s is String or (not str(inb_s).is_empty() and NeighbourHubs._by_id(str(inb_s)).is_empty()):
+				return false
+			var lid_s: Variant = ed.get("lot_id", "")
+			if not lid_s is String or str(lid_s).is_empty():
+				return false
+			if seen_lots.has(str(lid_s)):
+				return false
+			seen_lots[str(lid_s)] = true
+			var mark_s: Variant = ed.get("mark", "")
+			if not mark_s is String:
+				return false
+			var clean_inb_items: Dictionary = {}
+			if ed.has("inbound_items"):
+				var raw_ii: Variant = ed["inbound_items"]
+				if not raw_ii is Dictionary:
+					return false
+				for ik in (raw_ii as Dictionary):
+					if not ik is String or not str(ik) in RESOURCES:
+						return false
+					var iq: Variant = (raw_ii as Dictionary)[ik]
+					if not _is_whole(iq) or int(iq) <= 0 or int(iq) > int(clean_items.get(str(ik), 0)):
+						return false
+					clean_inb_items[str(ik)] = int(iq)
+			elif not str(inb_s).is_empty():
+				clean_inb_items = clean_items.duplicate()
+			vcargo_val[str(veh_k)] = {
+				"lot_id": str(lid_s),
+				"origin": str(orig_s),
+				"inbound_hub": str(inb_s),
+				"inbound_items": clean_inb_items,
+				"mark": str(mark_s),
+				"items": clean_items,
+			}
+		# Symmetric mirror check between regional_loads and vehicle_cargo inbound_hub when both present.
+		for veh_l in (loads as Dictionary):
+			if not vcargo_val.has(veh_l) or str((vcargo_val[veh_l] as Dictionary).get("inbound_hub", "")) != str((loads as Dictionary)[veh_l]):
+				return false
+		if b.has("regional_loads"):
+			for veh_v in vcargo_val:
+				var vih := str((vcargo_val[veh_v] as Dictionary).get("inbound_hub", ""))
+				if not vih.is_empty() and str((loads as Dictionary).get(veh_v, "")) != vih:
+					return false
+	elif not (loads as Dictionary).is_empty():
+		# Legacy v1 migration: convert each origin locker into one physical manifest from frozen legacy table.
+		for veh_l in (loads as Dictionary):
+			var hid := str((loads as Dictionary)[veh_l])
+			var leg_items: Dictionary = NeighbourHubs.legacy_specialty_items(hid)
+			if leg_items.is_empty():
+				return false
+			vcargo_val[str(veh_l)] = {
+				"lot_id": "legacy_%d" % next_lot_val,
+				"origin": hid,
+				"inbound_hub": hid,
+				"inbound_items": leg_items.duplicate(),
+				"mark": "%s -> FL" % NeighbourHubs.hub_short_mark(hid),
+				"items": leg_items,
+			}
+			next_lot_val += 1
+	var hstates_val: Dictionary = {}
+	if b.has("hub_states"):
+		var raw_hs: Variant = b["hub_states"]
+		if not raw_hs is Dictionary:
+			return false
+		for hid_k in (raw_hs as Dictionary):
+			if not hid_k is String or NeighbourHubs._by_id(str(hid_k)).is_empty():
+				return false
+			var hrec: Variant = (raw_hs as Dictionary)[hid_k]
+			if not hrec is Dictionary:
+				return false
+			var hd: Dictionary = hrec
+			if hd.has("washer_repaired") and typeof(hd["washer_repaired"]) != TYPE_BOOL:
+				return false
+			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits"]:
+				if hd.has(int_f):
+					if not _is_whole(hd[int_f]) or int(hd[int_f]) < 0 or int(hd[int_f]) > 99999:
+						return false
+			if hd.has("last_review_clock") and (not _is_num(hd["last_review_clock"]) or float(hd["last_review_clock"]) < 0.0):
+				return false
+			var clean_lq: Dictionary = {}
+			if hd.has("locked_quote"):
+				var raw_lq: Variant = hd["locked_quote"]
+				if not raw_lq is Dictionary:
+					return false
+				if not (raw_lq as Dictionary).is_empty():
+					var lqd: Dictionary = raw_lq
+					if not lqd.get("op_id", "") is String or str(lqd.get("op_id", "")).is_empty():
+						return false
+					if not _is_whole(lqd.get("price")) or int(lqd["price"]) < 1 or int(lqd["price"]) > 9999:
+						return false
+					if not _is_num(lqd.get("expires_at")) or float(lqd["expires_at"]) < 0.0:
+						return false
+					if not _is_whole(lqd.get("qty", 1)) or int(lqd.get("qty", 1)) < 1 or int(lqd.get("qty", 1)) > 4:
+						return false
+					clean_lq = {
+						"op_id": str(lqd["op_id"]),
+						"price": int(lqd["price"]),
+						"expires_at": float(lqd["expires_at"]),
+						"qty": int(lqd.get("qty", 1)),
+					}
+			var expected_inb := int(clean_lq.get("qty", 0)) if not clean_lq.is_empty() else 0
+			if int(hd.get("inbound_committed", expected_inb)) != expected_inb:
+				return false
+			hstates_val[str(hid_k)] = {
+				"washer_repaired": bool(hd.get("washer_repaired", false)),
+				"timber_lots": int(hd.get("timber_lots", 1)),
+				"stock_pos": int(hd.get("stock_pos", 2)),
+				"inbound_committed": expected_inb,
+				"open_orders": int(hd.get("open_orders", 2)),
+				"budget": int(hd.get("budget", 160)),
+				"last_review_clock": float(hd.get("last_review_clock", 0.0)),
+				"deliveries": int(hd.get("deliveries", 0)),
+				"visits": int(hd.get("visits", 0)),
+				"locked_quote": clean_lq,
+			}
+	var receipts_val: Array = []
+	var rcpt_sum := 0
+	if b.has("trade_receipts"):
+		var raw_rc: Variant = b["trade_receipts"]
+		if not raw_rc is Array or (raw_rc as Array).size() > 512:
+			return false
+		var seen_rc: Dictionary = {}
+		for rr in (raw_rc as Array):
+			if not rr is Dictionary:
+				return false
+			var rrd: Dictionary = rr
+			var rop: Variant = rrd.get("op_id", "")
+			if not rop is String or str(rop).is_empty() or seen_rc.has(str(rop)):
+				return false
+			seen_rc[str(rop)] = true
+			var rhid: Variant = rrd.get("hub_id", "")
+			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
+				return false
+			var rbuy: Variant = rrd.get("buyer", "")
+			if not rbuy is String or str(rbuy).is_empty():
+				return false
+			if not _is_whole(rrd.get("gross")) or int(rrd["gross"]) <= 0 or not _is_num(rrd.get("clock")) or float(rrd["clock"]) < 0.0:
+				return false
+			var ritems: Variant = rrd.get("items", {})
+			if not ritems is Dictionary or (ritems as Dictionary).is_empty():
+				return false
+			var clean_ri: Dictionary = {}
+			for rk in (ritems as Dictionary):
+				if not rk is String or not str(rk) in RESOURCES or not _is_whole((ritems as Dictionary)[rk]) or int((ritems as Dictionary)[rk]) <= 0:
+					return false
+				clean_ri[str(rk)] = int((ritems as Dictionary)[rk])
+			rcpt_sum += int(rrd["gross"])
+			receipts_val.append({
+				"op_id": str(rop),
+				"hub_id": str(rhid),
+				"buyer": str(rbuy),
+				"items": clean_ri,
+				"gross": int(rrd["gross"]),
+				"clock": float(rrd["clock"]),
+			})
+	var comp_gross_val := 0
+	if b.has("receipts_compacted_gross"):
+		if not _is_whole(b["receipts_compacted_gross"]) or int(b["receipts_compacted_gross"]) < 0 or int(b["receipts_compacted_gross"]) > 99999999:
+			return false
+		comp_gross_val = int(b["receipts_compacted_gross"])
+	elif not b.has("trade_receipts") and int(b.get("trade_income", 0)) > 0:
+		comp_gross_val = int(b["trade_income"])
+	if _is_whole(b.get("trade_income")) and comp_gross_val + rcpt_sum > int(b["trade_income"]):
+		return false
+	var cops_val: Dictionary = {}
+	if b.has("completed_ops"):
+		var raw_co: Variant = b["completed_ops"]
+		if not raw_co is Dictionary or (raw_co as Dictionary).size() > 512:
+			return false
+		for ok_k in (raw_co as Dictionary):
+			if not ok_k is String or str(ok_k).is_empty():
+				return false
+			var ov: Variant = (raw_co as Dictionary)[ok_k]
+			if not ov is Dictionary or typeof((ov as Dictionary).get("ok")) != TYPE_BOOL:
+				return false
+			cops_val[str(ok_k)] = (ov as Dictionary).duplicate(true)
 	if not _is_whole(b.get("scrip")) or not _is_whole(b.get("trade_income")):
 		return false
 	if int(b["scrip"]) < 0 or int(b["trade_income"]) < 0 or int(b["scrip"]) > int(b["trade_income"]):
@@ -397,6 +628,13 @@ func restore(data: Variant) -> bool:
 		resources[r] = int((res as Dictionary)[r])
 	salvage_spent = (spent as Dictionary).duplicate()
 	regional_loads = (loads as Dictionary).duplicate()
+	vehicle_cargo = vcargo_val
+	hub_states = hstates_val
+	trade_receipts = receipts_val
+	receipts_compacted_gross = comp_gross_val
+	completed_ops = cops_val
+	next_lot_id = next_lot_val
+	sync_regional_mirror()
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
 	cable_spools = sp_val
@@ -415,6 +653,72 @@ func restore(data: Variant) -> bool:
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
+
+func has_vehicle_cargo(vehicle: String) -> bool:
+	if not vehicle_cargo.has(vehicle):
+		return false
+	var items: Variant = (vehicle_cargo[vehicle] as Dictionary).get("items", {})
+	return items is Dictionary and not (items as Dictionary).is_empty()
+
+func vehicle_items(vehicle: String) -> Dictionary:
+	if not vehicle_cargo.has(vehicle):
+		return {}
+	return ((vehicle_cargo[vehicle] as Dictionary).get("items", {}) as Dictionary).duplicate()
+
+func vehicle_inbound_hub(vehicle: String) -> String:
+	if vehicle_cargo.has(vehicle):
+		var ih := str((vehicle_cargo[vehicle] as Dictionary).get("inbound_hub", ""))
+		if not ih.is_empty():
+			return ih
+	return str(regional_loads.get(vehicle, ""))
+
+func sync_regional_mirror() -> void:
+	regional_loads.clear()
+	for veh in ["skiff", "craft"]:
+		if vehicle_cargo.has(veh):
+			var items: Dictionary = (vehicle_cargo[veh] as Dictionary).get("items", {})
+			if items.is_empty():
+				vehicle_cargo.erase(veh)
+				continue
+			var ih := str((vehicle_cargo[veh] as Dictionary).get("inbound_hub", ""))
+			if not ih.is_empty():
+				regional_loads[veh] = ih
+
+func alloc_lot_id() -> String:
+	var lid := "lot_%d" % next_lot_id
+	next_lot_id += 1
+	return lid
+
+func record_receipt(hub_id: String, buyer: String, items: Dictionary, gross: int, at_clock: float, op_id := "") -> String:
+	var rid := op_id if not op_id.is_empty() else "rcpt_%s_%d" % [hub_id, next_lot_id]
+	if op_id.is_empty():
+		next_lot_id += 1
+	trade_receipts.append({
+		"op_id": rid,
+		"hub_id": hub_id,
+		"buyer": buyer,
+		"items": items.duplicate(),
+		"gross": gross,
+		"clock": maxf(0.0, at_clock),
+	})
+	while trade_receipts.size() > 256:
+		var dropped: Dictionary = trade_receipts.pop_front()
+		receipts_compacted_gross += int(dropped.get("gross", 0))
+	return rid
+
+func total_receipts_gross() -> int:
+	var total := receipts_compacted_gross
+	for r in trade_receipts:
+		total += int((r as Dictionary).get("gross", 0))
+	return total
+
+func record_completed_op(op_id: String, res: Dictionary) -> void:
+	if op_id.is_empty():
+		return
+	completed_ops[op_id] = res.duplicate(true)
+	while completed_ops.size() > 256:
+		var ks := completed_ops.keys()
+		completed_ops.erase(ks[0])
 
 ## Loads `path`. Returns "missing", "ok" or "rejected" (a rejected file must not be overwritten).
 func load_file(path := DEFAULT_PATH) -> String:

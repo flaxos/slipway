@@ -143,14 +143,14 @@ func footer_summary(on_foot := false, on_skiff := false, in_build := false) -> S
 			key_label(key_for("build_mode")),
 		]
 	if on_skiff:
-		return "%s/%s Motor · %s/%s Steer · %s Surge · %s Board / Ashore · %s Interact · N Port · %s Map" % [
+		return "%s/%s Motor · %s/%s Steer · %s Surge · %s Board / Ashore · %s Interact · L Cargo · N Port · %s Map" % [
 			key_label(key_for("throttle_up")), key_label(key_for("throttle_down")),
 			key_label(key_for("turn_left")), key_label(key_for("turn_right")),
 			key_label(key_for("harpoon")), key_label(key_for("walk_deck")),
 			key_label(key_for("interact")), key_label(key_for("chart_table")),
 		]
 	if on_foot:
-		return "%s/%s Walk · %s/%s Turn · %s Sprint · %s Interact · %s Build Kit · %s Board · %s Map" % [
+		return "%s/%s Walk · %s/%s Turn · %s Sprint · %s Interact · L Cargo · %s Build Kit · %s Board · %s Map" % [
 			key_label(key_for("throttle_up")), key_label(key_for("throttle_down")),
 			key_label(key_for("turn_left")), key_label(key_for("turn_right")),
 			key_label(key_for("harpoon")), key_label(key_for("interact")),

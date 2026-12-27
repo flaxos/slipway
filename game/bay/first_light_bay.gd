@@ -204,6 +204,7 @@ func _ready() -> void:
 	_build_landmass()
 	_build_beach()
 	_build_wharf()
+	_build_loading_edge()
 	_build_ruins()
 	_build_salvage_piles()
 	_build_drowned_pilings()
@@ -390,6 +391,46 @@ func _build_wharf() -> void:
 	_box(crane, Vector3(0.24, 0.24, 9.0), Vector3(0, 7.6, -3.6), _rust, Vector3(0.22, 0, 0))
 	_cyl(crane, 0.025, 0.025, 4.2, Vector3(0, 6.6, -7.6), _rope, 5)
 	_box(crane, Vector3(0.5, 0.35, 0.5), Vector3(0, 4.4, -7.6), _rust)
+
+func _build_loading_edge() -> void:
+	## Sprint 01 · Painted First Light Wharf Loading Edges beside Skiff (west flank) & Seaplane (east T-head).
+	var le := Node3D.new()
+	le.name = "FirstLightLoadingEdges"
+	add_child(le)
+	var vermilion := _std(Color("#c44a32"), 0.72)
+	var cream := _std(Color("#e8dec5"), 0.84)
+	var brass := _std(Palette.BRASS_BRIGHT, 0.32, 0.72)
+	# West Skiff Loading Edge stripe (x=-2.05, z=14.2..21.2)
+	_box(le, Vector3(0.32, 0.04, 7.0), Vector3(-2.02, DECK_Y + 0.02, 17.6), vermilion)
+	_box(le, Vector3(0.12, 0.05, 6.6), Vector3(-1.72, DECK_Y + 0.02, 17.6), cream)
+	# Staging pallet, brass parcel ledger post, and stencilled sample crate on west loading edge
+	_box(le, Vector3(1.1, 0.10, 1.8), Vector3(-1.45, DECK_Y + 0.05, 19.8), _timber_dark)
+	_cyl(le, 0.08, 0.10, 1.45, Vector3(-1.82, DECK_Y + 0.72, 15.2), _timber_dark, 6)
+	_box(le, Vector3(0.46, 0.32, 0.08), Vector3(-1.82, DECK_Y + 1.42, 15.2), brass, Vector3(-0.35, PI * 0.5, 0.0))
+	var sample_crate := KitVisuals.build_hero_prop("sealed_parcel_crate")
+	if sample_crate != null:
+		sample_crate.position = Vector3(-1.42, DECK_Y + 0.10, 19.9)
+		sample_crate.scale = Vector3.ONE * 0.78
+		le.add_child(sample_crate)
+	var lbl_w := Label3D.new()
+	lbl_w.text = "LOADING EDGE [L]\nSKIFF PARCELS"
+	lbl_w.font_size = 34
+	lbl_w.pixel_size = 0.0072
+	lbl_w.modulate = Color("#f6e0aa")
+	lbl_w.position = Vector3(-1.85, DECK_Y + 2.15, 15.2)
+	lbl_w.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	le.add_child(lbl_w)
+	# East T-Head Seaplane Loading Edge stripe (x=+6.32, z=6.6..12.6)
+	_box(le, Vector3(0.32, 0.04, 6.0), Vector3(6.28, DECK_Y + 0.02, 9.6), vermilion)
+	_box(le, Vector3(0.12, 0.05, 5.6), Vector3(5.98, DECK_Y + 0.02, 9.6), cream)
+	var lbl_e := Label3D.new()
+	lbl_e.text = "AIRCRAFT CARGO [L]"
+	lbl_e.font_size = 32
+	lbl_e.pixel_size = 0.0070
+	lbl_e.modulate = Color("#f6e0aa")
+	lbl_e.position = Vector3(6.10, DECK_Y + 1.95, 12.2)
+	lbl_e.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	le.add_child(lbl_e)
 
 func _build_ruins() -> void:
 	# Collapsed beach shack: three standing walls, a fallen gable and a sagging roof.

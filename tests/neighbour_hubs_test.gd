@@ -129,7 +129,8 @@ func run() -> void:
 		tap(KEY_N)
 	check(scene.hubs.compass_idx == 0, "N cycles cleanly through all 5 Neighbour Hubs back to First Light Bay")
 
-	# 1. WREN'S GROTTO: Load Caldera Silk + Sell Planks (+26 scrip) + Unlock Hangar Slip Blueprint!
+	# 1. WREN'S GROTTO: Physically load 2 Planks at home, then Load Caldera Silk + Sell Planks (+26 scrip) + Unlock Hangar Slip!
+	check(scene.hubs.load_from_home(scene.save, "craft", {"planks": 2}, "wrens")["ok"], "Loaded 2 Planks into Albatross before Wren's run")
 	var p_wrens := _visit_craft_at_hub("wrens")
 	tap(KEY_F)
 	check(scene.hub_open and scene.active_hub_id == "wrens", "Opened Wren's Grotto Neighbour Hub panel")
@@ -144,9 +145,10 @@ func run() -> void:
 	_unload_craft_at_home()
 	check(scene.save.resources["caldera_silk"] == 2 and not scene.save.regional_loads.has("craft"), "Home unload credited exactly two silk")
 
-	# 2. KILN BAY: Load Volcanic Ore + Unlock Airship Sky Mast Charter + Recruit Stoker Bran!
+	# 2. KILN BAY: Physically load 2 Scrap + 1 Fitting at home, then Load Volcanic Ore + Recruit Stoker Bran!
 	scene.save.resources["scrap"] += 4
 	scene.save.resources["fittings"] += 2
+	check(scene.hubs.load_from_home(scene.save, "craft", {"scrap": 2, "fittings": 1}, "kiln")["ok"], "Loaded 2 Scrap + 1 Fitting into Albatross before Kiln run")
 	var p_kiln := _visit_craft_at_hub("kiln")
 	tap(KEY_F)
 	check(scene.hub_open and scene.active_hub_id == "kiln", "Opened Kiln Bay Furnace Slip hub")
@@ -161,7 +163,8 @@ func run() -> void:
 	await capture("p7-02-kiln-bay-volcanic-ore")
 	_unload_craft_at_home()
 
-	# 3. PORT ORLOV: Export 2 Caldera Silk (+48 scrip -> 68 scrip) + Buy Trading Port Market Hall Blueprint!
+	# 3. PORT ORLOV: Physically load 2 Caldera Silk at home -> Export (+48 scrip) + Buy Trading Port Market Hall!
+	check(scene.hubs.load_from_home(scene.save, "craft", {"caldera_silk": 2}, "orlov")["ok"], "Loaded 2 Caldera Silk into Albatross before Orlov run")
 	var p_orlov := _visit_craft_at_hub("orlov")
 	tap(KEY_F)
 	check(scene.hub_open and scene.active_hub_id == "orlov", "Opened Port Orlov Citadel hub")
@@ -178,6 +181,7 @@ func run() -> void:
 	check("warehouse_depot" in scene.save.unlocked_blueprints, "Barnacle Jack's unlocked Warehouse Depot blueprint")
 	tap(KEY_ESCAPE)
 
+	check(scene.hubs.load_from_home(scene.save, "craft", {"volcanic_ore": 2}, "blackwater")["ok"], "Loaded 2 Volcanic Ore into Albatross before Blackwater run")
 	var p_bw := _visit_craft_at_hub("blackwater")
 	tap(KEY_F)
 	check(scene.hub_open and scene.active_hub_id == "blackwater", "Opened Blackwater Smuggler Cave hub")

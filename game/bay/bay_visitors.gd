@@ -963,7 +963,7 @@ func _patrol_wharf(cn: Dictionary, idx: int, dt: float, spd: float) -> void:
 		_assign_path(cn, pts[next_i])
 	_follow_path(cn, dt, spd)
 
-func execute_trade(trade_id: String, save, bay_builder = null) -> Dictionary:
+func execute_trade(trade_id: String, save, bay_builder = null, live_clock := -1.0) -> Dictionary:
 	if save == null:
 		return {"ok": false, "reason": "No save"}
 	if visitor_state != "docked":
@@ -979,6 +979,8 @@ func execute_trade(trade_id: String, save, bay_builder = null) -> Dictionary:
 			var earn := int(t["scrip"])
 			save.scrip += earn
 			save.trade_income += earn
+			var rcpt_clock := live_clock if live_clock >= 0.0 else float(save.clock)
+			save.record_receipt("first_light", current_captain_name(), ins, earn, rcpt_clock)
 			visitor_trades_done += 1
 			var cap_nm := current_captain_name()
 			var extra := ""
