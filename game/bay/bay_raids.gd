@@ -18,7 +18,7 @@ const PLAYER_GUN_DAMAGE := 32.0
 var state := "calm"     ## "calm" | "warning" | "raid"
 var warning_left := 0.0
 var raid_timer := 0.0
-var next_scout_timer := 120.0
+var next_scout_timer := 180.0
 var raiders: Array[Dictionary] = []
 var total_repelled := 0
 var total_tributes := 0
@@ -482,7 +482,7 @@ func _spawn_tracer(a: Vector3, b: Vector3) -> void:
 	_tracer_root.add_child(mi)
 	_tracers.append({"node": mi, "ttl": 0.14})
 
-func step(dt: float, clock: float, save, bay_builder) -> void:
+func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBay.CENTER) -> void:
 	_gun_cd = maxf(0.0, _gun_cd - dt)
 	for i in range(_tracers.size() - 1, -1, -1):
 		var tr: Dictionary = _tracers[i]
@@ -507,8 +507,9 @@ func step(dt: float, clock: float, save, bay_builder) -> void:
 		return
 
 	var wealth_ready: bool = bay_builder != null and (bay_builder.placed.size() >= 4 or (save != null and save.tier != "derelict_cove"))
+	var player_near_bay: bool = Vector2(player_pos.x - FirstLightBay.CENTER.x, player_pos.z - FirstLightBay.CENTER.z).length() <= 260.0
 	if state == "calm":
-		if wealth_ready:
+		if wealth_ready and player_near_bay:
 			next_scout_timer -= dt
 			if next_scout_timer <= 0.0:
 				trigger_scout(save)

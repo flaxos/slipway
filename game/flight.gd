@@ -76,7 +76,10 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	pitch = move_toward(pitch, target_pitch, dt * 0.75)
 	pitch_rate = (pitch - prev_pitch) / maxf(dt, 0.001)
 	var previous_yaw := yaw
-	yaw += turn * turn_scale * dt * (0.20 + 0.48 * clampf(speed / 15.0, 0, 1))
+	# Differential-prop water-rudder pivot authority at low taxi speed (< 10 m/s) so flying boats
+	# can turn cleanly inside tight coves (Wren's, Kiln, Orlov, First Light) without scraping quays.
+	var yaw_rate := (0.68 - 0.16 * clampf(speed / 10.0, 0.0, 1.0)) if (wet and speed < 10.0) else (0.20 + 0.48 * clampf(speed / 15.0, 0.0, 1.0))
+	yaw += turn * turn_scale * dt * yaw_rate
 	# Expressive aircraft bank in flight (up to ~33 deg) and subtle outward heel on water (level on runway).
 	var speed_authority := clampf(speed / 22.0, 0.0, 1.0)
 	var target_roll := 0.0 if on_deck else ((-turn * 0.58 * speed_authority) if not wet else (turn * 0.11 * clampf(speed / 16.0, 0.0, 1.0)))
@@ -118,7 +121,9 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 		if vs < -8.0:
 			accel_y += (-8.0 - vs) * 2.5
 	vs = clampf(vs + accel_y * dt, -13.0, 14.0)
-	var velocity := Vector3(sin(yaw) * speed, vs, -cos(yaw) * speed) + (Vector3.ZERO if on_deck else wind)
+	# Submerged hull & wingtip floats resist ~92% of airborne windage when floating/taxiing on water.
+	var wind_drift := Vector3.ZERO if on_deck else (wind * 0.08 if wet else wind)
+	var velocity := Vector3(sin(yaw) * speed, vs, -cos(yaw) * speed) + wind_drift
 	move_through_world(velocity, dt, query_contact, previous_yaw)
 	if pos.y < 0.12: # Prevent submergence on an intentionally rough landing.
 		pos.y = 0.12
@@ -213,7 +218,7 @@ func restore(data: Dictionary) -> bool:
 	if data.has("on_deck") and typeof(data.get("on_deck")) != TYPE_BOOL:
 		return false
 	pos = Vector3(p[0], p[1], p[2])
-	speed = clampf(data["speed"], 0.0, 72.0)
+	speed = clampf(data["speed"], 0.0, maxf(max_speed, 99.0))
 	vs = clampf(data["vs"], -13.0, 14.0)
 	yaw = wrapf(data["yaw"], -PI, PI)
 	pitch = clampf(data["pitch"], -0.31, 0.31)

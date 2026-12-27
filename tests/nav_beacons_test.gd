@@ -137,7 +137,7 @@ func run() -> void:
 	scene.mode = "craft"
 	scene.sim.wet = false
 	scene.sim.on_deck = false
-	scene.sim.pos = FirstLightBay.CENTER + Vector3(14.0, 26.0, -280.0)
+	scene.sim.pos = FirstLightBay.CENTER + Vector3(18.0, 26.0, -280.0)
 	scene.sim.yaw = PI  # heading South (+Z) straight into First Light Bay Lantern Runway!
 	scene.sim.pitch = -0.05
 	scene.sim.speed = 32.0

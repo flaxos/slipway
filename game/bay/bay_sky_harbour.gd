@@ -323,7 +323,7 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 			if save != null:
 				save.sky_harbour_docked = true
 			_update_bridge(carrier, bay_builder)
-			last_event_msg = "CSS Sovereign Dawn moored fast at First Light Mast! [K] Workshop & Charter / [E] Deck."
+			last_event_msg = "CSS Sovereign Dawn moored fast at First Light Mast! [K] Workshop, Charter & Board Deck [5]."
 	elif dock_state == "docked" and carrier != null:
 		var dst := target_dock_pos(bay_builder)
 		carrier.external_control = true

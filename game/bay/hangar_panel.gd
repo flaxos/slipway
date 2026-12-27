@@ -89,8 +89,9 @@ func sync_from(save, fleet) -> void:
 		return
 	var active_sp: Dictionary = BayFleet.spec_for(save.craft_id)
 	var sling_cap: int = BayFleet.sling_cap_for(save.craft_id)
-	_head_lbl.text = "Active Slip: %s (%d Sling Pods)  ·  Fleet: %d/4  ·  AI Routes: %d  ·  Scrip: %d  ·  Crew: %d" % [
-		str(active_sp["name"]), sling_cap, save.owned_craft.size(), save.supply_routes.size(), save.scrip, save.residents.size(),
+	var deliv_n: int = int(fleet.deliveries_total) if fleet != null else 0
+	_head_lbl.text = "Active Slip: %s (%d Sling Pods)  ·  Fleet: %d/4  ·  AI Routes: %d (Deliveries: %d)  ·  Scrip: %d  ·  Crew: %d" % [
+		str(active_sp["name"]), sling_cap, save.owned_craft.size(), save.supply_routes.size(), deliv_n, save.scrip, save.residents.size(),
 	]
 	var craft_order := ["albatross", "moth", "gannet", "sovereign"]
 	for i in craft_order.size():
@@ -100,7 +101,19 @@ func sync_from(save, fleet) -> void:
 		var active: bool = (save.craft_id == cid)
 		var tag := "ACTIVE SLIP ✓" if active else ("OWNED · Select [Fly]" if owned else "%d scrip · Buy & Fly" % int(sp["cost_scrip"]))
 		(_btns["craft:" + cid] as Button).text = "[%d] %s (%s) — %s" % [i + 1, str(sp["name"]), str(sp["summary"]), tag]
-	(_btns["route:moth:wrens"] as Button).text = "[5] Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk · 1.15x fast)"
-	(_btns["route:albatross:kiln"] as Button).text = "[6] Dispatch AI Pilot: Albatross <-> Kiln Bay (+2 Volcanic Ore · 1.0x std)"
-	(_btns["route:gannet:kiln"] as Button).text = "[7] Dispatch AI Pilot: Gannet Mk.II <-> Kiln Bay (+2 Volcanic Ore · 1.38x express)"
-	(_btns["route:sovereign:wrens"] as Button).text = "[8] Dispatch AI Pilot: Sovereign-6 <-> Wren's Grotto (+4 Caldera Silk · 2x heavy haul)"
+	var active_routes := {}
+	for r in save.supply_routes:
+		active_routes[str(r.get("craft_id", ""))] = true
+	var route_defs := [
+		["route:moth:wrens", 5, "moth", "Moth <-> Wren's Grotto (+2 Caldera Silk · 1.15x fast)"],
+		["route:albatross:kiln", 6, "albatross", "Albatross <-> Kiln Bay (+2 Volcanic Ore · 1.0x std)"],
+		["route:gannet:kiln", 7, "gannet", "Gannet Mk.II <-> Kiln Bay (+2 Volcanic Ore · 1.38x express)"],
+		["route:sovereign:wrens", 8, "sovereign", "Sovereign-6 <-> Wren's Grotto (+4 Caldera Silk · 2x heavy haul)"],
+	]
+	for rd in route_defs:
+		var aid := str(rd[0])
+		var key_n := int(rd[1])
+		var cid := str(rd[2])
+		var desc := str(rd[3])
+		var rtag := "RUNNING ✓" if active_routes.has(cid) else ("Dispatch AI Pilot" if cid in save.owned_craft else "Buy %s first" % str(BayFleet.spec_for(cid)["name"]))
+		(_btns[aid] as Button).text = "[%d] %s — %s" % [key_n, desc, rtag]

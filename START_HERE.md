@@ -33,6 +33,14 @@ Continue that replay through recruitment, cable hauling, the Seaplane Wharf, and
 
     XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --working-harbour
 
+Continue through Barnacle Jack's skiff trade, mid-sea cold reload, and building the Harbour Supply Warehouse:
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --trade-journey
+
+Play the full zero-cheat Tier 0 → Tier 5 flying loop from the new-game wharf spawn through Wren's Grotto, Port Orlov, Kiln Bay (along the lantern runways with zero shore contacts), Hangar + Market Hall (`Trading Port`), Moth commission + live AI supply pilots, North Sea-Stack Outpost claim + inter-island cableway, and mooring/boarding 310 m `CSS Sovereign Dawn` (`Sky Harbour`) with mid-flight and final cold reloads:
+
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --sky-harbour
+
 Always use an isolated user-data folder so your real bay save is never touched:
 
     export XDG_DATA_HOME=$(mktemp -d)
