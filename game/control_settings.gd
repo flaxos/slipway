@@ -135,7 +135,13 @@ func apply_axes(raw_power: float, raw_nose: float, raw_turn: float, mouse_pitch 
 	t = clampf(t * turn_sensitivity, -1.45, 1.45)
 	return {"power": clampf(p, -1.0, 1.0), "nose": n, "turn": t}
 
-func footer_summary(on_foot := false, on_skiff := false) -> String:
+func footer_summary(on_foot := false, on_skiff := false, in_build := false) -> String:
+	if in_build:
+		return "RMB Orbit · MMB/Shift+RMB Pan · Wheel Zoom · Q/E Rotate · LMB/%s Place · %s Refund · PgUp/Dn Elev · Tab Page · %s/Esc Exit" % [
+			key_label(key_for("interact")),
+			key_label(key_for("deconstruct")),
+			key_label(key_for("build_mode")),
+		]
 	if on_skiff:
 		return "%s/%s Motor · %s/%s Steer · %s Surge · %s Board / Ashore · %s Interact · N Port · %s Map" % [
 			key_label(key_for("throttle_up")), key_label(key_for("throttle_down")),

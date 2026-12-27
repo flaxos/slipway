@@ -58,7 +58,7 @@ func _ready() -> void:
 	hdr.add_child(close_b)
 
 	_cam_lbl = Label.new()
-	_cam_lbl.text = "Free-Fly: WASD · Space/C Elev · Arrows Orbit · Q/E Rot · F Place"
+	_cam_lbl.text = "Free-Fly: WASD · Space/C Elev · RMB/Arrows Look · MMB Pan · Wheel Dolly · Q/E Rot · F/Click Place"
 	_cam_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
 	_cam_lbl.add_theme_font_size_override("font_size", 10)
 	_cam_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -119,7 +119,7 @@ func set_status(msg: String) -> void:
 func sync_studio(kit_idx: int, stamp_kind: String, scale_w: float, scale_h: float, cam_pos: Vector3, stamp_count: int, piece_count: int, prefabs: Array[Dictionary]) -> void:
 	_prefab_entries = prefabs
 	if _cam_lbl != null:
-		_cam_lbl.text = "Cam (%.0f, %.0f, %.0f) · Stamps: %d · Pieces: %d\nWASD Fly · Space/C Elev · Arrows Orbit · Q/E Rot · [/] Scale · F/Click Place" % [
+		_cam_lbl.text = "Cam (%.0f, %.0f, %.0f) · Stamps: %d · Pieces: %d\nWASD Fly · Space/C Elev · RMB/Arrows Look · MMB Pan · Wheel Dolly · Q/E Rot · [/] Scale · F/Click Place" % [
 			cam_pos.x, cam_pos.y, cam_pos.z, stamp_count, piece_count]
 	if _body == null:
 		return

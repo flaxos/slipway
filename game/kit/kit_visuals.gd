@@ -92,14 +92,49 @@ static func ghost_material(valid: bool) -> StandardMaterial3D:
 	if _mats.has(key):
 		return _mats[key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color("#42e3b0", 0.46) if valid else Color("#eb5942", 0.50)
+	m.albedo_color = Color("#3ef2b6", 0.50) if valid else Color("#ff4b3a", 0.56)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.emission_enabled = true
-	m.emission = Color("#34c99b") if valid else Color("#e04632")
-	m.emission_energy_multiplier = 0.85
+	m.emission = Color("#2ce8aa") if valid else Color("#ff3d2e")
+	m.emission_energy_multiplier = 1.05 if valid else 1.15
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mats[key] = m
 	return m
+
+static func build_orientation_chevron(valid: bool) -> Node3D:
+	var root := Node3D.new()
+	root.name = "GhostOrientationChevron"
+	var m := ghost_material(valid)
+	# Crisp forward-pointing chevron arrow along -Z so piece facing is unmistakable before click
+	_box(root, Vector3(0.22, 0.08, 1.05), Vector3(0.0, 0.0, -0.55), m)
+	_box(root, Vector3(0.22, 0.08, 0.68), Vector3(-0.24, 0.0, -0.92), m, Vector3(0.0, -0.68, 0.0))
+	_box(root, Vector3(0.22, 0.08, 0.68), Vector3(0.24, 0.0, -0.92), m, Vector3(0.0, 0.68, 0.0))
+	return root
+
+static func build_snap_highlight() -> Node3D:
+	var root := Node3D.new()
+	root.name = "ActiveSnapHighlight"
+	var gold := StandardMaterial3D.new()
+	gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gold.albedo_color = Color("#ffbf24", 0.94)
+	gold.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gold.emission_enabled = true
+	gold.emission = Color("#ffa814")
+	gold.emission_energy_multiplier = 1.15
+	var outer := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.42
+	tm.outer_radius = 0.62
+	tm.rings = 18
+	tm.ring_segments = 8
+	outer.mesh = tm
+	outer.material_override = gold
+	outer.position = Vector3(0.0, 0.14, 0.0)
+	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(outer)
+	var pin := _cyl(root, 0.08, 0.16, 1.05, Vector3(0.0, 0.62, 0.0), gold, 10)
+	pin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return root
 
 static func _box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var bm := BoxMesh.new()

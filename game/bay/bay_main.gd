@@ -157,6 +157,15 @@ var plane: Node3D
 var _held_crate: Dictionary = {}
 
 # P2 Build Mode & D4 World/Town Author Studio (F9)
+const BUILD_CAM_MIN_PITCH := 0.30   ## ~17 deg above horizon
+const BUILD_CAM_MAX_PITCH := 1.24   ## ~71 deg overhead (prevents nadir gimbal spin)
+const BUILD_CAM_MIN_DIST := 8.0
+const BUILD_CAM_MAX_DIST := 34.0
+const BUILD_CAM_MAX_PAN := 32.0
+const BUILD_ORBIT_SENS := 0.0052    ## rad/px (~0.30 deg/px -> 300 px = smooth 90 deg)
+const BUILD_PITCH_SENS := 0.0044
+const BUILD_MAX_MOUSE_DELTA := 80.0 ## clamps focus-change / cursor-warp spikes
+
 var _footer_mode := ""
 var build_mode := false
 var town_author := false
@@ -174,15 +183,29 @@ var build_yaw := 0.0
 var build_y_offset := 0.0
 var _build_mouse_active := false
 var _build_mouse_pos := Vector2.ZERO
+var _build_cam_yaw := 0.0
+var _build_cam_pitch := 0.68
+var _build_cam_dist := 14.5
+var _build_cam_pan := Vector3.ZERO
+var _build_cam_user_orbited := false
+var _build_orbiting := false
+var _build_panning := false
+var _build_drag_px := 0.0
+var _build_free_snap := false
+var _build_last_marker_focus := Vector3.ZERO
 var _build_ghost: Node3D
 var _build_ghost_id := ""
 var _build_ghost_pos := Vector3.ZERO
 var _build_ghost_yaw := 0.0
 var _build_ghost_snapped := false
+var _build_ghost_snap_pos := Vector3.ZERO
+var _build_ghost_auto_rot := false
 var _build_ghost_valid := false
 var _build_ghost_reason := ""
 var _build_ghost_support := ""
 var _socket_markers: Node3D
+var _snap_highlight: Node3D
+var _ghost_arrow: Node3D
 var propellers: Array[Node3D] = []
 var cam: Camera3D
 var audio_cues: Node
@@ -954,6 +977,7 @@ func step_ashore() -> bool:
 	return true
 
 func _set_settings_open(opened: bool) -> void:
+	_reset_build_pointer_state()
 	settings_open = opened
 	settings_panel.visible = opened
 	if opened:
@@ -969,6 +993,7 @@ func _on_peaceful_toggled(enabled: bool) -> void:
 	_save_now()
 
 func _set_workbench_open(opened: bool) -> void:
+	_reset_build_pointer_state()
 	workbench_open = opened and mode == "foot"
 	if workbench_panel != null:
 		workbench_panel.visible = workbench_open
@@ -977,6 +1002,7 @@ func _set_workbench_open(opened: bool) -> void:
 	audio_cues.sound("radio_click")
 
 func _set_visitor_open(opened: bool) -> void:
+	_reset_build_pointer_state()
 	visitor_open = opened and mode == "foot"
 	if visitor_panel != null:
 		visitor_panel.visible = visitor_open
@@ -985,6 +1011,7 @@ func _set_visitor_open(opened: bool) -> void:
 	audio_cues.sound("radio_click")
 
 func _set_hub_open(opened: bool, hub := {}) -> void:
+	_reset_build_pointer_state()
 	hub_open = opened and not hub.is_empty()
 	active_hub_id = str(hub["id"]) if hub_open else ""
 	if hub_panel != null:
@@ -1050,6 +1077,7 @@ func _on_hub_action(action_kind: String) -> void:
 	_update_hud(0.0)
 
 func _set_hangar_open(opened: bool) -> void:
+	_reset_build_pointer_state()
 	hangar_open = opened and mode == "foot"
 	if hangar_panel != null:
 		hangar_panel.visible = hangar_open
@@ -1089,6 +1117,7 @@ func _on_hangar_action(action_id: String) -> void:
 		flash(reason)
 
 func _set_sky_harbour_open(opened: bool) -> void:
+	_reset_build_pointer_state()
 	sky_harbour_open = opened and mode == "foot" and sky_harbour != null and sky_harbour.has_mast(bay_builder)
 	if sky_harbour_panel != null:
 		sky_harbour_panel.visible = sky_harbour_open
@@ -1112,6 +1141,7 @@ func _sync_map_panel() -> void:
 	map_panel.sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_harbour, fleet, raids, frontier_content, focus_pos(), heading, str(ct["name"]), ct["pos"] as Vector3, fortress, clock)
 
 func _set_map_open(opened: bool) -> void:
+	_reset_build_pointer_state()
 	map_open = opened
 	if map_panel != null:
 		map_panel.visible = map_open
@@ -1267,7 +1297,7 @@ func _unload_craft_cargo() -> int:
 	return cnt
 
 func _on_controls_changed() -> void:
-	cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot")
+	cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot", mode == "boat", mode == "foot" and build_mode)
 	npr.apply_preset(self, control_settings.graphics_preset)
 	_update_conditions(true)
 	if not no_save and not force_low_cli:
@@ -1309,6 +1339,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_BRACKETLEFT] = Input.is_physical_key_pressed(KEY_BRACKETLEFT)
 	keys[KEY_BRACKETRIGHT] = Input.is_physical_key_pressed(KEY_BRACKETRIGHT)
 	keys[KEY_C] = Input.is_physical_key_pressed(KEY_C)
+	keys[KEY_ALT] = Input.is_physical_key_pressed(KEY_ALT)
 	keys[KEY_LEFT] = Input.is_physical_key_pressed(KEY_LEFT)
 	keys[KEY_RIGHT] = Input.is_physical_key_pressed(KEY_RIGHT)
 	keys[KEY_UP] = Input.is_physical_key_pressed(KEY_UP)
@@ -1524,92 +1555,269 @@ func _harvest_salvage_node(sn: Dictionary) -> void:
 	flash("Salvaged %s (%s)." % [str(sn["label"]), ", ".join(parts)])
 	_save_now()
 
-func _unhandled_input(event: InputEvent) -> void:
-	if not build_mode or settings_open or map_open or workbench_open or visitor_open or hub_open or hangar_open or sky_harbour_open:
+func _any_modal_open() -> bool:
+	return settings_open or map_open or workbench_open or visitor_open or hub_open or hangar_open or sky_harbour_open
+
+func _reset_build_pointer_state() -> void:
+	_build_orbiting = false
+	_build_panning = false
+	_build_drag_px = 0.0
+	_build_free_snap = false
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _is_pointer_over_hud(screen_pos: Vector2) -> bool:
+	var panels: Array = []
+	if cockpit_hud != null:
+		panels.append(cockpit_hud.build_panel)
+		panels.append(cockpit_hud.pills_row)
+		panels.append(cockpit_hud.controls_panel)
+		panels.append(cockpit_hud.controls_btn)
+	if studio_panel != null:
+		panels.append(studio_panel)
+	for ctrl in panels:
+		if ctrl is Control and (ctrl as Control).is_visible_in_tree():
+			if (ctrl as Control).get_global_rect().has_point(screen_pos):
+				return true
+	return false
+
+func _apply_build_drag(rel: Vector2) -> void:
+	_build_drag_px += rel.length()
+	if _build_orbiting:
+		if town_author:
+			_studio_moved = true
+			studio_cam_yaw = wrapf(studio_cam_yaw + rel.x * 0.0045, -PI, PI)
+			studio_cam_pitch = clampf(studio_cam_pitch - rel.y * 0.0040, -1.28, -0.10)
+			_sync_studio_panel()
+		else:
+			_build_cam_user_orbited = true
+			_build_cam_yaw = wrapf(_build_cam_yaw + rel.x * BUILD_ORBIT_SENS, -PI, PI)
+			_build_cam_pitch = clampf(_build_cam_pitch + rel.y * BUILD_PITCH_SENS, BUILD_CAM_MIN_PITCH, BUILD_CAM_MAX_PITCH)
+	elif _build_panning:
+		if town_author:
+			_studio_moved = true
+			var s_fwd := Vector3(sin(studio_cam_yaw), 0.0, -cos(studio_cam_yaw))
+			var s_right := Vector3(cos(studio_cam_yaw), 0.0, sin(studio_cam_yaw))
+			studio_cam_pos += (-s_right * rel.x + s_fwd * rel.y) * 0.06
+			_sync_studio_panel()
+		else:
+			_build_cam_user_orbited = true
+			var b_fwd := Vector3(sin(_build_cam_yaw), 0.0, -cos(_build_cam_yaw))
+			var b_right := Vector3(cos(_build_cam_yaw), 0.0, sin(_build_cam_yaw))
+			var pan_scale := _build_cam_dist * 0.0014
+			_build_cam_pan += (-b_right * rel.x + b_fwd * rel.y) * pan_scale
+			var flat_pan := Vector2(_build_cam_pan.x, _build_cam_pan.z)
+			if flat_pan.length() > BUILD_CAM_MAX_PAN:
+				flat_pan = flat_pan.normalized() * BUILD_CAM_MAX_PAN
+			_build_cam_pan = Vector3(flat_pan.x, 0.0, flat_pan.y)
+			if _build_cam_focus_world().distance_to(_build_last_marker_focus) > 4.0:
+				_refresh_socket_markers()
+
+func _input(event: InputEvent) -> void:
+	# Guarantee active camera orbit/pan drags NEVER get stuck if cursor sweeps or releases over a UI control.
+	if not (_build_orbiting or _build_panning):
 		return
-	if event is InputEventMouseMotion:
-		_build_mouse_active = true
-		_build_mouse_pos = (event as InputEventMouseMotion).position
-		_update_build_ghost()
-	elif event is InputEventMouseButton:
+	if not build_mode or _any_modal_open():
+		_reset_build_pointer_state()
+		return
+	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if not mb.pressed and (mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE):
+			_build_orbiting = false
+			_build_panning = false
+			_build_drag_px = 0.0
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _build_orbiting and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) == 0:
+			_build_orbiting = false
+			_build_drag_px = 0.0
+			return
+		if _build_panning and (mm.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT)) == 0:
+			_build_panning = false
+			_build_drag_px = 0.0
+			return
+		_apply_build_drag(mm.relative.limit_length(BUILD_MAX_MOUSE_DELTA))
+		get_viewport().set_input_as_handled()
+
+func _build_cam_focus_world() -> Vector3:
+	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+	var lead := wf * 3.8 if not _build_cam_user_orbited else Vector3.ZERO
+	var base := pilot_walk.pos + lead + _build_cam_pan
+	return Vector3(base.x, pilot_walk.pos.y + 0.65 + clampf(build_y_offset * 0.4, -1.5, 6.0), base.z)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not build_mode or _any_modal_open():
+		if _build_orbiting or _build_panning:
+			_reset_build_pointer_state()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				if _is_pointer_over_hud(mb.position):
+					return
+				_build_drag_px = 0.0
+				if mb.shift_pressed:
+					_build_panning = true
+					_build_orbiting = false
+				else:
+					_build_orbiting = true
+					_build_panning = false
+			else:
+				_build_orbiting = false
+				_build_panning = false
+				_build_drag_px = 0.0
+			return
+		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
+			if mb.pressed:
+				if _is_pointer_over_hud(mb.position):
+					return
+				_build_panning = true
+				_build_orbiting = false
+				_build_drag_px = 0.0
+			else:
+				_build_panning = false
+				_build_drag_px = 0.0
+			return
 		if not mb.pressed:
 			return
-		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			build_yaw = wrapf(build_yaw + PI * 0.25, -PI, PI)
-			_update_build_ghost()
-		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			build_yaw = wrapf(build_yaw - PI * 0.25, -PI, PI)
-			_update_build_ghost()
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if _is_pointer_over_hud(mb.position):
+				return
+			var dir_s := 1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
+			if mb.shift_pressed:
+				var rot_step := (PI * 0.25) if (town_author and studio_tab == "stamps") else (PI * 0.5)
+				build_yaw = wrapf(build_yaw + dir_s * rot_step, -PI, PI)
+				_update_build_ghost()
+				_update_hud(0.0)
+			elif town_author:
+				_studio_moved = true
+				var fwd_s := Vector3(sin(studio_cam_yaw) * cos(studio_cam_pitch), sin(studio_cam_pitch), -cos(studio_cam_yaw) * cos(studio_cam_pitch)).normalized()
+				studio_cam_pos += fwd_s * (dir_s * 5.5)
+				studio_cam_pos.y = clampf(studio_cam_pos.y, 4.0, 180.0)
+				_update_build_ghost()
+				_update_hud(0.0)
+				_sync_studio_panel()
+			else:
+				_build_cam_dist = clampf(_build_cam_dist - dir_s * 1.8, BUILD_CAM_MIN_DIST, BUILD_CAM_MAX_DIST)
+			return
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if _build_orbiting or _build_panning or _is_pointer_over_hud(mb.position):
+				return
 			_build_mouse_active = true
 			_build_mouse_pos = mb.position
 			if town_author and studio_tab == "stamps":
 				_try_place_active_stamp()
 			else:
 				_try_place_active_piece()
+			_update_hud(0.0)
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _build_orbiting and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) == 0:
+			_build_orbiting = false
+		if _build_panning and (mm.button_mask & (MOUSE_BUTTON_MASK_MIDDLE | MOUSE_BUTTON_MASK_RIGHT)) == 0:
+			_build_panning = false
+		if _build_orbiting or _build_panning:
+			_apply_build_drag(mm.relative.limit_length(BUILD_MAX_MOUSE_DELTA))
+			return
+		if _is_pointer_over_hud(mm.position):
+			return
+		_build_mouse_active = true
+		_build_mouse_pos = mm.position
+		_update_build_ghost()
+		_update_hud(0.0)
 
-func raycast_build_cursor(screen_pos: Vector2, max_reach := 36.0) -> Dictionary:
+func raycast_build_cursor(screen_pos: Vector2, max_reach := 42.0) -> Dictionary:
 	if cam == null:
 		return {"hit": false, "pos": Vector3.ZERO}
 	var ro := cam.project_ray_origin(screen_pos)
 	var rd := cam.project_ray_normal(screen_pos)
 	if rd.length_squared() < 0.001:
 		return {"hit": false, "pos": Vector3.ZERO}
-	# Check intersection against existing placed deck planes first (highest hit within reach wins)
+	var anchor_p: Vector3 = pilot_walk.pos if not town_author else cam.global_position
 	var best_t := 99999.0
 	var best_pos := Vector3.ZERO
 	var found := false
+	# 1) Check intersection against existing placed KitPiece walkable decks first
 	if bay_builder != null and absf(rd.y) > 0.01:
 		for p in bay_builder.placed:
 			var kp := KitCatalog.get_piece(str(p["kit_id"]))
 			if kp == null or kp.walkable_half == Vector2.ZERO:
 				continue
 			var ppos: Vector3 = p["pos"]
-			var top_y := ppos.y + float(kp.walkable_top_y)
+			var top_y := ppos.y + float(kp.walkable_top_y) + build_y_offset
 			var t := (top_y - ro.y) / rd.y
 			if t > 0.5 and t < best_t:
 				var hp := ro + rd * t
-				if hp.distance_to(pilot_walk.pos) <= max_reach:
+				if Vector2(hp.x - anchor_p.x, hp.z - anchor_p.z).length() <= max_reach:
 					var lp: Vector3 = Basis(Vector3.UP, float(p["yaw"])) * (hp - ppos)
 					if absf(lp.x) <= kp.walkable_half.x + 0.5 and absf(lp.z) <= kp.walkable_half.y + 0.5:
 						best_t = t
 						best_pos = Vector3(hp.x, top_y, hp.z)
 						found = true
-	# Intersect base build plane (player floor height or First Light wharf waterline)
+	# 2) Check elevated natural ledges (Cliff Lookout & authored TerrainStamp plateaus) when not elevation-nudged
+	if absf(build_y_offset) < 0.05 and absf(rd.y) > 0.01:
+		var cand_ys: Array[float] = [FirstLightBay.LOOKOUT_Y]
+		if terrain_stamps != null:
+			for st in terrain_stamps.placed:
+				var ty := float(st.get("top_y", -1000.0))
+				if ty > 2.5 and not (ty in cand_ys):
+					cand_ys.append(ty)
+		for cy in cand_ys:
+			var t_el := (cy - ro.y) / rd.y
+			if t_el > 0.5 and t_el < best_t:
+				var hp := ro + rd * t_el
+				if Vector2(hp.x - anchor_p.x, hp.z - anchor_p.z).length() <= max_reach:
+					var gy := bay_builder.ground_support_y(hp, save) if bay_builder != null else -1000.0
+					if gy > 2.0 and absf(gy - cy) <= 0.75:
+						best_t = t_el
+						best_pos = Vector3(hp.x, gy, hp.z)
+						found = true
+	# 3) Intersect primary build plane (player floor height or First Light wharf waterline + elevation nudge)
 	var base_y := (pilot_walk.floor_y if pilot_walk.grounded else FirstLightBay.DECK_Y) + build_y_offset
 	if absf(rd.y) > 0.01:
 		var t_plane := (base_y - ro.y) / rd.y
 		if t_plane > 0.5 and (not found or t_plane < best_t):
 			var hp := ro + rd * t_plane
-			var anchor_p: Vector3 = pilot_walk.pos if not town_author else cam.global_position
 			var delta := Vector3(hp.x - anchor_p.x, 0.0, hp.z - anchor_p.z)
 			if delta.length() > max_reach:
 				hp = Vector3(anchor_p.x, base_y, anchor_p.z) + delta.normalized() * max_reach
 			var gy := bay_builder.ground_support_y(hp, save) if bay_builder != null else -1000.0
-			if gy > -100.0 and absf(build_y_offset) < 0.1:
+			if gy > -100.0 and absf(build_y_offset) < 0.1 and absf(gy - hp.y) <= 2.4:
 				hp.y = gy
 			best_pos = hp
 			found = true
 	return {"hit": found, "pos": best_pos}
 
 func set_build_mode(enabled: bool) -> void:
+	_reset_build_pointer_state()
 	build_mode = enabled and mode == "foot"
 	build_y_offset = 0.0
 	_build_mouse_active = false
+	_build_cam_pan = Vector3.ZERO
+	_build_cam_user_orbited = false
+	_build_cam_yaw = pilot_walk.yaw
+	_build_cam_pitch = 0.68
+	_build_cam_dist = 14.5
 	if not build_mode:
 		if _build_ghost != null and is_instance_valid(_build_ghost):
 			_build_ghost.queue_free()
 		_build_ghost = null
 		_build_ghost_id = ""
+		if _snap_highlight != null and is_instance_valid(_snap_highlight):
+			_snap_highlight.visible = false
+		if _ghost_arrow != null and is_instance_valid(_ghost_arrow):
+			_ghost_arrow.visible = false
 		for c in _socket_markers.get_children():
 			c.queue_free()
 		return
 	_update_build_ghost()
 	_refresh_socket_markers()
-	flash("Build Mode ready (%s). Mouse aim / [Q/E] Rotate · [PgUp/Dn] Elev · [F/Click] Place · [X] Refund." % ("TOWN AUTHOR" if town_author else "Standard"))
+	flash("Build Mode (%s) · RMB Orbit · MMB/Shift+RMB Pan · Wheel Zoom · Q/E Rotate · LMB/F Place · Esc Exit." % ("TOWN STUDIO" if town_author else "Standard"))
 
 func set_town_author(enabled: bool) -> void:
+	_reset_build_pointer_state()
 	town_author = enabled
 	if enabled:
 		studio_tab = "kit"
@@ -1668,7 +1876,7 @@ func _on_studio_tab_changed(tid: String) -> void:
 
 func _studio_cursor_pos() -> Vector3:
 	if _build_mouse_active and cam != null:
-		var rc := raycast_build_cursor(_build_mouse_pos, 220.0 if town_author else 34.0)
+		var rc := raycast_build_cursor(_build_mouse_pos, 220.0 if town_author else 42.0)
 		if bool(rc.get("hit", false)):
 			return rc["pos"] as Vector3
 	if town_author and _studio_moved:
@@ -1805,10 +2013,13 @@ func _update_build_ghost() -> void:
 	var kp: Resource = _active_kit_piece()
 	if kp == null:
 		return
-	var snap: Dictionary = bay_builder.resolve_snap(cursor, build_yaw, kp, 5.6)
+	var snap_reach := 3.2 if _build_mouse_active else 4.8
+	var snap: Dictionary = bay_builder.resolve_snap(cursor, build_yaw, kp, snap_reach, _build_free_snap)
 	_build_ghost_pos = snap["pos"]
 	_build_ghost_yaw = float(snap["yaw"])
 	_build_ghost_snapped = bool(snap["snapped"])
+	_build_ghost_snap_pos = snap.get("socket_pos", Vector3.ZERO) as Vector3
+	_build_ghost_auto_rot = bool(snap.get("auto_rotated", false))
 	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints, save)
 	_build_ghost_valid = bool(chk["ok"])
 	_build_ghost_reason = str(chk["reason"])
@@ -1824,6 +2035,23 @@ func _update_build_ghost() -> void:
 		KitVisuals.update_ghost_tint(_build_ghost, _build_ghost_valid)
 	_build_ghost.position = _build_ghost_pos
 	_build_ghost.rotation.y = -_build_ghost_yaw
+	# Highlight active snapped socket ring in bright gold so magnetic snap lock is unmistakable
+	if _snap_highlight == null or not is_instance_valid(_snap_highlight):
+		_snap_highlight = KitVisuals.build_snap_highlight()
+		add_child(_snap_highlight)
+	_snap_highlight.visible = _build_ghost_snapped
+	if _build_ghost_snapped:
+		_snap_highlight.position = _build_ghost_snap_pos
+	# Floating forward orientation chevron above the ghost piece
+	if _ghost_arrow == null or not is_instance_valid(_ghost_arrow):
+		_ghost_arrow = KitVisuals.build_orientation_chevron(_build_ghost_valid)
+		add_child(_ghost_arrow)
+	else:
+		KitVisuals.update_ghost_tint(_ghost_arrow, _build_ghost_valid)
+	_ghost_arrow.visible = true
+	var fp_h: float = maxf(1.4, float(kp.footprint.y))
+	_ghost_arrow.position = _build_ghost_pos + Vector3(0.0, fp_h * 0.55 + 0.45, 0.0)
+	_ghost_arrow.rotation.y = -_build_ghost_yaw
 
 func _refresh_socket_markers() -> void:
 	if _socket_markers == null or bay_builder == null:
@@ -1832,24 +2060,29 @@ func _refresh_socket_markers() -> void:
 		c.queue_free()
 	if not build_mode:
 		return
+	var focus_pt := _build_cam_focus_world()
+	_build_last_marker_focus = focus_pt
+	var kp: Resource = _active_kit_piece()
 	var mat_ok := StandardMaterial3D.new()
-	mat_ok.albedo_color = Color("#46efc0", 0.72)
+	mat_ok.albedo_color = Color("#46efc0", 0.78)
+	mat_ok.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_ok.emission_enabled = true
 	mat_ok.emission = Color("#46efc0")
-	mat_ok.emission_energy_multiplier = 1.4
+	mat_ok.emission_energy_multiplier = 1.65
 	var ring := TorusMesh.new()
-	ring.inner_radius = 0.24
-	ring.outer_radius = 0.38
-	ring.rings = 14
+	ring.inner_radius = 0.28
+	ring.outer_radius = 0.44
+	ring.rings = 16
 	ring.ring_segments = 6
-	for ws in bay_builder.all_world_sockets():
+	for ws in bay_builder.open_world_sockets(kp):
 		var wp: Vector3 = ws["world_pos"]
-		if wp.distance_to(pilot_walk.pos) > 36.0:
+		if wp.distance_to(focus_pt) > 44.0 and wp.distance_to(pilot_walk.pos) > 44.0:
 			continue
 		var mi := MeshInstance3D.new()
 		mi.mesh = ring
 		mi.material_override = mat_ok
-		mi.position = wp + Vector3.UP * 0.08
+		mi.position = wp + Vector3.UP * 0.10
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_socket_markers.add_child(mi)
 
 func _try_place_active_piece() -> bool:
@@ -1886,9 +2119,13 @@ func _try_place_active_piece() -> bool:
 func _try_deconstruct_nearest() -> bool:
 	if bay_builder == null:
 		return false
-	var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
-	var probe := pilot_walk.pos + wf * 3.8
-	var rec: Dictionary = bay_builder.nearest_placed(probe, 5.5)
+	var rec: Dictionary = {}
+	if _build_mouse_active:
+		rec = bay_builder.nearest_placed(_build_ghost_pos, 4.2)
+	if rec.is_empty():
+		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
+		var probe := pilot_walk.pos + wf * 3.8
+		rec = bay_builder.nearest_placed(probe, 5.5)
 	if rec.is_empty():
 		rec = bay_builder.nearest_placed(pilot_walk.pos, 5.5)
 	if rec.is_empty():
@@ -2096,25 +2333,49 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		return
 
 	if build_mode:
+		var keys_b: Dictionary = input.get("keys", {})
+		_build_free_snap = bool(keys_b.get(KEY_ALT, false))
+		if not town_author:
+			if pressed.has(KEY_ESCAPE):
+				set_build_mode(false)
+				return
+			if pressed.has(KEY_C):
+				_build_cam_pan = Vector3.ZERO
+				_build_cam_pitch = 0.68
+				_build_cam_dist = 14.5
+				_build_cam_yaw = pilot_walk.yaw
+				_build_cam_user_orbited = false
+				_refresh_socket_markers()
+				flash("Build camera recentered.")
+			var orb_y_b := (1.0 if bool(keys_b.get(KEY_RIGHT, false)) else 0.0) - (1.0 if bool(keys_b.get(KEY_LEFT, false)) else 0.0)
+			var orb_p_b := (1.0 if bool(keys_b.get(KEY_UP, false)) else 0.0) - (1.0 if bool(keys_b.get(KEY_DOWN, false)) else 0.0)
+			if absf(orb_y_b) > 0.01 or absf(orb_p_b) > 0.01:
+				_build_cam_user_orbited = true
+				_build_cam_yaw = wrapf(_build_cam_yaw + orb_y_b * 1.55 * dt, -PI, PI)
+				_build_cam_pitch = clampf(_build_cam_pitch + orb_p_b * 1.15 * dt, BUILD_CAM_MIN_PITCH, BUILD_CAM_MAX_PITCH)
 		var total_pieces := KitCatalog.all_pieces().size()
 		var total_pages := maxi(1, ceili(float(total_pieces) / 10.0))
 		if pressed.has(KEY_TAB):
 			var next_page := ((build_idx / 10) + 1) % total_pages
 			build_idx = mini(next_page * 10, total_pieces - 1)
+			_refresh_socket_markers()
 			_update_build_ghost()
 		var page_base := (build_idx / 10) * 10
 		for i in 9:
 			if pressed.has(KEY_1 + i) and page_base + i < total_pieces:
 				build_idx = page_base + i
+				_refresh_socket_markers()
 				_update_build_ghost()
 		if pressed.has(KEY_0) and page_base + 9 < total_pieces:
 			build_idx = page_base + 9
+			_refresh_socket_markers()
 			_update_build_ghost()
+		var rot_step_b := (PI * 0.25) if _build_free_snap else (PI * 0.5)
 		if pressed.has(KEY_Q):
-			build_yaw = wrapf(build_yaw - PI * 0.5, -PI, PI)
+			build_yaw = wrapf(build_yaw - rot_step_b, -PI, PI)
 			_update_build_ghost()
 		elif pressed.has(KEY_E):
-			build_yaw = wrapf(build_yaw + PI * 0.5, -PI, PI)
+			build_yaw = wrapf(build_yaw + rot_step_b, -PI, PI)
 			_update_build_ghost()
 		elif pressed.has(KEY_PAGEUP):
 			build_y_offset = clampf(build_y_offset + 1.2, -3.6, 18.0)
@@ -2735,8 +2996,14 @@ func _update_camera(dt: float, forward: Vector3) -> void:
 	if mode == "foot":
 		var wf := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 		if build_mode:
-			goal = pilot_walk.pos - wf * 10.4 + Vector3.UP * 8.2
-			look = _build_ghost_pos if _build_ghost != null else (pilot_walk.pos + wf * 4.2 + Vector3.UP * 0.8)
+			if not _build_cam_user_orbited:
+				_build_cam_yaw = lerp_angle(_build_cam_yaw, pilot_walk.yaw, 1.0 - exp(-dt * 6.0))
+			var focus_pt := _build_cam_focus_world()
+			var horiz := cos(_build_cam_pitch) * _build_cam_dist
+			var vert := sin(_build_cam_pitch) * _build_cam_dist
+			var back := Vector3(-sin(_build_cam_yaw), 0.0, cos(_build_cam_yaw))
+			goal = focus_pt + back * horiz + Vector3.UP * vert
+			look = focus_pt
 		else:
 			var dist := 7.2 if pilot_walk.travel_state == "climb" else 6.4
 			var height := 2.4 if pilot_walk.travel_state == "swim" else 3.1
@@ -2755,9 +3022,17 @@ func _update_camera(dt: float, forward: Vector3) -> void:
 		goal = sim.pos - forward * (18.2 - sim.dive_ratio * 1.8) + side * (5.3 - sim.roll * 4.2) + Vector3.UP * (6.2 + sim.dive_ratio * 1.35)
 		look = sim.pos + forward * 9.0 + Vector3.UP * (0.75 + sim.pitch * 3.5)
 	goal.y = maxf(goal.y, 1.8)
-	var anchor: Vector3 = (skiff.pos if mode == "boat" and skiff != null else (pilot_walk.pos if mode == "foot" else sim.pos)) + Vector3.UP * 1.25
-	var stiffness := 5.0 if mode != "craft" else 3.1
-	cam.position = shore.camera_clear(anchor, cam.position.lerp(goal, 1.0 - exp(-dt * stiffness)))
+	if mode == "foot" and build_mode:
+		var next_bpos := cam.position.lerp(goal, 1.0 - exp(-dt * 18.0))
+		var bhit: Dictionary = shore.trace(look + Vector3.UP * 0.8, next_bpos, ShoreContact.TERRAIN)
+		if not bhit.is_empty():
+			next_bpos = (bhit["position"] as Vector3).move_toward(look + Vector3.UP * 0.8, 0.85)
+		next_bpos.y = maxf(next_bpos.y, look.y + 2.2)
+		cam.position = next_bpos
+	else:
+		var anchor: Vector3 = (skiff.pos if mode == "boat" and skiff != null else (pilot_walk.pos if mode == "foot" else sim.pos)) + Vector3.UP * 1.25
+		var stiffness := 5.0 if mode != "craft" else 3.1
+		cam.position = shore.camera_clear(anchor, cam.position.lerp(goal, 1.0 - exp(-dt * stiffness)))
 	if mode == "craft" and not sim.wet:
 		var buffet := clampf(sim.dive_ratio * 0.85 + maxf(0.0, (sim.speed - 38.0) / 36.0) * 0.50 + absf(sim.roll) * 0.24, 0.0, 1.0)
 		if buffet > 0.05:
@@ -2954,9 +3229,10 @@ func _first_harbour_hint() -> String:
 	return "The fuel beacon is lit · Watch the water for a trader"
 
 func _update_hud(dt: float) -> void:
-	if mode != _footer_mode:
-		_footer_mode = mode
-		cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot", mode == "boat")
+	var want_footer := "build" if (mode == "foot" and build_mode) else mode
+	if want_footer != _footer_mode:
+		_footer_mode = want_footer
+		cockpit_hud.control_hint.text = control_settings.footer_summary(mode == "foot", mode == "boat", mode == "foot" and build_mode)
 	var fp := focus_pos()
 	var mode_lbl := "On foot"
 	if mode == "carrier":
@@ -3034,20 +3310,21 @@ func _update_hud(dt: float) -> void:
 		ControlSettings.key_label(control_settings.key_for("tool_2")),
 		ControlSettings.key_label(control_settings.key_for("tool_3")),
 	])
-	var hud_build_msg := _build_ghost_reason if not _build_ghost_valid else _build_ghost_support
-	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), save.resources, town_author, _build_ghost_snapped, _build_ghost_valid, hud_build_msg)
+	var hud_build_msg := _build_ghost_reason if not _build_ghost_valid else (("AUTO-ALIGNED · " + _build_ghost_support) if _build_ghost_auto_rot else _build_ghost_support)
+	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), save.resources, town_author, _build_ghost_snapped, _build_ghost_valid, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)))
 	var primary := {}
 	var secondary: Array = []
 	var coach := ""
 	if mode == "foot":
 		if build_mode:
 			var active_kp: Resource = _active_kit_piece()
-			if active_kp != null:
-				if _build_ghost_valid:
-					primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Place %s (%s)" % [str(active_kp.display_name), "Free" if town_author else active_kp.cost_text()]}
-				else:
-					coach = _build_ghost_reason
-			var near_p: Dictionary = bay_builder.nearest_placed(pilot_walk.pos + Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw)) * 3.8, 5.5) if bay_builder != null else {}
+			if active_kp != null and _build_ghost_valid:
+				primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Place %s (%s)" % [str(active_kp.display_name), "Free" if town_author else active_kp.cost_text()]}
+			var near_p: Dictionary = {}
+			if bay_builder != null and _build_mouse_active:
+				near_p = bay_builder.nearest_placed(_build_ghost_pos, 4.2)
+			if near_p.is_empty() and bay_builder != null:
+				near_p = bay_builder.nearest_placed(pilot_walk.pos + Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw)) * 3.8, 5.5)
 			if near_p.is_empty() and bay_builder != null:
 				near_p = bay_builder.nearest_placed(pilot_walk.pos, 5.5)
 			if not near_p.is_empty():
@@ -3263,3 +3540,5 @@ func _save_now() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_save_now()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_reset_build_pointer_state()

@@ -514,7 +514,7 @@ func _build_kit_panel() -> void:
 	build_panel.offset_right = 964
 	build_panel.offset_top = -176
 	build_panel.offset_bottom = -96
-	build_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	build_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	build_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 6, true))
 	add_child(build_panel)
 
@@ -559,7 +559,7 @@ func _build_kit_panel() -> void:
 		_build_buttons.append(b)
 	build_panel.visible = false
 
-func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String) -> void:
+func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0) -> void:
 	_build_visible = shown
 	if action_tray != null:
 		action_tray.offset_left = 20 if _build_visible else 326
@@ -572,11 +572,15 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		return
 	var page := active_idx / 10
 	var total_pages := maxi(1, ceili(float(catalog_items.size()) / 10.0))
-	var prefix := "TOWN AUTHOR [F9] FREE" if town_author else "BUILD KIT"
-	var snap_txt := "SNAP READY" if snapped else "FREE GRID"
+	var prefix := "TOWN STUDIO [F9] FREE" if town_author else "BUILD KIT"
+	var snap_txt := "SNAP LOCKED" if snapped else "FREE PLACE (Alt: Free)"
+	var piece_name := ""
+	if active_idx >= 0 and active_idx < catalog_items.size():
+		piece_name = str(catalog_items[active_idx].display_name)
+	var rot_tag := "%d°" % (posmod(yaw_deg, 360))
 	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
-	_build_status_lbl.text = "%s (%d/%d) · %s · [Tab] Page [Q/E] Rot [F] Place [X] Refund [B] Exit" % [prefix, page + 1, total_pages, st_txt]
-	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT))
+	_build_status_lbl.text = "%s (%d/%d) · %s [%s] · %s" % [prefix, page + 1, total_pages, piece_name, rot_tag, st_txt]
+	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT)))
 	_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [
 		int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
 		int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),

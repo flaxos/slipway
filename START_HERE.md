@@ -14,7 +14,7 @@ Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bun
 
 | Where | Keys |
 |---|---|
-| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (mouse-raycast aim, **Q/E** rot, **PgUp/PgDn** elev, **Tab** page, **X** safe refund), **R** rig cableway, **T** Visitors & Crew Job Board (**6–8** assign jobs), **G** Fleet Hangar, **K** Sky Harbour Mast, **H** Carrier Helm (aboard Sovereign Dawn), **1/2/3/Q** tool belt, **F9** Free-Fly World & Town Studio (Kit, Terrain Stamps, JSON v2 Prefabs), **E** board Skiff / Aircraft |
+| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (**RMB** orbit, **MMB / Shift+RMB** pan, **Wheel** zoom, **Q/E** or **Shift+Wheel** 90° rot, **Alt** free place, **LMB/F** place, **X** cursor refund, **C** recenter cam, **PgUp/PgDn** elev, **Tab** page, **B/Esc** exit), **R** rig cableway, **T** Visitors & Crew Job Board (**6–8** assign jobs), **G** Fleet Hangar, **K** Sky Harbour Mast, **H** Carrier Helm (aboard Sovereign Dawn), **1/2/3/Q** tool belt, **F9** Free-Fly World & Town Studio (**RMB/Arrows** look, **MMB** pan, **Wheel** dolly, Kit, Terrain Stamps, JSON v2 Prefabs), **E** board Skiff / Aircraft |
 | Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **F** salvage/claim/trade, **R** aerial cable anchor, **E** board Albatross / step ashore |
 | Flying | **W/S** throttle, **↑/↓** pitch, **A/D** bank and turn, **Ctrl** nose guns (Corsairs, Frontier Havens & The Ironhook), **Shift** Multi-Purpose Harpoon (The Ironhook balloons/vault, Corsair tether, long-range wreck grapple & aerial rig anchor), **H** take Carrier Helm (on deck), **F** salvage/wreck/trade/claim, **R** aerial cable anchor, **N** cycle compass hubs, **U** pirate tribute |
 | Carrier Helm (`CSS Sovereign Dawn`) | **W/S** throttle, **A/D** rudder, **↑/↓** altitude (`160–450 m`), **Space / Ctrl** 6-Gun Brass Broadside Salvo (Truce-locked in Sunbreak Shoals), **E** launch parked seaplane from deck, **H** step out onto flight deck |
@@ -37,7 +37,7 @@ Always use an isolated user-data folder so your real bay save is never touched:
 
     export XDG_DATA_HOME=$(mktemp -d)
     for t in flight_test reusable_tech_test bay_boot_test npr_pipeline_test g2_sea_sky_test aviator_traversal_test \
-             kit_build_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
+             kit_build_test build_camera_and_snap_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
              raids_defense_test g3_bay_showcase_test terrain_stamps_test neighbour_hubs_test \
              trading_port_fleet_test outposts_rigging_test sky_harbour_test g4_regional_art_test \
              procgen_frontier_test frontier_content_test scale_perf_g5_test gfx_uplift_g6_test \

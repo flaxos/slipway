@@ -133,46 +133,182 @@ static func _accepts_piece(accepts: Array, piece: Resource) -> bool:
 			return true
 	return false
 
+func _overlaps_placed(piece: Resource, pos: Vector3) -> bool:
+	if piece == null:
+		return false
+	var is_mount: bool = piece.has_tag("rig_mount") or piece.has_tag("crane") or piece.has_tag("workbench") or piece.has_tag("fuel") or piece.has_tag("building")
+	for p in placed:
+		var other := KitCatalog.get_piece(str(p["kit_id"]))
+		var d_xz := Vector2(pos.x - (p["pos"] as Vector3).x, pos.z - (p["pos"] as Vector3).z).length()
+		var d_y := absf(pos.y - (p["pos"] as Vector3).y)
+		if d_y < 1.2 and d_xz < 1.4:
+			if is_mount and other != null and (other.has_tag("dock") or other.has_tag("piling")) and not other.has_tag("building") and not other.has_tag("crane") and not other.has_tag("rig_mount"):
+				continue
+			if piece.has_tag("piling") and other != null and other.has_tag("dock") and not other.has_tag("building"):
+				continue
+			if piece.has_tag("dock") and not piece.has_tag("building") and other != null and other.has_tag("piling"):
+				continue
+			return true
+	return false
+
+## Returns true when an adjacent/mounted piece already occupies this socket connection.
+func is_socket_occupied(ws: Dictionary) -> bool:
+	var ap: Vector3 = ws["world_pos"]
+	var adir: Vector3 = ws["world_dir"]
+	var owner_id := str(ws.get("owner_id", ""))
+	if adir.y > 0.7:
+		for p in placed:
+			if str(p["id"]) == owner_id:
+				continue
+			var kp := KitCatalog.get_piece(str(p["kit_id"]))
+			if kp == null:
+				continue
+			var ppos: Vector3 = p["pos"]
+			if absf(ppos.y - ap.y) <= 1.25 and Vector2(ppos.x - ap.x, ppos.z - ap.z).length() < 1.35:
+				if kp.has_tag("building") or kp.has_tag("crane") or kp.has_tag("rig_mount") or kp.has_tag("workbench") or kp.has_tag("fuel") or kp.has_tag("turret"):
+					return true
+		return false
+	var probe := ap + adir * 1.35
+	# Do not expose outward sockets that point straight back into the starter Old Wharf / T-Head solid deck
+	if owner_id != "first_light_base":
+		var loc := probe - FirstLightBay.CENTER
+		var in_old_wharf := absf(loc.x) <= 2.0 and loc.z >= 8.2 and loc.z <= 57.0 and absf(probe.y - FirstLightBay.DECK_Y) <= 0.9
+		var in_thead := absf(loc.x) <= 6.2 and loc.z >= 5.7 and loc.z <= 13.3 and absf(probe.y - FirstLightBay.DECK_Y) <= 0.9
+		if in_old_wharf or in_thead:
+			return true
+	for p in placed:
+		if str(p["id"]) == owner_id:
+			continue
+		var kp := KitCatalog.get_piece(str(p["kit_id"]))
+		if kp == null:
+			continue
+		var ppos: Vector3 = p["pos"]
+		if absf(ppos.y - ap.y) > 1.25:
+			continue
+		var lp: Vector3 = Basis(Vector3.UP, float(p["yaw"])) * (probe - ppos)
+		var hx := maxf(1.0, float(kp.footprint.x) * 0.5)
+		var hz := maxf(1.0, float(kp.footprint.z) * 0.5)
+		if absf(lp.x) <= hx and absf(lp.z) <= hz:
+			return true
+	return false
+
+## Open world sockets compatible with `piece` (or all open sockets if `piece == null`).
+func open_world_sockets(piece: Resource = null) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for ws in all_world_sockets():
+		if piece != null and not _accepts_piece(ws["accepts"], piece):
+			continue
+		if is_socket_occupied(ws):
+			continue
+		out.append(ws)
+	return out
+
 ## Finds the best snap transform near `cursor_pos` for `piece` rotated by `user_yaw`.
-func resolve_snap(cursor_pos: Vector3, user_yaw: float, piece: Resource, max_snap := 4.4) -> Dictionary:
+## Supports both user-chosen cardinal orientation and smart auto-alignment for 2-socket spans
+## (walkways, rope bridges, stairs) or hovering directly on a glowing open socket ring.
+func resolve_snap(cursor_pos: Vector3, user_yaw: float, piece: Resource, max_snap := 3.6, disable_snap := false) -> Dictionary:
 	var best_pos := cursor_pos
 	var best_yaw := user_yaw
+	var best_sock_pos := Vector3.ZERO
+	var best_sock_dir := Vector3.UP
 	var snapped := false
-	var best_d := max_snap
-	if piece == null:
-		return {"pos": best_pos, "yaw": best_yaw, "snapped": false}
+	var auto_rotated := false
+	var best_score := max_snap
+	if piece == null or disable_snap:
+		return {
+			"pos": best_pos, "yaw": best_yaw, "snapped": false,
+			"socket_pos": Vector3.ZERO, "socket_dir": Vector3.UP, "auto_rotated": false,
+		}
 
 	var basis := Basis(Vector3.UP, -user_yaw)
-	for ws in all_world_sockets():
-		if not _accepts_piece(ws["accepts"], piece):
-			continue
+	for ws in open_world_sockets(piece):
 		var anchor_p: Vector3 = ws["world_pos"]
 		var anchor_dir: Vector3 = ws["world_dir"]
-		if Vector2(cursor_pos.x - anchor_p.x, cursor_pos.z - anchor_p.z).length() > max_snap + 2.5:
+		if Vector2(cursor_pos.x - anchor_p.x, cursor_pos.z - anchor_p.z).length() > max_snap + 3.5:
 			continue
-		# Check vertical stack mount first ("top" socket -> align base origin on anchor)
+		# 1) Vertical stack mount ("top" socket -> align base origin on anchor)
 		if anchor_dir.y > 0.7:
-			var d_top := cursor_pos.distance_to(anchor_p)
-			if d_top < best_d:
-				best_d = d_top
+			if absf(cursor_pos.y - anchor_p.y) > 3.6:
+				continue
+			var d_top := Vector2(cursor_pos.x - anchor_p.x, cursor_pos.z - anchor_p.z).length()
+			if d_top < best_score and not _overlaps_placed(piece, anchor_p):
+				best_score = d_top
 				best_pos = anchor_p
 				best_yaw = user_yaw
+				best_sock_pos = anchor_p
+				best_sock_dir = anchor_dir
 				snapped = true
+				auto_rotated = false
 			continue
-		# Cardinal edge socket alignment: match our socket closest to opposing `-anchor_dir`
+		# 2) Cardinal edge socket alignment: prefer exact user_yaw first, then auto-align nearest socket
+		if absf(cursor_pos.y - anchor_p.y) > 3.6:
+			continue
 		var want_dir := -anchor_dir
+		var matched_exact := false
 		for ms in piece.sockets:
-			var mdir := (basis * (ms["dir"] as Vector3)).normalized()
-			if mdir.dot(want_dir) < 0.75:
+			var ldir: Vector3 = ms["dir"]
+			if ldir.y > 0.5:
+				continue
+			var mdir := (basis * ldir).normalized()
+			if mdir.dot(want_dir) < 0.70:
 				continue
 			var cand_origin := anchor_p - basis * (ms["offset"] as Vector3)
-			var d_edge := Vector2(cursor_pos.x - cand_origin.x, cursor_pos.z - cand_origin.z).length()
-			if d_edge < best_d:
-				best_d = d_edge
+			if _overlaps_placed(piece, cand_origin):
+				continue
+			var d_center := Vector2(cursor_pos.x - cand_origin.x, cursor_pos.z - cand_origin.z).length()
+			var d_ring := Vector2(cursor_pos.x - anchor_p.x, cursor_pos.z - anchor_p.z).length()
+			var eff_d := minf(d_center, d_ring + 0.35)
+			if eff_d < best_score:
+				best_score = eff_d
 				best_pos = cand_origin
 				best_yaw = user_yaw
+				best_sock_pos = anchor_p
+				best_sock_dir = anchor_dir
 				snapped = true
-	return {"pos": best_pos, "yaw": best_yaw, "snapped": snapped}
+				auto_rotated = false
+				matched_exact = true
+		if matched_exact:
+			continue
+		# Smart auto-align for 2-socket bridges/walkways/stairs or angled orientation!
+		var best_auto_err := 999.0
+		var best_auto_yaw := user_yaw
+		var best_auto_origin := Vector3.ZERO
+		var found_auto := false
+		for ms in piece.sockets:
+			var ldir: Vector3 = ms["dir"]
+			if ldir.y > 0.5:
+				continue
+			var cand_yaw := wrapf(atan2(ldir.x, ldir.z) - atan2(want_dir.x, want_dir.z), -PI, PI)
+			# Snap cand_yaw to clean 90-degree cardinal when opposing a cardinal world socket
+			cand_yaw = wrapf(roundf(cand_yaw / (PI * 0.5)) * (PI * 0.5), -PI, PI)
+			var cb := Basis(Vector3.UP, -cand_yaw)
+			if (cb * ldir).normalized().dot(want_dir) < 0.85:
+				continue
+			var cand_origin := anchor_p - cb * (ms["offset"] as Vector3)
+			if _overlaps_placed(piece, cand_origin):
+				continue
+			var ang_err := absf(wrapf(cand_yaw - user_yaw, -PI, PI))
+			if ang_err < best_auto_err:
+				best_auto_err = ang_err
+				best_auto_yaw = cand_yaw
+				best_auto_origin = cand_origin
+				found_auto = true
+		if found_auto:
+			var d_center := Vector2(cursor_pos.x - best_auto_origin.x, cursor_pos.z - best_auto_origin.z).length()
+			var d_ring := Vector2(cursor_pos.x - anchor_p.x, cursor_pos.z - anchor_p.z).length()
+			var eff_d := minf(d_center, d_ring + 0.35) + 0.25  # tiny tie-break favoring exact user_yaw
+			if eff_d < best_score:
+				best_score = eff_d
+				best_pos = best_auto_origin
+				best_yaw = best_auto_yaw
+				best_sock_pos = anchor_p
+				best_sock_dir = anchor_dir
+				snapped = true
+				auto_rotated = true
+	return {
+		"pos": best_pos, "yaw": best_yaw, "snapped": snapped,
+		"socket_pos": best_sock_pos, "socket_dir": best_sock_dir, "auto_rotated": auto_rotated,
+	}
 
 ## Checks whether `pos` lies inside First Light Bay OR any claimed Outpost / claimed Frontier Island.
 func is_in_buildable_zone(pos: Vector3, bay_save = null) -> bool:
