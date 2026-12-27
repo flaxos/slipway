@@ -37,7 +37,7 @@ Always use an isolated user-data folder so your real bay save is never touched:
 
     export XDG_DATA_HOME=$(mktemp -d)
     for t in flight_test reusable_tech_test bay_boot_test npr_pipeline_test g2_sea_sky_test aviator_traversal_test \
-             kit_build_test build_camera_and_snap_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
+             kit_build_test build_camera_and_snap_test nav_beacons_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
              raids_defense_test g3_bay_showcase_test terrain_stamps_test neighbour_hubs_test \
              trading_port_fleet_test outposts_rigging_test sky_harbour_test g4_regional_art_test \
              procgen_frontier_test frontier_content_test scale_perf_g5_test gfx_uplift_g6_test \

@@ -58,6 +58,7 @@ const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayBuilder = preload("res://game/kit/bay_builder.gd")
 const NprPipeline = preload("res://game/rendering/npr_pipeline.gd")
 const SeaSkyFx = preload("res://game/rendering/sea_sky_fx.gd")
+const NavBeacons = preload("res://game/world/nav_beacons.gd")
 
 const JACKS := Vector3(0.0, 0.9, 10.0)
 const WRENS := Vector3(106.0, 0.9, -343.0)
@@ -107,6 +108,7 @@ var combat = CombatHarpoon.new()
 var combat_view: Node3D
 var fortress = SkyFortress.new()
 var fortress_view: Node3D
+var nav_beacons: NavBeacons
 var ironhook_salvages_claimed := 0
 var _helm_power := 0.0
 var _helm_alt := 0.0
@@ -435,6 +437,8 @@ func _make_world() -> void:
 	bay_builder.bay_changed.connect(func() -> void:
 		if visitors != null:
 			visitors.rebuild_nav_graph(bay, bay_builder)
+		if nav_beacons != null:
+			nav_beacons.sync_player_outpost_beacons(bay_builder)
 	)
 	raids = BayRaids.new()
 	raids.name = "BayRaids"
@@ -521,6 +525,10 @@ func _make_world() -> void:
 	fortress_view = SkyFortressView.new()
 	fortress_view.name = "TheIronhookDreadnought"
 	add_child(fortress_view)
+	nav_beacons = NavBeacons.new()
+	nav_beacons.name = "NavBeacons"
+	add_child(nav_beacons)
+	nav_beacons.setup(npr, true)
 
 func _make_clouds() -> void:
 	cloud_mat = ShaderMaterial.new()
@@ -756,6 +764,8 @@ func _start_session(args: PackedStringArray) -> void:
 		raids.sync_damage_visuals(bay_builder)
 	if bay_ambience != null:
 		bay_ambience.rebuild_bay_effects(bay_builder, save)
+	if nav_beacons != null:
+		nav_beacons.sync_player_outpost_beacons(bay_builder)
 	if fleet != null:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
@@ -2102,6 +2112,8 @@ func _try_place_active_piece() -> bool:
 		visitors.sync_residents(save, bay_builder)
 	if bay_ambience != null:
 		bay_ambience.rebuild_bay_effects(bay_builder, save)
+	if nav_beacons != null:
+		nav_beacons.sync_player_outpost_beacons(bay_builder)
 	if fleet != null:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
@@ -3143,6 +3155,8 @@ func _update_conditions(force: bool) -> void:
 		outposts.sync_atmosphere(day, gold, twi)
 	if living_world != null:
 		living_world.sync_atmosphere(day, gold, twi)
+	if nav_beacons != null:
+		nav_beacons.sync_atmosphere(day, gold, twi)
 	if hub_views.has("BentProp"):
 		var bpv := hub_views["BentProp"] as Node3D
 		if bpv != null and bpv.has_method("sync_atmosphere"):
@@ -3177,6 +3191,8 @@ func _sync_world_views(dt: float) -> void:
 		fortress_view.visible = (not save.peaceful_harbour) and fortress.boss_alive
 		if fortress_view.visible:
 			fortress_view.sync(fortress, clock, dt, focus_pos())
+	if nav_beacons != null:
+		nav_beacons.tick(clock, fp)
 	for hp in _hub_people:
 		var ap: AnimationPlayer = hp.get("anim") as AnimationPlayer
 		if ap != null and is_instance_valid(ap):
@@ -3504,6 +3520,11 @@ func _update_hud(dt: float) -> void:
 			secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_c["label"])})
 	if mode == "craft":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
+		if nav_beacons != null:
+			var ag: Dictionary = nav_beacons.approach_guidance(sim.pos, sim.yaw, sim.speed, sim.wet)
+			cockpit_hud.update_landing_feedback(str(ag["text"]), bool(ag["heavy"]), bool(ag["active"]))
+	else:
+		cockpit_hud.update_landing_feedback("", false, false)
 	if not regional_cargo.is_empty() and not _regional_unload_ready():
 		coach = "Aboard · %s · Return alongside First Light Wharf to unload" % regional_cargo
 	cockpit_hud.update_prompts(primary, secondary, coach, dt)
