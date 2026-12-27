@@ -9,6 +9,8 @@ extends Node3D
 const Region = preload("res://game/region.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
+const SkyClock = preload("res://game/sky_clock.gd")
 const Palette = preload("res://game/palette.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const LivingWorld = preload("res://game/living_world.gd")
@@ -23,7 +25,12 @@ const WAREHOUSE_BONUS_CAP := 180
 const JACKS_TARGET_STOCK := 4
 const JACKS_BASE_FITTING_PRICE := 32
 const JACKS_SHIFT_BUDGET := 160
+const WRENS_TARGET_STOCK := 4
+const WRENS_BASE_PLANK_PRICE := 26
+const WRENS_SHIFT_BUDGET := 160
+const WRENS_REPAIR_PAYOUT := 20
 const QUOTE_LOCK_WINDOW_S := 180.0
+const WEATHER_EXTEND_S := 60.0
 const VALID_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 
 const HUBS := [
@@ -188,37 +195,81 @@ static func ensure_hub_state(save, hub_id: String, clock := -1.0) -> Dictionary:
 		return {}
 	if not save.hub_states.has(hub_id):
 		var start_clock := maxf(0.0, clock) if clock >= 0.0 else maxf(0.0, float(save.clock))
-		save.hub_states[hub_id] = {
+		var base_hs := {
 			"washer_repaired": false,
 			"timber_lots": 1 if hub_id == "jacks" else 2,
 			"stock_pos": 2,
 			"inbound_committed": 0,
 			"open_orders": 2,
-			"budget": JACKS_SHIFT_BUDGET,
+			"budget": WRENS_SHIFT_BUDGET if hub_id == "wrens" else JACKS_SHIFT_BUDGET,
 			"last_review_clock": start_clock,
 			"deliveries": 0,
 			"visits": 0,
 			"locked_quote": {},
 		}
+		if hub_id == "wrens":
+			var lin_hired := false
+			for res_r in save.residents:
+				if str(res_r.get("id", "")) == "crew_lin":
+					lin_hired = true
+					break
+			base_hs["sample_claimed"] = false
+			base_hs["silk_lots"] = 2
+			base_hs["weavers_active"] = 1 if lin_hired else 2
+			base_hs["frame_broken"] = false
+			base_hs["shifts_since_repair"] = 0
+			base_hs["reserved_silk"] = 0
+			base_hs["refurbished"] = false
+		save.hub_states[hub_id] = base_hs
+	elif hub_id == "wrens":
+		var whs: Dictionary = save.hub_states["wrens"]
+		var lin_hired2 := false
+		for res_r in save.residents:
+			if str(res_r.get("id", "")) == "crew_lin":
+				lin_hired2 = true
+				break
+		if not whs.has("sample_claimed"): whs["sample_claimed"] = false
+		if not whs.has("silk_lots"): whs["silk_lots"] = 2
+		if not whs.has("weavers_active"): whs["weavers_active"] = 1 if lin_hired2 else 2
+		elif lin_hired2 and int(whs["weavers_active"]) > 1: whs["weavers_active"] = 1
+		if not whs.has("frame_broken"): whs["frame_broken"] = false
+		if not whs.has("shifts_since_repair"): whs["shifts_since_repair"] = 0
+		if not whs.has("reserved_silk"): whs["reserved_silk"] = 0
+		if not whs.has("refurbished"): whs["refurbished"] = false
 	if clock >= 0.0:
 		advance_hub_reviews(save, clock)
 	return save.hub_states[hub_id]
 
-static func advance_hub_reviews(save, clock: float) -> Array[String]:
-	var expired_msgs: Array[String] = []
+static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
 	if save == null or clock < 0.0:
-		return expired_msgs
+		return events
 	for hid in save.hub_states:
 		var hs: Dictionary = save.hub_states[hid]
 		# Expire overdue locked quote (strict > so on-time arrival on expiry tick wins!).
 		var lq: Variant = hs.get("locked_quote", {})
 		if lq is Dictionary and not (lq as Dictionary).is_empty():
-			if clock > float((lq as Dictionary).get("expires_at", 0.0)):
-				var exp_price := int((lq as Dictionary).get("price", 0))
-				hs["inbound_committed"] = maxi(0, int(hs.get("inbound_committed", 0)) - int((lq as Dictionary).get("qty", 1)))
-				hs["locked_quote"] = {}
+			var lqd := lq as Dictionary
+			if clock > float(lqd.get("expires_at", 0.0)):
 				var h := _by_id(str(hid))
-				expired_msgs.append("Locked %d-scrip quote at %s expired — bid released; re-quote, divert, or return." % [exp_price, str(h.get("name", hid))])
+				if str(hid) == "wrens" and not bool(lqd.get("weather_extended", false)) and SkyClock.rain_level(clock) > 0.25:
+					lqd["expires_at"] = float(lqd["expires_at"]) + WEATHER_EXTEND_S
+					lqd["weather_extended"] = true
+					events.append({
+						"hub_id": str(hid),
+						"msg": "Rain squall at %s — locked order granted +%ds weather extension!" % [str(h.get("name", hid)), roundi(WEATHER_EXTEND_S)],
+					})
+				if clock > float(lqd.get("expires_at", 0.0)):
+					var exp_price := int(lqd.get("price", 0))
+					hs["inbound_committed"] = maxi(0, int(hs.get("inbound_committed", 0)) - int(lqd.get("qty", 1)))
+					if hs.has("reserved_silk"):
+						hs["reserved_silk"] = 0
+					hs["locked_quote"] = {}
+					var extra := " & silk reservation" if str(hid) == "wrens" else ""
+					events.append({
+						"hub_id": str(hid),
+						"msg": "Locked %d-scrip quote at %s expired — bid%s released; re-quote, divert, or return." % [exp_price, str(h.get("name", hid)), extra],
+					})
 		var last_c := float(hs.get("last_review_clock", 0.0))
 		if clock - last_c >= SHIFT_SECONDS:
 			var shifts := int(floor((clock - last_c) / SHIFT_SECONDS))
@@ -231,17 +282,31 @@ static func advance_hub_reviews(save, clock: float) -> Array[String]:
 				hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - shifts)
 				hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + shifts)
 				hs["budget"] = mini(260, int(hs.get("budget", 0)) + 80 * shifts)
-	return expired_msgs
+			elif str(hid) == "wrens":
+				for _si in shifts:
+					hs["shifts_since_repair"] = int(hs.get("shifts_since_repair", 0)) + 1
+					if int(hs["shifts_since_repair"]) >= 3:
+						hs["frame_broken"] = true
+					var weavers := int(hs.get("weavers_active", 2))
+					var broken := bool(hs.get("frame_broken", false))
+					var per_shift := 2 if (weavers >= 2 and not broken) else (1 if weavers >= 1 else 0)
+					hs["silk_lots"] = mini(4, int(hs.get("silk_lots", 0)) + per_shift)
+					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - 1)
+					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
+					hs["budget"] = mini(260, int(hs.get("budget", 0)) + 80)
+	return events
 
 func step(save, clock: float) -> void:
 	last_expiry_msg = ""
+	last_expired_hub = ""
 	if save == null:
 		return
 	ensure_hub_state(save, "jacks", -1.0)
-	var msgs := advance_hub_reviews(save, clock)
-	if not msgs.is_empty():
-		last_expiry_msg = msgs[0]
-		last_expired_hub = "jacks"
+	ensure_hub_state(save, "wrens", -1.0)
+	var events := advance_hub_reviews(save, clock)
+	if not events.is_empty():
+		last_expiry_msg = str(events[0]["msg"])
+		last_expired_hub = str(events[0]["hub_id"])
 
 static func next_review_seconds(save, hub_id: String, clock: float) -> float:
 	if save == null or not save.hub_states.has(hub_id):
@@ -508,7 +573,7 @@ func sync_boom_beacons(clock: float) -> void:
 	var pulse := 0.5 + 0.5 * sin(clock * 4.2)
 	for h in HUBS:
 		var hid := str(h["id"])
-		var is_boom := (hid == bid and hid != "jacks")
+		var is_boom := (hid == bid and hid != "jacks" and hid != "wrens")
 		var lbl: Label3D = _beacon_labels.get(hid)
 		if lbl != null and is_instance_valid(lbl):
 			lbl.text = "%s\n★ PORT BOOM +35%%" % str(h["name"]) if is_boom else str(h["name"])
@@ -535,6 +600,8 @@ func active_compass_target() -> Dictionary:
 	return {"name": str(h["name"]), "pos": h["pos"]}
 
 func nearest_hub(world_pos: Vector3, reach := HUB_DOCK_RADIUS) -> Dictionary:
+	if WrensLayout.is_at_wrens_precinct(world_pos) and world_pos.y <= 46.0:
+		return _by_id("wrens")
 	var best := {}
 	var best_d := reach
 	for h in HUBS:
@@ -646,6 +713,7 @@ func unpack_one_to_home(save, vehicle: String, res_id: String, max_cap := 99999,
 		entry["inbound_items"] = inb_items
 		if inb_items.is_empty():
 			entry["inbound_hub"] = ""
+			entry["origin"] = "first_light"
 		save.vehicle_cargo[vehicle] = entry
 	save.sync_regional_mirror()
 	var res := {"ok": true, "msg": "Unpacked 1 %s back to First Light Wharf." % _resource_label(res_id, 1)}
@@ -711,8 +779,8 @@ func lock_quote(hub_id: String, save, clock: float, window_s := QUOTE_LOCK_WINDO
 	var h := _by_id(hub_id)
 	if h.is_empty() or save == null:
 		return {"ok": false, "reason": "No hub"}
-	if hub_id != "jacks":
-		return {"ok": false, "reason": "Quote locking is currently offered at Barnacle Jack's Yard."}
+	if hub_id not in ["jacks", "wrens"]:
+		return {"ok": false, "reason": "Quote locking is currently offered at Barnacle Jack's Yard and Wren's Grotto."}
 	if not op_id.is_empty() and save.completed_ops.has(op_id):
 		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
 		prev["duplicate"] = true
@@ -726,23 +794,33 @@ func lock_quote(hub_id: String, save, clock: float, window_s := QUOTE_LOCK_WINDO
 		return {"ok": false, "reason": "No open purchase order at %s right now." % str(h["name"])}
 	var base_earn := int((h["trade"] as Dictionary)["scrip"])
 	var eff_pos := int(hs.get("stock_pos", 2)) + int(hs.get("inbound_committed", 0))
-	var price := stock_curve_price(base_earn, JACKS_TARGET_STOCK, eff_pos)
+	var tgt := WRENS_TARGET_STOCK if hub_id == "wrens" else JACKS_TARGET_STOCK
+	var price := stock_curve_price(base_earn, tgt, eff_pos)
 	if int(hs.get("budget", 0)) < price:
 		return {"ok": false, "reason": "%s purchasing budget is spent until next shift." % str(h["name"])}
 	var lid := op_id if not op_id.is_empty() else "quote_%s_%d" % [hub_id, save.next_lot_id]
 	save.next_lot_id += 1
 	hs["inbound_committed"] = int(hs.get("inbound_committed", 0)) + 1
-	hs["locked_quote"] = {
+	var lq_rec := {
 		"op_id": lid,
 		"price": price,
 		"expires_at": clock + window_s,
 		"qty": 1,
 	}
+	var res_silk := 0
+	if hub_id == "wrens":
+		res_silk = 1 if int(hs.get("silk_lots", 0)) > 0 else 0
+		hs["reserved_silk"] = res_silk
+		lq_rec["reserved_silk"] = res_silk
+		lq_rec["weather_extended"] = false
+	hs["locked_quote"] = lq_rec
+	var extra_msg := (" & reserved 1 silk lot" if res_silk > 0 else " (0 silk lots to reserve)") if hub_id == "wrens" else ""
 	var res := {
 		"ok": true,
 		"price": price,
+		"reserved_silk": res_silk,
 		"expires_at": clock + window_s,
-		"msg": "Locked %s quote at %d scrip for %ds." % [str(h["name"]), price, roundi(window_s)],
+		"msg": "Locked %s quote at %d scrip%s for %ds." % [str(h["name"]), price, extra_msg, roundi(window_s)],
 	}
 	save.record_completed_op(op_id, res)
 	return res
@@ -759,12 +837,22 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 		return {"ok": false, "reason": "Bring your skiff or a landed seaplane alongside to load cargo."}
 	if not save.vehicle_inbound_hub(vehicle).is_empty():
 		return {"ok": false, "reason": "Cargo locker full. Unload at First Light Wharf before taking another load."}
-	var hs := ensure_hub_state(save, hub_id, clock)
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var hs := ensure_hub_state(save, hub_id, eff_clock)
 	if hub_id == "jacks" and int(hs.get("timber_lots", 0)) <= 0:
 		return {"ok": false, "reason": "Jack's timber rack is empty (0 lots left). Repair the washer or return next shift."}
+	if hub_id == "wrens" and int(hs.get("silk_lots", 0)) <= 0:
+		return {"ok": false, "reason": "Wren's drying racks are empty (0 silk lots left). Wait for next shift or service the loom frame [6]."}
 	var sp: Dictionary = h["specialty"]
-	var cost: Dictionary = sp["cost"]
+	var cost: Dictionary = (sp["cost"] as Dictionary).duplicate()
 	var give: Dictionary = sp["give"]
+	var used_free_sample := false
+	if hub_id == "wrens":
+		if not bool(hs.get("sample_claimed", false)):
+			cost = {}
+			used_free_sample = true
+		else:
+			cost = {"planks": 2}
 	var aboard: Dictionary = save.vehicle_items(vehicle)
 	for k in cost:
 		var need := int(cost[k])
@@ -807,13 +895,175 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 	if hub_id == "jacks":
 		hs["timber_lots"] = maxi(0, int(hs.get("timber_lots", 1)) - 1)
 		hs["visits"] = int(hs.get("visits", 0)) + 1
+	elif hub_id == "wrens":
+		hs["silk_lots"] = maxi(0, int(hs.get("silk_lots", 1)) - 1)
+		hs["sample_claimed"] = true
+		hs["visits"] = int(hs.get("visits", 0)) + 1
+		if int(hs.get("reserved_silk", 0)) > 0:
+			hs["reserved_silk"] = 0
+			var lq_w: Dictionary = hs.get("locked_quote", {})
+			if not lq_w.is_empty():
+				lq_w["reserved_silk"] = 0
+		if not used_free_sample:
+			hs["refurbished"] = true
+			hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+			on_wrens_work(save, "plank_delivery", eff_clock)
+	var sample_note := " (Finite first sample claimed — future lots cost 2 Planks aboard.)" if used_free_sample else ""
 	var res := {
 		"ok": true,
 		"lot_id": lot_id,
-		"msg": "Loaded %s aboard %s. Return to First Light Wharf to unload." % [format_items(give), vehicle_label(vehicle)],
+		"sample_claimed": used_free_sample,
+		"msg": "Loaded %s aboard %s.%s Return to First Light Wharf to unload." % [format_items(give), vehicle_label(vehicle), sample_note],
 	}
 	save.record_completed_op(op_id, res)
 	return res
+
+func repair_wrens_frame(save, vehicle: String, clock := -1.0, op_id := "") -> Dictionary:
+	## Sprint 04 · Service Sora's High Loom frame using 1 Brass Fitting physically aboard.
+	## Restores full 2 silk lots/shift capacity, hangs refurbished cliff flags, and pays bounded civic fee.
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not op_id.is_empty() and save.completed_ops.has(op_id):
+		var prev: Dictionary = (save.completed_ops[op_id] as Dictionary).duplicate(true)
+		prev["duplicate"] = true
+		return prev
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Bring your skiff or landed aircraft alongside with 1 Fitting aboard."}
+	var eff_clock := clock if clock >= 0.0 else float(save.clock)
+	var hs := ensure_hub_state(save, "wrens", eff_clock)
+	var broken := bool(hs.get("frame_broken", false))
+	var needs_service := broken or int(hs.get("shifts_since_repair", 0)) > 0 or not bool(hs.get("refurbished", false))
+	if not needs_service:
+		return {"ok": false, "reason": "Sora's loom frame is freshly tuned and already weaving 2 silk lots/shift."}
+	var aboard: Dictionary = save.vehicle_items(vehicle)
+	if int(aboard.get("fittings", 0)) < 1:
+		var at_home := int(save.resources.get("fittings", 0))
+		if at_home >= 1:
+			return {"ok": false, "reason": "No Fitting aboard %s — you have %d at First Light Wharf. Load it at the pier first [L]." % [vehicle_label(vehicle), at_home]}
+		return {"ok": false, "reason": "Need 1 Brass Fitting aboard %s to service the loom frame." % vehicle_label(vehicle)}
+	# Atomically deduct 1 Fitting from vessel locker
+	var entry: Dictionary = save.vehicle_cargo[vehicle]
+	var new_items: Dictionary = aboard.duplicate()
+	var inb_items: Dictionary = (entry.get("inbound_items", {}) as Dictionary).duplicate()
+	var rem := int(new_items["fittings"]) - 1
+	if rem <= 0:
+		new_items.erase("fittings")
+	else:
+		new_items["fittings"] = rem
+	if inb_items.has("fittings"):
+		var irem := int(inb_items["fittings"]) - 1
+		if irem <= 0:
+			inb_items.erase("fittings")
+		else:
+			inb_items["fittings"] = irem
+	if new_items.is_empty():
+		save.vehicle_cargo.erase(vehicle)
+	else:
+		entry["items"] = new_items
+		entry["inbound_items"] = inb_items
+		if inb_items.is_empty():
+			entry["inbound_hub"] = ""
+			entry["origin"] = "first_light"
+		save.vehicle_cargo[vehicle] = entry
+	save.sync_regional_mirror()
+	hs["frame_broken"] = false
+	hs["shifts_since_repair"] = 0
+	hs["refurbished"] = true
+	hs["silk_lots"] = mini(4, int(hs.get("silk_lots", 0)) + 1)
+	hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+	hs["visits"] = int(hs.get("visits", 0)) + 1
+	var pay := mini(WRENS_REPAIR_PAYOUT, int(hs.get("budget", 0)))
+	var receipt_id := ""
+	if pay > 0:
+		hs["budget"] = maxi(0, int(hs.get("budget", 0)) - pay)
+		save.scrip += pay
+		save.trade_income += pay
+		receipt_id = str(save.record_receipt("wrens", "Wren's Grotto", {"fittings": 1}, pay, eff_clock, op_id))
+	on_wrens_work(save, "frame_repair", eff_clock)
+	var pay_txt := " (+%d scrip parts fee)" % pay if pay > 0 else " (parts credited)"
+	var res := {
+		"ok": true,
+		"payout": pay,
+		"receipt_id": receipt_id,
+		"silk_lots": int(hs["silk_lots"]),
+		"msg": "Serviced Sora's High Loom frame! Full 2 silk lots/shift restored & refurbished silk flags raised%s." % pay_txt,
+	}
+	save.record_completed_op(op_id, res)
+	return res
+
+static func on_wrens_visit(save, has_hangar: bool, clock: float) -> Dictionary:
+	## Sora's chapter 'The cloth over the door': observe facts; start at acknowledgement if Hangar already built!
+	if save == null:
+		return {}
+	var ch: Dictionary = save.chapters.get("cloth_over_door", {})
+	var st := str(ch.get("state", "unseen"))
+	if st == "complete":
+		return {}
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	if has_hangar:
+		var meth := str(hf.get("wrens_method", "plank_delivery"))
+		save.chapters["cloth_over_door"] = {
+			"state": "complete",
+			"method": meth,
+			"commissioned_clock": maxf(0.0, clock),
+		}
+		var hs := ensure_hub_state(save, "wrens", clock)
+		hs["refurbished"] = true
+		return {
+			"speaker": "sora",
+			"title": "THE CLOTH OVER THE DOOR · ACKNOWLEDGED",
+			"body": "Sora: Already framed your Twin Seaplane Hangar at First Light! We've hung the long Caldera Silk runs over the bluff in honour of your slip — bring planks or a frame fitting whenever you need cloth.",
+		}
+	if st == "unseen":
+		save.chapters["cloth_over_door"] = {
+			"state": "active",
+			"method": str(hf.get("wrens_method", "")),
+			"commissioned_clock": 0.0,
+		}
+		return {
+			"speaker": "sora",
+			"title": "THE CLOTH OVER THE DOOR · WREN'S HIGH LOOM",
+			"body": "Sora: Welcome to the High Loom! Take your first Caldera Silk sample [1], sell 2 milled planks [2] or bolt a brass fitting into our tension wheel [6], and pick up the 20-scrip Seaplane Hangar plans [3].",
+		}
+	return {}
+
+static func on_wrens_work(save, method: String, _clock: float) -> void:
+	if save == null or method not in ["plank_delivery", "frame_repair"]:
+		return
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	hf["wrens_method"] = method
+	save.person_memory["harbour_facts"] = hf
+	var ch: Dictionary = save.chapters.get("cloth_over_door", {})
+	if str(ch.get("state", "unseen")) != "complete":
+		save.chapters["cloth_over_door"] = {
+			"state": "active",
+			"method": method,
+			"commissioned_clock": 0.0,
+		}
+
+static func on_hangar_built(save, clock: float) -> Dictionary:
+	if save == null:
+		return {}
+	var ch: Dictionary = save.chapters.get("cloth_over_door", {})
+	if str(ch.get("state", "unseen")) == "complete":
+		return {}
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	var meth := str(hf.get("wrens_method", ""))
+	if meth.is_empty():
+		return {}
+	save.chapters["cloth_over_door"] = {
+		"state": "complete",
+		"method": meth,
+		"commissioned_clock": maxf(0.0, clock),
+	}
+	var hs := ensure_hub_state(save, "wrens", clock)
+	hs["refurbished"] = true
+	var detail := "those milled planks kept the drying yard booming" if meth == "plank_delivery" else "that brass tension fitting saved our third-shift loom frame"
+	return {
+		"speaker": "sora",
+		"title": "THE CLOTH OVER THE DOOR · COMPLETE",
+		"body": "Sora: Word reached the cliff — First Light's Twin Seaplane Hangar is standing and %s! Look for our new long silk runs next time you bank past Wren's Headland." % detail,
+	}
 
 static func cargo_label(hub_id: String) -> String:
 	var h := _by_id(hub_id)
@@ -850,7 +1100,36 @@ func trade_payout(hub_id: String, clock := -1.0, save = null, use_fixed_base := 
 			"timber_lots": int(hs.get("timber_lots", 0)),
 			"timber_cap": 4 if rep else 2,
 		}
-	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock) and hub_id != "jacks")
+	if hub_id == "wrens" and save != null:
+		var hs := ensure_hub_state(save, "wrens", clock)
+		var pos := int(hs.get("stock_pos", 2))
+		var inb := int(hs.get("inbound_committed", 0))
+		var lq: Dictionary = hs.get("locked_quote", {})
+		var locked := (not lq.is_empty()) and (not use_fixed_base)
+		var earn := base_earn if use_fixed_base else (int(lq["price"]) if locked else stock_curve_price(base_earn, WRENS_TARGET_STOCK, pos + inb))
+		var broken := bool(hs.get("frame_broken", false))
+		var weavers := int(hs.get("weavers_active", 2))
+		return {
+			"base": base_earn,
+			"payout": earn,
+			"is_boom": false,
+			"stock_pos": pos,
+			"inbound_committed": inb,
+			"target": WRENS_TARGET_STOCK,
+			"open_orders": int(hs.get("open_orders", 0)),
+			"budget": int(hs.get("budget", 0)),
+			"locked": locked,
+			"expires_in": maxf(0.0, float(lq.get("expires_at", 0.0)) - maxf(0.0, clock)) if locked else 0.0,
+			"reserved_silk": int(hs.get("reserved_silk", 0)),
+			"sample_claimed": bool(hs.get("sample_claimed", false)),
+			"silk_lots": int(hs.get("silk_lots", 2)),
+			"silk_cap": 4,
+			"weavers_active": weavers,
+			"frame_broken": broken,
+			"shifts_since_repair": int(hs.get("shifts_since_repair", 0)),
+			"refurbished": bool(hs.get("refurbished", false)),
+		}
+	var is_boom: bool = (clock >= 0.0 and hub_id == boom_hub_id(clock) and hub_id != "jacks" and hub_id != "wrens")
 	var earn: int = roundi(float(base_earn) * BOOM_BONUS_MULT) if is_boom else base_earn
 	return {"base": base_earn, "payout": earn, "is_boom": is_boom}
 
@@ -881,12 +1160,12 @@ func do_trade(hub_id: String, save, clock := -1.0, vehicle := "", op_id := "", u
 	var earn: int = int(pay_info["payout"])
 	var is_boom: bool = bool(pay_info["is_boom"])
 	var hs: Dictionary = {}
-	if hub_id == "jacks":
-		hs = ensure_hub_state(save, "jacks", eff_clock)
+	if hub_id in ["jacks", "wrens"]:
+		hs = ensure_hub_state(save, hub_id, eff_clock)
 		if int(hs.get("open_orders", 0)) <= 0:
-			return {"ok": false, "reason": "No open fitting order at Barnacle Jack's — return next shift."}
+			return {"ok": false, "reason": "No open purchase order at %s — return next shift." % str(h["name"])}
 		if int(hs.get("budget", 0)) < earn:
-			return {"ok": false, "reason": "Jack's yard budget (%d scrip) cannot cover %d scrip until next shift." % [int(hs.get("budget", 0)), earn]}
+			return {"ok": false, "reason": "%s purchasing budget (%d scrip) cannot cover %d scrip until next shift." % [str(h["name"]), int(hs.get("budget", 0)), earn]}
 	# Atomically deduct physical cargo from the vessel locker & keep inbound_items/inbound_hub accurate.
 	var entry: Dictionary = save.vehicle_cargo[vehicle]
 	var new_items: Dictionary = aboard.duplicate()
@@ -932,6 +1211,20 @@ func do_trade(hub_id: String, save, clock := -1.0, vehicle := "", op_id := "", u
 			hs["washer_repaired"] = true
 			hs["timber_lots"] = mini(4, int(hs.get("timber_lots", 0)) + 1)
 			repaired_now = true
+	elif hub_id == "wrens":
+		if not use_fixed_base:
+			var lq: Dictionary = hs.get("locked_quote", {})
+			if not lq.is_empty():
+				hs["inbound_committed"] = maxi(0, int(hs.get("inbound_committed", 0)) - int(lq.get("qty", 1)))
+				hs["reserved_silk"] = 0
+				hs["locked_quote"] = {}
+		hs["stock_pos"] = int(hs.get("stock_pos", 2)) + 1
+		hs["open_orders"] = maxi(0, int(hs.get("open_orders", 1)) - 1)
+		hs["budget"] = maxi(0, int(hs.get("budget", 0)) - earn)
+		hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
+		hs["visits"] = int(hs.get("visits", 0)) + 1
+		hs["refurbished"] = true
+		on_wrens_work(save, "plank_delivery", eff_clock)
 	var receipt_id: String = str(save.record_receipt(hub_id, str(h["name"]), ins, earn, eff_clock, op_id))
 	var suffix := " [PORT BOOM +35%!]" if is_boom else ""
 	if repaired_now:
@@ -983,6 +1276,10 @@ func do_recruit(hub_id: String, save, max_berths: int) -> Dictionary:
 		return {"ok": false, "reason": "Need %d scrip to hire %s" % [cost, str(rec["name"])]}
 	save.scrip -= cost
 	save.residents.append({"id": str(rec["id"]), "name": str(rec["name"]), "role": str(rec["role"])})
+	if str(rec["id"]) == "crew_lin":
+		var whs_r := ensure_hub_state(save, "wrens", -1.0)
+		whs_r["weavers_active"] = 1
+		return {"ok": true, "msg": "Recruited %s from %s! Sora's High Loom now runs on 1 weaver (1 silk lot/shift)." % [str(rec["name"]), str(h["name"])]}
 	return {"ok": true, "msg": "Recruited %s from %s!" % [str(rec["name"]), str(h["name"])]}
 
 static func _by_id(hub_id: String) -> Dictionary:

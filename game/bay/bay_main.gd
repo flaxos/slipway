@@ -31,6 +31,7 @@ const SkyFortress = preload("res://game/sky_fortress.gd")
 const SkyFortressView = preload("res://game/sky_fortress_view.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
+const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
 const BaySkiff = preload("res://game/world/bay_skiff.gd")
 const WreckField = preload("res://game/world/wreck_field.gd")
 const Workbench = preload("res://game/kit/workbench.gd")
@@ -151,6 +152,7 @@ var compass_pin_custom := false
 var compass_pin_name := ""
 var compass_pin_pos := Vector3.ZERO
 var active_hub_id := ""
+var wrens_grotto = null
 var rig_anchor_id := ""
 var _logistics_summary := {}
 var wreck_field: WreckField
@@ -482,6 +484,10 @@ func _make_world() -> void:
 	grotto.name = "WrensGrotto"
 	grotto.position = WRENS
 	add_child(grotto)
+	wrens_grotto = grotto
+	hub_views["WrensGrotto"] = grotto
+	if npr != null and grotto.s4_root != null:
+		npr.convert_subtree(grotto.s4_root)
 	place_sign(WRENS + Vector3(-2.8, 7.0, -2.25), "WREN’S GROTTO")
 	for spec in [
 		["RegionDressing", "res://game/region_dressing.gd"],
@@ -823,8 +829,11 @@ func _start_session(args: PackedStringArray) -> void:
 	pilot_walk.set_tool_slot(save.tool_slot)
 	if mode == "foot":
 		var on_deck_spawn: bool = save.foot_pos.y > 18.0 and carrier.is_on_deck(save.foot_pos)
+		if not on_deck_spawn and WrensLayout.is_at_wrens_precinct(save.foot_pos) and WrensLayout.walkable_floor_y(save.foot_pos, save.foot_pos.y) <= -100.0:
+			save.foot_pos = WrensLayout.FUNICULAR_TOP if save.foot_pos.y >= 14.0 else WrensLayout.FUNICULAR_BOTTOM
 		var kind := "carrier" if on_deck_spawn else "pontoon"
-		var sname := "CSS Sovereign Dawn" if on_deck_spawn else FirstLightBay.surface_name(save.foot_pos)
+		var wname := WrensLayout.surface_name(save.foot_pos)
+		var sname := "CSS Sovereign Dawn" if on_deck_spawn else (wname if not wname.is_empty() else FirstLightBay.surface_name(save.foot_pos))
 		pilot_walk.enter(save.foot_pos, save.foot_yaw, kind, sname, save.foot_pos, Vector2(12000.0, 12000.0), maxf(save.foot_pos.y, 1.05), sim.pos)
 		pilot_walk.pos = save.foot_pos
 	elif mode == "boat" and skiff != null:
@@ -860,12 +869,15 @@ func _walk_floor_query(pos: Vector3, current: float) -> float:
 			f = maxf(f, sp.y + 0.18)
 	if f > -100.0:
 		return f
+	var wf := WrensLayout.walkable_floor_y(pos, current)
+	if wf > -100.0:
+		return wf
 	var slip := Slipway.walkable_floor_y(pos, -1000.0)
 	if slip > -100.0:
 		return slip
 	return Blackwater.walkable_cave_floor_y(pos, current)
 
-## Any walkable surface the aviator can stand on (beach, wharf, built kit decks, lookout deck, outposts, carrier deck, Jack's, cave docks).
+## Any walkable surface the aviator can stand on (beach, wharf, built kit decks, lookout deck, outposts, carrier deck, Wren's Grotto, Jack's, cave docks).
 func walkable_at(pos: Vector3) -> bool:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.is_on_deck(pos)
@@ -879,16 +891,32 @@ func walkable_at(pos: Vector3) -> bool:
 		var sp: Vector3 = s["pos"]
 		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= 7.8:
 			return true
+	if WrensLayout.walkable_floor_y(pos, pos.y) > -100.0:
+		return true
 	if Blackwater.walkable_cave_floor_y(pos, 1.2) > -100.0:
 		return true
 	var jl := pos - Vector3(-9.0, 0.0, 6.0)
 	return absf(jl.x) <= 4.2 and jl.z >= -14.0 and jl.z <= 9.5
 
+func _on_wrens_sea_pier() -> bool:
+	if pilot_walk == null:
+		return false
+	var p: Vector3 = pilot_walk.pos
+	return absf(p.y - WrensLayout.QUAY_Y) <= 2.5 and p.x >= 100.5 and p.x <= 125.5 and p.z >= -351.0 and p.z <= -342.0
+
 func near_craft() -> bool:
-	return mode == "foot" and pilot_walk.pos.distance_to(sim.pos) <= BOARD_RANGE
+	if mode != "foot":
+		return false
+	if pilot_walk.pos.distance_to(sim.pos) <= BOARD_RANGE:
+		return true
+	return _on_wrens_sea_pier() and sim.wet and sim.speed <= STEP_ASHORE_SPEED and not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty()
 
 func near_skiff() -> bool:
-	return mode == "foot" and skiff != null and pilot_walk.pos.distance_to(skiff.pos) <= SKIFF_BOARD_RANGE
+	if mode != "foot" or skiff == null:
+		return false
+	if pilot_walk.pos.distance_to(skiff.pos) <= SKIFF_BOARD_RANGE:
+		return true
+	return _on_wrens_sea_pier() and not WrensLayout.step_ashore_spot(skiff.pos, 28.0).is_empty()
 
 func boat_near_craft() -> bool:
 	return mode == "boat" and skiff != null and skiff.pos.distance_to(sim.pos) <= BOARD_RANGE
@@ -919,10 +947,13 @@ func can_step_ashore() -> bool:
 	if mode != "craft":
 		return false
 	if sim.on_deck and sim.speed <= DECK_ASHORE_SPEED:
-		return true
+		return carrier.is_on_deck(sim.pos) or WrensLayout.is_on_crown_strip(sim.pos)
 	if not sim.wet or sim.speed > STEP_ASHORE_SPEED:
 		return false
-	return not FirstLightBay.nearest_step_ashore(sim.pos, BOARD_RANGE).is_empty() or not _built_step_ashore(sim.pos, BOARD_RANGE).is_empty() or _jacks_step_point().length() > 0.0
+	return not FirstLightBay.nearest_step_ashore(sim.pos, BOARD_RANGE).is_empty() \
+		or not _built_step_ashore(sim.pos, BOARD_RANGE).is_empty() \
+		or not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty() \
+		or _jacks_step_point().length() > 0.0
 
 func _jacks_step_point(from_pos := Vector3.INF) -> Vector3:
 	var p: Vector3 = sim.pos if from_pos == Vector3.INF else from_pos
@@ -939,7 +970,7 @@ func board() -> bool:
 	mode = "craft"
 	if skiff != null:
 		skiff.seated = false
-	if pilot_walk.surface_kind == "carrier":
+	if pilot_walk.surface_kind == "carrier" or WrensLayout.is_on_crown_strip(sim.pos):
 		sim.on_deck = true
 	pilot_walk.exit()
 	audio_cues.sound("prop")
@@ -982,6 +1013,8 @@ func step_ashore_from_boat() -> bool:
 	if mode != "boat" or skiff == null:
 		return false
 	var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
+	if spot.is_empty():
+		spot = WrensLayout.step_ashore_spot(skiff.pos, 28.0)
 	var jp := _jacks_step_point(skiff.pos)
 	var dest := Vector3.ZERO
 	var label := ""
@@ -1021,7 +1054,7 @@ func step_ashore() -> bool:
 		elif mode == "craft" and sim.wet:
 			flash("Taxi alongside a dock or beach to step ashore.")
 		return false
-	if sim.on_deck:
+	if sim.on_deck and carrier.is_on_deck(sim.pos):
 		var deck_y: float = carrier.pos.y + Leviathan.DECK_OFFSET_Y
 		var right := Vector3(cos(sim.yaw), 0.0, sin(sim.yaw))
 		var deck_dest: Vector3 = sim.pos + right * 4.2
@@ -1040,9 +1073,26 @@ func step_ashore() -> bool:
 		flash("Stepped onto moving CSS Sovereign Dawn flight deck (%d km/h cruise). Press E by %s to re-board." % [roundi(carrier.speed * 3.6), active_craft_name()])
 		_save_now()
 		return true
+	if sim.on_deck and WrensLayout.is_on_crown_strip(sim.pos):
+		var right_c := Vector3(cos(sim.yaw), 0.0, sin(sim.yaw))
+		var strip_dest := Vector3(
+			clampf(sim.pos.x + right_c.x * 3.8, WrensLayout.CROWN_STRIP_CENTER.x - WrensLayout.CROWN_STRIP_HALF.x + 2.0, WrensLayout.CROWN_STRIP_CENTER.x + WrensLayout.CROWN_STRIP_HALF.x - 2.0),
+			WrensLayout.CROWN_Y,
+			clampf(sim.pos.z + right_c.z * 3.8, WrensLayout.CROWN_STRIP_CENTER.z - WrensLayout.CROWN_STRIP_HALF.y + 2.0, WrensLayout.CROWN_STRIP_CENTER.z + WrensLayout.CROWN_STRIP_HALF.y - 2.0)
+		)
+		sim.throttle = 0.0
+		sim.speed = 0.0
+		mode = "foot"
+		pilot_walk.enter(strip_dest, sim.yaw, "pontoon", "Wren's Crown Airstrip", strip_dest, Vector2(12000.0, 12000.0), WrensLayout.CROWN_Y, sim.pos)
+		audio_cues.sound("mooring")
+		flash("Stepped onto Wren's Crown Airstrip. Follow the Crown Viewpoint stairs east to Sora's High Loom Door!")
+		_save_now()
+		return true
 	var spot := FirstLightBay.nearest_step_ashore(sim.pos, BOARD_RANGE)
 	if spot.is_empty():
 		spot = _built_step_ashore(sim.pos, BOARD_RANGE)
+	if spot.is_empty():
+		spot = WrensLayout.step_ashore_spot(sim.pos, 28.0)
 	var dest: Vector3 = spot["pos"] if not spot.is_empty() else _jacks_step_point()
 	var label: String = str(spot.get("name", "Barnacle Jack’s Yard"))
 	sim.throttle = 0.0
@@ -1096,6 +1146,12 @@ func _set_hub_open(opened: bool, hub := {}) -> void:
 	_reset_build_pointer_state()
 	hub_open = opened and not hub.is_empty()
 	active_hub_id = str(hub["id"]) if hub_open else ""
+	if hub_open and active_hub_id == "wrens":
+		var has_h: bool = bay_builder != null and int(bay_builder.count_with_tag("hangar")) >= 1
+		var sora_rc := NeighbourHubs.on_wrens_visit(save, has_h, clock)
+		if not sora_rc.is_empty():
+			show_radio(str(sora_rc["body"]), str(sora_rc["speaker"]), str(sora_rc["title"]))
+			_save_now()
 	if hub_panel != null:
 		hub_panel.visible = hub_open
 		if hub_open and visitors != null:
@@ -1193,14 +1249,23 @@ func _on_cargo_load_action(action_id: String) -> void:
 func _regional_vehicle() -> String:
 	if mode == "boat" or (near_skiff() and (not near_craft() or pilot_walk.pos.distance_to(skiff.pos) < pilot_walk.pos.distance_to(sim.pos))):
 		return "skiff"
-	if mode == "craft" or (near_craft() and sim.wet and sim.speed <= TRADE_DOCK_SPEED):
+	if mode == "craft" or (near_craft() and (sim.wet or sim.on_deck) and sim.speed <= TRADE_DOCK_SPEED):
 		return "craft"
 	if mode == "foot" and hubs != null:
+		if WrensLayout.is_at_wrens_precinct(pilot_walk.pos):
+			var sk_w: bool = skiff != null and WrensLayout.is_wrens_berth(skiff.pos)
+			var cr_w: bool = (bool(sim.wet) or bool(sim.on_deck)) and float(sim.speed) <= TRADE_DOCK_SPEED and WrensLayout.is_wrens_berth(sim.pos)
+			if sk_w and cr_w:
+				return "craft" if save.has_vehicle_cargo("craft") and not save.has_vehicle_cargo("skiff") else ("skiff" if pilot_walk.pos.distance_to(skiff.pos) <= pilot_walk.pos.distance_to(sim.pos) else "craft")
+			if cr_w:
+				return "craft"
+			if sk_w:
+				return "skiff"
 		var nh: Dictionary = hubs.nearest_hub(pilot_walk.pos)
 		if not nh.is_empty():
 			var hp: Vector3 = nh["pos"]
 			var sk_at_hub: bool = skiff != null and Vector2(skiff.pos.x - hp.x, skiff.pos.z - hp.z).length() <= 48.0
-			var cr_at_hub: bool = bool(sim.wet) and float(sim.speed) <= TRADE_DOCK_SPEED and Vector2(sim.pos.x - hp.x, sim.pos.z - hp.z).length() <= 54.0
+			var cr_at_hub: bool = (bool(sim.wet) or bool(sim.on_deck)) and float(sim.speed) <= TRADE_DOCK_SPEED and Vector2(sim.pos.x - hp.x, sim.pos.z - hp.z).length() <= 54.0
 			if sk_at_hub and cr_at_hub:
 				return "skiff" if pilot_walk.pos.distance_to(skiff.pos) <= pilot_walk.pos.distance_to(sim.pos) else "craft"
 			if sk_at_hub:
@@ -1264,6 +1329,7 @@ func _on_hub_action(action_kind: String) -> void:
 		"blueprint": res = hubs.do_blueprint(active_hub_id, save)
 		"recruit": res = hubs.do_recruit(active_hub_id, save, berths)
 		"lock_quote": res = hubs.lock_quote(active_hub_id, save, clock, NeighbourHubs.QUOTE_LOCK_WINDOW_S, op_id)
+		"repair_frame": res = hubs.repair_wrens_frame(save, veh, clock, op_id)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		var msg := str(res.get("msg", "Done"))
@@ -1684,6 +1750,9 @@ func step_input(dt: float, input: Dictionary) -> void:
 		var keys_map := ["specialty", "trade", "blueprint", "recruit"]
 		if active_hub_id == "jacks":
 			keys_map.append("lock_quote")
+		elif active_hub_id == "wrens":
+			keys_map.append("lock_quote")
+			keys_map.append("repair_frame")
 		for i in keys_map.size():
 			if pressed.has(KEY_1 + i):
 				_on_hub_action(keys_map[i])
@@ -2458,6 +2527,12 @@ func _try_stake_active_piece() -> bool:
 		visitors.rebuild_nav_graph(bay, bay_builder)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
+	if fleet != null:
+		fleet.rebuild_from_save(save, bay_builder)
+	if bay_ambience != null:
+		bay_ambience.rebuild_bay_effects(bay_builder, save)
+	if nav_beacons != null:
+		nav_beacons.sync_player_outpost_beacons(bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -2498,6 +2573,10 @@ func _interact_staged_site(site: Dictionary) -> bool:
 			if fleet != null:
 				_swap_craft_visual(save.craft_id)
 				fleet.rebuild_from_save(save, bay_builder)
+			if str(site.get("kit_id", "")) == "hangar_slip":
+				var h_rc := NeighbourHubs.on_hangar_built(save, clock)
+				if not h_rc.is_empty():
+					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 			pilot_walk.swing_tool()
@@ -2570,6 +2649,10 @@ func _try_place_active_piece() -> bool:
 	if fleet != null:
 		_swap_craft_visual(save.craft_id)
 		fleet.rebuild_from_save(save, bay_builder)
+	if str(kp.id) == "hangar_slip":
+		var h_rc := NeighbourHubs.on_hangar_built(save, clock)
+		if not h_rc.is_empty():
+			show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 	if sky_harbour != null:
 		sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 	if frontier_content != null:
@@ -2620,6 +2703,12 @@ func _try_deconstruct_nearest() -> bool:
 		visitors.rebuild_nav_graph(bay, bay_builder)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
+	if fleet != null:
+		fleet.rebuild_from_save(save, bay_builder)
+	if bay_ambience != null:
+		bay_ambience.rebuild_bay_effects(bay_builder, save)
+	if nav_beacons != null:
+		nav_beacons.sync_player_outpost_beacons(bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("radio_click")
@@ -2740,6 +2829,20 @@ func _try_ride_zipline_or_lift() -> bool:
 			audio_cues.sound("mooring")
 			flash("Zip-lining across cableway -> %s!" % dest_lbl)
 			return true
+	var w_fun := WrensLayout.near_funicular(pilot_walk.pos, 2.8)
+	if not w_fun.is_empty():
+		var dir_lbl := str(w_fun["dir_label"])
+		var dest_nm := str(w_fun["dest_name"])
+		pilot_walk.start_zip(w_fun["from_pos"] as Vector3, w_fun["to_pos"] as Vector3, 2.8, func() -> void:
+			pilot_walk.surface_name = dest_nm
+			if wrens_grotto != null:
+				wrens_grotto.set_lift_override(-1000.0)
+			audio_cues.sound("mooring")
+			flash("Funicular arrived at %s!" % dest_nm)
+		, 0.0, "lift")
+		audio_cues.sound("mooring")
+		flash("Riding Wren's Cliff Funicular (%s)..." % dir_lbl)
+		return true
 	var lift := _nearest_cliff_lift(5.2)
 	if not lift.is_empty():
 		var dir_lbl := str(lift["dir_label"])
@@ -2948,7 +3051,14 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if sky_harbour != null and pilot_walk.travel_state == "ground" and (sky_harbour.near_mast(pilot_walk.pos, bay_builder) or (pilot_walk.surface_kind == "carrier" and sky_harbour.dock_state == "docked")):
 				_set_sky_harbour_open(true)
 				return
-			if hubs != null and pilot_walk.travel_state == "ground":
+			if hubs != null and pilot_walk.travel_state == "ground" and WrensLayout.is_at_wrens_precinct(pilot_walk.pos):
+				if WrensLayout.near_sora_door(pilot_walk.pos, 3.2):
+					_set_hub_open(true, NeighbourHubs._by_id("wrens"))
+					return
+				if not WrensLayout.near_funicular(pilot_walk.pos, 2.8).is_empty():
+					if _try_ride_zipline_or_lift():
+						return
+			elif hubs != null and pilot_walk.travel_state == "ground":
 				var nh: Dictionary = hubs.nearest_hub(pilot_walk.pos)
 				if not nh.is_empty():
 					_set_hub_open(true, nh)
@@ -3073,7 +3183,13 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		var floor_here := _walk_floor_query(pilot_walk.pos, pilot_walk.floor_y)
 		if floor_here > -100.0:
 			pilot_walk.floor_y = floor_here
-			var s_nm := FirstLightBay.surface_name(pilot_walk.pos)
+			if not pilot_walk.grounded and pilot_walk.pos.y <= floor_here and pilot_walk.vy <= 0.0:
+				pilot_walk.pos.y = floor_here
+				pilot_walk.vy = 0.0
+				pilot_walk.grounded = true
+				pilot_walk.position = pilot_walk.pos
+			var w_nm := WrensLayout.surface_name(pilot_walk.pos)
+			var s_nm := w_nm if not w_nm.is_empty() else FirstLightBay.surface_name(pilot_walk.pos)
 			pilot_walk.surface_name = s_nm if not s_nm.is_empty() else "Built Wharf"
 	if build_mode:
 		_update_build_ghost()
@@ -3130,7 +3246,7 @@ func can_take_carrier_helm() -> bool:
 		return true
 	if mode == "foot" and (pilot_walk.surface_kind == "carrier" or carrier.is_on_deck(pilot_walk.pos)):
 		return true
-	if mode == "craft" and (sim.on_deck or carrier.is_on_deck(sim.pos)):
+	if mode == "craft" and carrier.is_on_deck(sim.pos):
 		return true
 	return false
 
@@ -3367,7 +3483,7 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				flash(gmsg)
 	var drift: Vector3 = sky_clock.wind_at(sim.pos, clock) + sky_clock.squall_wind_at(sim.pos, clock)
 	var deck_y: float = carrier.deck_height_at(sim.pos)
-	var runway_y: float = maxf(grand_regions.runway_height_at(sim.pos), deck_y)
+	var runway_y: float = maxf(WrensLayout.runway_height_at(sim.pos), maxf(grand_regions.runway_height_at(sim.pos), deck_y))
 	var updraft: float = grand_regions.thermal_updraft_at(sim.pos)
 	if updraft > 0.05 and runway_y <= 2.0 and not sim.wet and not sim.on_deck:
 		drift.y += updraft
@@ -3451,6 +3567,10 @@ func _step_world(dt: float) -> void:
 			if fleet != null:
 				_swap_craft_visual(save.craft_id)
 				fleet.rebuild_from_save(save, bay_builder)
+			if bay_builder != null and bay_builder.count_with_tag("hangar") >= 1:
+				var h_rc := NeighbourHubs.on_hangar_built(save, clock)
+				if not h_rc.is_empty():
+					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 			_save_now()
@@ -3495,6 +3615,20 @@ func _step_world(dt: float) -> void:
 				hub_panel.sync_from(NeighbourHubs._by_id(active_hub_id), save, visitors.max_berths(bay_builder) if visitors != null else 1, clock, _regional_vehicle(), hubs)
 		hubs.sync_boom_beacons(clock)
 		hubs.sync_hub_visuals(save, clock, dt)
+	if wrens_grotto != null:
+		if mode == "foot" and pilot_walk != null and pilot_walk.zip_active and pilot_walk.zip_kind == "lift" and WrensLayout.is_at_wrens_precinct(pilot_walk.pos):
+			wrens_grotto.set_lift_override(pilot_walk.pos.y)
+		else:
+			wrens_grotto.set_lift_override(-1000.0)
+		wrens_grotto.set_lift_state(clock, true)
+		var whs: Dictionary = save.hub_states.get("wrens", {}) if save != null else {}
+		wrens_grotto.sync_loom_state(
+			clock,
+			int(whs.get("silk_lots", 2)),
+			bool(whs.get("frame_broken", false)),
+			bool(whs.get("refurbished", false)),
+			int(whs.get("weavers_active", 2))
+		)
 	if raids != null:
 		var prev_rst := raids.state
 		raids.step(dt, clock, save, bay_builder, focus_pos())
@@ -4071,13 +4205,28 @@ func _update_hud(dt: float) -> void:
 					else:
 						secondary.append(p_sky)
 				if hubs != null and pilot_walk.travel_state == "ground":
-					var nh_foot: Dictionary = hubs.nearest_hub(pilot_walk.pos)
-					if not nh_foot.is_empty():
-						var p_hub := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Trade at %s" % str(nh_foot["name"])}
-						if primary.is_empty():
-							primary = p_hub
-						else:
-							secondary.append(p_hub)
+					if WrensLayout.is_at_wrens_precinct(pilot_walk.pos):
+						if WrensLayout.near_sora_door(pilot_walk.pos, 3.2):
+							var p_sora := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Enter Sora's High Loom (Trade, Hangar Plans & Silk)"}
+							if primary.is_empty():
+								primary = p_sora
+							else:
+								secondary.append(p_sora)
+						elif not pilot_walk.zip_active and not WrensLayout.near_funicular(pilot_walk.pos, 2.8).is_empty():
+							var w_fun_h := WrensLayout.near_funicular(pilot_walk.pos, 2.8)
+							var p_wfun := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Ride Funicular (%s)" % str(w_fun_h["dir_label"])}
+							if primary.is_empty():
+								primary = p_wfun
+							else:
+								secondary.append(p_wfun)
+					else:
+						var nh_foot: Dictionary = hubs.nearest_hub(pilot_walk.pos)
+						if not nh_foot.is_empty():
+							var p_hub := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Trade at %s" % str(nh_foot["name"])}
+							if primary.is_empty():
+								primary = p_hub
+							else:
+								secondary.append(p_hub)
 				if pilot_walk.travel_state != "climb":
 					var climb := FirstLightBay.nearest_climbable(pilot_walk.pos)
 					if not climb.is_empty():
@@ -4134,6 +4283,8 @@ func _update_hud(dt: float) -> void:
 			primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Board %s" % active_craft_name()}
 		else:
 			var spot := FirstLightBay.nearest_step_ashore(skiff.pos, 10.0)
+			if spot.is_empty():
+				spot = WrensLayout.step_ashore_spot(skiff.pos, 28.0)
 			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:
 				primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step ashore at %s" % str(spot.get("name", "Barnacle Jack’s"))}
 			elif not dock.is_empty():
@@ -4165,12 +4316,22 @@ func _update_hud(dt: float) -> void:
 	elif frontier_content != null and not save.peaceful_harbour and not frontier_content.nearest_active_haven(sim.pos, 260.0).is_empty():
 		primary = {"key": KEY_CTRL, "key_label": "Ctrl", "verb": "Engage Frontier Pirate Haven"}
 	elif can_step_ashore():
-		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Step onto Sovereign Dawn Deck" if sim.on_deck else "Step ashore"}
+		var ashore_verb := "Step ashore"
+		if sim.on_deck and carrier.is_on_deck(sim.pos):
+			ashore_verb = "Step onto Sovereign Dawn Deck"
+		elif sim.on_deck and WrensLayout.is_on_crown_strip(sim.pos):
+			ashore_verb = "Step onto Wren's Crown Strip"
+		elif not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty():
+			ashore_verb = "Step ashore at Wren's Sea-Cave Pier"
+		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": ashore_verb}
 	elif hubs != null and sim.wet and sim.speed > TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_fast := hubs.nearest_hub(sim.pos)
 		coach = "Ease throttle below %d km/h to trade at %s [F]" % [roundi(TRADE_DOCK_SPEED * 3.6), str(nh_fast["name"])]
 	elif sim.wet and sim.speed < 9.0:
 		coach = "Taxi alongside a dock or beach, then slow below %d km/h to step ashore" % roundi(STEP_ASHORE_SPEED * 3.6)
+	if mode == "craft" and can_step_ashore() and int(primary.get("key", 0)) != KEY_E:
+		var step_v := "Step onto Wren's Sea-Cave Pier" if not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty() else ("Step onto Wren's Crown Strip" if (sim.on_deck and WrensLayout.is_on_crown_strip(sim.pos)) else "Step ashore")
+		secondary.append({"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": step_v})
 	if mode == "craft" and sim.wet and sim.speed <= TRADE_DOCK_SPEED and _near_first_light_berth(sim.pos, 22.0):
 		secondary.append({"key": KEY_L, "key_label": "L", "verb": "Load %s Parcel" % active_craft_name()})
 	if mode == "craft" and logistics != null:
@@ -4180,7 +4341,7 @@ func _update_hud(dt: float) -> void:
 	if mode == "craft":
 		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		if nav_beacons != null:
-			var ag: Dictionary = nav_beacons.approach_guidance(sim.pos, sim.yaw, sim.speed, sim.wet)
+			var ag: Dictionary = nav_beacons.approach_guidance(sim.pos, sim.yaw, sim.speed, sim.wet, sim.on_deck)
 			cockpit_hud.update_landing_feedback(str(ag["text"]), bool(ag["heavy"]), bool(ag["active"]))
 	else:
 		cockpit_hud.update_landing_feedback("", false, false)
@@ -4201,7 +4362,7 @@ func capture_state() -> void:
 	save.mode = "foot" if mode == "carrier" else mode
 	save.tool_slot = pilot_walk.tool_slot
 	if mode == "foot":
-		save.foot_pos = pilot_walk.pos
+		save.foot_pos = pilot_walk.zip_to if pilot_walk.zip_active else pilot_walk.pos
 		save.foot_yaw = pilot_walk.yaw
 	elif mode == "carrier":
 		save.foot_pos = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, 10.0))

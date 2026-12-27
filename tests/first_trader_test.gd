@@ -700,7 +700,7 @@ func _continue_sky_harbour(scene) -> void:
 	_key(scene, KEY_1)  # Load +2 Caldera Silk (free sample / cargo locker)
 	_check(scene.save.regional_loads == {"craft": "wrens"} and scene._regional_cargo_node.is_visible_in_tree(),
 		"Loaded +2 Caldera Silk onto Albatross and visible regional cargo bundle appeared")
-	var wrens_pay: int = scene.hubs.trade_payout("wrens", scene.clock)["payout"]
+	var wrens_pay: int = scene.hubs.trade_payout("wrens", scene.clock, scene.save)["payout"]
 	var scrip_before_wrens: int = scene.save.scrip
 	var inc_before_wrens: int = scene.save.trade_income
 	_key(scene, KEY_2)  # Sell 2 Planks for scrip

@@ -184,7 +184,7 @@ func _verify_deterministic_probes() -> void:
 	qv.skiff = {"x": 0.0, "z": 0.0, "yaw": 0.0, "cargo": 0}
 	qv.resources["fittings"] = 2
 	qv.resources["planks"] = 2
-	_check(not bool(hubs.lock_quote("wrens", qv, 100.0)["ok"]), "Non-Jack hubs reject quote lock instead of creating phantom reservations")
+	_check(not bool(hubs.lock_quote("orlov", qv, 100.0)["ok"]), "Unsupported hubs reject quote lock instead of creating phantom reservations")
 	var lq := hubs.lock_quote("jacks", qv, 100.0, 180.0, "lock_probe_1")
 	_check(bool(lq["ok"]) and int(lq["price"]) == 40 and int(qv.hub_states["jacks"]["inbound_committed"]) == 1,
 		"Quote lock reserves 40 scrip and increments inbound_committed")
@@ -201,7 +201,7 @@ func _verify_deterministic_probes() -> void:
 	var lq2 := hubs.lock_quote("jacks", qv, 280.0, 180.0, "lock_probe_2")
 	_check(bool(lq2["ok"]) and int(lq2["price"]) == 36, "Second bid locks at 36 after stock_pos rose to 3")
 	var exp_msgs := NeighbourHubs.advance_hub_reviews(qv, 461.0)
-	_check(exp_msgs.size() == 1 and "expired" in exp_msgs[0]
+	_check(exp_msgs.size() == 1 and "expired" in str(exp_msgs[0].get("msg", ""))
 		and int(qv.hub_states["jacks"]["inbound_committed"]) == 0
 		and (qv.hub_states["jacks"]["locked_quote"] as Dictionary).is_empty(),
 		"Expired quote releases inbound reservation and emits explicit expiry notice")

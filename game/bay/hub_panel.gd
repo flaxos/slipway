@@ -26,8 +26,8 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -405
 	offset_right = 405
-	offset_top = -225
-	offset_bottom = 225
+	offset_top = -245
+	offset_bottom = 245
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 
@@ -58,16 +58,20 @@ func _ready() -> void:
 	head.add_child(close_b)
 
 	_sub_lbl = Label.new()
+	_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sub_lbl.custom_minimum_size.x = 760
 	_sub_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
 	_sub_lbl.add_theme_font_size_override("font_size", 12)
 	col.add_child(_sub_lbl)
 
 	_manifest_lbl = Label.new()
+	_manifest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_manifest_lbl.custom_minimum_size.x = 760
 	_manifest_lbl.add_theme_color_override("font_color", Color("#ffd88a"))
 	_manifest_lbl.add_theme_font_size_override("font_size", 12)
 	col.add_child(_manifest_lbl)
 
-	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote"]:
+	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote", "repair_frame"]:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.focus_mode = Control.FOCUS_NONE
@@ -81,7 +85,9 @@ func _ready() -> void:
 		_btns[aid] = btn
 
 	_status_lbl = Label.new()
-	_status_lbl.text = "Press [1-5] for Timber/Cargo Load, Delivery Sale, Blueprint, Crew Recruit, or Quote Lock."
+	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_lbl.custom_minimum_size.x = 760
+	_status_lbl.text = "Press [1-4] for Cargo Load, Delivery Sale, Blueprint, or Crew Recruit."
 	_status_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	_status_lbl.add_theme_font_size_override("font_size", 11)
 	col.add_child(_status_lbl)
@@ -102,6 +108,7 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		return
 	var hid: String = str(hub["id"])
 	var is_jacks := (hid == "jacks")
+	var is_wrens := (hid == "wrens")
 	var pay_info: Dictionary = {}
 	if hubs_ref != null:
 		pay_info = hubs_ref.trade_payout(hid, clock, save)
@@ -118,8 +125,6 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		var rep := bool(pay_info.get("washer_repaired", false))
 		var lots := int(pay_info.get("timber_lots", 1))
 		var cap := int(pay_info.get("timber_cap", 2))
-		var pos := int(pay_info.get("stock_pos", 2))
-		var tgt := int(pay_info.get("target", 4))
 		var orders := int(pay_info.get("open_orders", 0))
 		var budget := int(pay_info.get("budget", 0))
 		var next_s := ceili(NeighbourHubs.next_review_seconds(save, "jacks", maxf(0.0, clock)))
@@ -127,10 +132,21 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		_sub_lbl.text = "Scrip: %d · %s · Pad: %d/%d · Orders: %d · Budget: %d · Shift: %dm%02ds" % [
 			save.scrip, w_txt, lots, cap, orders, budget, next_s / 60, next_s % 60
 		]
+	elif is_wrens:
+		var slots := int(pay_info.get("silk_lots", 2))
+		var broken := bool(pay_info.get("frame_broken", false))
+		var weavers := int(pay_info.get("weavers_active", 2))
+		var orders := int(pay_info.get("open_orders", 0))
+		var budget := int(pay_info.get("budget", 0))
+		var next_s := ceili(NeighbourHubs.next_review_seconds(save, "wrens", maxf(0.0, clock)))
+		var f_txt := "Frame: SERVICE DUE (1/shift)" if broken else "Frame: RUNNING (%d/shift)" % (2 if weavers >= 2 else weavers)
+		_sub_lbl.text = "Scrip: %d · Silk Rack: %d/4 · Weavers: %d/2 · %s · Orders: %d · Budget: %d · Shift: %dm%02ds" % [
+			save.scrip, slots, weavers, f_txt, orders, budget, next_s / 60, next_s % 60
+		]
 	else:
 		var r: Dictionary = save.resources
 		var active_boom: Dictionary = NeighbourHubs.boom_hub(maxf(0.0, clock))
-		var boom_note := "  ·  Boom: %s (+35%%)" % str(active_boom["name"]) if clock >= 0.0 and str(active_boom["id"]) != "jacks" else ""
+		var boom_note := "  ·  Boom: %s (+35%%)" % str(active_boom["name"]) if clock >= 0.0 and str(active_boom["id"]) not in ["jacks", "wrens"] else ""
 		_sub_lbl.text = "Scrip: %d  ·  Crew: %d/%d  ·  Home Silk: %d  ·  Ore: %d  ·  Brass: %d%s" % [
 			save.scrip, save.residents.size(), berths,
 			int(r.get("caldera_silk", 0)), int(r.get("volcanic_ore", 0)), int(r.get("brass", 0)),
@@ -152,8 +168,11 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 	var rc: Dictionary = hub["recruit"]
 	var inbound_hid: String = save.vehicle_inbound_hub(vehicle) if not vehicle.is_empty() else ""
 	var sp_btn: Button = _btns["specialty"]
-	var sp_cost_ok := _has_aboard(aboard, sp["cost"])
-	var sp_lots_ok := (not is_jacks) or int(pay_info.get("timber_lots", 1)) > 0
+	var sp_req: Dictionary = sp["cost"]
+	if is_wrens:
+		sp_req = {} if not bool(pay_info.get("sample_claimed", false)) else {"planks": 2}
+	var sp_cost_ok := _has_aboard(aboard, sp_req)
+	var sp_lots_ok := (not is_jacks or int(pay_info.get("timber_lots", 1)) > 0) and (not is_wrens or int(pay_info.get("silk_lots", 2)) > 0)
 	var sp_ready := (not vehicle.is_empty()) and inbound_hid.is_empty() and sp_cost_ok and sp_lots_ok
 	if not inbound_hid.is_empty():
 		var inb_items: Dictionary = (save.vehicle_cargo.get(vehicle, {}) as Dictionary).get("inbound_items", {})
@@ -162,6 +181,14 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 	elif is_jacks:
 		var lots_left := int(pay_info.get("timber_lots", 1))
 		sp_btn.text = "[1] %s  [%d lot%s on pad]" % [str(sp["label"]), lots_left, "" if lots_left == 1 else "s"]
+	elif is_wrens:
+		var s_left := int(pay_info.get("silk_lots", 2))
+		if s_left <= 0:
+			sp_btn.text = "[1] Drying Rack Empty (0 silk lots — wait next shift or service frame [6])"
+		elif not bool(pay_info.get("sample_claimed", false)):
+			sp_btn.text = "[1] Claim First Caldera Silk Sample (+2 Silk · Once per company) [%d lot%s]" % [s_left, "" if s_left == 1 else "s"]
+		else:
+			sp_btn.text = "[1] Trade 2 Planks aboard -> +2 Caldera Silk [%d lot%s on drying rack]" % [s_left, "" if s_left == 1 else "s"]
 	else:
 		sp_btn.text = "[1] %s" % str(sp["label"])
 	sp_btn.add_theme_stylebox_override("normal", _plate_ok if sp_ready else _plate_off)
@@ -169,11 +196,14 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 	var tr_btn: Button = _btns["trade"]
 	var live_scrip: int = int(pay_info.get("payout", int(tr["scrip"])))
 	var tr_aboard_ok := (not vehicle.is_empty()) and _has_aboard(aboard, tr["inputs"])
-	var tr_order_ok := (not is_jacks) or (int(pay_info.get("open_orders", 0)) > 0 and int(pay_info.get("budget", 0)) >= live_scrip)
+	var tr_order_ok := (not (is_jacks or is_wrens)) or (int(pay_info.get("open_orders", 0)) > 0 and int(pay_info.get("budget", 0)) >= live_scrip)
 	var tr_lbl: String = str(tr["label"])
 	if is_jacks:
 		var lock_txt := " [LOCKED %ds]" % ceili(float(pay_info.get("expires_in", 0.0))) if bool(pay_info.get("locked", false)) else " [Stock %d/%d]" % [int(pay_info.get("stock_pos", 2)), int(pay_info.get("target", 4))]
 		tr_lbl = "Deliver 1 Brass Fitting aboard -> +%d scrip%s" % [live_scrip, lock_txt]
+	elif is_wrens:
+		var lock_txt := " [LOCKED %ds]" % ceili(float(pay_info.get("expires_in", 0.0))) if bool(pay_info.get("locked", false)) else " [Stock %d/%d]" % [int(pay_info.get("stock_pos", 2)), int(pay_info.get("target", 4))]
+		tr_lbl = "Deliver 2 Milled Planks aboard -> +%d scrip%s" % [live_scrip, lock_txt]
 	elif is_boom:
 		tr_lbl = "%s -> +%d scrip [★ PORT BOOM +35%%]" % [tr_lbl.get_slice("(", 0).strip_edges(), live_scrip]
 	tr_btn.text = "[2] %s" % tr_lbl
@@ -192,13 +222,36 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		if str(res.get("id", "")) == str(rc["id"]):
 			rec_owned = true
 	var rc_btn: Button = _btns["recruit"]
-	rc_btn.text = "[4] Recruit %s (%s) — %s" % [str(rc["name"]), str(rc["role"]), "HIRED ✓" if rec_owned else "%d scrip" % int(rc["cost_scrip"])]
+	var lin_note := " (Note: Sora weaves 1/shift)" if (is_wrens and not rec_owned) else ""
+	rc_btn.text = "[4] Recruit %s (%s) — %s%s" % [str(rc["name"]), str(rc["role"]), "HIRED ✓" if rec_owned else "%d scrip" % int(rc["cost_scrip"]), lin_note]
 	rc_btn.add_theme_stylebox_override("normal", _plate_ok if (not rec_owned and save.scrip >= int(rc["cost_scrip"]) and save.residents.size() < berths) else _plate_off)
 
 	var lq_btn: Button = _btns["lock_quote"]
-	lq_btn.visible = is_jacks
-	if is_jacks:
+	lq_btn.visible = is_jacks or is_wrens
+	if is_jacks or is_wrens:
 		var locked := bool(pay_info.get("locked", false))
 		var can_lock := (not locked) and int(pay_info.get("open_orders", 0)) > 0 and int(pay_info.get("budget", 0)) >= live_scrip
-		lq_btn.text = "[5] %s" % ("Quote Locked at %d scrip (%ds remaining)" % [live_scrip, ceili(float(pay_info.get("expires_in", 0.0)))] if locked else "Lock Current Fitting Quote (%d scrip for 180s)" % live_scrip)
+		if is_wrens:
+			var r_txt := " + 1 Silk Reserved" if int(pay_info.get("reserved_silk", 0)) > 0 else ""
+			lq_btn.text = "[5] %s" % ("Paired Order Locked at %d scrip%s (%ds left)" % [live_scrip, r_txt, ceili(float(pay_info.get("expires_in", 0.0)))] if locked else "Lock Paired Plank/Silk Order (%d scrip & reserve silk · 180s)" % live_scrip)
+		else:
+			lq_btn.text = "[5] %s" % ("Quote Locked at %d scrip (%ds remaining)" % [live_scrip, ceili(float(pay_info.get("expires_in", 0.0)))] if locked else "Lock Current Fitting Quote (%d scrip for 180s)" % live_scrip)
 		lq_btn.add_theme_stylebox_override("normal", _plate_ok if can_lock else _plate_off)
+
+	var rf_btn: Button = _btns["repair_frame"]
+	rf_btn.visible = is_wrens
+	if is_wrens:
+		var broken := bool(pay_info.get("frame_broken", false))
+		var needs_srv := broken or int(pay_info.get("shifts_since_repair", 0)) > 0 or not bool(pay_info.get("refurbished", false))
+		var has_fit := (not vehicle.is_empty()) and int(aboard.get("fittings", 0)) >= 1
+		var fee := mini(NeighbourHubs.WRENS_REPAIR_PAYOUT, int(pay_info.get("budget", 0)))
+		var srv_lbl := "Repair Loom Frame (1 Fitting aboard -> Restores 2/shift & +%d scrip)" % fee if broken else "Tune Loom Frame (1 Fitting aboard -> Resets wear, +1 silk & +%d scrip)" % fee
+		rf_btn.text = "[6] %s" % (srv_lbl if needs_srv else "Loom Frame Serviced ✓ (2 silk lots/shift)")
+		rf_btn.add_theme_stylebox_override("normal", _plate_ok if (needs_srv and has_fit) else _plate_off)
+	if _status_lbl != null and _status_lbl.text.begins_with("Physical custody active:"):
+		if is_wrens:
+			_status_lbl.text = "Keys [1-6]: Silk Load · Plank Sale · Hangar Plans · Recruit · Paired Order Lock · Loom Service."
+		elif is_jacks:
+			_status_lbl.text = "Keys [1-5]: Timber Barter · Fitting Sale · Warehouse Plans · Recruit · Quote Lock."
+		else:
+			_status_lbl.text = "Keys [1-4]: Cargo Load · Delivery Sale · Blueprint · Crew Recruit."

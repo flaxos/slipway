@@ -121,8 +121,10 @@ class _ChartCanvas extends Control:
 			if font != null:
 				draw_string(font, fpx + Vector2(8, 3), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
 
-		# 5 Authored Neighbour Hubs (with live Port Boom +35% golden double-halo)
+		# 5 Authored Neighbour Hubs (with live Port Boom +35% golden double-halo on non-stock-curve hubs)
 		var boom_id: String = str(data.get("boom_hub_id", ""))
+		if boom_id in ["jacks", "wrens"]:
+			boom_id = ""
 		for h in NeighbourHubs.HUBS:
 			var hid := str(h["id"])
 			var is_boom := (not boom_id.is_empty() and hid == boom_id)
@@ -393,7 +395,7 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 
 	var boom_hub_d: Dictionary = NeighbourHubs.boom_hub(clock)
 	var raw_boom_id: String = str(boom_hub_d["id"])
-	var boom_id: String = "" if raw_boom_id == "jacks" else raw_boom_id
+	var boom_id: String = "" if raw_boom_id in ["jacks", "wrens"] else raw_boom_id
 	var boom_left: int = ceili(NeighbourHubs.boom_time_left(clock))
 	_canvas.data = {
 		"player_pos": player_pos,
@@ -467,7 +469,7 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		_pin_buttons[i].add_theme_stylebox_override("normal", _plate_ok if is_sel else _plate_off)
 
 	var pin_dist := roundi(Vector2(pin_pos.x - player_pos.x, pin_pos.z - player_pos.z).length())
-	var boom_status := "Jack's: Live Stock-Curve Market" if boom_id.is_empty() else "★ Port Boom (+35%%): %s (%ds)" % [str(boom_hub_d["name"]), boom_left]
+	var boom_status := "%s: Live Stock-Curve Market" % str(boom_hub_d["name"]) if boom_id.is_empty() else "★ Port Boom (+35%%): %s (%ds)" % [str(boom_hub_d["name"]), boom_left]
 	_pin_status_lbl.text = "Pinned: %s (%d m)  ·  %s  ·  Frontier Claims: %d · Wrecks: %d" % [
 		pin_name, pin_dist, boom_status, save.frontier_claims.size(), save.frontier_wrecks_looted.size(),
 	]

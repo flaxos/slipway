@@ -71,7 +71,7 @@ func run() -> void:
 	var nb: NavBeacons = scene.nav_beacons
 	check(nb != null, "NavBeacons mounted cleanly in BayMain")
 	check(nb.lighthouses.size() == 11, "All 11 archipelago lighthouses & aerodrome beacons built (%d)" % nb.lighthouses.size())
-	check(nb.runways.size() == 12, "All 12 POI lantern landing runways built (%d)" % nb.runways.size())
+	check(nb.runways.size() == NavBeacons.RUNWAYS.size() and nb.runways.size() >= 13, "All %d POI lantern landing runways built (incl. Wren's Crown Strip)" % nb.runways.size())
 
 	# 1. Verify zero StaticBody3D colliders inside PoiLanternRunways (100% safe wingspan clearance!)
 	var rw_bodies := nb._rw_root.find_children("*", "StaticBody3D", true, false)

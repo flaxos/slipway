@@ -25,6 +25,16 @@ const CAST := {
 		"skin": Color("#e8bfa0"),
 		"prop": "bandana",
 	},
+	"sora": {
+		"name": "Sora",
+		"role": "Master Weaver · Wren's High Loom",
+		"accent": Color("#f0b53e"),
+		"coat": Color("#9c3329"),
+		"hat": Color("#d49a38"),
+		"hair": Color("#2d2428"),
+		"skin": Color("#e6be9c"),
+		"prop": "bandana",
+	},
 	"iona": {
 		"name": "Iona Vale",
 		"role": "Chief Rigger · Sheltered Slip",

@@ -108,6 +108,8 @@ const ROUTES := [
 
 var ai_pilots: Array[Dictionary] = []
 var parked_nodes: Array[Node3D] = []
+var second_berth_root: Node3D
+var second_berth_pos := FirstLightBay.CENTER + Vector3(36.0, 0.85, 24.0)
 var deliveries_total := 0
 var last_delivery_msg := ""
 
@@ -123,6 +125,82 @@ func setup(npr_pipeline) -> void:
 	_ai_root = Node3D.new()
 	_ai_root.name = "AISupplyPilots"
 	add_child(_ai_root)
+	_build_second_overnight_berth()
+
+func _build_second_overnight_berth() -> void:
+	## Sprint 04 · Visible second overnight aircraft berth unlocked when Twin Seaplane Hangar is built.
+	second_berth_root = Node3D.new()
+	second_berth_root.name = "SecondOvernightBerth"
+	second_berth_root.position = Vector3(second_berth_pos.x, 0.0, second_berth_pos.z)
+	second_berth_root.visible = false
+	add_child(second_berth_root)
+	var timber := StandardMaterial3D.new()
+	timber.albedo_color = Color("#6b4f38")
+	timber.roughness = 0.82
+	var iron := StandardMaterial3D.new()
+	iron.albedo_color = Color("#343d44")
+	iron.metallic = 0.45
+	iron.roughness = 0.55
+	var vermilion := StandardMaterial3D.new()
+	vermilion.albedo_color = Color("#c44a32")
+	vermilion.roughness = 0.72
+	var lamp_m := StandardMaterial3D.new()
+	lamp_m.albedo_color = Palette.AMBER_GLOW
+	lamp_m.emission_enabled = true
+	lamp_m.emission = Palette.AMBER_GLOW
+	lamp_m.emission_energy_multiplier = 2.0
+	# Floating fender boom + mooring dolphin pilings + glowing berth beacon
+	var boom := MeshInstance3D.new()
+	var bbm := BoxMesh.new()
+	bbm.size = Vector3(1.1, 0.36, 9.6)
+	boom.mesh = bbm
+	boom.material_override = timber
+	boom.position = Vector3(-6.2, 0.32, 0.0)
+	second_berth_root.add_child(boom)
+	for pz in [-4.2, 4.2]:
+		var pile := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.24
+		cm.bottom_radius = 0.28
+		cm.height = 3.2
+		cm.radial_segments = 8
+		pile.mesh = cm
+		pile.material_override = iron
+		pile.position = Vector3(-6.2, 1.1, pz)
+		second_berth_root.add_child(pile)
+	var buoy := MeshInstance3D.new()
+	var bcm := CylinderMesh.new()
+	bcm.top_radius = 0.42
+	bcm.bottom_radius = 0.54
+	bcm.height = 1.4
+	bcm.radial_segments = 10
+	buoy.mesh = bcm
+	buoy.material_override = vermilion
+	buoy.position = Vector3(-6.2, 2.4, -4.2)
+	second_berth_root.add_child(buoy)
+	var lamp := MeshInstance3D.new()
+	var lbm := BoxMesh.new()
+	lbm.size = Vector3(0.42, 0.48, 0.42)
+	lamp.mesh = lbm
+	lamp.material_override = lamp_m
+	lamp.position = Vector3(-6.2, 3.25, -4.2)
+	second_berth_root.add_child(lamp)
+	var omni := OmniLight3D.new()
+	omni.light_color = Palette.AMBER_GLOW
+	omni.light_energy = 1.4
+	omni.omni_range = 10.0
+	omni.position = Vector3(-6.2, 3.4, -4.2)
+	second_berth_root.add_child(omni)
+	var lbl := Label3D.new()
+	lbl.text = "OVERNIGHT BERTH #2 · HANGAR SLIP"
+	lbl.font_size = 36
+	lbl.pixel_size = 0.0085
+	lbl.modulate = Color("#ffe394")
+	lbl.position = Vector3(-6.2, 4.4, -4.2)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	second_berth_root.add_child(lbl)
+	if _npr != null:
+		_npr.convert_subtree(second_berth_root)
 
 static func load_craft_model(craft_id: String, props_out: Array[Node3D]) -> Node3D:
 	var sp: Dictionary = CRAFT_SPECS.get(craft_id, CRAFT_SPECS["albatross"])
@@ -238,6 +316,9 @@ func rebuild_from_save(save, bay_builder) -> void:
 			"save_ref": r,
 		})
 
+	var has_hangar: bool = bay_builder != null and int(bay_builder.count_with_tag("hangar")) >= 1
+	if second_berth_root != null:
+		second_berth_root.visible = has_hangar
 	var park_idx := 0
 	for cid_v in save.owned_craft:
 		var cid := str(cid_v)
@@ -245,7 +326,7 @@ func rebuild_from_save(save, bay_builder) -> void:
 			continue
 		var props: Array[Node3D] = []
 		var m := load_craft_model(cid, props)
-		m.position = FirstLightBay.CENTER + Vector3(24.0 + float(park_idx) * 14.0, 0.85, 22.0 + float(park_idx) * 8.0)
+		m.position = second_berth_pos + Vector3(float(park_idx) * 14.0, 0.0, float(park_idx) * 8.0)
 		m.rotation.y = 0.22
 		_parked_root.add_child(m)
 		if _npr != null:

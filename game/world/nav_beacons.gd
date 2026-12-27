@@ -247,6 +247,15 @@ const RUNWAYS := [
 		"pairs": 5,
 	},
 	{
+		"id": "wrens_crown",
+		"name": "Wren's Crown Strip",
+		"kind": "deck",
+		"start": Vector3(-6.0, 38.0, -366.0),
+		"end": Vector3(92.0, 38.0, -366.0),
+		"half_width": 10.5,
+		"pairs": 5,
+	},
+	{
 		"id": "kiln_water",
 		"name": "Kiln Caldera Lane",
 		"kind": "water",
@@ -886,8 +895,8 @@ func tick(clock: float, focus_pos: Vector3) -> void:
 				nd.rotation.z = -sl.x * 0.45
 
 ## Returns live approach guidance for the HUD when flying toward any POI lantern runway.
-func approach_guidance(craft_pos: Vector3, craft_yaw: float, speed: float, wet: bool) -> Dictionary:
-	if wet and speed < 5.0:
+func approach_guidance(craft_pos: Vector3, craft_yaw: float, speed: float, wet: bool, on_deck := false) -> Dictionary:
+	if (wet or on_deck) and speed < 5.0:
 		return {"active": false, "text": "", "heavy": false, "runway_id": ""}
 	var craft_fwd := Vector3(sin(craft_yaw), 0.0, -cos(craft_yaw))
 	var best_score := 99999.0

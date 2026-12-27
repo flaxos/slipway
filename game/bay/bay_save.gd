@@ -22,6 +22,8 @@ const CARRIER_UPGRADES := ["broadsides", "hangar_crane"]
 const COMMUTER_STATUSES := ["offered", "deferred", "commuter_route"]
 const DRY_HOOK_STATES := ["unseen", "active", "complete"]
 const DRY_HOOK_METHODS := ["", "covered_davit", "cliff_lift"]
+const CLOTH_DOOR_STATES := ["unseen", "active", "complete"]
+const CLOTH_DOOR_METHODS := ["", "plank_delivery", "frame_repair"]
 const SHIFT_SECONDS := 360.0
 const WORLD_LIMIT := 12000.0
 
@@ -422,11 +424,34 @@ func restore(data: Variant) -> bool:
 			var hd: Dictionary = hrec
 			if hd.has("washer_repaired") and typeof(hd["washer_repaired"]) != TYPE_BOOL:
 				return false
-			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits"]:
+			for bool_f in ["sample_claimed", "frame_broken", "refurbished"]:
+				if hd.has(bool_f) and typeof(hd[bool_f]) != TYPE_BOOL:
+					return false
+			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk"]:
 				if hd.has(int_f):
 					if not _is_whole(hd[int_f]) or int(hd[int_f]) < 0 or int(hd[int_f]) > 99999:
 						return false
-			if hd.has("last_review_clock") and (not _is_num(hd["last_review_clock"]) or float(hd["last_review_clock"]) < 0.0):
+			if hd.has("silk_lots") and int(hd["silk_lots"]) > 4:
+				return false
+			if hd.has("timber_lots") and int(hd["timber_lots"]) > 4:
+				return false
+			if hd.has("open_orders") and int(hd["open_orders"]) > 3:
+				return false
+			if hd.has("budget") and int(hd["budget"]) > 260:
+				return false
+			if hd.has("weavers_active") and int(hd["weavers_active"]) > 2:
+				return false
+			if hd.has("reserved_silk"):
+				if int(hd["reserved_silk"]) > 1:
+					return false
+				if str(hid_k) != "wrens" and int(hd["reserved_silk"]) > 0:
+					return false
+			if str(hid_k) == "wrens":
+				var ssr_w := int(hd.get("shifts_since_repair", 0))
+				var fb_w := bool(hd.get("frame_broken", false))
+				if (ssr_w >= 3) != fb_w:
+					return false
+			if hd.has("last_review_clock") and (not _is_num(hd["last_review_clock"]) or float(hd["last_review_clock"]) < 0.0 or float(hd["last_review_clock"]) > float(d["clock"]) + 0.1):
 				return false
 			var clean_lq: Dictionary = {}
 			if hd.has("locked_quote"):
@@ -434,14 +459,24 @@ func restore(data: Variant) -> bool:
 				if not raw_lq is Dictionary:
 					return false
 				if not (raw_lq as Dictionary).is_empty():
+					if not str(hid_k) in ["jacks", "wrens"]:
+						return false
 					var lqd: Dictionary = raw_lq
 					if not lqd.get("op_id", "") is String or str(lqd.get("op_id", "")).is_empty():
 						return false
-					if not _is_whole(lqd.get("price")) or int(lqd["price"]) < 1 or int(lqd["price"]) > 9999:
+					var max_lq_price := 45 if str(hid_k) == "jacks" else 36
+					if not _is_whole(lqd.get("price")) or int(lqd["price"]) < 1 or int(lqd["price"]) > max_lq_price:
 						return false
 					if not _is_num(lqd.get("expires_at")) or float(lqd["expires_at"]) < 0.0:
 						return false
 					if not _is_whole(lqd.get("qty", 1)) or int(lqd.get("qty", 1)) < 1 or int(lqd.get("qty", 1)) > 4:
+						return false
+					if lqd.has("reserved_silk"):
+						if not _is_whole(lqd["reserved_silk"]) or int(lqd["reserved_silk"]) < 0 or int(lqd["reserved_silk"]) > 1:
+							return false
+						if str(hid_k) != "wrens" and int(lqd["reserved_silk"]) > 0:
+							return false
+					if lqd.has("weather_extended") and typeof(lqd["weather_extended"]) != TYPE_BOOL:
 						return false
 					clean_lq = {
 						"op_id": str(lqd["op_id"]),
@@ -449,10 +484,20 @@ func restore(data: Variant) -> bool:
 						"expires_at": float(lqd["expires_at"]),
 						"qty": int(lqd.get("qty", 1)),
 					}
+					if lqd.has("reserved_silk"):
+						clean_lq["reserved_silk"] = int(lqd["reserved_silk"])
+					if lqd.has("weather_extended"):
+						clean_lq["weather_extended"] = bool(lqd["weather_extended"])
 			var expected_inb := int(clean_lq.get("qty", 0)) if not clean_lq.is_empty() else 0
 			if int(hd.get("inbound_committed", expected_inb)) != expected_inb:
 				return false
-			hstates_val[str(hid_k)] = {
+			var expected_rsilk := int(clean_lq.get("reserved_silk", 0)) if not clean_lq.is_empty() else 0
+			if hd.has("reserved_silk") and int(hd["reserved_silk"]) != expected_rsilk:
+				return false
+			var sl_val := int(hd.get("silk_lots", 2))
+			if expected_rsilk > sl_val:
+				return false
+			var clean_hs := {
 				"washer_repaired": bool(hd.get("washer_repaired", false)),
 				"timber_lots": int(hd.get("timber_lots", 1)),
 				"stock_pos": int(hd.get("stock_pos", 2)),
@@ -464,6 +509,15 @@ func restore(data: Variant) -> bool:
 				"visits": int(hd.get("visits", 0)),
 				"locked_quote": clean_lq,
 			}
+			if str(hid_k) == "wrens" or hd.has("silk_lots") or hd.has("sample_claimed"):
+				clean_hs["sample_claimed"] = bool(hd.get("sample_claimed", false))
+				clean_hs["silk_lots"] = sl_val
+				clean_hs["weavers_active"] = int(hd.get("weavers_active", 2))
+				clean_hs["frame_broken"] = bool(hd.get("frame_broken", false))
+				clean_hs["shifts_since_repair"] = int(hd.get("shifts_since_repair", 0))
+				clean_hs["reserved_silk"] = expected_rsilk
+				clean_hs["refurbished"] = bool(hd.get("refurbished", false))
+			hstates_val[str(hid_k)] = clean_hs
 	var receipts_val: Array = []
 	var rcpt_sum := 0
 	if b.has("trade_receipts"):
@@ -964,6 +1018,30 @@ func restore(data: Variant) -> bool:
 					"state": str(dhs),
 					"method": str(dhm),
 					"commissioned_clock": float(dhc),
+				}
+			elif str(ch_k) == "cloth_over_door":
+				var cds: Variant = chd.get("state", "unseen")
+				var cdm: Variant = chd.get("method", "")
+				var cdc: Variant = chd.get("commissioned_clock", 0.0)
+				if not cds is String or not str(cds) in CLOTH_DOOR_STATES:
+					return false
+				if not cdm is String or not str(cdm) in CLOTH_DOOR_METHODS:
+					return false
+				if not _is_num(cdc) or float(cdc) < 0.0:
+					return false
+				if str(cds) == "complete":
+					if str(cdm).is_empty() or float(cdc) > clk_f + 0.1:
+						return false
+				elif str(cds) == "unseen":
+					if not str(cdm).is_empty() or float(cdc) > 0.0:
+						return false
+				else:
+					if float(cdc) > 0.0:
+						return false
+				chap_val["cloth_over_door"] = {
+					"state": str(cds),
+					"method": str(cdm),
+					"commissioned_clock": float(cdc),
 				}
 			else:
 				return false

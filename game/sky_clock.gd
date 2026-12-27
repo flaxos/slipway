@@ -32,10 +32,13 @@ func squall_at(seconds: float) -> float:
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(490.0, 514.0, step) * (1.0 - smoothstep(558.0, 586.0, step))
 
-func rain_at(seconds: float) -> float:
+static func rain_level(seconds: float) -> float:
 	# Coastal rain shower synced with the passing squall window (475..588s in the 600s cycle).
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(475.0, 496.0, step) * (1.0 - smoothstep(562.0, 588.0, step))
+
+func rain_at(seconds: float) -> float:
+	return rain_level(seconds)
 
 func forecast_at(seconds: float) -> Dictionary:
 	var step := fposmod(seconds, WEATHER_SECONDS)
