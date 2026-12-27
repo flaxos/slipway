@@ -686,7 +686,7 @@ func set_tow_gauge(tension: float, caption_txt: String) -> void:
 	tow_override_val = clampf(tension, 0.0, 1.0)
 	tow_override_label = caption_txt
 
-func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_state: String, visitor_name: String) -> void:
+func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_state: String, visitor_name: String, shift_idx := 0, meals := 0, fish_baskets := 0) -> void:
 	if harbour_badge == null:
 		return
 	var v_bit := ""
@@ -694,7 +694,8 @@ func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_
 		v_bit = "  ·  ✈ %s DOCKED [T]" % visitor_name
 	elif visitor_state == "approaching":
 		v_bit = "  ·  ✈ %s INBOUND" % visitor_name
-	harbour_badge.text = "%s  ·  Crew %d/%d%s" % [tier_txt.to_upper(), crew_count, berths, v_bit]
+	var meal_bit := "  ·  S%d · %dM/%dF" % [shift_idx, meals, fish_baskets] if (shift_idx > 0 or meals > 0 or fish_baskets > 0) else ""
+	harbour_badge.text = "%s  ·  Crew %d/%d%s%s" % [tier_txt.to_upper(), crew_count, berths, meal_bit, v_bit]
 	harbour_badge.add_theme_color_override("font_color", Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
 
 func update_raid_hud(summary: Dictionary) -> void:
@@ -728,8 +729,9 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		return
 	var total := int(summary.get("total", 0))
 	var cranes_held := int(summary.get("cranes_held", 0))
+	var exposed_rain := int(summary.get("exposed_rain", 0))
 	var prev: Dictionary = summary.get("preview", {})
-	if total <= 0 and cranes_held <= 0 and prev.is_empty() and crew_warns.is_empty():
+	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and prev.is_empty() and crew_warns.is_empty():
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -754,7 +756,7 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		]
 		logistics_badge.add_theme_color_override("font_color", Color("#5ce8d4") if ok_p else Color("#ff7566"))
 		return
-	if (idle > 0 or cranes_held > 0) and not warn.is_empty():
+	if (idle > 0 or cranes_held > 0 or exposed_rain > 0) and not warn.is_empty():
 		logistics_badge.text = "⚠ %s" % warn
 		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	elif damaged > 0:

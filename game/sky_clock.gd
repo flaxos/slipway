@@ -32,6 +32,39 @@ func squall_at(seconds: float) -> float:
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(490.0, 514.0, step) * (1.0 - smoothstep(558.0, 586.0, step))
 
+func rain_at(seconds: float) -> float:
+	# Coastal rain shower synced with the passing squall window (475..588s in the 600s cycle).
+	var step := fposmod(seconds, WEATHER_SECONDS)
+	return smoothstep(475.0, 496.0, step) * (1.0 - smoothstep(562.0, 588.0, step))
+
+func forecast_at(seconds: float) -> Dictionary:
+	var step := fposmod(seconds, WEATHER_SECONDS)
+	var rain := rain_at(seconds)
+	var raining := rain > 0.25
+	# Rain crosses 0.25 at step ~= 481.85s; keep forecast_soon seamless across 385..482s (ZERO fair-skies glitch!).
+	var rain_onset := 482.0
+	var forecast_soon := (not raining) and step >= 385.0 and step < 496.0
+	var secs_until := 0.0
+	if not raining:
+		if step < rain_onset:
+			secs_until = maxf(1.0, rain_onset - step)
+		elif step < 496.0:
+			secs_until = 1.0
+		else:
+			secs_until = WEATHER_SECONDS - step + rain_onset
+	var flag_state := "rain" if raining else ("warning" if forecast_soon else "fair")
+	var next_window := "RAIN SQUALL" if (raining or forecast_soon) else ("SEA MIST" if step >= 215.0 and step < 305.0 else "FAIR BREEZE")
+	var label := "Rain squall active" if raining else ("Rain in ~%ds" % ceili(secs_until) if forecast_soon else ("Sea mist" if mist_at(seconds) > 0.20 else "Fair skies"))
+	return {
+		"rain": rain,
+		"raining": raining,
+		"forecast_soon": forecast_soon,
+		"seconds_until_rain": secs_until,
+		"flag_state": flag_state,
+		"next_window": next_window,
+		"label": label,
+	}
+
 func squall_wind_at(position: Vector3, seconds: float) -> Vector3:
 	var sq := squall_at(seconds)
 	if sq <= 0.01:
@@ -51,9 +84,12 @@ func report_at(seconds: float) -> String:
 	var h := hour_at(seconds)
 	var m := int(floor(h * 60.0)) % 60
 	var phase := fposmod(seconds, WEATHER_SECONDS)
+	var fc := forecast_at(seconds)
 	var weather := "clear"
-	if squall_at(seconds) > 0.25:
-		weather = "passing squall"
+	if bool(fc["raining"]):
+		weather = "rain squall"
+	elif bool(fc["forecast_soon"]):
+		weather = "rain in %ds" % ceili(float(fc["seconds_until_rain"]))
 	elif mist_at(seconds) > 0.20:
 		weather = "sea mist"
 	elif phase >= 128 and phase <= 280:

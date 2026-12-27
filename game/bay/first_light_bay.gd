@@ -113,6 +113,13 @@ var _tier2_group: Node3D
 var _tier3_group: Node3D
 var _tier4_group: Node3D
 var _active_tier := "derelict_cove"
+var _weather_flag_hi: MeshInstance3D
+var _weather_flag_lo: MeshInstance3D
+var _weather_flag_lbl: Label3D
+var _weather_flag_piv: Node3D
+var _dry_shelter_node: Node3D
+var _settled_awnings_root: Node3D
+var _cottage_awning_node: Node3D
 
 static var extra_surfaces: Array = []   ## Dynamically stamped clifftop / terrace walkable rectangles (W1+)
 static var extra_sockets: Array = []    ## Dynamically stamped clifftop / terrace build sockets (W1+)
@@ -604,6 +611,134 @@ func _build_apron_and_switchback() -> void:
 		cot_root.add_child(cot_glb)
 	else:
 		_box(cot_root, Vector3(4.6, 2.8, 3.4), Vector3(0, 1.4, 0), _timber)
+	_cottage_awning_node = Node3D.new()
+	_cottage_awning_node.name = "SettledCottageAwning"
+	_cottage_awning_node.position = Vector3(1.05, 1.92, -1.36)
+	_cottage_awning_node.visible = false
+	var cot_awn := KitVisuals.build_hero_prop("commuter_awning_window")
+	if cot_awn != null:
+		_cottage_awning_node.add_child(cot_awn)
+	cot_root.add_child(_cottage_awning_node)
+
+	# 4. Sprint 03 · Wharf Weather Forecast Flagstaff (reads from shared SkyClock!)
+	var wf_root := Node3D.new()
+	wf_root.name = "WharfWeatherFlagstaff"
+	wf_root.position = Vector3(-2.05, DECK_Y, 13.0)
+	ap.add_child(wf_root)
+	_cyl(wf_root, 0.06, 0.09, 6.2, Vector3(0.0, 3.1, 0.0), _timber_dark, 7)
+	_cyl(wf_root, 0.04, 0.04, 1.8, Vector3(0.0, 5.1, 0.0), _timber, 6, Vector3(0.0, 0.0, PI * 0.5))
+	_weather_flag_piv = Node3D.new()
+	_weather_flag_piv.name = "WeatherPennantPivot"
+	_weather_flag_piv.position = Vector3(0.0, 5.65, 0.0)
+	wf_root.add_child(_weather_flag_piv)
+	_weather_flag_hi = _box(_weather_flag_piv, Vector3(1.65, 0.48, 0.05), Vector3(0.88, 0.0, 0.0), _std(Color("#4ca696"), 0.85))
+	_weather_flag_lo = _box(_weather_flag_piv, Vector3(1.35, 0.42, 0.05), Vector3(0.74, -0.62, 0.0), _std(Color("#e8a84a"), 0.85))
+	_weather_flag_lo.visible = false
+	_weather_flag_lbl = Label3D.new()
+	_weather_flag_lbl.text = "FAIR SKIES"
+	_weather_flag_lbl.font_size = 30
+	_weather_flag_lbl.pixel_size = 0.0068
+	_weather_flag_lbl.modulate = Color("#c8f4df")
+	_weather_flag_lbl.position = Vector3(0.0, 6.55, 0.0)
+	_weather_flag_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	wf_root.add_child(_weather_flag_lbl)
+
+	# 5. Sprint 03 · Maren's Dry Passenger Stop (revealed permanently when 'The dry hook' is commissioned!)
+	_dry_shelter_node = Node3D.new()
+	_dry_shelter_node.name = "MarenDryPassengerStop"
+	_dry_shelter_node.position = Vector3(3.15, DECK_Y, 40.5)
+	_dry_shelter_node.visible = false
+	ap.add_child(_dry_shelter_node)
+	var sh_glb := KitVisuals.build_hero_prop("dry_passenger_shelter")
+	if sh_glb != null:
+		_dry_shelter_node.add_child(sh_glb)
+	else:
+		_box(_dry_shelter_node, Vector3(2.2, 2.6, 3.6), Vector3(0, 1.3, 0), _timber)
+	var sh_lbl := Label3D.new()
+	sh_lbl.text = "MAREN'S DRY PASSENGER STOP"
+	sh_lbl.font_size = 30
+	sh_lbl.pixel_size = 0.0066
+	sh_lbl.modulate = Color("#ffdca0")
+	sh_lbl.position = Vector3(0.0, 3.35, 0.0)
+	sh_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_dry_shelter_node.add_child(sh_lbl)
+
+	# 6. Sprint 03 · Container for Settled Commuter Lit Awnings mounted on Bunkhouses!
+	_settled_awnings_root = Node3D.new()
+	_settled_awnings_root.name = "SettledHouseholdAwnings"
+	ap.add_child(_settled_awnings_root)
+
+func _set_flag_color(mi: MeshInstance3D, col: Color) -> void:
+	if mi == null or not is_instance_valid(mi):
+		return
+	var m: Material = mi.material_override
+	if m is ShaderMaterial:
+		(m as ShaderMaterial).set_shader_parameter("albedo_color", col)
+	elif m is StandardMaterial3D:
+		(m as StandardMaterial3D).albedo_color = col
+
+func sync_weather_flags(forecast: Dictionary, clock: float) -> void:
+	if _weather_flag_hi == null:
+		return
+	var st := str(forecast.get("flag_state", "fair"))
+	var flutter := sin(clock * (6.2 if st == "rain" else (3.8 if st == "warning" else 1.9))) * (0.20 if st == "rain" else 0.09)
+	if _weather_flag_piv != null:
+		_weather_flag_piv.rotation.y = flutter
+	if st == "rain":
+		_set_flag_color(_weather_flag_hi, Color("#d94436"))
+		_weather_flag_lo.visible = true
+		_set_flag_color(_weather_flag_lo, Color("#f0a23a"))
+		_weather_flag_lbl.text = "RAIN SQUALL · COVER HOOKS"
+		_weather_flag_lbl.modulate = Color("#ff9880")
+	elif st == "warning":
+		_set_flag_color(_weather_flag_hi, Color("#f0a23a"))
+		_weather_flag_lo.visible = true
+		_set_flag_color(_weather_flag_lo, Color("#e8dec5"))
+		_weather_flag_lbl.text = "RAIN IN ~%ds" % ceili(float(forecast.get("seconds_until_rain", 60.0)))
+		_weather_flag_lbl.modulate = Color("#ffe09c")
+	else:
+		_set_flag_color(_weather_flag_hi, Color("#4ca696"))
+		_weather_flag_lo.visible = false
+		_weather_flag_lbl.text = "FAIR SKIES"
+		_weather_flag_lbl.modulate = Color("#c8f4df")
+
+func sync_society_visuals(save, bay_builder, npr_pipeline = null) -> void:
+	if save == null:
+		return
+	var dry_done := str((save.chapters.get("dry_hook", {}) as Dictionary).get("state", "unseen")) == "complete"
+	if _dry_shelter_node != null:
+		_dry_shelter_node.visible = dry_done
+	var hh_count := (save.settled_households as Array).size()
+	if _cottage_awning_node != null:
+		_cottage_awning_node.visible = hh_count >= 1
+	if _settled_awnings_root == null:
+		return
+	for c in _settled_awnings_root.get_children():
+		c.queue_free()
+	if hh_count <= 0 or bay_builder == null:
+		return
+	var bunks: Array = bay_builder.pieces_with_tag("bunkhouse")
+	for hi in hh_count:
+		if bunks.is_empty():
+			break
+		var brec: Dictionary = bunks[hi % bunks.size()]
+		var bpos: Vector3 = (brec["pos"] as Vector3) - CENTER
+		var byaw: float = float(brec.get("yaw", 0.0))
+		var side_off := Vector3(1.15 if hi % 2 == 0 else -1.15, 2.05, -2.08).rotated(Vector3.UP, -byaw)
+		var wn := Node3D.new()
+		wn.name = "SettledAwning_%d" % hi
+		wn.position = bpos + side_off
+		wn.rotation.y = -byaw
+		var glb := KitVisuals.build_hero_prop("commuter_awning_window")
+		if glb != null:
+			wn.add_child(glb)
+		else:
+			_box(wn, Vector3(1.4, 1.0, 0.25), Vector3.ZERO, _glass_lit)
+		_settled_awnings_root.add_child(wn)
+	if npr_pipeline != null:
+		npr_pipeline.convert_subtree(_settled_awnings_root)
+		if dry_done and _dry_shelter_node != null:
+			npr_pipeline.convert_subtree(_dry_shelter_node)
 
 func sync_tide_rack_visuals(stock: Array) -> void:
 	for i in tide_rack_bundles.size():

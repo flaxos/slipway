@@ -16,6 +16,8 @@ const NODE_BUFFER_CAP := 6      ## Per-node crate buffer limit (drives real back
 const PAD_BUFFER_CAP := 4       ## Per-site delivery pad cap (full pad holds crane hook suspended)
 const CRANE_SWING_RADIUS_M := 14.0 ## Slewing wharf crane reach from source/relay to delivery pad or depot
 const CRANE_CYCLE_SECONDS := 2.4 ## Single slewing jib transfer cycle
+const COVERED_SHELTER_RADIUS_M := 10.5 ## Distance within which a completed Covered Pier shelters a davit/cable from rain!
+const RAIN_EXPOSED_SPEED_MULT := 0.68  ## Exposed crane/cable work slows down in rain; sheltered transfers stay at 1.0x!
 const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay endpoints
 const MAX_OUTPOST_SPAN_M := 420.0 ## Long-span inter-island & cliff-top aerial cableways
 const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
@@ -33,6 +35,7 @@ var delivered_total := 0
 var delivered_counts: Dictionary = {}
 var last_delivery_text := ""
 var last_delivery_clock := -99.0
+var rain_transfer_events: Array[Dictionary] = []  ## Sheltered transfers completed during rain (Sprint 03 'The dry hook')
 
 var _visual_root: Node3D
 var _stockpile_root: Node3D
@@ -1257,8 +1260,44 @@ func _deliver_to_site_or_pad(carry: String, dn_id: String, dn_ep: Dictionary, sa
 		return {"ok": true, "mode": "pad"}
 	return {"ok": false, "mode": "pad_full"}
 
-func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder) -> int:
+func _endpoint_shelter_method(eid: String, builder) -> String:
+	if not endpoints.has(eid):
+		return ""
+	var ep: Dictionary = endpoints[eid]
+	var kid := str(ep.get("kit_id", ""))
+	if kid == "cliff_cargo_lift":
+		return "cliff_lift"
+	if kid == "covered_pier":
+		return "covered_davit"
+	if builder != null:
+		var p: Vector3 = ep["pos"]
+		for rec in builder.placed:
+			if str(rec.get("state", "complete")) != "complete":
+				continue
+			if str(rec.get("kit_id", "")) != "covered_pier":
+				continue
+			var cp: Vector3 = rec["pos"]
+			if absf(cp.y - p.y) <= 4.2 and Vector2(cp.x - p.x, cp.z - p.z).length() <= COVERED_SHELTER_RADIUS_M:
+				return "covered_davit"
+	return ""
+
+func has_sheltered_active_transfer(builder) -> bool:
+	for l in links:
+		if not bool(l.get("active", false)):
+			continue
+		if not _endpoint_shelter_method(str(l["from_id"]), builder).is_empty() or not _endpoint_shelter_method(str(l["to_id"]), builder).is_empty():
+			return true
+	for cid in crane_states:
+		if not _endpoint_shelter_method(str(cid), builder).is_empty():
+			return true
+	return false
+
+var _last_exposed_rain_cranes := 0
+
+func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder, rain_intensity := 0.0) -> int:
 	var held_count := 0
+	_last_exposed_rain_cranes = 0
+	var raining := rain_intensity > 0.25
 	for cid in crane_states:
 		if not endpoints.has(cid):
 			continue
@@ -1268,6 +1307,8 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 		var hp_r := float(cep.get("hp_ratio", 1.0))
 		var dmg_m := 0.5 if hp_r < 0.5 else 1.0
 		var staff_m := 1.0 + float(stationed_map.get(cid, 0.0))
+		var shelter_m := _endpoint_shelter_method(cid, builder)
+		var rain_m := 1.0 if (not raining or not shelter_m.is_empty()) else RAIN_EXPOSED_SPEED_MULT
 		var sl := str(cs.get("suspended_load", ""))
 
 		# Find best nearby site (prioritised!) or unlinked depot within slewing radius
@@ -1337,18 +1378,22 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 				var tp: Vector3 = endpoints[tid]["pos"]
 				var want_ang := atan2(tp.x - cpos.x, tp.z - cpos.z)
 				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m))
-				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m) / CRANE_CYCLE_SECONDS
+				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m * rain_m) / CRANE_CYCLE_SECONDS
 				if next_sp >= 1.0:
 					var tep: Dictionary = endpoints[tid]
 					var tr := str(tep.get("role", ""))
 					if tr == "depot":
 						_deposit_at_depot(sl, tep, save, clock)
+						if raining and not shelter_m.is_empty():
+							rain_transfer_events.append({"method": shelter_m, "mat": sl, "label": str(cep.get("label", "Crane"))})
 						cs["suspended_load"] = ""
 						cs["swing_progress"] = 0.0
 						cs["status"] = "DELIVERED"
 					elif tr == "site":
 						var res := _deliver_to_site_or_pad(sl, tid, tep, save, clock, builder)
 						if bool(res.get("ok", false)):
+							if raining and not shelter_m.is_empty():
+								rain_transfer_events.append({"method": shelter_m, "mat": sl, "label": str(cep.get("label", "Crane"))})
 							cs["suspended_load"] = ""
 							cs["swing_progress"] = 0.0
 							cs["status"] = "DELIVERED"
@@ -1358,7 +1403,11 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 							held_count += 1
 				else:
 					cs["swing_progress"] = next_sp
-					cs["status"] = "SWINGING"
+					if raining and shelter_m.is_empty():
+						_last_exposed_rain_cranes += 1
+						cs["status"] = "SWINGING (WET 68%)"
+					else:
+						cs["status"] = "SWINGING"
 			else:
 				cs["status"] = "HOLDING · NO TARGET"
 				held_count += 1
@@ -1393,14 +1442,17 @@ func _sync_crane_and_pad_visuals() -> void:
 			if mi != null and is_instance_valid(mi):
 				mi.visible = (i < buf_n)
 
-func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0, stationed_map := {}, bay_builder = null) -> Dictionary:
+func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0, stationed_map := {}, bay_builder = null, rain_intensity := 0.0) -> Dictionary:
 	_bay_save = save
 	var builder = bay_builder if bay_builder != null else _bay_builder
+	rain_transfer_events.clear()
+	var raining := rain_intensity > 0.25
 	var active_count := 0
 	var idle_count := 0
 	var buffer_full_count := 0
 	var starved_count := 0
 	var damaged_links := 0
+	var exposed_rain_links := 0
 	var first_idle_msg := ""
 
 	# 0. Public Tide-Catch Rack renewable wash-up cycle (deterministic & capped at TIDE_RACK_CAP = 6)
@@ -1517,17 +1569,30 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				var dn_k := str(dn_ep.get("kit_id", ""))
 				var powered_boost := 1.35 if (up_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"] or dn_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"]) else 1.0
 				var staff_bonus := maxf(float(stationed_map.get(up_id, 0.0)), float(stationed_map.get(dn_id, 0.0)))
-				var eff_mult := maxf(0.25, speed_mult) * (1.0 + staff_bonus) * powered_boost * dmg_mult
+				var up_sh := _endpoint_shelter_method(up_id, builder)
+				var dn_sh := _endpoint_shelter_method(dn_id, builder)
+				var link_shelter := "cliff_lift" if (up_sh == "cliff_lift" or dn_sh == "cliff_lift") else (dn_sh if not dn_sh.is_empty() else up_sh)
+				var rain_link_m := 1.0
+				if raining and link_shelter.is_empty():
+					rain_link_m = RAIN_EXPOSED_SPEED_MULT
+					exposed_rain_links += 1
+					if not is_dmg_slow:
+						l["status"] = "WET (68%)"
+				var eff_mult := maxf(0.25, speed_mult) * (1.0 + staff_bonus) * powered_boost * dmg_mult * rain_link_m
 				var span_s := span_seconds(l)
 				var next_p := float(l.get("progress", 0.0)) + (dt * eff_mult) / span_s
 				if next_p >= 1.0:
 					if dn_is_depot:
 						_deposit_at_depot(carry, dn_ep, save, clock)
+						if raining and not link_shelter.is_empty():
+							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Depot"))})
 						l["carrying"] = ""
 						l["progress"] = 0.0
 					elif dn_is_site:
 						var s_res := _deliver_to_site_or_pad(carry, dn_id, dn_ep, save, clock, builder)
 						if bool(s_res.get("ok", false)):
+							if raining and not link_shelter.is_empty():
+								rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Site"))})
 							l["carrying"] = ""
 							l["progress"] = 0.0
 						else:
@@ -1537,6 +1602,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					elif dn_buf.size() < dn_cap:
 						dn_buf.append(carry)
 						node_buffers[dn_id] = dn_buf
+						if raining and not link_shelter.is_empty():
+							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Relay"))})
 						l["carrying"] = ""
 						l["progress"] = 0.0
 					else:
@@ -1587,7 +1654,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
 
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!
-	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder)
+	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity)
+	exposed_rain_links += _last_exposed_rain_cranes
 	_sync_crane_and_pad_visuals()
 	_sync_stockpile_visuals(save)
 
@@ -1631,12 +1699,16 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 		warn_parts.append("HOOK HELD (%d crane holding load — retrieve at crane [F])" % no_target_cranes)
 	if damaged_links > 0:
 		warn_parts.append("DAMAGED LINE (%d at 50%% speed — repair!)" % damaged_links)
+	if exposed_rain_links > 0:
+		warn_parts.append("WET LINE (%d exposed in rain · 68%% speed — cover pier or use cliff lift)" % exposed_rain_links)
 	var warn := " · ".join(warn_parts)
 	return {
 		"total": links.size(),
 		"active": active_count,
 		"idle": idle_count,
 		"damaged": damaged_links,
+		"exposed_rain": exposed_rain_links,
+		"rain_events": rain_transfer_events.duplicate(true),
 		"buffer_full": buffer_full_count,
 		"cranes_held": held_cranes,
 		"suspended_loads": suspended_crane_count(),

@@ -802,6 +802,9 @@ func _start_session(args: PackedStringArray) -> void:
 	if visitors != null:
 		visitors.evaluate_tier(save, bay_builder, bay)
 		visitors.rebuild_nav_graph(bay, bay_builder)
+		visitors.sync_residents(save, bay_builder)
+		if bay != null and bay.has_method("sync_society_visuals"):
+			bay.sync_society_visuals(save, bay_builder, npr)
 	if raids != null:
 		raids.sync_damage_visuals(bay_builder)
 	if bay_ambience != null:
@@ -837,9 +840,9 @@ func flash(message: String) -> void:
 	flash_text = message
 	flash_time = 5.0
 
-func show_radio(line: String) -> void:
+func show_radio(line: String, speaker := "jack", loc := "FIRST LIGHT BAY") -> void:
 	if cockpit_hud != null:
-		cockpit_hud.show_radio("jack", line, "FIRST LIGHT BAY", 9.0)
+		cockpit_hud.show_radio(speaker, line, loc, 9.0)
 
 func _walk_floor_query(pos: Vector3, current: float) -> float:
 	if mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
@@ -1086,7 +1089,7 @@ func _set_visitor_open(opened: bool) -> void:
 	if visitor_panel != null:
 		visitor_panel.visible = visitor_open
 		if visitor_open:
-			visitor_panel.sync_from(save, visitors, bay_builder)
+			visitor_panel.sync_from(save, visitors, bay_builder, clock, sky_clock.forecast_at(clock))
 	audio_cues.sound("radio_click")
 
 func _set_hub_open(opened: bool, hub := {}) -> void:
@@ -1438,6 +1441,18 @@ func _on_visitor_action(action_id: String) -> void:
 		res = visitors.buy_blueprint("bp_tier2_social", save)
 	elif action_id == "hire_crew":
 		res = visitors.hire_next_resident(save, bay_builder)
+	elif action_id == "buy_fish_scrip":
+		res = visitors.buy_fish_basket(save, false, clock)
+	elif action_id == "barter_fish_wood":
+		res = visitors.buy_fish_basket(save, true, clock)
+	elif action_id == "cook_meals":
+		res = visitors.cook_tavern_meals(save, bay_builder)
+	elif action_id == "commuter_accept":
+		res = visitors.resolve_commuter_offer("accept", save, bay_builder, bay)
+	elif action_id == "commuter_defer":
+		res = visitors.resolve_commuter_offer("defer", save, bay_builder, bay)
+	elif action_id == "commuter_route":
+		res = visitors.resolve_commuter_offer("commuter_route", save, bay_builder, bay)
 	elif action_id.begins_with("job:"):
 		var ji := int(action_id.trim_prefix("job:"))
 		res = visitors.cycle_resident_job(ji, save, bay_builder)
@@ -1448,9 +1463,13 @@ func _on_visitor_action(action_id: String) -> void:
 		var msg := str(res.get("msg", "Done"))
 		flash(msg)
 		visitors.evaluate_tier(save, bay_builder, bay)
+		if not visitors.last_radio_line.is_empty():
+			show_radio(visitors.last_radio_line, visitors.last_radio_speaker if not visitors.last_radio_speaker.is_empty() else "maren")
+			visitors.last_radio_line = ""
+			visitors.last_radio_speaker = ""
 		if visitor_panel != null:
 			visitor_panel.set_status(msg)
-			visitor_panel.sync_from(save, visitors, bay_builder)
+			visitor_panel.sync_from(save, visitors, bay_builder, clock, sky_clock.forecast_at(clock))
 		_save_now()
 	else:
 		var reason := str(res.get("reason", "Unavailable"))
@@ -1493,6 +1512,8 @@ func _hook_interacts_with_endpoint(workbench: Dictionary) -> bool:
 	if not workbench.is_empty():
 		return false
 	if not _nearest_salvage_node().is_empty() or _near_tide_rack():
+		return false
+	if visitors != null and visitors.near_fish_seller(pilot_walk.pos):
 		return false
 	if bay_builder != null and not bay_builder.nearest_staged_site(pilot_walk.pos, 5.2).is_empty():
 		return false
@@ -1559,6 +1580,9 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_L] = Input.is_physical_key_pressed(KEY_L)
 	keys[KEY_V] = Input.is_physical_key_pressed(control_settings.key_for("stake_site"))
 	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
+	keys[KEY_Y] = Input.is_physical_key_pressed(KEY_Y)
+	keys[KEY_I] = Input.is_physical_key_pressed(KEY_I)
+	keys[KEY_O] = Input.is_physical_key_pressed(KEY_O)
 	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
 	keys[KEY_M] = Input.is_physical_key_pressed(control_settings.key_for("chart_table"))
 	keys[KEY_Z] = Input.is_physical_key_pressed(KEY_Z)
@@ -1621,6 +1645,18 @@ func step_input(dt: float, input: Dictionary) -> void:
 		for ji in 3:
 			if pressed.has(KEY_6 + ji):
 				_on_visitor_action("job:%d" % ji)
+		if pressed.has(KEY_9):
+			_on_visitor_action("buy_fish_scrip")
+		if pressed.has(KEY_0):
+			_on_visitor_action("barter_fish_wood")
+		if pressed.has(KEY_O):
+			_on_visitor_action("cook_meals")
+		if pressed.has(KEY_Y) and not (save.pending_commuter as Dictionary).is_empty():
+			_on_visitor_action("commuter_accept")
+		if pressed.has(KEY_U) and not (save.pending_commuter as Dictionary).is_empty():
+			_on_visitor_action("commuter_defer")
+		if pressed.has(KEY_I) and not (save.pending_commuter as Dictionary).is_empty():
+			_on_visitor_action("commuter_route")
 		return
 	if map_open:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_M):
@@ -2420,6 +2456,8 @@ func _try_stake_active_piece() -> bool:
 		logistics.refresh_endpoints(bay, bay_builder, outposts, save)
 	if visitors != null:
 		visitors.rebuild_nav_graph(bay, bay_builder)
+		if bay != null and bay.has_method("sync_society_visuals"):
+			bay.sync_society_visuals(save, bay_builder, npr)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -2451,6 +2489,8 @@ func _interact_staged_site(site: Dictionary) -> bool:
 			if visitors != null:
 				visitors.evaluate_tier(save, bay_builder, bay)
 				visitors.rebuild_nav_graph(bay, bay_builder)
+				if bay != null and bay.has_method("sync_society_visuals"):
+					bay.sync_society_visuals(save, bay_builder, npr)
 			if bay_ambience != null:
 				bay_ambience.rebuild_bay_effects(bay_builder, save)
 			if nav_beacons != null:
@@ -2521,6 +2561,8 @@ func _try_place_active_piece() -> bool:
 	if visitors != null:
 		visitors.evaluate_tier(save, bay_builder, bay)
 		visitors.rebuild_nav_graph(bay, bay_builder)
+		if bay != null and bay.has_method("sync_society_visuals"):
+			bay.sync_society_visuals(save, bay_builder, npr)
 	if bay_ambience != null:
 		bay_ambience.rebuild_bay_effects(bay_builder, save)
 	if nav_beacons != null:
@@ -2576,6 +2618,8 @@ func _try_deconstruct_nearest() -> bool:
 			rig_anchor_id = ""
 	if visitors != null:
 		visitors.rebuild_nav_graph(bay, bay_builder)
+		if bay != null and bay.has_method("sync_society_visuals"):
+			bay.sync_society_visuals(save, bay_builder, npr)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("radio_click")
@@ -2915,6 +2959,14 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				return
 			if _near_tide_rack() and pilot_walk.travel_state == "ground":
 				_harvest_tide_rack()
+				return
+			if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_fish_seller(pilot_walk.pos):
+				var use_b := int(save.scrip) < BayVisitors.FISH_BASKET_SCRIP and int(save.resources.get("driftwood", 0)) >= BayVisitors.FISH_BASKET_WOOD
+				var fres_fish: Dictionary = visitors.buy_fish_basket(save, use_b, clock)
+				flash(str(fres_fish.get("msg", fres_fish.get("reason", ""))))
+				audio_cues.sound("mooring" if bool(fres_fish.get("ok", false)) else "radio_click")
+				if bool(fres_fish.get("ok", false)):
+					_save_now()
 				return
 			var near_site: Dictionary = bay_builder.nearest_staged_site(pilot_walk.pos, 5.2) if (bay_builder != null and pilot_walk.travel_state == "ground") else {}
 			if not near_site.is_empty():
@@ -3366,11 +3418,19 @@ func _step_world(dt: float) -> void:
 	slipway_ambience.tick(dt)
 	if wreck_field != null:
 		wreck_field.tick(clock, dt)
+	var forecast_now: Dictionary = sky_clock.forecast_at(clock)
+	var rain_now: float = float(forecast_now.get("rain", 0.0))
+	if bay != null and bay.has_method("sync_weather_flags"):
+		bay.sync_weather_flags(forecast_now, clock)
 	var stationed_map: Dictionary = {}
 	if visitors != null:
 		var was_docked := visitors.visitor_state == "docked"
-		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics)
+		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics, forecast_now)
 		stationed_map = visitors.stationed_endpoints(save)
+		if not visitors.last_radio_line.is_empty():
+			show_radio(visitors.last_radio_line, visitors.last_radio_speaker if not visitors.last_radio_speaker.is_empty() else "maren")
+			visitors.last_radio_line = ""
+			visitors.last_radio_speaker = ""
 		if not visitors.tier_just_promoted.is_empty():
 			flash("★ Harbour Promoted to %s!" % BayVisitors.tier_label(visitors.tier_just_promoted))
 			visitors.tier_just_promoted = ""
@@ -3378,6 +3438,10 @@ func _step_world(dt: float) -> void:
 			flash("%s has docked. Press T to open the trade board." % visitors.current_captain_name())
 		elif not visitors.last_job_msg.is_empty():
 			flash(visitors.last_job_msg)
+		if visitors.society_visuals_dirty:
+			visitors.society_visuals_dirty = false
+			if bay != null and bay.has_method("sync_society_visuals"):
+				bay.sync_society_visuals(save, bay_builder, npr)
 		if visitors.site_just_assembled:
 			visitors.site_just_assembled = false
 			if bay_ambience != null:
@@ -3397,9 +3461,22 @@ func _step_world(dt: float) -> void:
 			preview_end = skiff.pos + Vector3(0.0, 1.5, 0.0)
 		elif mode == "craft":
 			preview_end = sim.pos
-		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder)
+		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder, rain_now)
+		var revents: Array = _logistics_summary.get("rain_events", [])
+		if not revents.is_empty() and visitors != null:
+			for rev in revents:
+				if visitors.on_sheltered_rain_transfer(str((rev as Dictionary).get("method", "")), clock, save, bay, bay_builder):
+					if not visitors.last_radio_line.is_empty():
+						show_radio(visitors.last_radio_line, visitors.last_radio_speaker if not visitors.last_radio_speaker.is_empty() else "maren")
+						visitors.last_radio_line = ""
+						visitors.last_radio_speaker = ""
+					if not visitors.last_job_msg.is_empty():
+						flash(visitors.last_job_msg)
+					audio_cues.sound("mooring")
+					_save_now()
+					break
 	if bay_ambience != null:
-		bay_ambience.step(dt, clock, bay, skiff)
+		bay_ambience.step(dt, clock, bay, skiff, rain_now, focus_pos())
 	if fleet != null:
 		var prev_del := fleet.deliveries_total
 		fleet.step(dt, clock, save, logistics)
@@ -3801,7 +3878,7 @@ func _update_hud(dt: float) -> void:
 	cockpit_hud.set_cable_gauge(save.cable_spools, maxi(4, save.cable_spools))
 	var crew_warns: Array[String] = visitors.any_unreachable_warnings() if visitors != null else ([] as Array[String])
 	if visitors != null:
-		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0))
+		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
 	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
@@ -3898,6 +3975,13 @@ func _update_hud(dt: float) -> void:
 						primary = p_rack
 					else:
 						secondary.append(p_rack)
+				elif visitors != null and visitors.near_fish_seller(pilot_walk.pos):
+					var f_cost := "6 scrip" if int(save.scrip) >= BayVisitors.FISH_BASKET_SCRIP else ("2 Wood barter" if int(save.resources.get("driftwood", 0)) >= BayVisitors.FISH_BASKET_WOOD else "Need 6 scrip or 2 Wood")
+					var p_fish := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Buy Fish Basket (%s · %d left)" % [f_cost, int(save.fish_seller_stock)]}
+					if primary.is_empty():
+						primary = p_fish
+					else:
+						secondary.append(p_fish)
 				var near_site_h: Dictionary = bay_builder.nearest_staged_site(pilot_walk.pos, 5.2) if (bay_builder != null and pilot_walk.travel_state == "ground") else {}
 				if not near_site_h.is_empty():
 					var skp := KitCatalog.get_piece(str(near_site_h["kit_id"]))

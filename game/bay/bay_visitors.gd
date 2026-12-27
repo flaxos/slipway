@@ -9,6 +9,7 @@ const PilotWalk = preload("res://game/pilot_walk.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 
 const AVIATOR_GLB_PATH := "res://game/assets/aviator/aviator.glb"
 static var _aviator_tmpl: PackedScene = null
@@ -16,7 +17,21 @@ static var _aviator_checked := false
 
 const VISITOR_DOCK_POS := FirstLightBay.CENTER + Vector3(-16.5, 0.85, -4.0)
 const WHARF_HOME_ANCHOR := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 20.0)
+const FISH_SELLER_POS := FirstLightBay.CENTER + Vector3(11.5, 0.10, 52.6)
+const FISH_STEPS_POS := FirstLightBay.CENTER + Vector3(11.5, FirstLightBay.BEACH_Y, 56.8)
 const VISITOR_BOARD_REACH_M := 8.5
+const SHIFT_SECONDS := 360.0
+const SUPPER_WINDOW_S := 40.0
+const MORNING_WALK_S := 20.0
+const FISH_BASKET_SCRIP := 6
+const FISH_BASKET_WOOD := 2
+const MEALS_PER_BASKET := 4
+const FISH_SELLER_RESTOCK_S := 75.0
+
+const COMMUTER_POOL := [
+	{"id": "commuter_nora", "name": "Nora", "role": "Reef Commuter · Rigging & Galley", "job": "rigging"},
+	{"id": "commuter_bram", "name": "Bram", "role": "Reef Commuter · Wharf Shipwright", "job": "mechanic"},
+]
 
 const TRADES := [
 	{"id": "sell_planks", "key": KEY_1, "label": "Sell 2 Milled Planks", "inputs": {"planks": 2}, "scrip": 22},
@@ -67,10 +82,22 @@ var visitor_yaw := 0.0
 
 var tier_just_promoted := ""
 var last_job_msg := ""
+var last_radio_speaker := ""
+var last_radio_line := ""
+var last_shift_summary := ""
+var last_shift_visitor_meals := 0
+var society_visuals_dirty := false
 var site_just_assembled := false
 var nav_graph: RefCounted = null
 var _salvage_toggle := 0
 var _last_nav_sig := ""
+
+var fish_seller_state := "away"  ## "away" | "approaching" | "docked" | "departing"
+var fish_seller_progress := 0.0
+var fish_seller_pos := FISH_SELLER_POS + Vector3(45.0, 0.0, -55.0)
+var _fish_skiff_root: Node3D
+var _fish_skiff_label: Label3D
+var _cached_bed_survey: Dictionary = {"total_beds": 0, "accessible_beds": 0, "blocked_beds": 0, "blocked_names": [], "bunk_positions": []}
 
 var _plane_root: Node3D
 var _plane_props: Array[Node3D] = []
@@ -85,9 +112,38 @@ func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
 	nav_graph = BayNavGraph.new()
 	_build_visitor_plane()
+	_build_fish_seller_skiff()
 	_crew_root = Node3D.new()
 	_crew_root.name = "HarbourResidents"
 	add_child(_crew_root)
+
+func _build_fish_seller_skiff() -> void:
+	_fish_skiff_root = Node3D.new()
+	_fish_skiff_root.name = "VisitingFishSellerSkiff"
+	_fish_skiff_root.visible = false
+	add_child(_fish_skiff_root)
+	var sk_glb := KitVisuals.build_hero_prop("fish_seller_skiff")
+	if sk_glb != null:
+		sk_glb.name = "FishSellerSkiffGLB"
+		_fish_skiff_root.add_child(sk_glb)
+	else:
+		var h := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(2.0, 0.7, 3.8)
+		h.mesh = bm
+		h.material_override = _std(Color("#2d6964"), 0.72)
+		h.position = Vector3(0.0, 0.35, 0.0)
+		_fish_skiff_root.add_child(h)
+	_fish_skiff_label = Label3D.new()
+	_fish_skiff_label.text = "REEF FISH SKIFF [F]\n2 Baskets (6 scrip / 2 Wood)"
+	_fish_skiff_label.font_size = 32
+	_fish_skiff_label.pixel_size = 0.0072
+	_fish_skiff_label.modulate = Color("#c8f4df")
+	_fish_skiff_label.position = Vector3(0.0, 2.85, 0.0)
+	_fish_skiff_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_fish_skiff_root.add_child(_fish_skiff_label)
+	if _npr != null:
+		_npr.convert_subtree(_fish_skiff_root)
 
 func _nav_signature(bay_builder) -> String:
 	var n_extra := FirstLightBay.extra_surfaces.size()
@@ -252,12 +308,291 @@ func _apply_visitor_livery(col: Color) -> void:
 		elif m is StandardMaterial3D:
 			(m as StandardMaterial3D).albedo_color = col
 
-func max_berths(bay_builder) -> int:
+func bed_survey(bay_builder) -> Dictionary:
+	var total_beds := 0
+	var acc_beds := 0
+	var blocked_beds := 0
+	var blocked_names: Array[String] = []
+	var bunk_positions: Array[Dictionary] = []
 	if bay_builder == null:
-		return 0
-	var bunks: int = bay_builder.count_with_tag("bunkhouse")
-	var shacks: int = bay_builder.count_with_tag("lookout") + bay_builder.count_with_tag("tavern") + bay_builder.count_with_tag("fuel")
-	return bunks * 2 + maxi(0, shacks)
+		return {"total_beds": 0, "accessible_beds": 0, "blocked_beds": 0, "blocked_names": blocked_names, "bunk_positions": bunk_positions}
+	var use_nav: bool = nav_graph != null and not (nav_graph.nodes as Array).is_empty()
+	for rec in bay_builder.placed:
+		if str(rec.get("state", "complete")) != "complete":
+			continue
+		var kid := str(rec.get("kit_id", ""))
+		var beds := 0
+		if kid == "crew_bunkhouse":
+			beds = 2
+		elif kid in ["fuel_pump_dock", "watch_lantern_shack", "tavern_hall"]:
+			beds = 1
+		if beds <= 0:
+			continue
+		total_beds += beds
+		var p: Vector3 = rec["pos"]
+		var ok := true
+		if use_nav:
+			ok = nav_graph.is_reachable(WHARF_HOME_ANCHOR, p)
+		var lbl := _piece_display_name(rec)
+		if ok:
+			acc_beds += beds
+		else:
+			blocked_beds += beds
+			if not (lbl in blocked_names):
+				blocked_names.append(lbl)
+		bunk_positions.append({
+			"piece_id": str(rec["id"]),
+			"kit_id": kid,
+			"pos": p,
+			"name": lbl,
+			"beds": beds,
+			"accessible": ok,
+		})
+	return {
+		"total_beds": total_beds,
+		"accessible_beds": acc_beds,
+		"blocked_beds": blocked_beds,
+		"blocked_names": blocked_names,
+		"bunk_positions": bunk_positions,
+	}
+
+func max_berths(bay_builder) -> int:
+	return int(bed_survey(bay_builder)["accessible_beds"])
+
+func has_reachable_tavern(bay_builder) -> bool:
+	if bay_builder == null:
+		return false
+	var use_nav: bool = nav_graph != null and not (nav_graph.nodes as Array).is_empty()
+	for rec in bay_builder.pieces_with_tag("tavern"):
+		if not use_nav or nav_graph.is_reachable(WHARF_HOME_ANCHOR, rec["pos"] as Vector3):
+			return true
+	return false
+
+func nearest_reachable_tavern(from_pos: Vector3, bay_builder) -> Dictionary:
+	var q := _nearest_reachable_piece(from_pos, bay_builder, ["tavern"])
+	return q.get("rec", {}) as Dictionary
+
+func is_supper_window(clock: float, save) -> bool:
+	if save == null:
+		return false
+	var rem := float(save.shift_next_clock) - clock
+	return rem > 0.0 and rem <= SUPPER_WINDOW_S
+
+func is_morning_commute_window(clock: float, save) -> bool:
+	if save == null or int(save.shift_index) <= 0:
+		return false
+	var elapsed := clock - (float(save.shift_next_clock) - SHIFT_SECONDS)
+	return elapsed >= 0.0 and elapsed <= MORNING_WALK_S
+
+func resident_ids_unique(save) -> bool:
+	if save == null:
+		return true
+	var seen_r: Dictionary = {}
+	for r in save.residents:
+		var rid := str((r as Dictionary).get("id", ""))
+		if rid.is_empty() or seen_r.has(rid):
+			return false
+		seen_r[rid] = true
+	var seen_h: Dictionary = {}
+	for hh in save.settled_households:
+		var hid := str((hh as Dictionary).get("id", ""))
+		if hid.is_empty() or seen_h.has(hid) or not seen_r.has(hid):
+			return false
+		seen_h[hid] = true
+	var seen_n: Dictionary = {}
+	for cn in _crew_nodes:
+		var nid := str((cn as Dictionary).get("id", ""))
+		if nid.is_empty() or seen_n.has(nid):
+			return false
+		seen_n[nid] = true
+	if not (save.pending_commuter as Dictionary).is_empty():
+		var pcid := str((save.pending_commuter as Dictionary).get("id", ""))
+		if seen_r.has(pcid) or seen_h.has(pcid):
+			return false
+	return true
+
+func has_resident_id(save, rid: String) -> bool:
+	if save == null:
+		return false
+	for r in save.residents:
+		if str((r as Dictionary).get("id", "")) == rid:
+			return true
+	return false
+
+func _next_commuter_candidate(save, exclude_id := "") -> Dictionary:
+	if save == null:
+		return {}
+	for cand in COMMUTER_POOL:
+		var cid := str(cand["id"])
+		if cid == exclude_id:
+			continue
+		if not has_resident_id(save, cid):
+			return cand.duplicate()
+	return {}
+
+func near_fish_seller(foot_pos: Vector3) -> bool:
+	if fish_seller_state != "docked":
+		return false
+	if absf(foot_pos.y - FirstLightBay.BEACH_Y) > 2.6:
+		return false
+	return Vector2(foot_pos.x - FISH_STEPS_POS.x, foot_pos.z - FISH_STEPS_POS.z).length() <= 6.8
+
+func buy_fish_basket(save, use_barter := false, clock := -1.0) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if fish_seller_state != "docked" or int(save.fish_seller_stock) <= 0:
+		var wait_s := maxi(1, ceili(maxf(0.0, float(save.fish_seller_next_clock) - maxf(0.0, clock))))
+		return {"ok": false, "reason": "Reef fish skiff away — next catch in ~%ds" % wait_s}
+	if int(save.fish_baskets) >= 64:
+		return {"ok": false, "reason": "Fish larder full (64/64 baskets)"}
+	if use_barter:
+		if int(save.resources.get("driftwood", 0)) < FISH_BASKET_WOOD:
+			return {"ok": false, "reason": "Need %d Driftwood to barter for a Fish Basket" % FISH_BASKET_WOOD}
+		save.resources["driftwood"] = int(save.resources["driftwood"]) - FISH_BASKET_WOOD
+	else:
+		if int(save.scrip) < FISH_BASKET_SCRIP:
+			return {"ok": false, "reason": "Need %d scrip (or barter %d Driftwood [0])" % [FISH_BASKET_SCRIP, FISH_BASKET_WOOD]}
+		save.scrip -= FISH_BASKET_SCRIP
+	save.fish_seller_stock = maxi(0, int(save.fish_seller_stock) - 1)
+	save.fish_baskets = mini(64, int(save.fish_baskets) + 1)
+	var extra := ""
+	if int(save.fish_seller_stock) == 0:
+		fish_seller_state = "departing"
+		fish_seller_progress = 0.0
+		var clk_now := clock if clock >= 0.0 else float(save.clock)
+		save.fish_seller_next_clock = clk_now + FISH_SELLER_RESTOCK_S
+		extra = " Sold out — reef skiff heading back for fresh catch."
+	var pay_lbl := "%d Driftwood" % FISH_BASKET_WOOD if use_barter else "%d scrip" % FISH_BASKET_SCRIP
+	return {
+		"ok": true,
+		"msg": "Bought 1 Fish Basket for %s (Stock: %d baskets · %d left on skiff).%s" % [pay_lbl, save.fish_baskets, save.fish_seller_stock, extra],
+	}
+
+func cook_tavern_meals(save, bay_builder) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if not has_reachable_tavern(bay_builder):
+		return {"ok": false, "reason": "Build & connect the Slipway Lantern Tavern to cook shift meals"}
+	if int(save.fish_baskets) < 1:
+		return {"ok": false, "reason": "No Fish Baskets — buy from Reef Fish Skiff at east fish steps [F] or [9/0]"}
+	if int(save.tavern_meals) > 32 - MEALS_PER_BASKET:
+		return {"ok": false, "reason": "Tavern galley full (%d/32 meals)" % save.tavern_meals}
+	save.fish_baskets -= 1
+	save.tavern_meals = mini(32, int(save.tavern_meals) + MEALS_PER_BASKET)
+	return {
+		"ok": true,
+		"meals": MEALS_PER_BASKET,
+		"msg": "Tavern galley cooked 1 Fish Basket -> +%d hot shift meals (%d ready)!" % [MEALS_PER_BASKET, save.tavern_meals],
+	}
+
+func resolve_commuter_offer(choice: String, save, bay_builder, bay_node = null) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	var pc: Dictionary = save.pending_commuter
+	if pc.is_empty():
+		return {"ok": false, "reason": "No commuter settlement request open right now"}
+	var cid := str(pc.get("id", ""))
+	var cname := str(pc.get("name", "Commuter"))
+	var crole := str(pc.get("role", "Harbour Hand"))
+	var cjob := str(pc.get("job", "rigging"))
+	if choice == "accept":
+		if int(save.missed_shifts_streak) >= 2:
+			return {"ok": false, "reason": "New settlement moves paused after 2 missed shifts — serve a full shift first!"}
+		if has_resident_id(save, cid):
+			save.pending_commuter = {}
+			return {"ok": false, "reason": "%s is already a resident" % cname}
+		var b_info := bed_survey(bay_builder)
+		var acc := int(b_info["accessible_beds"])
+		if save.residents.size() >= acc:
+			return {"ok": false, "reason": "No accessible spare bed (%d/%d) — check bunk walkways!" % [save.residents.size(), acc]}
+		var bunk_pid := ""
+		for bp in b_info["bunk_positions"]:
+			if bool(bp["accessible"]) and str(bp["kit_id"]) == "crew_bunkhouse":
+				bunk_pid = str(bp["piece_id"])
+				break
+		save.residents.append({
+			"id": cid,
+			"name": cname,
+			"role": crole,
+			"job": cjob,
+			"settled": true,
+		})
+		save.settled_households.append({
+			"id": cid,
+			"name": cname,
+			"role": crole,
+			"job": cjob,
+			"settled_shift": int(save.shift_index),
+			"basket_due_shift": int(save.shift_index) + 2,
+			"building_id": bunk_pid,
+		})
+		save.pending_commuter = {}
+		var mem: Dictionary = save.person_memory.get(cid, {})
+		mem["settled"] = true
+		mem["settled_shift"] = int(save.shift_index)
+		save.person_memory[cid] = mem
+		sync_residents(save, bay_builder)
+		if bay_node != null and bay_node.has_method("sync_society_visuals"):
+			bay_node.sync_society_visuals(save, bay_builder, _npr)
+		else:
+			society_visuals_dirty = true
+		last_radio_speaker = "nora" if cid == "commuter_nora" else "porter_bram"
+		last_radio_line = "Thank you! I've hung the awning above the bunk — see you at morning shift and evening supper."
+		return {"ok": true, "msg": "%s settled at First Light! Lit awning window added (+1 household basket order / 2 shifts)." % cname}
+	elif choice == "defer":
+		pc["status"] = "deferred"
+		save.pending_commuter = pc
+		var mem_d: Dictionary = save.person_memory.get(cid, {})
+		mem_d["deferred_count"] = int(mem_d.get("deferred_count", 0)) + 1
+		save.person_memory[cid] = mem_d
+		return {"ok": true, "msg": "Deferred %s's move for now — they'll keep sailing the reef and ask again when ready." % cname}
+	elif choice == "commuter_route":
+		pc["status"] = "commuter_route"
+		save.pending_commuter = pc
+		var mem_c: Dictionary = save.person_memory.get(cid, {})
+		mem_c["commuter_route"] = true
+		save.person_memory[cid] = mem_c
+		return {"ok": true, "msg": "Kept %s on the visiting commuter launch (no bunk claimed; you can invite them later)." % cname}
+	return {"ok": false, "reason": "Unknown commuter response"}
+
+func on_sheltered_rain_transfer(method: String, clock: float, save, bay_node, bay_builder) -> bool:
+	if save == null or not method in ["covered_davit", "cliff_lift"]:
+		return false
+	var cur: Dictionary = save.chapters.get("dry_hook", {})
+	if str(cur.get("state", "unseen")) == "complete":
+		return false
+	if not has_resident_id(save, "crew_maren"):
+		# Record factual early rain transfer so when Maren joins she starts straight at acknowledgement!
+		var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+		if str(hf.get("early_rain_method", "")).is_empty():
+			hf["early_rain_method"] = method
+			save.person_memory["harbour_facts"] = hf
+		return false
+	var prev_state := str(cur.get("state", "unseen"))
+	var early := (prev_state == "unseen")
+	save.chapters["dry_hook"] = {
+		"state": "complete",
+		"method": method,
+		"commissioned_clock": maxf(0.0, clock),
+	}
+	var mem: Dictionary = save.person_memory.get("crew_maren", {})
+	mem["dry_hook_done"] = true
+	mem["dry_hook_method"] = method
+	mem["dry_hook_early"] = early
+	save.person_memory["crew_maren"] = mem
+	if bay_node != null and bay_node.has_method("sync_society_visuals"):
+		bay_node.sync_society_visuals(save, bay_builder, _npr)
+	else:
+		society_visuals_dirty = true
+	last_radio_speaker = "maren"
+	if early:
+		last_radio_line = "You beat the squall before I even called it — dry cargo already moving! I put up a sheltered passenger stop at my old post."
+	elif method == "covered_davit":
+		last_radio_line = "Roofed timber over the davit kept the squall right off! I built a dry passenger stop at my old wharf post."
+	else:
+		last_radio_line = "That cliff hoist kept every crate dry right through the rain! I built a dry passenger stop at my old wharf post."
+	last_job_msg = "Chapter complete · The dry hook (%s) — Maren's Dry Passenger Stop built on Old Wharf!" % ("Covered Pier" if method == "covered_davit" else "Cliff Hoist")
+	return true
 
 static func tier_label(tier: String) -> String:
 	match tier:
@@ -326,6 +661,10 @@ func cycle_resident_job(res_idx: int, save, bay_builder) -> Dictionary:
 	var next_idx := (CREW_JOBS.find(cur) + 1) % CREW_JOBS.size()
 	var nxt := str(CREW_JOBS[next_idx])
 	r["job"] = nxt
+	for hh_raw in save.settled_households:
+		var hh: Dictionary = hh_raw
+		if str(hh.get("id", "")) == str(r.get("id", "")):
+			hh["job"] = nxt
 	sync_residents(save, bay_builder)
 	return {"ok": true, "job": nxt, "msg": "Assigned %s -> %s" % [str(r["name"]), str(CREW_JOB_LABELS.get(nxt, nxt))]}
 
@@ -342,6 +681,7 @@ func haul_speed_multiplier(save) -> float:
 	return 1.0 + float(active_rig) * 0.20
 
 ## Per-station rigging boost map: {"piece:<pid>": 0.45} ONLY for stations where a worker is visibly stationed & connected!
+## Short-shift workers (missing bed path or supper meal) deliver reduced +0.25 boost with clear cause shown.
 func stationed_endpoints(save) -> Dictionary:
 	var out: Dictionary = {}
 	if save == null:
@@ -354,12 +694,13 @@ func stationed_endpoints(save) -> Dictionary:
 			continue
 		var spid := str(cn.get("station_piece_id", ""))
 		if not spid.is_empty():
-			out["piece:" + spid] = 0.45
+			var short_sh := bool((save.residents[i] as Dictionary).get("short_shift", false)) or bool(cn.get("bed_blocked", false))
+			out["piece:" + spid] = 0.25 if short_sh else 0.45
 	return out
 
 func crew_status_summary(res_idx: int) -> Dictionary:
 	if res_idx < 0 or res_idx >= _crew_nodes.size():
-		return {"state": "IDLE", "task": "", "unreachable_msg": "", "stationed": false, "station_piece_id": ""}
+		return {"state": "IDLE", "task": "", "unreachable_msg": "", "stationed": false, "station_piece_id": "", "bed_blocked": false}
 	var cn: Dictionary = _crew_nodes[res_idx]
 	return {
 		"state": str(cn.get("state", "IDLE")),
@@ -367,9 +708,11 @@ func crew_status_summary(res_idx: int) -> Dictionary:
 		"unreachable_msg": str(cn.get("unreachable_msg", "")),
 		"stationed": bool(cn.get("stationed", false)),
 		"station_piece_id": str(cn.get("station_piece_id", "")),
+		"bed_blocked": bool(cn.get("bed_blocked", false)),
 		"deliveries": int(cn.get("deliveries", 0)),
 		"repairs": int(cn.get("repairs", 0)),
 		"lift_rides": int(cn.get("lift_rides", 0)),
+		"suppers": int(cn.get("suppers", 0)),
 	}
 
 func any_unreachable_warnings() -> Array[String]:
@@ -378,6 +721,8 @@ func any_unreachable_warnings() -> Array[String]:
 		var msg := str(cn.get("unreachable_msg", ""))
 		if not msg.is_empty():
 			out.append(msg)
+		elif bool(cn.get("bed_blocked", false)):
+			out.append("Bed path broken for %s — rebuild bunk walkway" % str(cn.get("name", "Crew")))
 	return out
 
 static func _set_owner_recursive(node: Node, owner: Node) -> void:
@@ -435,8 +780,13 @@ func sync_residents(save, bay_builder) -> void:
 	if save == null:
 		return
 	var av_tmpl := _get_aviator_template()
+	var seen_sync: Dictionary = {}
 	for i in save.residents.size():
 		var r: Dictionary = save.residents[i]
+		var rid_s := str(r.get("id", ""))
+		if rid_s.is_empty() or seen_sync.has(rid_s):
+			continue
+		seen_sync[rid_s] = true
 		var job := resident_job(r)
 		var rig := Node3D.new()
 		rig.name = "Resident_" + str(r["id"])
@@ -553,16 +903,20 @@ func sync_residents(save, bay_builder) -> void:
 			"target_label": "",
 			"carry_res": saved_carry,
 			"unreachable_msg": "",
+			"bed_blocked": false,
 			"stationed": false,
 			"deliveries": 0,
 			"repairs": 0,
 			"lift_rides": 0,
+			"suppers": 0,
+			"last_supper_shift": -1,
 			"patrol_idx": i,
 		})
 	if _npr != null:
 		_npr.convert_subtree(_crew_root)
 
 ## Computes the dynamic open-water mooring berth alongside the player's actual built Fuel Dock / Tavern!
+## Always stays in deep open cove water seaward of First Light Beach (never beaching floats on sand!).
 func active_dock_pos(bay_builder) -> Vector3:
 	if bay_builder != null:
 		for tag in ["fuel", "tavern", "market"]:
@@ -570,9 +924,12 @@ func active_dock_pos(bay_builder) -> Vector3:
 			if not pcs.is_empty():
 				var rec: Dictionary = pcs[0]
 				var p: Vector3 = rec["pos"]
-				# Offset cleanly into open cove water (-Z seaward from First Light shore, or radial outward from wharf center)
+				# If built inland on First Light Beach (z > +38), moor off the sheltered west T-head in deep cove water!
+				if p.z > FirstLightBay.CENTER.z + 38.0:
+					return VISITOR_DOCK_POS
 				var side_x := -10.5 if p.x <= FirstLightBay.CENTER.x else 10.5
-				return Vector3(p.x + side_x, 0.85, p.z - 9.0)
+				var dock_z := minf(p.z - 9.0, FirstLightBay.CENTER.z + 28.0)
+				return Vector3(p.x + side_x, 0.85, dock_z)
 	return VISITOR_DOCK_POS
 
 ## Returns the visiting captain's live trade manifest with rotating home-port demand & Market Hall bonuses!
@@ -607,14 +964,21 @@ func _visitor_called(bay_builder) -> bool:
 		return false
 	return bay_builder.count_with_tag("fuel") >= 1 or bay_builder.count_with_tag("tavern") >= 1
 
-func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null) -> void:
+func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null, forecast := {}) -> void:
 	last_job_msg = ""
+	last_radio_speaker = ""
+	last_radio_line = ""
 	evaluate_tier(save, bay_builder, bay_node)
 	if save != null and _crew_nodes.size() != save.residents.size():
 		sync_residents(save, bay_builder)
 	var cur_sig := _nav_signature(bay_builder)
 	if nav_graph == null or nav_graph.nodes.is_empty() or cur_sig != _last_nav_sig:
 		rebuild_nav_graph(bay_node, bay_builder)
+	_cached_bed_survey = bed_survey(bay_builder)
+	_step_fish_seller(dt, clock, save, bay_builder)
+	_step_bed_accessibility(save)
+	_step_shift_clock(clock, save, bay_builder, bay_node)
+	_step_dry_hook_prompt(clock, save, forecast, logistics, bay_node, bay_builder)
 
 	var attract := _visitor_called(bay_builder)
 	var live_berth := active_dock_pos(bay_builder)
@@ -668,6 +1032,287 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 
 	for ci in _crew_nodes.size():
 		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics)
+
+func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
+	if save == null:
+		return
+	var harbour_active: bool = bay_builder != null and int(bay_builder.completed_count()) >= 1
+	var away_pos := FISH_SELLER_POS + Vector3(48.0, 0.0, -58.0)
+	if fish_seller_state == "away":
+		if harbour_active and clock >= float(save.fish_seller_next_clock):
+			if int(save.fish_seller_stock) <= 0:
+				var extra_ord := mini(2, (save.settled_households as Array).size())
+				save.fish_seller_stock = mini(4, 2 + extra_ord)
+			fish_seller_state = "approaching"
+			fish_seller_progress = 0.0
+			fish_seller_pos = away_pos
+			if _fish_skiff_root != null:
+				_fish_skiff_root.visible = true
+	elif fish_seller_state == "approaching":
+		fish_seller_progress = minf(1.0, fish_seller_progress + dt * 0.28)
+		fish_seller_pos = away_pos.lerp(FISH_SELLER_POS, fish_seller_progress)
+		if fish_seller_progress >= 1.0:
+			fish_seller_state = "docked"
+	elif fish_seller_state == "docked":
+		fish_seller_pos = FISH_SELLER_POS + Vector3(0.0, sin(clock * 2.1) * 0.07, 0.0)
+		if int(save.fish_seller_stock) <= 0:
+			fish_seller_state = "departing"
+			fish_seller_progress = 0.0
+			save.fish_seller_next_clock = clock + FISH_SELLER_RESTOCK_S
+	elif fish_seller_state == "departing":
+		fish_seller_progress = minf(1.0, fish_seller_progress + dt * 0.28)
+		fish_seller_pos = FISH_SELLER_POS.lerp(away_pos, fish_seller_progress)
+		if fish_seller_progress >= 1.0:
+			fish_seller_state = "away"
+			if _fish_skiff_root != null:
+				_fish_skiff_root.visible = false
+	if _fish_skiff_root != null and _fish_skiff_root.visible:
+		_fish_skiff_root.position = fish_seller_pos
+		var yaw_sk := -0.35 if fish_seller_state == "docked" else (0.65 if fish_seller_state == "departing" else -2.35)
+		_fish_skiff_root.rotation = Vector3(sin(clock * 1.6) * 0.03, yaw_sk, cos(clock * 1.9) * 0.04)
+		if _fish_skiff_label != null:
+			if fish_seller_state == "docked":
+				_fish_skiff_label.text = "REEF FISH SKIFF [F]\n%d Basket%s (%d scrip / %d Wood)" % [
+					save.fish_seller_stock, "s" if save.fish_seller_stock != 1 else "", FISH_BASKET_SCRIP, FISH_BASKET_WOOD
+				]
+			else:
+				_fish_skiff_label.text = "REEF FISH SKIFF\n%s" % ("ARRIVING" if fish_seller_state == "approaching" else "HEADING TO REEF")
+
+func _resident_bed_status(save) -> Array[Dictionary]:
+	var b_positions: Array = _cached_bed_survey.get("bunk_positions", [])
+	var hh_bldg: Dictionary = {}
+	for hh_raw in save.settled_households:
+		var hh: Dictionary = hh_raw
+		hh_bldg[str(hh.get("id", ""))] = str(hh.get("building_id", ""))
+	# Build per-slot list of {piece_id, name, accessible} in exact building order (fuel/tavern/shack/bunkhouse)
+	var slots: Array[Dictionary] = []
+	for bp_raw in b_positions:
+		var bp: Dictionary = bp_raw
+		var n_b := int(bp.get("beds", 0))
+		for _k in n_b:
+			slots.append({
+				"piece_id": str(bp.get("piece_id", "")),
+				"name": str(bp.get("name", "Crew Bunkhouse")),
+				"accessible": bool(bp.get("accessible", true)),
+				"used": false,
+			})
+	var res_out: Array[Dictionary] = []
+	res_out.resize(save.residents.size())
+	# Pass 1: Bind settled households directly to their assigned bunkhouse building_id if present!
+	for i in save.residents.size():
+		var rid := str((save.residents[i] as Dictionary).get("id", ""))
+		var want_pid := str(hh_bldg.get(rid, ""))
+		if not want_pid.is_empty():
+			for sl in slots:
+				if not bool(sl["used"]) and str(sl["piece_id"]) == want_pid:
+					sl["used"] = true
+					res_out[i] = {"has_bed": bool(sl["accessible"]), "bname": str(sl["name"])}
+					break
+	# Pass 2: Assign remaining residents to remaining slots (preserving index order -> Maren gets fuel dock slot 0!)
+	for i in save.residents.size():
+		if not (res_out[i] as Dictionary).is_empty():
+			continue
+		var assigned := false
+		for sl in slots:
+			if not bool(sl["used"]):
+				sl["used"] = true
+				res_out[i] = {"has_bed": bool(sl["accessible"]), "bname": str(sl["name"])}
+				assigned = true
+				break
+		if not assigned:
+			var bnames: Array = _cached_bed_survey.get("blocked_names", [])
+			res_out[i] = {"has_bed": false, "bname": str(bnames[0]) if not bnames.is_empty() else "Crew Bunkhouse"}
+	return res_out
+
+func _step_bed_accessibility(save) -> void:
+	if save == null:
+		return
+	var b_status := _resident_bed_status(save)
+	for i in mini(save.residents.size(), _crew_nodes.size()):
+		var r: Dictionary = save.residents[i]
+		var cn: Dictionary = _crew_nodes[i]
+		var cid := str(r["id"])
+		var bs: Dictionary = b_status[i] if i < b_status.size() else {"has_bed": false, "bname": "Crew Bunkhouse"}
+		var lost_bed: bool = not bool(bs.get("has_bed", true))
+		var bname := str(bs.get("bname", "Crew Bunkhouse"))
+		var was_blocked := bool(cn.get("bed_blocked", false))
+		var mem: Dictionary = save.person_memory.get(cid, {})
+		var persisted_broken := bool(mem.get("bed_path_broken", false))
+		cn["bed_blocked"] = lost_bed
+		if lost_bed:
+			if not persisted_broken:
+				# Preserve any pre-existing meal short_shift / shift_cause so fixing the bridge never erases missed supper!
+				mem["prev_meal_short"] = bool(r.get("short_shift", false))
+				mem["prev_meal_cause"] = str(r.get("shift_cause", ""))
+				mem["bed_path_broken"] = true
+				mem["broken_bed_name"] = bname
+				save.person_memory[cid] = mem
+				if last_job_msg.is_empty():
+					last_job_msg = "%s: \"Can't reach my bunk at %s — working short shift until the walkway's rebuilt!\"" % [str(r["name"]), bname]
+			r["short_shift"] = true
+			r["shift_cause"] = "Bed path to %s broken — rebuild walkway" % bname
+		elif was_blocked or persisted_broken:
+			# Recover cleanly even after cold reload or sync_residents()!
+			mem["bed_path_broken"] = false
+			mem["bed_path_repaired"] = true
+			var prev_s := bool(mem.get("prev_meal_short", false))
+			var prev_c := str(mem.get("prev_meal_cause", ""))
+			mem.erase("prev_meal_short")
+			mem.erase("prev_meal_cause")
+			save.person_memory[cid] = mem
+			if str(r.get("shift_cause", "")).begins_with("Bed path"):
+				r["short_shift"] = prev_s
+				if prev_c.is_empty():
+					r.erase("shift_cause")
+				else:
+					r["shift_cause"] = prev_c
+			if last_job_msg.is_empty():
+				last_job_msg = "%s: \"Walkway to my bunk's back — ready for a full shift!\"" % str(r["name"])
+
+func _step_shift_clock(clock: float, save, bay_builder, bay_node) -> void:
+	if save == null:
+		return
+	var guard := 0
+	while clock >= float(save.shift_next_clock) and guard < 4:
+		guard += 1
+		save.shift_index = int(save.shift_index) + 1
+		save.shift_next_clock = float(save.shift_next_clock) + SHIFT_SECONDS
+		_resolve_shift_rollover(clock, save, bay_builder, bay_node)
+
+func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void:
+	var n_res: int = (save.residents as Array).size()
+	var acc: int = int(_cached_bed_survey.get("accessible_beds", 0))
+	var blocked: int = int(_cached_bed_survey.get("blocked_beds", 0))
+	var has_kitchen: bool = has_reachable_tavern(bay_builder)
+	# Settled households add +1 basket order every 2 shifts!
+	var hh_extra_meals := 0
+	for hh_raw in save.settled_households:
+		var hh: Dictionary = hh_raw
+		if int(save.shift_index) >= int(hh.get("basket_due_shift", 0)):
+			hh["basket_due_shift"] = int(save.shift_index) + 2
+			hh_extra_meals += 1
+	# Step A: Staffed Tavern kitchen transforms 1 Fish Basket -> 4 meals as needed!
+	var meal_need := maxi(1, n_res + hh_extra_meals)
+	while has_kitchen and int(save.tavern_meals) < meal_need and int(save.fish_baskets) >= 1 and int(save.tavern_meals) <= 32 - MEALS_PER_BASKET:
+		save.fish_baskets -= 1
+		save.tavern_meals = mini(32, int(save.tavern_meals) + MEALS_PER_BASKET)
+	# Step B: Protected first hand + meal allocation for additional workers (ZERO starvation or eviction!)
+	var b_status := _resident_bed_status(save)
+	var meals_served := 0
+	var uncovered := 0
+	for i in n_res:
+		var r: Dictionary = save.residents[i]
+		var has_bed: bool = bool((b_status[i] as Dictionary).get("has_bed", false)) if i < b_status.size() else (i < acc)
+		var cid_r := str(r.get("id", ""))
+		var rmem: Dictionary = save.person_memory.get(cid_r, {})
+		if i == 0:
+			# Protected first dock hand self-provisions when no kitchen yet!
+			if has_kitchen and int(save.tavern_meals) >= 1 and has_bed:
+				save.tavern_meals -= 1
+				meals_served += 1
+				r["short_shift"] = false
+				r.erase("shift_cause")
+			elif not has_bed:
+				r["short_shift"] = true
+				r["shift_cause"] = "Bed path broken — rebuild walkway"
+				rmem["prev_meal_short"] = false
+				rmem["prev_meal_cause"] = ""
+				uncovered += 1
+			else:
+				r["short_shift"] = false
+				r["shift_cause"] = "Self-provisioned (first hand)"
+				if has_kitchen:
+					uncovered += 1
+		else:
+			if has_kitchen and int(save.tavern_meals) >= 1 and has_bed:
+				save.tavern_meals -= 1
+				meals_served += 1
+				r["short_shift"] = false
+				r.erase("shift_cause")
+			else:
+				r["short_shift"] = true
+				uncovered += 1
+				if not has_bed:
+					var m_short := (not has_kitchen) or int(save.tavern_meals) < 1
+					rmem["prev_meal_short"] = m_short
+					rmem["prev_meal_cause"] = ("Short shift — build Slipway Tavern for meals" if not has_kitchen else "Short shift — supper skipped (buy fish baskets)") if m_short else ""
+					r["shift_cause"] = "Bed path broken — rebuild walkway"
+				elif not has_kitchen:
+					r["shift_cause"] = "Short shift — build Slipway Tavern for meals"
+				else:
+					r["shift_cause"] = "Short shift — supper skipped (buy fish baskets)"
+		if not rmem.is_empty():
+			save.person_memory[cid_r] = rmem
+	# Consume settled household extra basket-order meals (every 2 shifts) before spare visitor portions!
+	var hh_served := mini(hh_extra_meals, int(save.tavern_meals)) if has_kitchen else 0
+	if hh_served > 0:
+		save.tavern_meals -= hh_served
+	# Spare meals serve visiting hands (only when Tavern kitchen is actually operating!)
+	last_shift_visitor_meals = mini(2, int(save.tavern_meals)) if has_kitchen else 0
+	if last_shift_visitor_meals > 0:
+		save.tavern_meals -= last_shift_visitor_meals
+	# Step C: Served vs Missed shift streak & Commuter Settlement Offer!
+	var shift_served: bool = (n_res > 0) and has_kitchen and meals_served >= n_res and blocked == 0 and uncovered == 0
+	if shift_served:
+		save.served_shifts_streak = int(save.served_shifts_streak) + 1
+		save.missed_shifts_streak = 0
+		last_shift_summary = "Shift #%d served (%d crew fed, %d visitor portions · streak %d)." % [save.shift_index, meals_served, last_shift_visitor_meals, save.served_shifts_streak]
+		if int(save.served_shifts_streak) >= 2 and n_res < acc:
+			var cur_pc: Dictionary = save.pending_commuter
+			var cur_st := str(cur_pc.get("status", ""))
+			if cur_pc.is_empty() or cur_st == "deferred" or cur_st == "commuter_route":
+				var excl := str(cur_pc.get("id", "")) if cur_st == "commuter_route" else ""
+				var cand := _next_commuter_candidate(save, excl)
+				if not cand.is_empty():
+					save.pending_commuter = {
+						"id": str(cand["id"]),
+						"name": str(cand["name"]),
+						"role": str(cand["role"]),
+						"job": str(cand["job"]),
+						"status": "offered",
+					}
+					last_job_msg = "%s has worked 2 served shifts and asks to settle into a spare bunk! Open [T] to Accept, Defer, or Keep Commuter Route." % str(cand["name"])
+					last_radio_speaker = "nora" if str(cand["id"]) == "commuter_nora" else "porter_bram"
+					last_radio_line = "Two steady suppers and a warm bunk open — mind if I settle in above the slip? Check the Visitor Board [T]."
+	elif n_res > 0:
+		save.served_shifts_streak = 0
+		save.missed_shifts_streak = int(save.missed_shifts_streak) + 1
+		last_shift_summary = "Shift #%d short (%d uncovered · streak missed %d — no eviction)." % [save.shift_index, uncovered, save.missed_shifts_streak]
+		if int(save.missed_shifts_streak) >= 2:
+			if str((save.pending_commuter as Dictionary).get("status", "")) == "offered":
+				save.pending_commuter = {}
+			if last_job_msg.is_empty():
+				last_job_msg = "2 missed shifts — new settlement moves paused & neighbour relief launch covering short shift (existing crew stay!)."
+	# Also ensure fish seller returns cleanly on shift change if away!
+	if fish_seller_state == "away" and clock >= float(save.fish_seller_next_clock) - 5.0:
+		save.fish_seller_next_clock = minf(float(save.fish_seller_next_clock), clock)
+
+func _step_dry_hook_prompt(clock: float, save, forecast: Dictionary, logistics, bay_node, bay_builder) -> void:
+	if save == null or forecast.is_empty():
+		return
+	if not has_resident_id(save, "crew_maren"):
+		return
+	var cur: Dictionary = save.chapters.get("dry_hook", {})
+	var st := str(cur.get("state", "unseen"))
+	if st != "unseen":
+		return
+	# If sheltered cargo ALREADY moved in rain before Maren joined, jump straight to acknowledgement (HARBOUR.md:41)!
+	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
+	var early_m := str(hf.get("early_rain_method", ""))
+	if not early_m.is_empty():
+		on_sheltered_rain_transfer(early_m, clock, save, bay_node, bay_builder)
+		return
+	var rain_soon := bool(forecast.get("forecast_soon", false))
+	var raining := bool(forecast.get("raining", false))
+	var has_work := logistics != null and (not (logistics.links as Array).is_empty() or not (logistics.crane_states as Dictionary).is_empty())
+	var already_sheltered: bool = logistics != null and logistics.has_method("has_sheltered_active_transfer") and bool(logistics.has_sheltered_active_transfer(bay_builder))
+	# If rain is already falling AND the player already built a sheltered line, leave 'unseen' so transfer arrival fires early acknowledgement!
+	if (rain_soon or (raining and not already_sheltered)) and has_work:
+		save.chapters["dry_hook"] = {"state": "active", "method": "", "commissioned_clock": 0.0}
+		last_radio_speaker = "maren"
+		last_radio_line = "Rain squall's making up — exposed hooks slow down in the wet. Roof a pier over a davit or run cargo up a cliff lift in the rain, and I'll keep it moving."
+		if last_job_msg.is_empty():
+			last_job_msg = "Maren: \"Rain squall coming — cover a davit pier or run cargo on a cliff lift in the rain!\""
 
 func _set_resident_clip(cn: Dictionary, clip_name: String, dt: float) -> void:
 	var ap: AnimationPlayer = cn.get("anim", null) as AnimationPlayer
@@ -749,6 +1394,90 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	var clip := "Idle_Loop"
 	if spark_m != null:
 		spark_m.visible = false
+	var r_rec: Dictionary = save.residents[idx] if (save != null and idx < save.residents.size()) else {}
+	var is_short := bool(r_rec.get("short_shift", false)) or bool(cn.get("bed_blocked", false))
+	var spd_scale := 0.65 if is_short else 1.0
+	var raid_alarm := (raids != null and str(raids.state) in ["warning", "raid"])
+
+	# Evening Supper Routine (last 40s of shift when Tavern is built & reachable, unless raid alarm or carrying salvage!)
+	var want_supper := (not raid_alarm) and str(cn.get("carry_res", "")).is_empty() and is_supper_window(clock, save) and has_reachable_tavern(bay_builder)
+	if want_supper:
+		var tav := nearest_reachable_tavern(pos, bay_builder)
+		if not tav.is_empty():
+			var tpos: Vector3 = tav["pos"]
+			cn["stationed"] = false
+			cn["station_piece_id"] = ""
+			if pos.distance_to(tpos) > 3.2:
+				if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(tpos) > 2.5:
+					_assign_path(cn, tpos)
+				cn["state"] = "SUPPER_WALK"
+				cn["task"] = "Walking to Tavern Supper"
+				clip = "Walk_Loop"
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.2 * spd_scale):
+					cn["state"] = "SUPPER"
+			else:
+				cn["state"] = "SUPPER"
+				cn["task"] = "Evening Supper at Tavern"
+				if int(cn.get("last_supper_shift", -1)) != int(save.shift_index):
+					cn["last_supper_shift"] = int(save.shift_index)
+					cn["suppers"] = int(cn.get("suppers", 0)) + 1
+				clip = "Idle_Loop"
+			if crate_m != null:
+				crate_m.visible = false
+			var rig_s: Node3D = cn["node"]
+			if rig_s != null and is_instance_valid(rig_s):
+				rig_s.position = cn["pos"]
+				rig_s.rotation.y = float(cn["yaw"])
+			_set_resident_clip(cn, clip, dt)
+			return
+	elif str(cn.get("state", "")) in ["SUPPER_WALK", "SUPPER"]:
+		cn["state"] = "IDLE"
+		cn["path"] = []
+		cn["path_idx"] = 0
+
+	# Morning Home->Work commute (first MORNING_WALK_S after shift rollover when an accessible bunk exists -> walk via home bunk before work!)
+	var elapsed_shift := clock - (float(save.shift_next_clock) - SHIFT_SECONDS) if save != null else 999.0
+	if (not raid_alarm) and save != null and int(save.shift_index) > 0 and elapsed_shift >= 0.0 and elapsed_shift <= MORNING_WALK_S and int(cn.get("last_home_shift", -1)) != int(save.shift_index) and str(cn.get("carry_res", "")).is_empty():
+		var bunk_list: Array = _cached_bed_survey.get("bunk_positions", [])
+		var home_pos := Vector3.ZERO
+		var home_lbl := ""
+		for bp in bunk_list:
+			if bool(bp.get("accessible", false)) and (str(bp.get("kit_id", "")) == "crew_bunkhouse" or home_lbl.is_empty()):
+				home_pos = bp["pos"]
+				home_lbl = str(bp["name"])
+				if str(bp.get("kit_id", "")) == "crew_bunkhouse":
+					break
+		if not home_lbl.is_empty():
+			if pos.distance_to(home_pos) > 3.2:
+				if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(home_pos) > 2.5:
+					_assign_path(cn, home_pos)
+				cn["state"] = "HOME_WALK"
+				cn["task"] = "Returning to %s" % home_lbl
+				clip = "Walk_Loop"
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.4 * spd_scale):
+					cn["last_home_shift"] = int(save.shift_index)
+					cn["state"] = "IDLE"
+					cn["task"] = "Starting morning shift from %s" % home_lbl
+			else:
+				cn["last_home_shift"] = int(save.shift_index)
+				cn["state"] = "IDLE"
+				cn["task"] = "Leaving %s for shift" % home_lbl
+			if crate_m != null:
+				crate_m.visible = false
+			var rig_h: Node3D = cn["node"]
+			if rig_h != null and is_instance_valid(rig_h):
+				rig_h.position = cn["pos"]
+				rig_h.rotation.y = float(cn["yaw"])
+			_set_resident_clip(cn, clip, dt)
+			return
+		elif str(cn.get("state", "")) == "HOME_WALK":
+			cn["state"] = "IDLE"
+			cn["path"] = []
+			cn["path_idx"] = 0
+	elif str(cn.get("state", "")) == "HOME_WALK":
+		cn["state"] = "IDLE"
+		cn["path"] = []
+		cn["path_idx"] = 0
 
 	# 1) BEACH SALVAGER: A* walk -> finite pile or Public Tide-Catch Rack -> extract 1 real unit (ZERO dup) -> carry to Depot!
 	if job == "salvage":
@@ -790,13 +1519,13 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			clip = "Idle_Loop" if st == "RIDING_LIFT" else "Walk_Loop"
 			if (cn["path"] as Array).is_empty():
 				cn["state"] = "IDLE"
-			elif _follow_path(cn, dt, 4.4):
+			elif _follow_path(cn, dt, 4.4 * spd_scale):
 				cn["state"] = "WORKING"
 				cn["work_timer"] = 0.0
 				cn["task"] = "Gathering Salvage"
 		elif st == "WORKING":
 			clip = "Fixing_Kneeling"
-			cn["work_timer"] = float(cn["work_timer"]) + dt
+			cn["work_timer"] = float(cn["work_timer"]) + dt * spd_scale
 			if float(cn["work_timer"]) >= 2.4:
 				var sid := str(cn.get("source_eid", ""))
 				var mat_k := ""
@@ -850,7 +1579,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			if (cn["path"] as Array).is_empty():
 				# Nav graph rebuilt mid-carry: re-validate route cleanly instead of teleport-depositing!
 				cn["state"] = "BLOCKED_CARRY"
-			elif _follow_path(cn, dt, 3.8):
+			elif _follow_path(cn, dt, 3.8 * spd_scale):
 				cn["state"] = "DELIVERING"
 		elif st == "DELIVERING":
 			clip = "Carry_Idle"
@@ -902,7 +1631,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["state"] = "IDLE"
 			if str(cn["state"]) in ["WALKING", "RIDING_LIFT"]:
 				clip = "Idle_Loop" if str(cn["state"]) == "RIDING_LIFT" else "Walk_Loop"
-				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.8):
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.8 * spd_scale):
 					cn["state"] = "WORKING"
 					cn["work_timer"] = 0.0
 					cn["task"] = "Mending %s" % dname
@@ -910,7 +1639,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				clip = "Fixing_Kneeling"
 				if spark_m != null:
 					spark_m.visible = (int(clock * 8.0) % 2 == 0)
-				cn["work_timer"] = float(cn["work_timer"]) + dt
+				cn["work_timer"] = float(cn["work_timer"]) + dt * spd_scale
 				if float(cn["work_timer"]) >= 2.5:
 					cn["work_timer"] = 0.0
 					dmg_rec["hp"] = mini(dmg_max, int(dmg_rec.get("hp", 50)) + 10)
@@ -941,7 +1670,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["state"] = "IDLE"
 			if str(cn["state"]) in ["WALKING", "RIDING_LIFT"]:
 				clip = "Idle_Loop" if str(cn["state"]) == "RIDING_LIFT" else "Walk_Loop"
-				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.6):
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.6 * spd_scale):
 					cn["state"] = "WORKING"
 					cn["work_timer"] = 0.0
 					cn["task"] = "Assembling %s" % sname
@@ -949,7 +1678,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				clip = "Fixing_Kneeling"
 				if spark_m != null:
 					spark_m.visible = (int(clock * 8.0) % 2 == 0)
-				cn["work_timer"] = float(cn["work_timer"]) + dt
+				cn["work_timer"] = float(cn["work_timer"]) + dt * spd_scale
 				if float(cn["work_timer"]) >= 2.2:
 					cn["work_timer"] = 0.0
 					if logistics != null and float(ready_site.get("assembly_progress", 0.0)) + 0.5 >= 1.0:
@@ -977,7 +1706,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["state"] = "WALKING"
 					cn["task"] = "Returning to %s" % _piece_display_name(wb_q["rec"])
 					clip = "Walk_Loop"
-					if _follow_path(cn, dt, 4.0):
+					if _follow_path(cn, dt, 4.0 * spd_scale):
 						cn["state"] = "WORKING"
 				else:
 					cn["state"] = "WORKING"
@@ -1014,7 +1743,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				cn["station_piece_id"] = ""
 				cn["task"] = "Walking to %s" % rlbl
 				clip = "Walk_Loop"
-				if _follow_path(cn, dt, 4.4):
+				if _follow_path(cn, dt, 4.4 * spd_scale):
 					cn["state"] = "WORKING"
 					cn["stationed"] = true
 					cn["station_piece_id"] = rpid
@@ -1022,7 +1751,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				cn["state"] = "WORKING"
 				cn["stationed"] = true
 				cn["station_piece_id"] = rpid
-				cn["task"] = "Manning %s (+45%%)" % rlbl
+				cn["task"] = ("Manning %s (+25%% short shift)" if is_short else "Manning %s (+45%%)") % rlbl
 				clip = "Idle_Loop"
 			if bool(cn["stationed"]) and save != null:
 				var mem: Dictionary = save.person_memory.get(cid, {})
@@ -1098,7 +1827,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			else:
 				cn["stationed"] = false
 				cn["task"] = "Lookout Patrol"
-				_patrol_wharf(cn, idx, dt, 3.0)
+				_patrol_wharf(cn, idx, dt, 3.0 * spd_scale)
 				clip = "Walk_Loop"
 
 	if crate_m != null:

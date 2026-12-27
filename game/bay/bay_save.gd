@@ -19,6 +19,10 @@ const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
 const CARRIER_UPGRADES := ["broadsides", "hangar_crane"]
+const COMMUTER_STATUSES := ["offered", "deferred", "commuter_route"]
+const DRY_HOOK_STATES := ["unseen", "active", "complete"]
+const DRY_HOOK_METHODS := ["", "covered_davit", "cliff_lift"]
+const SHIFT_SECONDS := 360.0
 const WORLD_LIMIT := 12000.0
 
 var clock := 150.0
@@ -58,7 +62,18 @@ var claimed_outposts: Array[String] = []
 var frontier_claims: Array[String] = []
 var frontier_wrecks_looted: Array[String] = []
 var frontier_havens_cleared: Array[String] = []
-var residents: Array = []   # hired dock crew (P5+)
+var residents: Array = []   # hired dock crew & settled residents (P5+, Sprint 03 unique IDs)
+var fish_baskets := 0       # physical fish baskets bought/bartered from visiting reef fish seller (Sprint 03)
+var tavern_meals := 0       # cooked shift meals in Lantern Tavern kitchen (1 fish basket -> 4 meals)
+var shift_index := 0        # monotonically advancing 6-minute work shift counter (Sprint 03)
+var shift_next_clock := 510.0  # clock time of next shift rollover (Sprint 03)
+var served_shifts_streak := 0  # consecutive fully served shifts with meals & accessible beds (Sprint 03)
+var missed_shifts_streak := 0  # consecutive unserved shifts (2 pauses new moves without eviction)
+var fish_seller_stock := 2     # finite fish baskets remaining on current reef fish-seller visit
+var fish_seller_next_clock := 155.0  # next deterministic reef fish-seller arrival/restock clock
+var pending_commuter: Dictionary = {}  # {id, name, role, job, status} awaiting player consent
+var settled_households: Array = []     # named settled households (1:1 subset of residents)
+var chapters: Dictionary = {}          # persistent fact-based chapter states (e.g. dry_hook)
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
 var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (E2+)
 var sky_harbour_docked := false
@@ -109,6 +124,17 @@ func record() -> Dictionary:
 			"frontier_wrecks_looted": frontier_wrecks_looted.duplicate(),
 			"frontier_havens_cleared": frontier_havens_cleared.duplicate(),
 			"residents": residents.duplicate(true),
+			"fish_baskets": fish_baskets,
+			"tavern_meals": tavern_meals,
+			"shift_index": shift_index,
+			"shift_next_clock": shift_next_clock,
+			"served_shifts_streak": served_shifts_streak,
+			"missed_shifts_streak": missed_shifts_streak,
+			"fish_seller_stock": fish_seller_stock,
+			"fish_seller_next_clock": fish_seller_next_clock,
+			"pending_commuter": pending_commuter.duplicate(true),
+			"settled_households": settled_households.duplicate(true),
+			"chapters": chapters.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
 			"carrier_upgrades": carrier_upgrades.duplicate(),
 			"sky_harbour_docked": sky_harbour_docked,
@@ -739,7 +765,7 @@ func restore(data: Variant) -> bool:
 			var rd: Dictionary = raw_res
 			if not rd.get("id") is String or str(rd["id"]).is_empty() or seen_rids.has(str(rd["id"])):
 				return false
-			if not rd.get("name") is String or not rd.get("role") is String:
+			if not rd.get("name") is String or str(rd["name"]).is_empty() or not rd.get("role") is String:
 				return false
 			var job_s := ""
 			if rd.has("job"):
@@ -765,7 +791,182 @@ func restore(data: Variant) -> bool:
 			var r_out := {"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"]), "job": job_s}
 			if not carry_s.is_empty():
 				r_out["carry_res"] = carry_s
+			if rd.has("settled"):
+				if typeof(rd["settled"]) != TYPE_BOOL:
+					return false
+				if bool(rd["settled"]):
+					r_out["settled"] = true
+			var is_short_r := false
+			if rd.has("short_shift"):
+				if typeof(rd["short_shift"]) != TYPE_BOOL:
+					return false
+				is_short_r = bool(rd["short_shift"])
+				r_out["short_shift"] = is_short_r
+			if rd.has("shift_cause"):
+				if not rd["shift_cause"] is String or str(rd["shift_cause"]).length() > 120:
+					return false
+				var sc_s := str(rd["shift_cause"])
+				if not is_short_r and not sc_s.is_empty() and sc_s != "Self-provisioned (first hand)":
+					return false
+				if not sc_s.is_empty():
+					r_out["shift_cause"] = sc_s
 			res_val.append(r_out)
+	var fb_val := 0
+	if b.has("fish_baskets"):
+		if not _is_whole(b["fish_baskets"]) or int(b["fish_baskets"]) < 0 or int(b["fish_baskets"]) > 64:
+			return false
+		fb_val = int(b["fish_baskets"])
+	var tm_val := 0
+	if b.has("tavern_meals"):
+		if not _is_whole(b["tavern_meals"]) or int(b["tavern_meals"]) < 0 or int(b["tavern_meals"]) > 32:
+			return false
+		tm_val = int(b["tavern_meals"])
+	var sh_idx_val := 0
+	if b.has("shift_index"):
+		if not _is_whole(b["shift_index"]) or int(b["shift_index"]) < 0 or int(b["shift_index"]) > 99999:
+			return false
+		sh_idx_val = int(b["shift_index"])
+	var clk_f := float(d["clock"])
+	var sh_next_val := clk_f + SHIFT_SECONDS
+	if b.has("shift_next_clock"):
+		if not _is_num(b["shift_next_clock"]) or float(b["shift_next_clock"]) < 0.0:
+			return false
+		sh_next_val = float(b["shift_next_clock"])
+		if sh_next_val < clk_f - SHIFT_SECONDS * 2.0 or sh_next_val > clk_f + SHIFT_SECONDS * 2.0:
+			return false
+	var srv_str_val := 0
+	if b.has("served_shifts_streak"):
+		if not _is_whole(b["served_shifts_streak"]) or int(b["served_shifts_streak"]) < 0 or int(b["served_shifts_streak"]) > 9999:
+			return false
+		srv_str_val = int(b["served_shifts_streak"])
+	var mis_str_val := 0
+	if b.has("missed_shifts_streak"):
+		if not _is_whole(b["missed_shifts_streak"]) or int(b["missed_shifts_streak"]) < 0 or int(b["missed_shifts_streak"]) > 9999:
+			return false
+		mis_str_val = int(b["missed_shifts_streak"])
+	if (srv_str_val > 0 and mis_str_val > 0) or srv_str_val > sh_idx_val or mis_str_val > sh_idx_val:
+		return false
+	var fss_val := 2
+	if b.has("fish_seller_stock"):
+		if not _is_whole(b["fish_seller_stock"]) or int(b["fish_seller_stock"]) < 0 or int(b["fish_seller_stock"]) > 4:
+			return false
+		fss_val = int(b["fish_seller_stock"])
+	var fsn_val := clk_f + 5.0
+	if b.has("fish_seller_next_clock"):
+		if not _is_num(b["fish_seller_next_clock"]) or float(b["fish_seller_next_clock"]) < 0.0:
+			return false
+		fsn_val = float(b["fish_seller_next_clock"])
+		if fsn_val > clk_f + 600.0:
+			return false
+	var shh_val: Array = []
+	var seen_hh: Dictionary = {}
+	var res_id_set: Dictionary = {}
+	var settled_res_set: Dictionary = {}
+	for r_chk in res_val:
+		var rcd: Dictionary = r_chk
+		var rcid := str(rcd["id"])
+		res_id_set[rcid] = true
+		if bool(rcd.get("settled", false)):
+			settled_res_set[rcid] = true
+	if b.has("settled_households"):
+		if not b["settled_households"] is Array or (b["settled_households"] as Array).size() > 16:
+			return false
+		for raw_hh in (b["settled_households"] as Array):
+			if not raw_hh is Dictionary:
+				return false
+			var hhd: Dictionary = raw_hh
+			var hhid: Variant = hhd.get("id", "")
+			if not hhid is String or str(hhid).is_empty() or seen_hh.has(str(hhid)):
+				return false
+			if not settled_res_set.has(str(hhid)):
+				return false
+			if not hhd.get("name", "") is String or str(hhd.get("name", "")).is_empty():
+				return false
+			if not hhd.get("role", "") is String or not str(hhd.get("job", "")) in CREW_JOBS:
+				return false
+			if not _is_whole(hhd.get("settled_shift", 0)) or int(hhd.get("settled_shift", 0)) < 0 or int(hhd.get("settled_shift", 0)) > sh_idx_val:
+				return false
+			if not _is_whole(hhd.get("basket_due_shift", 0)) or int(hhd.get("basket_due_shift", 0)) < int(hhd.get("settled_shift", 0)):
+				return false
+			var bid_v: Variant = hhd.get("building_id", "")
+			if not bid_v is String or str(bid_v).length() > 64:
+				return false
+			seen_hh[str(hhid)] = true
+			shh_val.append({
+				"id": str(hhid),
+				"name": str(hhd["name"]),
+				"role": str(hhd["role"]),
+				"job": str(hhd["job"]),
+				"settled_shift": int(hhd.get("settled_shift", 0)),
+				"basket_due_shift": int(hhd.get("basket_due_shift", 0)),
+				"building_id": str(bid_v),
+			})
+	if seen_hh.size() != settled_res_set.size():
+		return false
+	var max_fss := mini(4, 2 + mini(2, shh_val.size()))
+	if fss_val > max_fss:
+		return false
+	var pcom_val: Dictionary = {}
+	if b.has("pending_commuter"):
+		var raw_pc: Variant = b["pending_commuter"]
+		if not raw_pc is Dictionary:
+			return false
+		var pcd: Dictionary = raw_pc
+		if not pcd.is_empty():
+			var pcid: Variant = pcd.get("id", "")
+			if not pcid is String or str(pcid).is_empty() or res_id_set.has(str(pcid)) or seen_hh.has(str(pcid)):
+				return false
+			if not pcd.get("name", "") is String or str(pcd.get("name", "")).is_empty():
+				return false
+			if not pcd.get("role", "") is String or not str(pcd.get("job", "")) in CREW_JOBS:
+				return false
+			var pcst: Variant = pcd.get("status", "offered")
+			if not pcst is String or not str(pcst) in COMMUTER_STATUSES:
+				return false
+			if str(pcst) == "offered" and mis_str_val >= 2:
+				return false
+			pcom_val = {
+				"id": str(pcid),
+				"name": str(pcd["name"]),
+				"role": str(pcd["role"]),
+				"job": str(pcd["job"]),
+				"status": str(pcst),
+			}
+	var chap_val: Dictionary = {}
+	if b.has("chapters"):
+		var raw_ch: Variant = b["chapters"]
+		if not raw_ch is Dictionary or (raw_ch as Dictionary).size() > 16:
+			return false
+		for ch_k in (raw_ch as Dictionary):
+			if not ch_k is String or str(ch_k).is_empty() or str(ch_k).length() > 48:
+				return false
+			var ch_v: Variant = (raw_ch as Dictionary)[ch_k]
+			if not ch_v is Dictionary:
+				return false
+			var chd: Dictionary = ch_v
+			if str(ch_k) == "dry_hook":
+				var dhs: Variant = chd.get("state", "unseen")
+				var dhm: Variant = chd.get("method", "")
+				var dhc: Variant = chd.get("commissioned_clock", 0.0)
+				if not dhs is String or not str(dhs) in DRY_HOOK_STATES:
+					return false
+				if not dhm is String or not str(dhm) in DRY_HOOK_METHODS:
+					return false
+				if not _is_num(dhc) or float(dhc) < 0.0:
+					return false
+				if str(dhs) == "complete":
+					if str(dhm).is_empty() or float(dhc) > clk_f + 0.1:
+						return false
+				else:
+					if not str(dhm).is_empty() or float(dhc) > 0.0:
+						return false
+				chap_val["dry_hook"] = {
+					"state": str(dhs),
+					"method": str(dhm),
+					"commissioned_clock": float(dhc),
+				}
+			else:
+				return false
 	var sr_val: Array = []
 	if b.has("supply_routes"):
 		if not b["supply_routes"] is Array:
@@ -839,6 +1040,17 @@ func restore(data: Variant) -> bool:
 	frontier_wrecks_looted = fw_val
 	frontier_havens_cleared = fh_val
 	residents = res_val
+	fish_baskets = fb_val
+	tavern_meals = tm_val
+	shift_index = sh_idx_val
+	shift_next_clock = sh_next_val
+	served_shifts_streak = srv_str_val
+	missed_shifts_streak = mis_str_val
+	fish_seller_stock = fss_val
+	fish_seller_next_clock = fsn_val
+	pending_commuter = pcom_val
+	settled_households = shh_val
+	chapters = chap_val
 	supply_routes = sr_val
 	carrier_upgrades = cu_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
