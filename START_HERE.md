@@ -1,6 +1,6 @@
 # Slipway & Spire — start here
 
-Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot) spanning Phases A, B, and C: build your home cove in First Light Bay from a derelict slipway to a Tier-5 Sky Harbour docking `310 m CSS Sovereign Dawn`, rig inter-island cableways & outposts, trade across 4 regional biomes, and chart the seeded procedural Frontier beyond the Storm Wall. See [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md) for the locked decisions and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md) for the full sprint roadmap. The archived pilot-adventure build lives at git tag `v-pilot-adventure-final`.
+Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot, deepened under the 27 Dec 2026 **Living Archipelago** track): restore First Light Bay from a neglected slipway into a bustling maritime enterprise, physically load and haul cargo across interconnected settlements, build working docks and rigged transport lines, welcome commuters and crew, and expand up to Tier-5 Sky Harbour docking `310 m CSS Sovereign Dawn`. See [HARBOUR.md](docs/HARBOUR.md), [SPRINTS.md](docs/SPRINTS.md), [BASELINE.md](docs/BASELINE.md), [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md), and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md). The archived pilot-adventure build lives at git tag `v-pilot-adventure-final`.
 
 ## Play
 
