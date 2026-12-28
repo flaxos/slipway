@@ -5,6 +5,8 @@ extends Node3D
 const Palette = preload("res://game/palette.gd")
 const BaySave = preload("res://game/bay/bay_save.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+const BayOutposts = preload("res://game/bay/bay_outposts.gd")
+const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
@@ -1308,6 +1310,8 @@ func _step_shift_clock(clock: float, save, bay_builder, bay_node) -> void:
 		_resolve_shift_rollover(clock, save, bay_builder, bay_node)
 
 func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void:
+	BayOutposts.restock_shift_outposts(save)
+	BaySkyHarbour.restock_shift_buyers(save)
 	var n_res: int = (save.residents as Array).size()
 	var acc: int = int(_cached_bed_survey.get("accessible_beds", 0))
 	var blocked: int = int(_cached_bed_survey.get("blocked_beds", 0))

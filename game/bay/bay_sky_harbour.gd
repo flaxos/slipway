@@ -1,34 +1,114 @@
 extends Node3D
-## Sprint P10 · Tier 5 Sky Harbour & Airship Mooring Mast Operations.
-## When Airship Mooring Mast (#21) is constructed, calls colossal 310 m CSS Sovereign Dawn
-## down from sky patrol to moor cleanly against First Light Bay's sky-mast as a walkable
-## mobile workshop, high-altitude rigging mill, and bulk regional charter freighter (+65 scrip).
+## Living Archipelago · Sprint 08 · A workshop over the bay (Tier 5 Sky Harbour).
+## Replaces P10 instant workshop/charter with:
+##   - Earned Kiln mast plans & bill (4 planks, 3 fittings, 3 brass, 1 silk)
+##   - Grounded Mast Transfer Pad (mast_ground_transfer_pad.glb, cap 4, BayLogistics source)
+##   - Animated 48 m vertical Mast Cargo Lift with pad-full & wind-hold backpressure
+##   - Finite onboard Sky-Workshop stores aboard CSS Sovereign Dawn (airship_deck_workshop.glb)
+##   - Named funded Archipelago Bulk Buyers with visible bulk_buyer_barge.glb, real loading,
+##     transit, handoff, bounded shift budgets, operating fee & itemized trade_receipts
+##   - Multi-berth switching (First Light Mast / Kiln Crown High-Rim Mast / Port Orlov Berth)
+##   - Wind Hold (SkyClock.squall_level > 0.35) & measured low-volume tender comparison
 
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const SkyClock = preload("res://game/sky_clock.gd")
+const Region = preload("res://game/region.gd")
 
-const CHARTER_DURATION := 7.5
-const CHARTER_PAY := 65
 const APPROACH_DURATION := 3.5
+const WORKSHOP_CYCLE_S := 2.0
+const LIFT_CYCLE_S := 1.2
+const CONTRACT_LOAD_S := 2.4
+const CONTRACT_TRANSIT_S := 3.6
+const CONTRACT_HANDOFF_S := 1.0
+const PAD_CAP := 4
+const PAD_HALF_X := 1.77
+const PAD_HALF_Z := 1.49
+const PAD_SCALE := Vector3(0.65, 0.86, 0.65)
+const SQUALL_HOLD_THRESHOLD := 0.35
+const AIRSHIP_DISPATCH_FEE := 10  ## Cash fallback if 0 sealed fuel drums available
+const HOISTABLE_MATS := ["volcanic_ore", "caldera_silk", "scrap", "planks", "fittings", "driftwood", "rope"]
+
+const BERTHS := {
+	"first_light": {
+		"id": "first_light",
+		"name": "First Light Bay Mast",
+		"chapter_method": "first_light_mast",
+		"fixed_mast_pos": Vector3.ZERO,  # Uses player-built airship_mast piece
+		"dock_offset": Vector3(0.0, 26.0, -96.0),
+		"dock_yaw": 0.0,
+		"barge_offset": Vector3(-35.0, 0.0, -26.0),
+	},
+	"kiln_crown": {
+		"id": "kiln_crown",
+		"name": "Kiln Crown High-Rim Mast",
+		"chapter_method": "kiln_crown_mast",
+		"fixed_mast_pos": Vector3(1248.0, 112.6, -542.0),  # Walkable north brow of Kiln Crown Airfield (inside precinct z >= -545, north of runway!)
+		"dock_offset": Vector3(0.0, 26.0, -96.0),
+		"dock_yaw": 0.0,
+		"barge_offset": Vector3(-30.0, -112.4, 240.0),  # Moored in Kiln deep bay below rim
+	},
+	"orlov_berth": {
+		"id": "orlov_berth",
+		"name": "Port Orlov Admiralty Mast",
+		"chapter_method": "orlov_berth",
+		"fixed_mast_pos": Region.ORLOV_MAST,  # Anchored directly to Port Orlov's authored Crown Mast!
+		"dock_offset": Vector3(0.0, 26.0, -96.0),
+		"dock_yaw": 0.0,
+		"barge_offset": Vector3(28.0, -Region.ORLOV_MAST.y + 0.2, 72.0),
+	},
+}
+
+const BERTH_ORDER := ["first_light", "kiln_crown", "orlov_berth"]
 
 const BULK_RECIPES := [
 	{
 		"id": "sky_smelt_bulk",
-		"label": "Sky-Foundry Refit (2 Volcanic Ore + 1 Scrap -> +4 Fittings + 3 Planks)",
+		"label": "Sky-Foundry Refit (2 Volcanic Ore + 1 Scrap -> +4 Fittings + 3 Planks via Mast Lift)",
 		"in": {"volcanic_ore": 2, "scrap": 1},
 		"out": {"fittings": 4, "planks": 3},
+		"spools": 0,
 	},
 	{
 		"id": "sky_rig_bulk",
-		"label": "Spin High-Alt Cordage (2 Caldera Silk -> +4 Cable Spools + 2 Rope)",
+		"label": "Spin High-Alt Cordage (2 Caldera Silk -> +2 Rope + 4 Cable Spools via Mast Lift)",
 		"in": {"caldera_silk": 2},
 		"out": {"rope": 2},
 		"spools": 4,
 	},
 ]
 
-const CHARTER_COST := {"caldera_silk": 1, "volcanic_ore": 1}
+const BULK_BUYERS := [
+	{
+		"id": "orlov_factor",
+		"name": "Factor Ilyana (Port Orlov Bulk Barge)",
+		"short": "Factor Ilyana · Orlov",
+		"items": {"caldera_silk": 1, "volcanic_ore": 1},
+		"base_pay": 65,
+		"shift_budget": 195,
+		"lot_label": "1 Silk + 1 Ore",
+	},
+	{
+		"id": "kiln_syndicate",
+		"name": "Founder Ada (Kiln Bulk Syndicate)",
+		"short": "Founder Ada · Kiln",
+		"items": {"planks": 2, "fittings": 2},
+		"base_pay": 68,
+		"shift_budget": 170,
+		"lot_label": "2 Planks + 2 Fittings",
+	},
+	{
+		"id": "bellwater_factor",
+		"name": "Harbourmaster Taro (Bellwater Barge)",
+		"short": "Harbourmaster Taro · Bellwater",
+		"items": {"driftwood": 4, "rope": 2},
+		"base_pay": 52,
+		"shift_budget": 130,
+		"lot_label": "4 Driftwood + 2 Rope",
+	},
+]
 
 const REFIT_SPECS := {
 	"broadsides": {
@@ -39,11 +119,11 @@ const REFIT_SPECS := {
 	"hangar_crane": {
 		"name": "Port Hangar Gantry Crane",
 		"cost_scrip": 55,
-		"summary": "+25% Bulk Sky Charter payout (81 scrip) & +2 Ironhook vault salvage",
+		"summary": "+25% Bulk Buyer Contract payout & +2 Ironhook vault salvage",
 	},
 }
 
-var dock_state := "patrol"  ## "patrol" | "approaching" | "docked"
+var dock_state := "patrol"  ## "patrol" | "approaching" | "docked" | "wind_hold"
 var approach_t := 0.0
 var _approach_from := Vector3.ZERO
 var _approach_yaw := 0.0
@@ -52,13 +132,186 @@ var charter_active := false
 var charter_progress := 0.0
 var charters_completed := 0
 var last_event_msg := ""
+var pad_changed_flag := false
 
 var _bridge_root: Node3D
 var _hawser_mesh: MeshInstance3D
 var _gangway_mesh: MeshInstance3D
 var _lamp_a: MeshInstance3D
 var _lamp_b: MeshInstance3D
+var _pad_root: Node3D
+var _pad_crate_nodes: Array[MeshInstance3D] = []
+var _pad_label: Label3D
+var _lift_car_root: Node3D
+var _lift_crate_mesh: MeshInstance3D
+var _lift_lamp_mat: StandardMaterial3D
+var _barge_root: Node3D
+var _barge_label: Label3D
+var _remote_mast_root: Node3D
 var _npr = null
+
+static func buyer_spec(buyer_id: String) -> Dictionary:
+	for b in BULK_BUYERS:
+		if str(b["id"]) == buyer_id:
+			return b
+	return BULK_BUYERS[0]
+
+static func is_wind_held(clock: float) -> bool:
+	return SkyClock.squall_level(clock) > SQUALL_HOLD_THRESHOLD
+
+static func ensure_state(save) -> Dictionary:
+	if save == null:
+		return {}
+	if not (save.sky_harbour_state is Dictionary):
+		save.sky_harbour_state = {}
+	var st: Dictionary = save.sky_harbour_state
+	if not st.has("berth_id") or not str(st["berth_id"]) in BERTH_ORDER:
+		st["berth_id"] = "first_light"
+	if not st.has("dock_state"):
+		st["dock_state"] = "docked" if bool(save.sky_harbour_docked) else "patrol"
+	if not st.has("approach_t"):
+		st["approach_t"] = 1.0 if str(st["dock_state"]) == "docked" else 0.0
+	if not st.has("onboard_stores") or not (st["onboard_stores"] is Dictionary):
+		st["onboard_stores"] = {}
+	if not st.has("workshop_job") or not (st["workshop_job"] is Dictionary):
+		st["workshop_job"] = {"active": false, "recipe_id": "", "progress": 0.0, "outputs": [], "spools": 0, "op_id": ""}
+	if not st.has("lift_out_queue") or not (st["lift_out_queue"] is Array):
+		st["lift_out_queue"] = []
+	if not st.has("lift_in_transit") or not (st["lift_in_transit"] is Dictionary):
+		st["lift_in_transit"] = {"active": false, "mat": "", "progress": 0.0, "held_reason": "", "spools": 0}
+	if not st.has("pad_crates") or not (st["pad_crates"] is Array):
+		st["pad_crates"] = []
+	if not st.has("pad_blocked"):
+		st["pad_blocked"] = false
+	if not st.has("pending_spools"):
+		st["pending_spools"] = 0
+	if not st.has("bulk_buyers") or not (st["bulk_buyers"] is Dictionary):
+		st["bulk_buyers"] = {}
+	var bb: Dictionary = st["bulk_buyers"]
+	for bspec in BULK_BUYERS:
+		var bid := str(bspec["id"])
+		if not bb.has(bid) or not (bb[bid] is Dictionary):
+			bb[bid] = {"budget": int(bspec["shift_budget"]), "lots_bought": 0}
+	if not st.has("active_contract") or not (st["active_contract"] is Dictionary):
+		st["active_contract"] = {
+			"active": false, "buyer_id": "", "buyer_name": "", "stage": "idle", "progress": 0.0,
+			"items": {}, "taken_onboard": {}, "gross": 0, "dispatch_fee": 0, "paid_with_drum": false, "op_id": "",
+			"berth_id": str(st["berth_id"]), "wind_held": false, "shift_index": int(save.shift_index),
+		}
+	if not st.has("charters_completed"):
+		st["charters_completed"] = 0
+	if not st.has("last_shift_restocked"):
+		st["last_shift_restocked"] = int(save.shift_index)
+	if not st.has("selected_buyer_id") or not str(st["selected_buyer_id"]) in ["orlov_factor", "kiln_syndicate", "bellwater_factor"]:
+		st["selected_buyer_id"] = "orlov_factor"
+	return st
+
+static func restock_shift_buyers(save) -> void:
+	## Called ONLY on real 6-minute shift rollover — reopening [K] NEVER replenishes buyer budgets!
+	if save == null:
+		return
+	var st := ensure_state(save)
+	if int(st.get("last_shift_restocked", 0)) >= int(save.shift_index):
+		return
+	st["last_shift_restocked"] = int(save.shift_index)
+	var bb: Dictionary = st["bulk_buyers"]
+	for bspec in BULK_BUYERS:
+		var bid := str(bspec["id"])
+		var b_ent: Dictionary = bb.get(bid, {"budget": 0, "lots_bought": 0})
+		b_ent["budget"] = int(bspec["shift_budget"])
+		bb[bid] = b_ent
+
+static func pop_pad_crate(save) -> String:
+	## Called by BayLogistics when a cableway rigged to mast_pad:first_light pulls a physical crate into the yard.
+	if save == null:
+		return ""
+	var st := ensure_state(save)
+	var pad: Array = st["pad_crates"]
+	if pad.is_empty():
+		return ""
+	var mat := str(pad.pop_front())
+	if pad.size() < PAD_CAP:
+		st["pad_blocked"] = false
+	return mat
+
+static func pad_crate_count(save) -> int:
+	if save == null:
+		return 0
+	var st := ensure_state(save)
+	return (st["pad_crates"] as Array).size()
+
+static func receive_onboard_supply(res_id: String, amount: int, save) -> int:
+	## Receives finite cargo (e.g. from an Outpost -> Airship Mast aerial cableway) into Sovereign Dawn's onboard workshop stores!
+	if save == null or amount <= 0 or not save.resources.has(res_id):
+		return 0
+	var st := ensure_state(save)
+	var stores: Dictionary = st["onboard_stores"]
+	stores[res_id] = mini(999, int(stores.get(res_id, 0)) + amount)
+	return int(stores[res_id])
+
+static func total_workshop_and_lift_units(save, res_id: String) -> int:
+	## Conservation audit helper: sums onboard_stores + in-progress workshop outputs + lift_out_queue + lift_in_transit + pad_crates.
+	if save == null:
+		return 0
+	var st := ensure_state(save)
+	var total := int((st["onboard_stores"] as Dictionary).get(res_id, 0))
+	var job: Dictionary = st["workshop_job"]
+	if bool(job.get("active", false)):
+		for jm in (job.get("outputs", []) as Array):
+			if str(jm) == res_id:
+				total += 1
+	for qm in (st["lift_out_queue"] as Array):
+		if str(qm) == res_id:
+			total += 1
+	var lit: Dictionary = st["lift_in_transit"]
+	if bool(lit.get("active", false)) and str(lit.get("mat", "")) == res_id:
+		total += 1
+	for pm in (st["pad_crates"] as Array):
+		if str(pm) == res_id:
+			total += 1
+	return total
+
+static func onboard_stores_summary(save) -> String:
+	if save == null:
+		return "Empty"
+	var st := ensure_state(save)
+	var stores: Dictionary = st["onboard_stores"]
+	var parts: PackedStringArray = []
+	for k in HOISTABLE_MATS:
+		var q := int(stores.get(k, 0))
+		if q > 0:
+			var short_k := "Ore" if k == "volcanic_ore" else ("Silk" if k == "caldera_silk" else str(k).capitalize())
+			parts.append("%d %s" % [q, short_k])
+	for k in stores:
+		if not str(k) in HOISTABLE_MATS and int(stores[k]) > 0:
+			parts.append("%d %s" % [int(stores[k]), str(k).capitalize().replace("_", " ")])
+	return ", ".join(parts) if not parts.is_empty() else "Empty"
+
+static func compare_low_volume_route(save, clock: float) -> Dictionary:
+	## Exact model derived from live simulation constants (APPROACH + LOAD + TRANSIT + HANDOFF vs Harbour Skiff SURGE 12.2 m/s)
+	## on a 1-lot 105 m sheltered cove transfer (20 scrip gross): late Harbour Skiff beats firing up the 310 m Airship!
+	var squall := is_wind_held(clock)
+	var gross := 20
+	var tender_fee := 0
+	var tender_time_s := 105.0 / 12.2
+	var tender_net := gross - tender_fee
+	var airship_fee := AIRSHIP_DISPATCH_FEE
+	var airship_time_s := (APPROACH_DURATION + CONTRACT_LOAD_S + CONTRACT_TRANSIT_S + CONTRACT_HANDOFF_S) + (45.0 if squall else 0.0)
+	var airship_net := gross - airship_fee
+	return {
+		"route": "Sheltered Coastal 1-Lot (105 m · 20 scrip gross)",
+		"squall_active": squall,
+		"tender_cost": tender_fee,
+		"tender_time_s": tender_time_s,
+		"tender_net": tender_net,
+		"tender_scrip_per_min": float(tender_net) * 60.0 / tender_time_s,
+		"airship_cost": airship_fee,
+		"airship_time_s": airship_time_s,
+		"airship_net": airship_net,
+		"airship_scrip_per_min": float(airship_net) * 60.0 / airship_time_s,
+		"airship_wind_blocked": squall,
+		"tender_wins": tender_net > airship_net and tender_time_s < airship_time_s,
+	}
 
 func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
@@ -75,6 +328,10 @@ func setup(npr_pipeline) -> void:
 	brass_m.albedo_color = Palette.BRASS_BRIGHT
 	brass_m.roughness = 0.34
 	brass_m.metallic = 0.65
+
+	var crate_m := StandardMaterial3D.new()
+	crate_m.albedo_color = Color("#b8864e")
+	crate_m.roughness = 0.84
 
 	var glow_m := StandardMaterial3D.new()
 	glow_m.albedo_color = Palette.AMBER_GLOW
@@ -111,13 +368,141 @@ func setup(npr_pipeline) -> void:
 	_lamp_b.material_override = glow_m
 	_bridge_root.add_child(_lamp_b)
 
+	# 2. Sprint 08 · Physical Mast Ground Transfer Pad (mast_ground_transfer_pad.glb + 4 live stacked crate meshes)
+	_pad_root = Node3D.new()
+	_pad_root.name = "MastGroundTransferPad"
+	_pad_root.visible = false
+	add_child(_pad_root)
+	var pad_glb := KitVisuals.build_hero_prop("mast_ground_transfer_pad")
+	if pad_glb == null:
+		pad_glb = Node3D.new()
+		var fb := MeshInstance3D.new()
+		var fbm := BoxMesh.new()
+		fbm.size = Vector3(5.2, 0.30, 4.2)
+		fb.mesh = fbm
+		fb.material_override = timb_m
+		fb.position = Vector3(0.0, 0.15, 0.0)
+		pad_glb.add_child(fb)
+	pad_glb.name = "MastGroundTransferPadGLB"
+	pad_glb.scale = PAD_SCALE
+	_pad_root.add_child(pad_glb)
+	_pad_crate_nodes.clear()
+	var slot_offsets := [
+		Vector3(-0.82, 0.56, -0.64),
+		Vector3(0.82, 0.56, -0.64),
+		Vector3(-0.82, 0.56, 0.64),
+		Vector3(0.82, 0.56, 0.64),
+	]
+	var cm := BoxMesh.new()
+	cm.size = Vector3(0.76, 0.60, 0.76)
+	for off in slot_offsets:
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = cm
+		cmi.material_override = crate_m
+		cmi.position = off as Vector3
+		cmi.visible = false
+		_pad_root.add_child(cmi)
+		_pad_crate_nodes.append(cmi)
+	_pad_label = Label3D.new()
+	_pad_label.name = "MastPadSign"
+	_pad_label.text = "MAST GROUND PAD · 0/4"
+	_pad_label.font_size = 24
+	_pad_label.pixel_size = 0.010
+	_pad_label.outline_size = 8
+	_pad_label.outline_modulate = Color("#12191c")
+	_pad_label.modulate = Color("#ffe394")
+	_pad_label.position = Vector3(0.0, 3.85, 0.0)
+	_pad_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_pad_root.add_child(_pad_label)
+
+	# 3. Sprint 08 · Animated Vertical Mast Cargo Hoist Cage riding the 48 m Mooring Mast spire
+	_lift_car_root = Node3D.new()
+	_lift_car_root.name = "MastCargoLiftCage"
+	_lift_car_root.visible = false
+	add_child(_lift_car_root)
+	var cage_base := MeshInstance3D.new()
+	var cbm := BoxMesh.new()
+	cbm.size = Vector3(1.8, 0.18, 1.8)
+	cage_base.mesh = cbm
+	cage_base.material_override = brass_m
+	_lift_car_root.add_child(cage_base)
+	_lift_crate_mesh = MeshInstance3D.new()
+	_lift_crate_mesh.mesh = cm
+	_lift_crate_mesh.material_override = crate_m
+	_lift_crate_mesh.position = Vector3(0.0, 0.46, 0.0)
+	_lift_car_root.add_child(_lift_crate_mesh)
+	var cage_lamp := MeshInstance3D.new()
+	cage_lamp.mesh = lm
+	_lift_lamp_mat = glow_m.duplicate() as StandardMaterial3D
+	cage_lamp.material_override = _lift_lamp_mat
+	cage_lamp.position = Vector3(0.0, 1.25, 0.0)
+	_lift_car_root.add_child(cage_lamp)
+
+	# 4. Sprint 08 · Named Funded Bulk Buyer Freight Barge (bulk_buyer_barge.glb)
+	_barge_root = Node3D.new()
+	_barge_root.name = "BulkBuyerBarge"
+	_barge_root.visible = false
+	add_child(_barge_root)
+	var barge_glb := KitVisuals.build_hero_prop("bulk_buyer_barge")
+	if barge_glb == null:
+		barge_glb = Node3D.new()
+		var bb := MeshInstance3D.new()
+		var bbm := BoxMesh.new()
+		bbm.size = Vector3(5.6, 1.8, 13.0)
+		bb.mesh = bbm
+		bb.material_override = timb_m
+		bb.position = Vector3(0.0, 0.9, 0.0)
+		barge_glb.add_child(bb)
+	barge_glb.name = "BulkBuyerBargeGLB"
+	_barge_root.add_child(barge_glb)
+	_barge_label = Label3D.new()
+	_barge_label.name = "BulkBuyerSign"
+	_barge_label.text = "BULK BUYER BARGE"
+	_barge_label.font_size = 28
+	_barge_label.pixel_size = 0.015
+	_barge_label.outline_size = 8
+	_barge_label.outline_modulate = Color("#12191c")
+	_barge_label.modulate = Color("#ffe394")
+	_barge_label.position = Vector3(0.0, 7.45, 0.0)
+	_barge_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_barge_root.add_child(_barge_label)
+
+	# 5. Sprint 08 · Physical Remote Mooring Mast for Kiln Crown High-Rim Berth!
+	_remote_mast_root = Node3D.new()
+	_remote_mast_root.name = "KilnCrownRemoteMast"
+	_remote_mast_root.visible = false
+	add_child(_remote_mast_root)
+	var rm_glb := KitVisuals.build_hero_prop("airship_mast")
+	if rm_glb != null:
+		rm_glb.name = "KilnCrownMastGLB"
+		_remote_mast_root.add_child(rm_glb)
+	else:
+		var rmp := MeshInstance3D.new()
+		var rmm := CylinderMesh.new()
+		rmm.top_radius = 1.1
+		rmm.bottom_radius = 2.0
+		rmm.height = 48.0
+		rmp.mesh = rmm
+		rmp.material_override = brass_m
+		rmp.position = Vector3(0.0, 24.0, 0.0)
+		_remote_mast_root.add_child(rmp)
+
 	if _npr != null:
 		_npr.convert_subtree(_bridge_root)
+		_npr.convert_subtree(_pad_root)
+		_npr.convert_subtree(_lift_car_root)
+		_npr.convert_subtree(_barge_root)
+		_npr.convert_subtree(_remote_mast_root)
 
 func has_mast(bay_builder) -> bool:
 	return bay_builder != null and bay_builder.count_with_tag("airship_mast") >= 1
 
-func mast_pos(bay_builder) -> Vector3:
+func active_berth_id(save) -> String:
+	if save == null:
+		return "first_light"
+	return str(ensure_state(save).get("berth_id", "first_light"))
+
+func first_light_mast_pos(bay_builder) -> Vector3:
 	if bay_builder == null:
 		return Vector3.ZERO
 	var arr: Array = bay_builder.pieces_with_tag("airship_mast")
@@ -125,22 +510,107 @@ func mast_pos(bay_builder) -> Vector3:
 		return Vector3.ZERO
 	return arr[0]["pos"] as Vector3
 
-func target_dock_pos(bay_builder) -> Vector3:
-	var mp := mast_pos(bay_builder)
-	# Suspended cleanly 26 m above sea level (envelopes clear surf!) so 51 m dorsal flight deck
-	# kisses the 48 m Mooring Spire boarding boom pointing straight North out First Light Channel!
-	return mp + Vector3(0.0, 26.0, -96.0)
+func mast_pos(bay_builder, save = null) -> Vector3:
+	var bid := active_berth_id(save)
+	if bid != "first_light" and BERTHS.has(bid):
+		return BERTHS[bid]["fixed_mast_pos"] as Vector3
+	return first_light_mast_pos(bay_builder)
 
-func near_mast(pos: Vector3, bay_builder, reach := 9.0) -> bool:
+func _pad_point_floor_y(pt: Vector3, ref_y: float, bay_builder) -> float:
+	var fy := FirstLightBay.walkable_floor_near(pt, ref_y, false)
+	if bay_builder != null and bay_builder.has_method("walkable_floor_at"):
+		var bfy: float = bay_builder.walkable_floor_at(pt, ref_y)
+		if bfy > -100.0 and (fy < -100.0 or absf(bfy - ref_y) < absf(fy - ref_y)):
+			fy = bfy
+	return fy
+
+func _pad_footprint_supported(cand: Vector3, mp: Vector3, bay_builder) -> bool:
+	# Reject Wharf T-Head East Loading Edge / Tier-2 flagpole (lx > 5.0) and West Sea Ladder edge (lx < -6.35)!
+	var lp := cand - FirstLightBay.CENTER
+	if lp.z >= 4.0 and lp.z <= 14.5:
+		if lp.x + PAD_HALF_X > 5.15 or lp.x - PAD_HALF_X < -6.35:
+			return false
+		# Keep clear of the airship_mast's own 5.6 m footprint if centered on T-Head
+		var mlp := mp - FirstLightBay.CENTER
+		if absf(lp.x - mlp.x) < 2.2 and absf(lp.z - mlp.z) < 3.0:
+			return false
+	# Verify center AND all 4 corners of mast_ground_transfer_pad sit on solid dry floor (0.00 m water overhang!)
+	for co in [
+		Vector3.ZERO,
+		Vector3(-PAD_HALF_X, 0.0, -PAD_HALF_Z),
+		Vector3(PAD_HALF_X, 0.0, -PAD_HALF_Z),
+		Vector3(-PAD_HALF_X, 0.0, PAD_HALF_Z),
+		Vector3(PAD_HALF_X, 0.0, PAD_HALF_Z),
+	]:
+		var pt: Vector3 = cand + (co as Vector3)
+		var fy := _pad_point_floor_y(pt, mp.y, bay_builder)
+		if fy < 0.40 or absf(fy - mp.y) > 0.65:
+			return false
+	return true
+
+func ground_pad_pos(bay_builder, _save = null) -> Vector3:
+	## Always anchored to First Light's built Airship Mooring Mast (never relocates when Sovereign Dawn shifts berth!).
+	var mp := first_light_mast_pos(bay_builder)
+	if mp == Vector3.ZERO:
+		return Vector3.ZERO
+	for off in [
+		Vector3(-4.4, 0.0, 4.9),
+		Vector3(4.8, 0.0, 2.4),
+		Vector3(-4.8, 0.0, 2.4),
+		Vector3(0.0, 0.0, 5.2),
+		Vector3(4.8, 0.0, -2.4),
+		Vector3(-4.8, 0.0, -2.4),
+		Vector3(-4.2, 0.0, 3.8),
+	]:
+		var cand: Vector3 = mp + (off as Vector3)
+		if _pad_footprint_supported(cand, mp, bay_builder):
+			var fy := _pad_point_floor_y(cand, mp.y, bay_builder)
+			return Vector3(cand.x, fy, cand.z)
+	return mp + Vector3(-4.4, 0.0, 4.9)
+
+func target_dock_pos(bay_builder, save = null) -> Vector3:
+	var mp := mast_pos(bay_builder, save)
+	var bid := active_berth_id(save)
+	var bspec: Dictionary = BERTHS.get(bid, BERTHS["first_light"])
+	return mp + (bspec["dock_offset"] as Vector3)
+
+func near_active_berth_mast(pos: Vector3, bay_builder, reach := 26.0, save = null) -> bool:
 	if not has_mast(bay_builder):
 		return false
-	var mp := mast_pos(bay_builder)
-	return Vector2(pos.x - mp.x, pos.z - mp.z).length() <= reach
+	var mp := mast_pos(bay_builder, save)
+	if mp != Vector3.ZERO and absf(pos.y - mp.y) <= 12.0 and Vector2(pos.x - mp.x, pos.z - mp.z).length() <= reach:
+		return true
+	if active_berth_id(save) == "first_light":
+		var pp := ground_pad_pos(bay_builder)
+		if pp != Vector3.ZERO and absf(pos.y - pp.y) <= 6.0 and Vector2(pos.x - pp.x, pos.z - pp.z).length() <= reach:
+			return true
+	return false
 
-func charter_payout(save) -> int:
+func near_mast(pos: Vector3, bay_builder, reach := 9.0, save = null) -> bool:
+	if not has_mast(bay_builder):
+		return false
+	if near_active_berth_mast(pos, bay_builder, reach, save):
+		return true
+	var fl_mp := first_light_mast_pos(bay_builder)
+	if fl_mp != Vector3.ZERO and absf(pos.y - fl_mp.y) <= 12.0 and Vector2(pos.x - fl_mp.x, pos.z - fl_mp.z).length() <= reach:
+		return true
+	var pp := ground_pad_pos(bay_builder)
+	return pp != Vector3.ZERO and absf(pos.y - pp.y) <= 6.0 and Vector2(pos.x - pp.x, pos.z - pp.z).length() <= reach
+
+func near_ground_pad(pos: Vector3, bay_builder, reach := 5.8, _save = null) -> bool:
+	if not has_mast(bay_builder):
+		return false
+	var pp := ground_pad_pos(bay_builder)
+	return pp != Vector3.ZERO and absf(pos.y - pp.y) <= 3.0 and Vector2(pos.x - pp.x, pos.z - pp.z).length() <= reach
+
+func charter_payout(save, buyer_id := "") -> int:
+	var bid := buyer_id
+	if bid.is_empty() and save != null:
+		bid = str(ensure_state(save).get("selected_buyer_id", "orlov_factor"))
+	var base := int(buyer_spec(bid).get("base_pay", 65))
 	if save != null and "hangar_crane" in save.carrier_upgrades:
-		return roundi(float(CHARTER_PAY) * 1.25)
-	return CHARTER_PAY
+		return roundi(float(base) * 1.25)
+	return base
 
 func apply_refits(save, fortress) -> void:
 	if save == null or fortress == null:
@@ -168,25 +638,45 @@ func sync_from_save(save, carrier, bay_builder, fortress = null) -> void:
 	if save == null or carrier == null:
 		return
 	apply_refits(save, fortress)
-	if save.sky_harbour_docked and has_mast(bay_builder):
-		dock_state = "docked"
+	var st := ensure_state(save)
+	charters_completed = int(st.get("charters_completed", 0))
+	var ac: Dictionary = st["active_contract"]
+	charter_active = bool(ac.get("active", false))
+	charter_progress = float(ac.get("progress", 0.0))
+	var saved_dock := str(st.get("dock_state", "docked" if save.sky_harbour_docked else "patrol"))
+	if (save.sky_harbour_docked or saved_dock in ["docked", "approaching", "wind_hold"]) and has_mast(bay_builder):
+		dock_state = saved_dock if saved_dock in ["docked", "approaching", "wind_hold"] else "docked"
+		approach_t = float(st.get("approach_t", 1.0 if dock_state == "docked" else 0.0))
 		carrier.external_control = true
-		carrier.pos = target_dock_pos(bay_builder)
-		carrier.yaw = 0.0
-		carrier.speed = 0.0
-		_update_bridge(carrier, bay_builder)
+		var dst := target_dock_pos(bay_builder, save)
+		if dock_state == "docked":
+			carrier.pos = dst
+			carrier.yaw = 0.0
+			carrier.speed = 0.0
+			save.sky_harbour_docked = true
+		else:
+			_approach_from = dst + Vector3(0.0, 90.0, -140.0)
+			_approach_yaw = 0.0
+			var s := approach_t * approach_t * (3.0 - 2.0 * approach_t)
+			carrier.pos = _approach_from.lerp(dst, s)
+			carrier.yaw = 0.0
+			carrier.speed = 0.0
+		_update_bridge(carrier, bay_builder, save)
 	else:
 		dock_state = "patrol"
+		st["dock_state"] = "patrol"
 		save.sky_harbour_docked = false
 		carrier.external_control = false
 		if _bridge_root != null:
 			_bridge_root.visible = false
+	_sync_pad_lift_barge_visuals(save, carrier, bay_builder, float(save.clock))
 
-func call_airship(carrier, bay_builder, save) -> Dictionary:
+func call_airship(carrier, bay_builder, save, clock := 150.0) -> Dictionary:
 	if not has_mast(bay_builder):
-		return {"ok": false, "reason": "Build Airship Mooring Mast [Tab -> Sky Mast] first"}
+		return {"ok": false, "reason": "Build Airship Mooring Mast [Tab -> Sky Mast] first (Kiln plans: 24s)"}
+	var st := ensure_state(save)
 	if dock_state == "docked":
-		return {"ok": false, "reason": "CSS Sovereign Dawn is already moored at First Light Mast"}
+		return {"ok": false, "reason": "CSS Sovereign Dawn is already moored at %s" % str(BERTHS[active_berth_id(save)]["name"])}
 	if dock_state == "approaching":
 		return {"ok": false, "reason": "CSS Sovereign Dawn is closing to mooring alignment"}
 	if carrier == null:
@@ -194,68 +684,299 @@ func call_airship(carrier, bay_builder, save) -> Dictionary:
 	_approach_from = carrier.pos
 	_approach_yaw = carrier.yaw
 	approach_t = 0.0
-	dock_state = "approaching"
+	st["approach_t"] = 0.0
 	carrier.helm_active = false
 	carrier.external_control = true
-	return {"ok": true, "msg": "Hailed CSS Sovereign Dawn — 310 m carrier descending to First Light Mast!"}
+	if is_wind_held(clock):
+		dock_state = "wind_hold"
+		st["dock_state"] = "wind_hold"
+		return {"ok": true, "wind_held": true, "msg": "WIND HOLD: Exposed squall holding CSS Sovereign Dawn clear of %s — will moor automatically once wind eases (sheltered skiff still open)." % str(BERTHS[active_berth_id(save)]["name"])}
+	dock_state = "approaching"
+	st["dock_state"] = "approaching"
+	return {"ok": true, "msg": "Hailed CSS Sovereign Dawn — 310 m carrier descending to %s!" % str(BERTHS[active_berth_id(save)]["name"])}
 
 func release_airship(carrier, save) -> Dictionary:
 	if dock_state == "patrol":
 		return {"ok": false, "reason": "CSS Sovereign Dawn is already out on sky patrol"}
+	var st := ensure_state(save)
+	var lit: Dictionary = st["lift_in_transit"]
+	if bool(lit.get("active", false)):
+		return {"ok": false, "reason": "Cannot cast off while Mast Cargo Lift holds suspended %s crate!" % str(lit.get("mat", "cargo")).capitalize()}
+	var ac: Dictionary = st["active_contract"]
+	if bool(ac.get("active", false)) and str(ac.get("stage", "")) == "loading":
+		return {"ok": false, "reason": "Finish or cancel Bulk Buyer loading before casting off"}
 	dock_state = "patrol"
+	st["dock_state"] = "patrol"
+	st["approach_t"] = 0.0
 	if save != null:
 		save.sky_harbour_docked = false
 	if carrier != null:
 		carrier.external_control = false
 		carrier.target_alt = 265.0
-		carrier.pos.y = maxf(carrier.pos.y, 65.0)
 	if _bridge_root != null:
 		_bridge_root.visible = false
 	return {"ok": true, "msg": "Cast off hawsers! CSS Sovereign Dawn resuming 4-region sky patrol."}
 
-func run_bulk_recipe(recipe_id: String, save) -> Dictionary:
+func change_berth(berth_id: String, carrier, bay_builder, save, clock := 150.0) -> Dictionary:
+	if save == null or not BERTHS.has(berth_id):
+		return {"ok": false, "reason": "Unknown airship berth"}
+	if not has_mast(bay_builder):
+		return {"ok": false, "reason": "Build First Light Airship Mooring Mast before switching berths"}
+	if berth_id == "kiln_crown":
+		var kiln_walked := bool((save.hub_states.get("kiln", {}) as Dictionary).get("crown_lift_walked", false))
+		if not kiln_walked:
+			return {"ok": false, "reason": "Walk Kiln Crown Lift [Z] first to staff Kiln Crown High-Rim Mast"}
+	var st := ensure_state(save)
+	var lit: Dictionary = st["lift_in_transit"]
+	if bool(lit.get("active", false)):
+		return {"ok": false, "reason": "Clear suspended Mast Lift crate before changing berth"}
+	var ac: Dictionary = st["active_contract"]
+	if bool(ac.get("active", false)) and str(ac.get("stage", "")) == "loading":
+		return {"ok": false, "reason": "Finish Bulk Buyer loading before switching berth"}
+	var prev_b := str(st.get("berth_id", "first_light"))
+	if prev_b == berth_id and dock_state == "docked":
+		return {"ok": false, "reason": "Already moored at %s" % str(BERTHS[berth_id]["name"])}
+	st["berth_id"] = berth_id
+	if dock_state in ["docked", "approaching", "wind_hold"] and carrier != null:
+		_approach_from = carrier.pos
+		_approach_yaw = carrier.yaw
+		approach_t = 0.0
+		st["approach_t"] = 0.0
+		save.sky_harbour_docked = false
+		if is_wind_held(clock):
+			dock_state = "wind_hold"
+			st["dock_state"] = "wind_hold"
+			return {"ok": true, "berth_id": berth_id, "wind_held": true, "msg": "Berth set to %s (WIND HOLD until squall clears)." % str(BERTHS[berth_id]["name"])}
+		dock_state = "approaching"
+		st["dock_state"] = "approaching"
+		return {"ok": true, "berth_id": berth_id, "msg": "Shifting CSS Sovereign Dawn berth -> %s!" % str(BERTHS[berth_id]["name"])}
+	return {"ok": true, "berth_id": berth_id, "msg": "Selected Airship Berth: %s (press [1] to hail)." % str(BERTHS[berth_id]["name"])}
+
+func cycle_berth(carrier, bay_builder, save, clock := 150.0) -> Dictionary:
+	var cur := active_berth_id(save)
+	var idx := BERTH_ORDER.find(cur)
+	for step_i in range(1, BERTH_ORDER.size() + 1):
+		var cand: String = str(BERTH_ORDER[(idx + step_i) % BERTH_ORDER.size()])
+		if cand == "kiln_crown" and not bool((save.hub_states.get("kiln", {}) as Dictionary).get("crown_lift_walked", false)):
+			continue
+		if cand != cur:
+			return change_berth(cand, carrier, bay_builder, save, clock)
+	return {"ok": false, "reason": "No alternate staffed mast berth available"}
+
+func cycle_buyer(save) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	var st := ensure_state(save)
+	var cur := str(st.get("selected_buyer_id", "orlov_factor"))
+	var ids := ["orlov_factor", "kiln_syndicate", "bellwater_factor"]
+	var nxt: String = str(ids[(ids.find(cur) + 1) % ids.size()])
+	st["selected_buyer_id"] = nxt
+	var bs := buyer_spec(nxt)
+	var bud := int((st["bulk_buyers"].get(nxt, {}) as Dictionary).get("budget", 0))
+	return {"ok": true, "buyer_id": nxt, "msg": "Selected Bulk Buyer: %s (%s · Budget: %ds)" % [str(bs["short"]), str(bs["lot_label"]), bud]}
+
+func load_onboard_store(res_id: String, qty: int, save, bay_builder) -> Dictionary:
+	## Transfers finite materials from First Light yard up to Sovereign Dawn's onboard Sky-Workshop hopper!
+	if save == null or qty <= 0 or not save.resources.has(res_id):
+		return {"ok": false, "reason": "Invalid material"}
+	if dock_state != "docked" or active_berth_id(save) != "first_light":
+		return {"ok": false, "reason": "Moor CSS Sovereign Dawn at First Light Mast to load yard stores aboard"}
+	var avail := int(save.resources.get(res_id, 0))
+	if avail < qty:
+		return {"ok": false, "reason": "Need %d %s in First Light yard (have %d)" % [qty, res_id.capitalize().replace("_", " "), avail]}
+	save.resources[res_id] = avail - qty
+	var now_amt := receive_onboard_supply(res_id, qty, save)
+	return {"ok": true, "msg": "Hoisted +%d %s into CSS Sovereign Dawn Sky-Workshop stores (%d aboard)." % [qty, res_id.capitalize().replace("_", " "), now_amt]}
+
+func collect_pad_crate(save) -> Dictionary:
+	## Manual [F] pickup at the Mast Ground Transfer Pad — moves 1 physical crate into yard stock and unblocks a full pad!
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	var mat := pop_pad_crate(save)
+	if mat.is_empty():
+		return {"ok": false, "reason": "Mast Ground Transfer Pad is empty (0/%d)" % PAD_CAP}
+	var rk := mat if save.resources.has(mat) else "fittings"
+	save.resources[rk] = mini(99999, int(save.resources[rk]) + 1)
+	pad_changed_flag = true
+	return {"ok": true, "mat": rk, "msg": "Collected +1 %s from Mast Ground Transfer Pad (%d/%d left)." % [rk.capitalize().replace("_", " "), pad_crate_count(save), PAD_CAP]}
+
+func run_bulk_recipe(recipe_id: String, save, bay_builder = null, clock := 150.0) -> Dictionary:
+	## Consumes finite onboard stores (topping up from yard ONLY when moored at First Light), runs the physical
+	## Onboard Sky-Workshop cycle, and queues discrete output crates to descend the 48 m Mast Lift -> Ground Pad!
 	if save == null:
 		return {"ok": false, "reason": "No save"}
 	if dock_state != "docked":
-		return {"ok": false, "reason": "Moor CSS Sovereign Dawn [1] at Mast first to use Sky-Foundry"}
+		return {"ok": false, "reason": "Moor CSS Sovereign Dawn [1] at Mast first to run Onboard Sky-Workshop"}
+	var st := ensure_state(save)
+	var job: Dictionary = st["workshop_job"]
+	if bool(job.get("active", false)):
+		return {"ok": false, "reason": "Onboard Sky-Workshop busy (%d%%) — wait for forge cycle to finish" % roundi(float(job.get("progress", 0.0)) * 100.0)}
+	var at_fl := (active_berth_id(save) == "first_light")
+	var stores: Dictionary = st["onboard_stores"]
 	for rec in BULK_RECIPES:
 		if str(rec["id"]) != recipe_id:
 			continue
 		var ins: Dictionary = rec["in"]
 		for k in ins:
-			if int(save.resources.get(k, 0)) < int(ins[k]):
-				return {"ok": false, "reason": "Need %d %s" % [int(ins[k]), str(k).capitalize().replace("_", " ")]}
+			var need := int(ins[k])
+			var onb := int(stores.get(k, 0))
+			var yard := int(save.resources.get(k, 0)) if at_fl else 0
+			if onb + yard < need:
+				var where_s := "onboard + yard" if at_fl else "onboard stores (load at First Light first!)"
+				return {"ok": false, "reason": "Need %d %s in %s (have %d)" % [need, str(k).capitalize().replace("_", " "), where_s, onb + yard]}
+		# Deduct from finite onboard stores first, then First Light yard stock
 		for k in ins:
-			save.resources[k] = int(save.resources[k]) - int(ins[k])
+			var need := int(ins[k])
+			var onb := int(stores.get(k, 0))
+			var take_onb := mini(onb, need)
+			if take_onb > 0:
+				stores[k] = onb - take_onb
+				if int(stores[k]) <= 0:
+					stores.erase(k)
+			var rem := need - take_onb
+			if rem > 0 and at_fl:
+				save.resources[k] = int(save.resources[k]) - rem
+		var out_crates: Array[String] = []
 		var out_d: Dictionary = rec["out"]
-		var parts: Array[String] = []
 		for ok_k in out_d:
-			var amt := int(out_d[ok_k])
-			save.resources[ok_k] = mini(99999, int(save.resources[ok_k]) + amt)
-			parts.append("+%d %s" % [amt, str(ok_k).capitalize()])
-		var sp := int(rec.get("spools", 0))
-		if sp > 0:
-			save.cable_spools = mini(999, int(save.cable_spools) + sp)
-			parts.append("+%d Spools" % sp)
-		return {"ok": true, "msg": "Sky-Foundry Refit complete: %s" % ", ".join(parts)}
+			for _c in int(out_d[ok_k]):
+				out_crates.append(str(ok_k))
+		var op_id := "sky_work:%s:%d" % [recipe_id, int(save.next_lot_id)]
+		save.next_lot_id = int(save.next_lot_id) + 1
+		st["workshop_job"] = {
+			"active": true,
+			"recipe_id": recipe_id,
+			"progress": 0.0,
+			"outputs": out_crates,
+			"spools": int(rec.get("spools", 0)),
+			"op_id": op_id,
+		}
+		return {"ok": true, "msg": "Started Onboard Sky-Workshop (%s) — %d crates will descend Mast Lift to Ground Pad!" % [recipe_id, out_crates.size()]}
 	return {"ok": false, "reason": "Unknown workshop refit"}
 
-func start_charter(save) -> Dictionary:
+func start_charter(save, clock := 150.0, buyer_id := "") -> Dictionary:
+	## Starts a named, funded Archipelago Bulk Buyer contract with finite shift budget, operating fee,
+	## physical barge loading, transit, and idempotent receipt settlement (ZERO automatic magic payouts!).
 	if save == null:
 		return {"ok": false, "reason": "No save"}
 	if dock_state != "docked":
-		return {"ok": false, "reason": "Moor CSS Sovereign Dawn [1] first to dispatch Bulk Charter"}
-	if charter_active:
-		return {"ok": false, "reason": "Bulk Archipelago Charter already underway"}
-	for k in CHARTER_COST:
-		if int(save.resources.get(k, 0)) < int(CHARTER_COST[k]):
-			return {"ok": false, "reason": "Need 1 Caldera Silk + 1 Volcanic Ore for Bulk Charter"}
-	for k in CHARTER_COST:
-		save.resources[k] = int(save.resources[k]) - int(CHARTER_COST[k])
+		return {"ok": false, "reason": "Moor CSS Sovereign Dawn [1] at Mast first to load Bulk Buyer contract"}
+	var st := ensure_state(save)
+	var ac: Dictionary = st["active_contract"]
+	if bool(ac.get("active", false)):
+		return {"ok": false, "reason": "Bulk Buyer contract with %s already underway (%s)" % [str(ac.get("buyer_name", "buyer")), str(ac.get("stage", ""))]}
+	var bid := buyer_id if not buyer_id.is_empty() else str(st.get("selected_buyer_id", "orlov_factor"))
+	var bspec := buyer_spec(bid)
+	var bb: Dictionary = st["bulk_buyers"]
+	var bent: Dictionary = bb.get(bid, {"budget": 0, "lots_bought": 0})
+	var pay := charter_payout(save, bid)
+	if int(bent.get("budget", 0)) < pay:
+		return {"ok": false, "reason": "%s shift budget spent (%ds left — needs %ds; wait for next shift or switch buyer [9])" % [str(bspec["short"]), int(bent.get("budget", 0)), pay]}
+	var items: Dictionary = bspec["items"]
+	var at_fl := (active_berth_id(save) == "first_light")
+	var stores: Dictionary = st["onboard_stores"]
+	for k in items:
+		var need := int(items[k])
+		var have := int(stores.get(k, 0)) + (int(save.resources.get(k, 0)) if at_fl else 0)
+		if have < need:
+			return {"ok": false, "reason": "Need %s for %s" % [str(bspec["lot_label"]), str(bspec["short"])]}
+	# Honest Airship mooring/dispatch overhead: 1 sealed Fuel Drum OR 10 scrip!
+	var paid_drum := false
+	var fee_cash := 0
+	if int(save.fuel_drums) >= 1:
+		paid_drum = true
+	elif int(save.scrip) >= AIRSHIP_DISPATCH_FEE:
+		fee_cash = AIRSHIP_DISPATCH_FEE
+	else:
+		return {"ok": false, "reason": "Need 1 Fuel Drum or %d scrip airship mooring dispatch fee" % AIRSHIP_DISPATCH_FEE}
+	# Deduct finite cargo + dispatch fee + reserve buyer's funded budget!
+	var taken_onb: Dictionary = {}
+	for k in items:
+		var need := int(items[k])
+		var onb := int(stores.get(k, 0))
+		var take_onb := mini(onb, need)
+		if take_onb > 0:
+			taken_onb[str(k)] = take_onb
+			stores[k] = onb - take_onb
+			if int(stores[k]) <= 0:
+				stores.erase(k)
+		var rem := need - take_onb
+		if rem > 0 and at_fl:
+			save.resources[k] = int(save.resources[k]) - rem
+	if paid_drum:
+		save.fuel_drums -= 1
+	else:
+		save.scrip -= fee_cash
+	bent["budget"] = int(bent["budget"]) - pay
+	bb[bid] = bent
+	var op_id := "sky_bulk:%s:%d" % [bid, int(save.next_lot_id)]
+	save.next_lot_id = int(save.next_lot_id) + 1
+	st["active_contract"] = {
+		"active": true,
+		"buyer_id": bid,
+		"buyer_name": str(bspec["name"]),
+		"stage": "loading",
+		"progress": 0.0,
+		"items": items.duplicate(),
+		"taken_onboard": taken_onb,
+		"gross": pay,
+		"dispatch_fee": fee_cash,
+		"paid_with_drum": paid_drum,
+		"op_id": op_id,
+		"berth_id": active_berth_id(save),
+		"wind_held": is_wind_held(clock),
+		"shift_index": int(save.shift_index),
+	}
 	charter_active = true
 	charter_progress = 0.0
-	var pay: int = charter_payout(save)
-	return {"ok": true, "msg": "Launched Bulk Airship Charter (+%d scrip market settlement in %.0fs)!" % [pay, CHARTER_DURATION]}
+	var fee_txt := "1 Fuel Drum" if paid_drum else "%d scrip" % fee_cash
+	var wh_txt := " (HOLDING IN SQUALL)" if is_wind_held(clock) else ""
+	return {"ok": true, "op_id": op_id, "msg": "Loading %s for %s (+%d gross, %s fee)%s!" % [str(bspec["lot_label"]), str(bspec["short"]), pay, fee_txt, wh_txt]}
+
+func cancel_bulk_contract(save) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	var st := ensure_state(save)
+	var ac: Dictionary = st["active_contract"]
+	if not bool(ac.get("active", false)):
+		return {"ok": false, "reason": "No active Bulk Buyer contract"}
+	if str(ac.get("stage", "")) != "loading":
+		return {"ok": false, "reason": "Barge already under way — wait for handoff"}
+	var items: Dictionary = ac.get("items", {})
+	var taken_onb: Dictionary = ac.get("taken_onboard", {})
+	var contract_berth := str(ac.get("berth_id", "first_light"))
+	for k in items:
+		var tot_k := int(items[k])
+		var back_onb := tot_k if contract_berth != "first_light" else mini(tot_k, int(taken_onb.get(k, 0)))
+		var back_yard := tot_k - back_onb
+		if back_onb > 0:
+			receive_onboard_supply(str(k), back_onb, save)
+		if back_yard > 0 and save.resources.has(k):
+			save.resources[k] = mini(99999, int(save.resources[k]) + back_yard)
+	if bool(ac.get("paid_with_drum", false)):
+		save.fuel_drums = mini(999, int(save.fuel_drums) + 1)
+	else:
+		save.scrip += int(ac.get("dispatch_fee", 0))
+	var bid := str(ac.get("buyer_id", ""))
+	var ac_shift := int(ac.get("shift_index", int(save.shift_index)))
+	if (st["bulk_buyers"] as Dictionary).has(bid) and ac_shift == int(save.shift_index):
+		var bent: Dictionary = st["bulk_buyers"][bid]
+		var max_bud := int(buyer_spec(bid).get("shift_budget", 200))
+		bent["budget"] = mini(max_bud, int(bent.get("budget", 0)) + int(ac.get("gross", 0)))
+		st["bulk_buyers"][bid] = bent
+	ac["active"] = false
+	ac["stage"] = "idle"
+	ac["progress"] = 0.0
+	ac["buyer_id"] = ""
+	ac["buyer_name"] = ""
+	ac["items"] = {}
+	ac["taken_onboard"] = {}
+	ac["gross"] = 0
+	ac["dispatch_fee"] = 0
+	ac["op_id"] = ""
+	charter_active = false
+	charter_progress = 0.0
+	return {"ok": true, "msg": "Cancelled Bulk Buyer loading — cargo, fee & buyer budget restored cleanly."}
 
 func _place_span(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
 	var dir := b - a
@@ -288,14 +1009,14 @@ func _place_cyl_span(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
 	mi.basis = Basis(right, up, fwd)
 	mi.scale = Vector3(1.0, length, 1.0)
 
-func _update_bridge(carrier, bay_builder) -> void:
+func _update_bridge(carrier, bay_builder, save = null) -> void:
 	if _bridge_root == null:
 		return
 	if dock_state != "docked" or not has_mast(bay_builder) or carrier == null:
 		_bridge_root.visible = false
 		return
 	_bridge_root.visible = true
-	var mast_deck := mast_pos(bay_builder) + Vector3(0.0, 48.0, -3.5)
+	var mast_deck := mast_pos(bay_builder, save) + Vector3(0.0, 48.0, -3.5)
 	var carrier_stern: Vector3 = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, Leviathan.DECK_HALF_LEN - 2.0))
 	_place_span(_gangway_mesh, mast_deck, carrier_stern)
 	_place_cyl_span(_hawser_mesh, mast_deck + Vector3(0.0, 1.2, 0.0), carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y - 1.5, Leviathan.DECK_HALF_LEN + 2.0)))
@@ -304,42 +1025,261 @@ func _update_bridge(carrier, bay_builder) -> void:
 	if _lamp_b != null:
 		_lamp_b.position = carrier_stern + Vector3(0.0, 1.2, 0.0)
 
+func _sync_pad_lift_barge_visuals(save, carrier, bay_builder, clock: float) -> void:
+	if save == null:
+		return
+	var built := has_mast(bay_builder)
+	var st := ensure_state(save)
+	var fl_mp := first_light_mast_pos(bay_builder)
+	var pp := ground_pad_pos(bay_builder)
+	var bid_now := active_berth_id(save)
+	if _remote_mast_root != null:
+		var show_rm := built and bid_now == "kiln_crown"
+		_remote_mast_root.visible = show_rm
+		if show_rm:
+			_remote_mast_root.position = BERTHS["kiln_crown"]["fixed_mast_pos"] as Vector3
+	if _pad_root != null:
+		_pad_root.visible = built and pp != Vector3.ZERO
+		if _pad_root.visible:
+			_pad_root.position = pp
+			var pad: Array = st["pad_crates"]
+			for i in _pad_crate_nodes.size():
+				_pad_crate_nodes[i].visible = (i < pad.size())
+			var lit: Dictionary = st["lift_in_transit"]
+			var hr := str(lit.get("held_reason", ""))
+			if _pad_label != null:
+				if hr == "pad_full":
+					_pad_label.text = "MAST GROUND PAD · %d/%d FULL!\nLIFT HELD — RIG CABLE [R] OR PICK UP [F]" % [pad.size(), PAD_CAP]
+					_pad_label.modulate = Color("#ff8866")
+				elif hr == "wind_hold":
+					_pad_label.text = "MAST GROUND PAD · %d/%d\nWIND HOLD — SQUALL ACTIVE" % [pad.size(), PAD_CAP]
+					_pad_label.modulate = Color("#ffba5a")
+				else:
+					_pad_label.text = "MAST GROUND PAD [F / R] · %d/%d CRATES\nSOVEREIGN DAWN -> FIRST LIGHT YARD" % [pad.size(), PAD_CAP]
+					_pad_label.modulate = Color("#ffe394")
+	if _lift_car_root != null:
+		var lit: Dictionary = st["lift_in_transit"]
+		var show_lift := built and bid_now == "first_light" and bool(lit.get("active", false))
+		_lift_car_root.visible = show_lift
+		if show_lift:
+			var top_p := fl_mp + Vector3(0.0, 47.0, -1.8)
+			var bot_p := pp + Vector3(0.0, 1.4, 0.0)
+			var pr := clampf(float(lit.get("progress", 0.0)), 0.0, 1.0)
+			_lift_car_root.position = top_p.lerp(bot_p, pr)
+			var held := not str(lit.get("held_reason", "")).is_empty()
+			if _lift_lamp_mat != null:
+				_lift_lamp_mat.albedo_color = Color("#ff5038") if held else Palette.AMBER_GLOW
+				_lift_lamp_mat.emission = Color("#ff4028") if held else Palette.AMBER_GLOW
+	if _barge_root != null:
+		var ac: Dictionary = st["active_contract"]
+		var show_barge := built and (dock_state == "docked" or bool(ac.get("active", false)))
+		_barge_root.visible = show_barge
+		if show_barge:
+			var b_bid := str(ac.get("berth_id", bid_now)) if (bool(ac.get("active", false)) and not str(ac.get("berth_id", "")).is_empty()) else bid_now
+			var bspec: Dictionary = BERTHS.get(b_bid, BERTHS["first_light"])
+			var b_mp := fl_mp if b_bid == "first_light" else (bspec["fixed_mast_pos"] as Vector3)
+			var base_barge := b_mp + (bspec["barge_offset"] as Vector3)
+			base_barge.y = 0.18 + sin(clock * 1.4) * 0.10
+			if bool(ac.get("active", false)):
+				var ast := str(ac.get("stage", "loading"))
+				var apr := clampf(float(ac.get("progress", 0.0)), 0.0, 1.0)
+				if ast == "in_transit":
+					_barge_root.position = base_barge + Vector3(0.0, 0.0, -apr * 72.0)
+					_barge_root.rotation.y = 0.0
+				elif ast == "handoff":
+					_barge_root.position = base_barge + Vector3(0.0, 0.0, -72.0)
+					_barge_root.rotation.y = 0.25
+				else:
+					_barge_root.position = base_barge
+					_barge_root.rotation.y = 0.0
+				if _barge_label != null:
+					var w_tag := " [WIND HOLD]" if bool(ac.get("wind_held", false)) else ""
+					_barge_label.text = "%s\n%s %d%%%s" % [str(ac.get("buyer_name", "Bulk Buyer")), ast.to_upper(), roundi(apr * 100.0), w_tag]
+			else:
+				_barge_root.position = base_barge
+				_barge_root.rotation.y = 0.12
+				var sb := buyer_spec(str(st.get("selected_buyer_id", "orlov_factor")))
+				var sbud := int((st["bulk_buyers"].get(str(sb["id"]), {}) as Dictionary).get("budget", 0))
+				if _barge_label != null:
+					_barge_label.text = "%s\nREADY FOR BULK CONTRACT · BUDGET %ds" % [str(sb["short"]), sbud]
+
 func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 	last_event_msg = ""
+	pad_changed_flag = false
+	if save == null:
+		return
+	var st := ensure_state(save)
 	if not has_mast(bay_builder):
 		if dock_state != "patrol":
-			release_airship(carrier, save)
+			dock_state = "patrol"
+			st["dock_state"] = "patrol"
+			save.sky_harbour_docked = false
+			if carrier != null:
+				carrier.external_control = false
+		_sync_pad_lift_barge_visuals(save, carrier, bay_builder, clock)
 		return
-	if dock_state == "approaching" and carrier != null:
-		approach_t = minf(1.0, approach_t + dt / APPROACH_DURATION)
-		var s := approach_t * approach_t * (3.0 - 2.0 * approach_t)
-		var dst := target_dock_pos(bay_builder)
+
+	var windy := is_wind_held(clock)
+	# 1. Mooring approach / Wind Hold / Docked hover
+	if dock_state == "wind_hold" and carrier != null:
 		carrier.external_control = true
-		carrier.pos = _approach_from.lerp(dst, s)
-		carrier.yaw = wrapf(_approach_yaw + wrapf(0.0 - _approach_yaw, -PI, PI) * s, -PI, PI)
 		carrier.speed = 0.0
-		if approach_t >= 1.0:
-			dock_state = "docked"
-			if save != null:
+		if not windy:
+			dock_state = "approaching"
+			st["dock_state"] = "approaching"
+			last_event_msg = "Squall eased — CSS Sovereign Dawn resuming approach to %s!" % str(BERTHS[active_berth_id(save)]["name"])
+	elif dock_state == "approaching" and carrier != null:
+		if windy:
+			dock_state = "wind_hold"
+			st["dock_state"] = "wind_hold"
+			st["approach_t"] = approach_t
+			last_event_msg = "WIND HOLD: Exposed squall paused CSS Sovereign Dawn mooring approach."
+		else:
+			approach_t = minf(1.0, approach_t + dt / APPROACH_DURATION)
+			st["approach_t"] = approach_t
+			var s := approach_t * approach_t * (3.0 - 2.0 * approach_t)
+			var dst := target_dock_pos(bay_builder, save)
+			carrier.external_control = true
+			carrier.pos = _approach_from.lerp(dst, s)
+			carrier.yaw = wrapf(_approach_yaw + wrapf(0.0 - _approach_yaw, -PI, PI) * s, -PI, PI)
+			carrier.speed = 0.0
+			if approach_t >= 1.0:
+				dock_state = "docked"
+				st["dock_state"] = "docked"
 				save.sky_harbour_docked = true
-			_update_bridge(carrier, bay_builder)
-			last_event_msg = "CSS Sovereign Dawn moored fast at First Light Mast! [K] Workshop, Charter & Board Deck [5]."
+				_update_bridge(carrier, bay_builder, save)
+				last_event_msg = "CSS Sovereign Dawn moored fast at %s! [K] Workshop, Bulk Buyers & Deck Boarding." % str(BERTHS[active_berth_id(save)]["name"])
 	elif dock_state == "docked" and carrier != null:
-		var dst := target_dock_pos(bay_builder)
+		var dst := target_dock_pos(bay_builder, save)
 		carrier.external_control = true
 		carrier.pos = dst + Vector3(0.0, sin(clock * 0.9) * 0.14, 0.0)
 		carrier.yaw = 0.0
-		_update_bridge(carrier, bay_builder)
+		_update_bridge(carrier, bay_builder, save)
 
-	if charter_active:
-		charter_progress += dt / CHARTER_DURATION
-		if charter_progress >= 1.0:
-			charter_active = false
-			charter_progress = 0.0
-			charters_completed += 1
-			var pay: int = charter_payout(save)
-			if save != null:
-				save.scrip += pay
-				save.trade_income += pay
-				save.record_receipt("sky_harbour", "CSS Sovereign Dawn", {"caldera_silk": 1, "volcanic_ore": 1}, pay, clock)
-			last_event_msg = "Bulk Sky Charter Settled: +%d scrip (%d completed)!" % [pay, charters_completed]
+	# 2. Onboard Sky-Workshop finite processing -> lift_out_queue + pending_spools (waits cleanly aboard when at remote berth until moored at First Light!)
+	var job: Dictionary = st["workshop_job"]
+	if bool(job.get("active", false)):
+		job["progress"] = minf(1.0, float(job.get("progress", 0.0)) + dt / WORKSHOP_CYCLE_S)
+		if float(job["progress"]) >= 1.0:
+			var outs: Array = job.get("outputs", [])
+			var sp_out := int(job.get("spools", 0))
+			var q: Array = st["lift_out_queue"]
+			for om in outs:
+				q.append(str(om))
+			if sp_out > 0:
+				st["pending_spools"] = mini(64, int(st.get("pending_spools", 0)) + sp_out)
+			if active_berth_id(save) == "first_light":
+				last_event_msg = "Onboard Sky-Workshop finished %s — lowering %d crates down Mast Lift!" % [str(job.get("recipe_id", "")), outs.size()]
+			else:
+				last_event_msg = "Onboard Sky-Workshop finished %s at %s — %d crates queued in Mast Lift bay (moor at First Light to lower)!" % [str(job.get("recipe_id", "")), str(BERTHS[active_berth_id(save)]["name"]), outs.size()]
+			job["active"] = false
+			job["progress"] = 0.0
+			job["outputs"] = []
+			job["spools"] = 0
+
+	# 3. Physical 48 m Vertical Mast Cargo Lift -> First Light Mast Ground Transfer Pad (with Wind Hold & Pad-Full Backpressure!)
+	var lit: Dictionary = st["lift_in_transit"]
+	var q_arr: Array = st["lift_out_queue"]
+	var pad: Array = st["pad_crates"]
+	var at_fl_now := (active_berth_id(save) == "first_light")
+	if not bool(lit.get("active", false)) and not q_arr.is_empty() and dock_state == "docked" and at_fl_now:
+		var nxt_m := str(q_arr.pop_front())
+		var take_sp := int(st.get("pending_spools", 0))
+		st["pending_spools"] = 0
+		lit["active"] = true
+		lit["mat"] = nxt_m
+		lit["progress"] = 0.0
+		lit["held_reason"] = "wind_hold" if windy else ""
+		lit["spools"] = take_sp
+	if bool(lit.get("active", false)):
+		if windy:
+			lit["held_reason"] = "wind_hold"
+		else:
+			var next_pr := minf(1.0, float(lit.get("progress", 0.0)) + dt / LIFT_CYCLE_S)
+			lit["progress"] = next_pr
+			if next_pr >= 1.0:
+				if pad.size() >= PAD_CAP or bool(st.get("pad_blocked", false)):
+					lit["held_reason"] = "pad_full"
+					st["pad_blocked"] = true
+				else:
+					pad.append(str(lit["mat"]))
+					var deliv_sp := int(lit.get("spools", 0))
+					if deliv_sp > 0:
+						save.cable_spools = mini(999, int(save.cable_spools) + deliv_sp)
+					lit["active"] = false
+					lit["mat"] = ""
+					lit["progress"] = 0.0
+					lit["held_reason"] = ""
+					lit["spools"] = 0
+					st["pad_blocked"] = (pad.size() >= PAD_CAP)
+					pad_changed_flag = true
+			else:
+				lit["held_reason"] = ""
+	elif pad.size() < PAD_CAP:
+		st["pad_blocked"] = false
+
+	# 4. Named Funded Bulk Buyer Contract (loading -> in_transit -> handoff -> idempotent receipt!)
+	var ac: Dictionary = st["active_contract"]
+	if bool(ac.get("active", false)):
+		var ast := str(ac.get("stage", "loading"))
+		if ast == "loading":
+			ac["wind_held"] = windy
+			if not windy:
+				ac["progress"] = minf(1.0, float(ac.get("progress", 0.0)) + dt / CONTRACT_LOAD_S)
+				if float(ac["progress"]) >= 1.0:
+					ac["stage"] = "in_transit"
+					ac["progress"] = 0.0
+					last_event_msg = "%s loaded — Bulk Barge departing for handoff!" % str(ac.get("buyer_name", "Bulk Buyer"))
+		elif ast == "in_transit":
+			ac["wind_held"] = false
+			ac["progress"] = minf(1.0, float(ac.get("progress", 0.0)) + dt / CONTRACT_TRANSIT_S)
+			if float(ac["progress"]) >= 1.0:
+				ac["stage"] = "handoff"
+				ac["progress"] = 0.0
+		elif ast == "handoff":
+			ac["wind_held"] = false
+			ac["progress"] = minf(1.0, float(ac.get("progress", 0.0)) + dt / CONTRACT_HANDOFF_S)
+			if float(ac["progress"]) >= 1.0:
+				var op_id := str(ac.get("op_id", ""))
+				var pay := int(ac.get("gross", 0))
+				var bname := str(ac.get("buyer_name", "Bulk Buyer"))
+				var items: Dictionary = (ac.get("items", {}) as Dictionary).duplicate()
+				var bid := str(ac.get("buyer_id", "orlov_factor"))
+				if op_id.is_empty() or not save.completed_ops.has(op_id):
+					if not op_id.is_empty():
+						save.completed_ops[op_id] = {"ok": true, "gross": pay, "clock": clock}
+					save.scrip += pay
+					save.trade_income += pay
+					save.record_receipt("sky_harbour", bname, items, pay, clock, op_id)
+					st["charters_completed"] = int(st.get("charters_completed", 0)) + 1
+					charters_completed = int(st["charters_completed"])
+					if (st["bulk_buyers"] as Dictionary).has(bid):
+						var bent: Dictionary = st["bulk_buyers"][bid]
+						bent["lots_bought"] = int(bent.get("lots_bought", 0)) + 1
+						st["bulk_buyers"][bid] = bent
+					var ch_method := str(BERTHS.get(str(ac.get("berth_id", "first_light")), BERTHS["first_light"])["chapter_method"])
+					var wb_ch: Dictionary = save.chapters.get("workshop_over_bay", {})
+					if str(wb_ch.get("state", "unseen")) != "complete":
+						save.chapters["workshop_over_bay"] = {"state": "complete", "method": ch_method, "commissioned_clock": clock}
+				ac["active"] = false
+				ac["stage"] = "idle"
+				ac["progress"] = 0.0
+				ac["buyer_id"] = ""
+				ac["buyer_name"] = ""
+				ac["items"] = {}
+				ac["taken_onboard"] = {}
+				ac["gross"] = 0
+				ac["dispatch_fee"] = 0
+				ac["op_id"] = ""
+				charter_active = false
+				charter_progress = 0.0
+				last_event_msg = "Bulk Handoff Settled by %s: +%d scrip (%d contracts done)!" % [bname, pay, charters_completed]
+		if bool(ac.get("active", false)):
+			charter_active = true
+			var s_idx := 0.0 if str(ac["stage"]) == "loading" else (1.0 if str(ac["stage"]) == "in_transit" else 2.0)
+			charter_progress = clampf((s_idx + float(ac.get("progress", 0.0))) / 3.0, 0.0, 1.0)
+	else:
+		charter_active = false
+		charter_progress = 0.0
+
+	_sync_pad_lift_barge_visuals(save, carrier, bay_builder, clock)

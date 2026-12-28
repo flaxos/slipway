@@ -6,6 +6,7 @@ extends RefCounted
 const DECK_OFFSET_Y := 24.0
 const DECK_HALF_LEN := 88.0   # 176 m runway length along carrier local -Z/+Z
 const DECK_HALF_WID := 16.5   # 33 m flight deck width along carrier local -X/+X
+const WORKSHOP_LOCAL := Vector3(12.2, DECK_OFFSET_Y, 22.0)  # Starboard deck Sky-Workshop (runway x in [-16, +8.3] 100% clear!)
 const CRUISE_SPEED := 14.0    # ~50 km/h stately sky-carrier cruise (easy to match & land on!)
 const QUALIFICATION_PAY := 180
 
@@ -66,6 +67,24 @@ func deck_height_at(world_pos: Vector3) -> float:
 func is_on_deck(world_pos: Vector3) -> bool:
 	var lp := world_to_local(world_pos)
 	return absf(lp.x) <= DECK_HALF_WID + 2.0 and absf(lp.z) <= DECK_HALF_LEN + 2.0 and absf(lp.y - DECK_OFFSET_Y) <= 5.5
+
+func walkable_on_deck(world_pos: Vector3) -> bool:
+	if not is_on_deck(world_pos):
+		return false
+	var lp := world_to_local(world_pos)
+	# Exclude the solid starboard Sky-Workshop cabin interior (open deck bay stays walkable up to x = +9.4!)
+	if lp.x > 9.5 and absf(lp.z - WORKSHOP_LOCAL.z) < 4.5:
+		return false
+	return true
+
+func workshop_world_pos() -> Vector3:
+	return local_to_world(WORKSHOP_LOCAL)
+
+func near_deck_workshop(world_pos: Vector3, reach := 9.5) -> bool:
+	if not is_on_deck(world_pos):
+		return false
+	var lp := world_to_local(world_pos)
+	return Vector2(lp.x - WORKSHOP_LOCAL.x, lp.z - WORKSHOP_LOCAL.z).length() <= reach
 
 func record_touchdown() -> Dictionary:
 	landings_count += 1

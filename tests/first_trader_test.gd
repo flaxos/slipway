@@ -10,6 +10,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
+const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const DT := 0.05
 
 var _capture_dir := ""
@@ -1070,39 +1071,64 @@ func _continue_sky_harbour(scene) -> void:
 		resumed.step_input(DT, {})
 		if resumed.save.resources["volcanic_ore"] >= 3 and resumed.save.resources["caldera_silk"] >= 1 and resumed.save.resources["scrap"] >= 1:
 			break
-	var fit_pre_sky: int = resumed.save.resources["fittings"]
+	# Wait out any passing open-sea squall wind-hold before Mast Lift & Bulk Buyer loading!
+	for _sq_w in 2400:
+		if not BaySkyHarbour.is_wind_held(resumed.clock):
+			break
+		resumed.step_input(DT, {})
 	var scrip_pre_charter: int = resumed.save.scrip
 	var inc_pre_charter: int = resumed.save.trade_income
+	var expected_fee: int = 0 if int(resumed.save.fuel_drums) >= 1 else 10
 	_key(resumed, KEY_K)
-	_key(resumed, KEY_2)  # Sky-Foundry Refit (2 Ore + 1 Scrap -> +4 Fittings + 3 Planks)
-	_check(resumed.save.resources["fittings"] == fit_pre_sky + 4, "Moored Sky-Foundry Refit forged +4 Fittings + 3 Planks")
-	_key(resumed, KEY_4)  # Launch Bulk Archipelago Charter (+65 scrip after 7.5s)
+	# Sprint 08: Hoist yard materials up into Sovereign Dawn's finite onboard workshop stores until >=2 Ore & >=1 Scrap are aboard!
+	for _hoist in 24:
+		var sh_st_h: Dictionary = BaySkyHarbour.ensure_state(resumed.save)
+		var onb_h: Dictionary = sh_st_h["onboard_stores"]
+		if int(onb_h.get("volcanic_ore", 0)) >= 2 and int(onb_h.get("scrap", 0)) >= 1:
+			break
+		_key(resumed, KEY_0)
+	var fit_pre_sky: int = resumed.save.resources["fittings"]
+	var pl_pre_sky: int = resumed.save.resources["planks"]
+	_key(resumed, KEY_2)  # Start finite Sky-Foundry Refit (2 Ore + 1 Scrap -> +4 Fittings + 3 Planks via Mast Lift)
+	_key(resumed, KEY_4)  # Launch Factor Ilyana Bulk Buyer Barge contract (+65 gross, 1 Fuel Drum or 10s fee)
 	_check(resumed.sky_harbour.charter_active, "Bulk Archipelago Charter launched aboard moored CSS Sovereign Dawn")
 	_key(resumed, KEY_5)  # Board Moored 310 m CSS Sovereign Dawn Flight Deck!
 	_check(resumed.mode == "foot" and resumed.pilot_walk.surface_kind == "carrier" and not resumed.sky_harbour_open,
 		"Stepped aboard moored 310 m CSS Sovereign Dawn Flight Deck!")
 
-	# Walk forward along the 310 m flight deck while Bulk Charter settles!
+	# Walk forward along the 310 m flight deck while Bulk Charter & Onboard Sky-Workshop run!
 	var deck_start: Vector3 = resumed.pilot_walk.pos
 	for _walk_d in 30:
 		resumed.step_input(DT, {"walk": 1.0})
 	_check(resumed.pilot_walk.pos.distance_to(deck_start) > 4.0 and resumed.pilot_walk.surface_kind == "carrier",
 		"Walked freely along the moored 310 m CSS Sovereign Dawn flight deck")
-	for _ch_w in 220:
+	for _ch_w in 400:
 		resumed.step_input(DT, {})
-		if resumed.sky_harbour.charters_completed >= 1:
+		if resumed.sky_harbour.charters_completed >= 1 and not bool(BaySkyHarbour.ensure_state(resumed.save)["workshop_job"].get("active", false)):
 			break
-	_check(resumed.sky_harbour.charters_completed >= 1 and resumed.save.scrip == scrip_pre_charter + 65
+	_check(resumed.sky_harbour.charters_completed >= 1 and resumed.save.scrip == scrip_pre_charter + 65 - expected_fee
 		and resumed.save.trade_income == inc_pre_charter + 65 and resumed.save.scrip <= resumed.save.trade_income,
-		"Bulk Sky Charter settled +65 trade-backed scrip (scrip=%d/%d)" % [resumed.save.scrip, resumed.save.trade_income])
+		"Bulk Sky Charter settled +65 trade-backed scrip (net +%d after %ds fee, scrip=%d/%d)" % [
+			65 - expected_fee, expected_fee, resumed.save.scrip, resumed.save.trade_income])
 	await _snap_world(resumed, "07-sovereign-dawn-moored-deck-walk.png",
 		resumed.pilot_walk.pos + Vector3(10.0, 5.5, -14.0), FirstLightBay.CENTER + Vector3(0.0, 14.0, 42.0))
 
-	# Ride Mooring Mast lift back down to First Light Wharf!
+	# Ride Mooring Mast lift back down to First Light Wharf & collect all 7 Sky-Foundry crates from the Mast Ground Pad!
 	_key(resumed, KEY_K)
 	_key(resumed, KEY_5)
 	_check(resumed.pilot_walk.surface_kind == "pontoon" and resumed.walkable_at(resumed.pilot_walk.pos),
 		"Rode Mooring Mast lift safely back to walkable First Light Wharf ground")
+	for _drain in 320:
+		resumed.step_input(DT, {})
+		if BaySkyHarbour.pad_crate_count(resumed.save) > 0:
+			_key(resumed, KEY_K)
+			_key(resumed, KEY_0)
+			_key(resumed, KEY_ESCAPE)
+		var sh_d: Dictionary = BaySkyHarbour.ensure_state(resumed.save)
+		if (sh_d["lift_out_queue"] as Array).is_empty() and not bool((sh_d["lift_in_transit"] as Dictionary).get("active", false)) and BaySkyHarbour.pad_crate_count(resumed.save) == 0:
+			break
+	_check(resumed.save.resources["fittings"] == fit_pre_sky + 4 and resumed.save.resources["planks"] == pl_pre_sky + 3,
+		"Moored Sky-Foundry Refit forged +4 Fittings + 3 Planks via Mast Cargo Lift & Ground Transfer Pad")
 
 	# 12. Final Cold Save & Reload Verification across the ENTIRE Tier 5 Sky Harbour!
 	var final_scrip: int = resumed.save.scrip

@@ -57,7 +57,7 @@ Always use an isolated user-data folder so your real bay save is never touched:
              sprint01_fitting_custody_test sprint02_hook_waits_test sprint03_room_and_phase1_review_test \
              sprint04_cloth_from_wall_test sprint05_caldera_breathes_test \
              sprint06_shared_crossing_and_phase2_review_test shore_traversal_and_clipping_test \
-             sprint07_two_wakes_test; do
+             sprint07_two_wakes_test sprint08_workshop_over_bay_phase3_review_test; do
       ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

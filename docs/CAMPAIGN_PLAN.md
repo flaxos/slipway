@@ -12,7 +12,10 @@ Approved follow-on track turning the verified harbour-builder sandbox (`521ef8b`
   - **Sprint 04 · Cloth from the wall — COMPLETE (14/14 audit GO):** Jack's→Wren's headland chain, sea cave, funicular, drying yard flags, high loom, finite first sample + plank-funded silk lots, quote expiry & diversion, Trading Port hangar & second berth.
   - **Sprint 05 · The caldera breathes — COMPLETE (14/14 audit GO):** Surveyed continuous Kiln caldera amphitheatre, uphill service town & stairs, low west cut + separate southern high slot, Ada's *"The bell below the rim"* (recovered or forged feed-pump casting), finite ore/fuel-drum allocation, and powered steam capstan with hand-crank fallback.
   - **Sprint 06 · The shared crossing + Phase II Review — COMPLETE (14/14 audit GO):** Far Lantern barge streets, direct Shift-1 berth priority choice *"A place on the raft"* + surveyed second pontoon option, Coral Atoll reef tender circuit feeding First Light's fish seller, stock-curve commerce across all 7 commercial hubs (180 s rotating boom retired), Phase II friction log, and single-variable A/B proofs.
-- **Phases III–IV (next ready dependency):** Sprint 07 (*Two wakes*), Sprint 08 (*A workshop over the bay*), Sprint 09 (*The last ferry before the mist*).
+- **Phase III — Run the company and still be a pilot (`feat/living-archipelago-phase3-4`) — COMPLETE (29 Dec 2026):**
+  - **Sprint 07 · Two wakes — COMPLETE (14/14 audit GO):** Exclusive owned hulls, berths, wear & Hangar Maintenance Trestle, finite scheduled regional commerce & pilot exclusivity, walkable Kiln Crown Airfield + cantilevered Crown Lift, and Near/Distant Visibility Parity.
+  - **Sprint 08 · A workshop over the bay + Phase III Review — COMPLETE (14/14 audit GO):** Earned Kiln mast plans & bill, grounded West T-Head Mast Ground Transfer Pad & 48 m Mast Lift with pad-full & wind-hold backpressure, finite onboard Sky-Workshop aboard *CSS Sovereign Dawn*, named funded Bulk Buyer Barges, finite per-shift Outpost Hoppers, multi-berth switching, and zero-cheat beach→Sky Harbour Phase III Review.
+- **Phase IV — A place worth returning to (next ready dependency):** Sprint 09 (*The last ferry before the mist* + Phase IV Review).
 
 ### Prior verified milestone: harbour-builder pivot (24 Dec 2026) — COMPLETE (26–27 Dec 2026)
 

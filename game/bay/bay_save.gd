@@ -31,6 +31,15 @@ const PLACE_RAFT_STATES := ["unseen", "active", "complete"]
 const PLACE_RAFT_METHODS := ["", "ferry", "tender", "second_pontoon"]
 const TWO_WAKES_STATES := ["unseen", "active", "complete"]
 const TWO_WAKES_METHODS := ["", "water_lane", "crown_strip"]
+const WORKSHOP_BAY_STATES := ["unseen", "active", "complete"]
+const WORKSHOP_BAY_METHODS := ["", "first_light_mast", "kiln_crown_mast", "orlov_berth"]
+const SKY_BERTHS := ["first_light", "kiln_crown", "orlov_berth"]
+const SKY_DOCK_STATES := ["patrol", "approaching", "docked", "wind_hold"]
+const BULK_CONTRACT_STAGES := ["idle", "loading", "in_transit", "handoff"]
+const BULK_BUYER_IDS := ["orlov_factor", "kiln_syndicate", "bellwater_factor"]
+const OUTPOST_SITE_IDS := ["outpost_west_cliff", "outpost_east_bluff", "outpost_reef_stack", "outpost_thermal_vent"]
+const SKY_PAD_CAP := 4
+const OUTPOST_SHIFT_CAP := 6
 const ROUTE_STAGES := ["assigned", "loading", "outbound", "holding", "diverted", "berthed", "accepted", "returning", "relieved", "paused"]
 const ROUTE_KINDS := ["water", "crown_strip"]
 const HULL_BERTHS := ["first_light_slip", "first_light_berth2", "wrens_cove", "wrens_crown", "kiln_quay", "kiln_crown", "jacks_yard", "in_flight", "hangar_bay"]
@@ -108,6 +117,8 @@ var supply_routes: Array = [] # AI pilot supply runs (P8+, upgraded Sprint 07 ph
 var hull_states: Dictionary = {} # Sprint 07 per-hull berth, rotations, wear & hangar maintenance
 var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (E2+)
 var sky_harbour_docked := false
+var outpost_stocks: Dictionary = {}      # Sprint 08 finite per-shift Outpost Hopper stocks (site_id -> int 0..6)
+var sky_harbour_state: Dictionary = {}   # Sprint 08 berth, finite onboard stores, workshop job, lift/pad & named bulk buyers
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -174,6 +185,8 @@ func record() -> Dictionary:
 			"hull_states": hull_states.duplicate(true),
 			"carrier_upgrades": carrier_upgrades.duplicate(),
 			"sky_harbour_docked": sky_harbour_docked,
+			"outpost_stocks": outpost_stocks.duplicate(),
+			"sky_harbour_state": sky_harbour_state.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -1228,6 +1241,30 @@ func restore(data: Variant) -> bool:
 					"method": str(twm),
 					"commissioned_clock": float(twc),
 				}
+			elif str(ch_k) == "workshop_over_bay":
+				var wbs: Variant = chd.get("state", "unseen")
+				var wbm: Variant = chd.get("method", "")
+				var wbc: Variant = chd.get("commissioned_clock", 0.0)
+				if not wbs is String or not str(wbs) in WORKSHOP_BAY_STATES:
+					return false
+				if not wbm is String or not str(wbm) in WORKSHOP_BAY_METHODS:
+					return false
+				if not _is_num(wbc) or float(wbc) < 0.0:
+					return false
+				if str(wbs) == "complete":
+					if str(wbm).is_empty() or float(wbc) > clk_f + 0.1:
+						return false
+				elif str(wbs) == "unseen":
+					if not str(wbm).is_empty() or float(wbc) > 0.0:
+						return false
+				else:
+					if float(wbc) > 0.0:
+						return false
+				chap_val["workshop_over_bay"] = {
+					"state": str(wbs),
+					"method": str(wbm),
+					"commissioned_clock": float(wbc),
+				}
 			else:
 				return false
 	if hstates_val.has("far_lantern"):
@@ -1503,6 +1540,248 @@ func restore(data: Variant) -> bool:
 				cu_val.append(str(raw_cu))
 	if b.has("sky_harbour_docked") and typeof(b["sky_harbour_docked"]) != TYPE_BOOL:
 		return false
+	var ostocks_val: Dictionary = {}
+	if b.has("outpost_stocks"):
+		var raw_os: Variant = b["outpost_stocks"]
+		if not raw_os is Dictionary:
+			return false
+		for osk in (raw_os as Dictionary):
+			if not osk is String or not str(osk) in OUTPOST_SITE_IDS:
+				return false
+			var osv: Variant = (raw_os as Dictionary)[osk]
+			if not _is_whole(osv) or int(osv) < 0 or int(osv) > OUTPOST_SHIFT_CAP * 2:
+				return false
+			ostocks_val[str(osk)] = int(osv)
+	var sh_state_val: Dictionary = {}
+	if b.has("sky_harbour_state"):
+		var raw_shs: Variant = b["sky_harbour_state"]
+		if not raw_shs is Dictionary:
+			return false
+		var shsd: Dictionary = raw_shs
+		if not shsd.is_empty():
+			var sh_berth: Variant = shsd.get("berth_id", "first_light")
+			if not sh_berth is String or not str(sh_berth) in SKY_BERTHS:
+				return false
+			var sh_dock: Variant = shsd.get("dock_state", "patrol")
+			if not sh_dock is String or not str(sh_dock) in SKY_DOCK_STATES:
+				return false
+			var sh_appt: Variant = shsd.get("approach_t", 0.0)
+			if not _is_num(sh_appt) or float(sh_appt) < 0.0 or float(sh_appt) > 1.0:
+				return false
+			var sh_stores: Dictionary = {}
+			if shsd.has("onboard_stores"):
+				if not shsd["onboard_stores"] is Dictionary:
+					return false
+				for sk_r in (shsd["onboard_stores"] as Dictionary):
+					if not sk_r is String or not str(sk_r) in RESOURCES:
+						return false
+					var sk_v: Variant = (shsd["onboard_stores"] as Dictionary)[sk_r]
+					if not _is_whole(sk_v) or int(sk_v) < 0 or int(sk_v) > 9999:
+						return false
+					sh_stores[str(sk_r)] = int(sk_v)
+			var sh_job: Dictionary = {"active": false, "recipe_id": "", "progress": 0.0, "outputs": [], "spools": 0, "op_id": ""}
+			if shsd.has("workshop_job"):
+				if not shsd["workshop_job"] is Dictionary:
+					return false
+				var wjd: Dictionary = shsd["workshop_job"]
+				if wjd.has("active") and typeof(wjd["active"]) != TYPE_BOOL:
+					return false
+				var wj_rec: Variant = wjd.get("recipe_id", "")
+				if not wj_rec is String or (not str(wj_rec).is_empty() and not str(wj_rec) in ["sky_smelt_bulk", "sky_rig_bulk"]):
+					return false
+				var wj_pr: Variant = wjd.get("progress", 0.0)
+				if not _is_num(wj_pr) or float(wj_pr) < 0.0 or float(wj_pr) > 1.0:
+					return false
+				var wj_outs: Array[String] = []
+				if wjd.has("outputs"):
+					if not wjd["outputs"] is Array or (wjd["outputs"] as Array).size() > 24:
+						return false
+					for wo in (wjd["outputs"] as Array):
+						if not wo is String or not str(wo) in RESOURCES:
+							return false
+						wj_outs.append(str(wo))
+				if not _is_whole(wjd.get("spools", 0)) or int(wjd.get("spools", 0)) < 0 or int(wjd.get("spools", 0)) > 64:
+					return false
+				if wjd.has("op_id") and not wjd["op_id"] is String:
+					return false
+				var wj_act := bool(wjd.get("active", false))
+				if wj_act and (str(wj_rec).is_empty() or wj_outs.is_empty()):
+					return false
+				sh_job = {
+					"active": wj_act,
+					"recipe_id": str(wj_rec),
+					"progress": float(wj_pr),
+					"outputs": wj_outs,
+					"spools": int(wjd.get("spools", 0)),
+					"op_id": str(wjd.get("op_id", "")),
+				}
+			var sh_q: Array[String] = []
+			if shsd.has("lift_out_queue"):
+				if not shsd["lift_out_queue"] is Array or (shsd["lift_out_queue"] as Array).size() > 48:
+					return false
+				for qm in (shsd["lift_out_queue"] as Array):
+					if not qm is String or not str(qm) in RESOURCES:
+						return false
+					sh_q.append(str(qm))
+			var sh_lit: Dictionary = {"active": false, "mat": "", "progress": 0.0, "held_reason": "", "spools": 0}
+			if shsd.has("lift_in_transit"):
+				if not shsd["lift_in_transit"] is Dictionary:
+					return false
+				var litd: Dictionary = shsd["lift_in_transit"]
+				if litd.has("active") and typeof(litd["active"]) != TYPE_BOOL:
+					return false
+				var lmat: Variant = litd.get("mat", "")
+				if not lmat is String or (not str(lmat).is_empty() and not str(lmat) in RESOURCES):
+					return false
+				var lpr: Variant = litd.get("progress", 0.0)
+				if not _is_num(lpr) or float(lpr) < 0.0 or float(lpr) > 1.0:
+					return false
+				var lhr: Variant = litd.get("held_reason", "")
+				if not lhr is String or not str(lhr) in ["", "pad_full", "wind_hold"]:
+					return false
+				if not _is_whole(litd.get("spools", 0)) or int(litd.get("spools", 0)) < 0 or int(litd.get("spools", 0)) > 64:
+					return false
+				var lit_act := bool(litd.get("active", false))
+				if lit_act and str(lmat).is_empty():
+					return false
+				sh_lit = {
+					"active": lit_act,
+					"mat": str(lmat),
+					"progress": float(lpr),
+					"held_reason": str(lhr),
+					"spools": int(litd.get("spools", 0)),
+				}
+			var sh_pad: Array[String] = []
+			if shsd.has("pad_crates"):
+				if not shsd["pad_crates"] is Array or (shsd["pad_crates"] as Array).size() > SKY_PAD_CAP:
+					return false
+				for pm in (shsd["pad_crates"] as Array):
+					if not pm is String or not str(pm) in RESOURCES:
+						return false
+					sh_pad.append(str(pm))
+			if shsd.has("pad_blocked") and typeof(shsd["pad_blocked"]) != TYPE_BOOL:
+				return false
+			var sh_buyers: Dictionary = {}
+			if shsd.has("bulk_buyers"):
+				if not shsd["bulk_buyers"] is Dictionary:
+					return false
+				for bbk in (shsd["bulk_buyers"] as Dictionary):
+					if not bbk is String or not str(bbk) in BULK_BUYER_IDS:
+						return false
+					var bbdv: Variant = (shsd["bulk_buyers"] as Dictionary)[bbk]
+					if not bbdv is Dictionary:
+						return false
+					var bbd: Dictionary = bbdv
+					if not _is_whole(bbd.get("budget", 0)) or int(bbd.get("budget", 0)) < 0 or int(bbd.get("budget", 0)) > 2000:
+						return false
+					if not _is_whole(bbd.get("lots_bought", 0)) or int(bbd.get("lots_bought", 0)) < 0 or int(bbd.get("lots_bought", 0)) > 999:
+						return false
+					sh_buyers[str(bbk)] = {
+						"budget": int(bbd.get("budget", 0)),
+						"lots_bought": int(bbd.get("lots_bought", 0)),
+					}
+			var sh_ac: Dictionary = {"active": false, "buyer_id": "", "buyer_name": "", "stage": "idle", "progress": 0.0, "items": {}, "taken_onboard": {}, "gross": 0, "dispatch_fee": 0, "paid_with_drum": false, "op_id": "", "berth_id": "first_light", "wind_held": false, "shift_index": sh_idx_val}
+			if shsd.has("active_contract"):
+				if not shsd["active_contract"] is Dictionary:
+					return false
+				var acd: Dictionary = shsd["active_contract"]
+				if acd.has("active") and typeof(acd["active"]) != TYPE_BOOL:
+					return false
+				var ac_bid: Variant = acd.get("buyer_id", "")
+				if not ac_bid is String or (not str(ac_bid).is_empty() and not str(ac_bid) in BULK_BUYER_IDS):
+					return false
+				var ac_bname: Variant = acd.get("buyer_name", "")
+				if not ac_bname is String:
+					return false
+				var ac_st: Variant = acd.get("stage", "idle")
+				if not ac_st is String or not str(ac_st) in BULK_CONTRACT_STAGES:
+					return false
+				var ac_pr: Variant = acd.get("progress", 0.0)
+				if not _is_num(ac_pr) or float(ac_pr) < 0.0 or float(ac_pr) > 1.0:
+					return false
+				var ac_items: Dictionary = {}
+				if acd.has("items"):
+					if not acd["items"] is Dictionary:
+						return false
+					for aik in (acd["items"] as Dictionary):
+						if not aik is String or not str(aik) in CARGO_ITEMS:
+							return false
+						var aiv: Variant = (acd["items"] as Dictionary)[aik]
+						if not _is_whole(aiv) or int(aiv) <= 0 or int(aiv) > 999:
+							return false
+						ac_items[str(aik)] = int(aiv)
+				var ac_onb: Dictionary = {}
+				if acd.has("taken_onboard"):
+					if not acd["taken_onboard"] is Dictionary:
+						return false
+					for oik in (acd["taken_onboard"] as Dictionary):
+						if not oik is String or not str(oik) in CARGO_ITEMS:
+							return false
+						var oiv: Variant = (acd["taken_onboard"] as Dictionary)[oik]
+						if not _is_whole(oiv) or int(oiv) < 0 or int(oiv) > 999:
+							return false
+						if int(oiv) > 0:
+							ac_onb[str(oik)] = int(oiv)
+				if not _is_whole(acd.get("gross", 0)) or int(acd.get("gross", 0)) < 0 or int(acd.get("gross", 0)) > 9999:
+					return false
+				if not _is_whole(acd.get("dispatch_fee", 0)) or int(acd.get("dispatch_fee", 0)) < 0 or int(acd.get("dispatch_fee", 0)) > 999:
+					return false
+				if acd.has("paid_with_drum") and typeof(acd["paid_with_drum"]) != TYPE_BOOL:
+					return false
+				if acd.has("wind_held") and typeof(acd["wind_held"]) != TYPE_BOOL:
+					return false
+				var ac_op: Variant = acd.get("op_id", "")
+				if not ac_op is String:
+					return false
+				var ac_br: Variant = acd.get("berth_id", "first_light")
+				if not ac_br is String or not str(ac_br) in SKY_BERTHS:
+					return false
+				if bool(acd.get("active", false)) and (str(ac_bid).is_empty() or ac_items.is_empty() or int(acd.get("gross", 0)) <= 0 or str(ac_st) == "idle"):
+					return false
+				if not _is_whole(acd.get("shift_index", sh_idx_val)) or int(acd.get("shift_index", sh_idx_val)) < 0 or int(acd.get("shift_index", sh_idx_val)) > sh_idx_val:
+					return false
+				sh_ac = {
+					"active": bool(acd.get("active", false)),
+					"buyer_id": str(ac_bid),
+					"buyer_name": str(ac_bname),
+					"stage": str(ac_st),
+					"progress": float(ac_pr),
+					"items": ac_items,
+					"taken_onboard": ac_onb,
+					"gross": int(acd.get("gross", 0)),
+					"dispatch_fee": int(acd.get("dispatch_fee", 0)),
+					"paid_with_drum": bool(acd.get("paid_with_drum", false)),
+					"op_id": str(ac_op),
+					"berth_id": str(ac_br),
+					"wind_held": bool(acd.get("wind_held", false)),
+					"shift_index": int(acd.get("shift_index", sh_idx_val)),
+				}
+			if not _is_whole(shsd.get("charters_completed", 0)) or int(shsd.get("charters_completed", 0)) < 0 or int(shsd.get("charters_completed", 0)) > 9999:
+				return false
+			if not _is_whole(shsd.get("last_shift_restocked", 0)) or int(shsd.get("last_shift_restocked", 0)) < 0 or int(shsd.get("last_shift_restocked", 0)) > sh_idx_val:
+				return false
+			var sel_b: Variant = shsd.get("selected_buyer_id", "orlov_factor")
+			if not sel_b is String or not str(sel_b) in BULK_BUYER_IDS:
+				return false
+			if not _is_whole(shsd.get("pending_spools", 0)) or int(shsd.get("pending_spools", 0)) < 0 or int(shsd.get("pending_spools", 0)) > 64:
+				return false
+			sh_state_val = {
+				"berth_id": str(sh_berth),
+				"dock_state": str(sh_dock),
+				"approach_t": float(sh_appt),
+				"onboard_stores": sh_stores,
+				"workshop_job": sh_job,
+				"lift_out_queue": sh_q,
+				"lift_in_transit": sh_lit,
+				"pad_crates": sh_pad,
+				"pad_blocked": bool(shsd.get("pad_blocked", false)),
+				"pending_spools": int(shsd.get("pending_spools", 0)),
+				"bulk_buyers": sh_buyers,
+				"active_contract": sh_ac,
+				"charters_completed": int(shsd.get("charters_completed", 0)),
+				"last_shift_restocked": int(shsd.get("last_shift_restocked", 0)),
+				"selected_buyer_id": str(sel_b),
+			}
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -1568,6 +1847,8 @@ func restore(data: Variant) -> bool:
 	hull_states = hs_hull_val
 	carrier_upgrades = cu_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
+	outpost_stocks = ostocks_val
+	sky_harbour_state = sh_state_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

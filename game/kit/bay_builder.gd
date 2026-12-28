@@ -642,10 +642,13 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 	if bay_save != null:
 		var target_kit := ""
 		var hangar_count := 0
+		var mast_count := 0
 		for p_chk in placed:
 			var k_id := str(p_chk.get("kit_id", ""))
 			if k_id == "hangar_slip":
 				hangar_count += 1
+			elif k_id == "airship_mast":
+				mast_count += 1
 			if str(p_chk.get("id", "")) == pid:
 				target_kit = k_id
 		if target_kit == "hangar_slip" and hangar_count <= 1:
@@ -655,6 +658,14 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 			for r_raw in bay_save.supply_routes:
 				if r_raw is Dictionary and not (str((r_raw as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
 					return {"ok": false, "reason": "Cannot remove Hangar while %s is out on an active AI flight!" % str((r_raw as Dictionary).get("craft_id", "aircraft")).capitalize()}
+		if target_kit == "airship_mast" and mast_count <= 1 and bay_save.sky_harbour_state is Dictionary and not (bay_save.sky_harbour_state as Dictionary).is_empty():
+			var shs: Dictionary = bay_save.sky_harbour_state
+			if str(shs.get("dock_state", "patrol")) != "patrol" or bool(bay_save.sky_harbour_docked):
+				return {"ok": false, "reason": "Cast off CSS Sovereign Dawn [K -> 1] before dismantling the Airship Mooring Mast!"}
+			if not (shs.get("pad_crates", []) as Array).is_empty() or not (shs.get("lift_out_queue", []) as Array).is_empty() or bool((shs.get("lift_in_transit", {}) as Dictionary).get("active", false)) or bool((shs.get("workshop_job", {}) as Dictionary).get("active", false)) or int(shs.get("pending_spools", 0)) > 0:
+				return {"ok": false, "reason": "Finish Onboard Sky-Workshop & clear Mast Ground Pad/Lift crates before dismantling the Airship Mooring Mast!"}
+			if bool((shs.get("active_contract", {}) as Dictionary).get("active", false)):
+				return {"ok": false, "reason": "Finish active Bulk Buyer contract before dismantling the Airship Mooring Mast!"}
 	var before := recompute_support(bay_save)
 	var after := recompute_support(bay_save, pid)
 	for p in placed:
