@@ -195,10 +195,20 @@ class _ChartCanvas extends Control:
 			if font != null:
 				draw_string(font, cpx + Vector2(10, -4), clbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#dce6f0"))
 
-		# AI Supply Pilots
-		for ap in data.get("ai_pilots", []):
-			var apx := _world_to_px(ap as Vector3)
-			draw_circle(apx, 3.5, Color("#f2d074"))
+		# AI Supply Pilots (Sprint 07: wake line + callsign + live stage!)
+		for ap_raw in data.get("ai_pilots", []):
+			if ap_raw is Dictionary:
+				var apd: Dictionary = ap_raw
+				var apx := _world_to_px(apd["pos"] as Vector3)
+				var dpx := _world_to_px(apd["dest"] as Vector3)
+				draw_line(apx, dpx, Color("#f2d074", 0.35), 1.2)
+				draw_circle(apx, 4.2, Color("#f2d074"))
+				draw_arc(apx, 6.2, 0.0, TAU, 12, Palette.INK, 1.0)
+				if font != null:
+					draw_string(font, apx + Vector2(8, -3), str(apd.get("label", "AI")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#ffe394"))
+			else:
+				var apx := _world_to_px(ap_raw as Vector3)
+				draw_circle(apx, 3.5, Color("#f2d074"))
 
 		# Corsair Scout / Raid threat pulse
 		for rp in data.get("raiders", []):
@@ -387,12 +397,22 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 					"pos": p["pos"] as Vector3,
 				})
 
-	var ai_pos: Array[Vector3] = []
+	var ai_pos: Array = []
 	if fleet != null:
 		for ap in fleet.ai_pilots:
+			var rt_ap: Dictionary = ap.get("save_ref", {})
 			var n: Node3D = ap.get("node")
-			if n != null and is_instance_valid(n):
-				ai_pos.append(n.position)
+			var p3: Vector3 = n.position if (n != null and is_instance_valid(n)) else fleet._sample_route_pos(rt_ap)
+			var cid_ap := str(ap.get("craft_id", "albatross"))
+			var sp_ap: Dictionary = fleet.spec_for(cid_ap)
+			var st_ap := str(rt_ap.get("stage", "outbound"))
+			var p_nm: String = str(fleet.resident_name_for(save, str(rt_ap.get("pilot_id", ""))))
+			var target_pt: Vector3 = FirstLightBay.CENTER if st_ap == "returning" else (ap.get("dest", p3) as Vector3)
+			ai_pos.append({
+				"pos": p3,
+				"dest": target_pt,
+				"label": "%s (%s) · %s" % [str(sp_ap.get("name", cid_ap)), p_nm, st_ap.to_upper()],
+			})
 
 	var raider_pos: Array[Vector3] = []
 	if raids != null:

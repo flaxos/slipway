@@ -320,7 +320,7 @@ func _build_orlov_market_awnings() -> void:
 		orlov_awnings.append(aw)
 	orlov_exchange_sign = world.place_sign(slip + Vector3(-31.0, 10.6, -19.0), "ORLOV SILK EXCHANGE\nAWNINGS 0/4")
 	orlov_exchange_sign.font_size = 28
-	orlov_exchange_sign.pixel_size = 0.009
+	orlov_exchange_sign.pixel_size = 0.014
 	orlov_exchange_sign.outline_size = 8
 	orlov_exchange_sign.outline_modulate = Color("#12191c")
 

@@ -638,6 +638,23 @@ func evaluate_structural_support(piece: Resource, pos: Vector3, yaw: float, bay_
 func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dictionary:
 	if town_author:
 		return {"ok": true, "reason": ""}
+	# Sprint 07: NEVER allow removing the Twin Seaplane Hangar while a hull is in maintenance or an AI flight is airborne!
+	if bay_save != null:
+		var target_kit := ""
+		var hangar_count := 0
+		for p_chk in placed:
+			var k_id := str(p_chk.get("kit_id", ""))
+			if k_id == "hangar_slip":
+				hangar_count += 1
+			if str(p_chk.get("id", "")) == pid:
+				target_kit = k_id
+		if target_kit == "hangar_slip" and hangar_count <= 1:
+			for h_k in bay_save.hull_states:
+				if bool((bay_save.hull_states[h_k] as Dictionary).get("in_maintenance", false)):
+					return {"ok": false, "reason": "Cannot remove Hangar while %s is up on the Maintenance Trestle!" % str(h_k).capitalize()}
+			for r_raw in bay_save.supply_routes:
+				if r_raw is Dictionary and not (str((r_raw as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
+					return {"ok": false, "reason": "Cannot remove Hangar while %s is out on an active AI flight!" % str((r_raw as Dictionary).get("craft_id", "aircraft")).capitalize()}
 	var before := recompute_support(bay_save)
 	var after := recompute_support(bay_save, pid)
 	for p in placed:

@@ -29,6 +29,11 @@ const BELL_RIM_STATES := ["unseen", "active", "complete"]
 const BELL_RIM_METHODS := ["", "towed_casting", "local_casting"]
 const PLACE_RAFT_STATES := ["unseen", "active", "complete"]
 const PLACE_RAFT_METHODS := ["", "ferry", "tender", "second_pontoon"]
+const TWO_WAKES_STATES := ["unseen", "active", "complete"]
+const TWO_WAKES_METHODS := ["", "water_lane", "crown_strip"]
+const ROUTE_STAGES := ["assigned", "loading", "outbound", "holding", "diverted", "berthed", "accepted", "returning", "relieved", "paused"]
+const ROUTE_KINDS := ["water", "crown_strip"]
+const HULL_BERTHS := ["first_light_slip", "first_light_berth2", "wrens_cove", "wrens_crown", "kiln_quay", "kiln_crown", "jacks_yard", "in_flight", "hangar_bay"]
 const RAFT_PRIORITIES := ["unassigned", "ferry", "tender"]
 const CASTING_STATES := ["floating", "towed", "delivered", "stored_stock"]
 const CAPSTAN_CHARGES_PER_DRUM := 12
@@ -99,7 +104,8 @@ var reef_circuit: Dictionary = {       # live Atoll Reef & First Light fish-sell
 	"last_reef_clock": 150.0,
 	"delay_cycle": -1,
 }
-var supply_routes: Array = [] # AI pilot supply runs (P8+)
+var supply_routes: Array = [] # AI pilot supply runs (P8+, upgraded Sprint 07 physical journeys)
+var hull_states: Dictionary = {} # Sprint 07 per-hull berth, rotations, wear & hangar maintenance
 var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (E2+)
 var sky_harbour_docked := false
 var peaceful_harbour := false
@@ -165,6 +171,7 @@ func record() -> Dictionary:
 			"kiln_tow": kiln_tow.duplicate(true),
 			"reef_circuit": reef_circuit.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
+			"hull_states": hull_states.duplicate(true),
 			"carrier_upgrades": carrier_upgrades.duplicate(),
 			"sky_harbour_docked": sky_harbour_docked,
 		},
@@ -241,6 +248,8 @@ func restore(data: Variant) -> bool:
 		if owned_val.is_empty():
 			owned_val.append("albatross")
 	if not d.get("craft_id") in CRAFT_IDS:
+		return false
+	if d.has("owned_craft") and not str(d["craft_id"]) in owned_val:
 		return false
 	var craft_v: Variant = d.get("craft")
 	if not craft_v is Dictionary:
@@ -574,6 +583,8 @@ func restore(data: Variant) -> bool:
 				"locked_quote": clean_lq,
 			}
 			if str(hid_k) == "wrens" or hd.has("silk_lots") or hd.has("sample_claimed"):
+				if hd.has("crown_walked") and typeof(hd["crown_walked"]) != TYPE_BOOL:
+					return false
 				clean_hs["sample_claimed"] = bool(hd.get("sample_claimed", false))
 				clean_hs["silk_lots"] = sl_val
 				clean_hs["weavers_active"] = int(hd.get("weavers_active", 2))
@@ -581,11 +592,15 @@ func restore(data: Variant) -> bool:
 				clean_hs["shifts_since_repair"] = int(hd.get("shifts_since_repair", 0))
 				clean_hs["reserved_silk"] = expected_rsilk
 				clean_hs["refurbished"] = bool(hd.get("refurbished", false))
+				clean_hs["crown_walked"] = bool(hd.get("crown_walked", false))
 			if str(hid_k) == "kiln" or hd.has("pump_repaired") or hd.has("ore_bins"):
+				if hd.has("crown_lift_walked") and typeof(hd["crown_lift_walked"]) != TYPE_BOOL:
+					return false
 				clean_hs["pump_repaired"] = bool(hd.get("pump_repaired", false))
 				clean_hs["ore_bins"] = int(hd.get("ore_bins", 2))
 				clean_hs["fuel_divert"] = bool(hd.get("fuel_divert", false))
 				clean_hs["fuel_hulk_drums"] = int(hd.get("fuel_hulk_drums", 2))
+				clean_hs["crown_lift_walked"] = bool(hd.get("crown_lift_walked", false))
 			if str(hid_k) == "orlov" or hd.has("awnings_built") or hd.has("specialty_lots"):
 				clean_hs["awnings_built"] = int(hd.get("awnings_built", 0))
 				clean_hs["specialty_lots"] = int(hd.get("specialty_lots", 2))
@@ -1189,6 +1204,30 @@ func restore(data: Variant) -> bool:
 					"method": str(prm),
 					"commissioned_clock": float(prc),
 				}
+			elif str(ch_k) == "two_wakes":
+				var tws: Variant = chd.get("state", "unseen")
+				var twm: Variant = chd.get("method", "")
+				var twc: Variant = chd.get("commissioned_clock", 0.0)
+				if not tws is String or not str(tws) in TWO_WAKES_STATES:
+					return false
+				if not twm is String or not str(twm) in TWO_WAKES_METHODS:
+					return false
+				if not _is_num(twc) or float(twc) < 0.0:
+					return false
+				if str(tws) == "complete":
+					if str(twm).is_empty() or float(twc) > clk_f + 0.1:
+						return false
+				elif str(tws) == "unseen":
+					if not str(twm).is_empty() or float(twc) > 0.0:
+						return false
+				else:
+					if float(twc) > 0.0:
+						return false
+				chap_val["two_wakes"] = {
+					"state": str(tws),
+					"method": str(twm),
+					"commissioned_clock": float(twc),
+				}
 			else:
 				return false
 	if hstates_val.has("far_lantern"):
@@ -1255,22 +1294,204 @@ func restore(data: Variant) -> bool:
 			"last_reef_clock": float(lrc_v),
 			"delay_cycle": int(rcd.get("delay_cycle", -1)),
 		}
-	var sr_val: Array = []
-	if b.has("supply_routes"):
-		if not b["supply_routes"] is Array:
+	var hs_hull_val: Dictionary = {}
+	var seen_maint_crew: Dictionary = {}
+	var maint_craft_set: Dictionary = {}
+	if b.has("hull_states"):
+		var raw_hs_h: Variant = b["hull_states"]
+		if not raw_hs_h is Dictionary:
 			return false
+		for hk in (raw_hs_h as Dictionary):
+			if not hk is String or not str(hk) in CRAFT_IDS or not str(hk) in owned_val:
+				return false
+			var hdv: Variant = (raw_hs_h as Dictionary)[hk]
+			if not hdv is Dictionary:
+				return false
+			var hdd: Dictionary = hdv
+			var berth_s: Variant = hdd.get("berth_id", "first_light_slip" if str(hk) == str(d["craft_id"]) else "first_light_berth2")
+			if not berth_s is String or not str(berth_s) in HULL_BERTHS:
+				return false
+			if not _is_whole(hdd.get("rotations", 0)) or int(hdd.get("rotations", 0)) < 0 or int(hdd.get("rotations", 0)) > 999:
+				return false
+			if hdd.has("service_due") and typeof(hdd["service_due"]) != TYPE_BOOL:
+				return false
+			if hdd.has("in_maintenance") and typeof(hdd["in_maintenance"]) != TYPE_BOOL:
+				return false
+			var ml_v: Variant = hdd.get("maint_left_s", 0.0)
+			if not _is_num(ml_v) or float(ml_v) < 0.0 or float(ml_v) > 60.0:
+				return false
+			var lp_v: Variant = hdd.get("last_pilot_id", "")
+			if not lp_v is String or str(lp_v).length() > 64:
+				return false
+			var mc_v: Variant = hdd.get("maint_crew_id", "")
+			if not mc_v is String or str(mc_v).length() > 64:
+				return false
+			var in_m := bool(hdd.get("in_maintenance", false))
+			if not in_m and (float(ml_v) > 0.01 or not str(mc_v).is_empty()):
+				return false
+			if in_m:
+				if str(hk) == str(d["craft_id"]):
+					return false
+				maint_craft_set[str(hk)] = true
+				if not str(mc_v).is_empty():
+					if not res_id_set.has(str(mc_v)) or seen_maint_crew.has(str(mc_v)):
+						return false
+					seen_maint_crew[str(mc_v)] = true
+			var rot_i := int(hdd.get("rotations", 0))
+			var sd_b := bool(hdd.get("service_due", rot_i >= 3))
+			if rot_i >= 3 and not sd_b:
+				return false
+			hs_hull_val[str(hk)] = {
+				"berth_id": str(berth_s),
+				"rotations": rot_i,
+				"service_due": sd_b,
+				"in_maintenance": in_m,
+				"maint_left_s": float(ml_v),
+				"last_pilot_id": str(lp_v),
+				"maint_crew_id": str(mc_v),
+			}
+	var sr_val: Array = []
+	var seen_sr_craft: Dictionary = {}
+	if b.has("supply_routes"):
+		if not b["supply_routes"] is Array or (b["supply_routes"] as Array).size() > 8:
+			return false
+		var seen_sr_pilot: Dictionary = {}
 		for raw_sr in b["supply_routes"]:
 			if not raw_sr is Dictionary:
 				return false
 			var srd: Dictionary = raw_sr
-			if not srd.get("craft_id") in CRAFT_IDS or not srd.get("hub_id") is String:
+			var cid_sr: Variant = srd.get("craft_id")
+			var hid_sr: Variant = srd.get("hub_id")
+			if not cid_sr is String or not str(cid_sr) in CRAFT_IDS or not str(cid_sr) in owned_val:
+				return false
+			if not hid_sr is String or not str(hid_sr) in ["jacks", "wrens", "kiln", "crown_express"]:
+				return false
+			if not _is_num(srd.get("progress", 0.0)):
+				return false
+			var prog_sr := float(srd.get("progress", 0.0))
+			if prog_sr < 0.0 or prog_sr > 1.0:
+				return false
+			# Legacy v1 unpaid route migration (SPRINTS.md:33): convert unbacked pre-S7 routes into paused rebookings with zero free goods!
+			var is_legacy_unpaid := (not srd.has("stage")) and (not srd.has("outbound_cargo")) and (not bool(srd.get("fuel_paid", false)))
+			var stage_s := "paused" if is_legacy_unpaid else str(srd.get("stage", "outbound" if prog_sr < 0.5 else "returning"))
+			if not stage_s in ROUTE_STAGES:
+				return false
+			var rkind_s := str(srd.get("route_kind", "crown_strip" if str(hid_sr) == "crown_express" else "water"))
+			if not rkind_s in ROUTE_KINDS:
+				return false
+			var orig_s := str(srd.get("origin_id", "wrens_crown" if rkind_s == "crown_strip" else "first_light"))
+			if orig_s.length() > 48:
+				return false
+			var pid_sr: Variant = srd.get("pilot_id", "")
+			if not pid_sr is String or str(pid_sr).length() > 64:
+				return false
+			if not str(pid_sr).is_empty() and not res_id_set.has(str(pid_sr)):
+				return false
+			var rpid_sr: Variant = srd.get("relief_pilot_id", "")
+			if not rpid_sr is String or str(rpid_sr).length() > 64:
+				return false
+			if not str(rpid_sr).is_empty() and not res_id_set.has(str(rpid_sr)):
+				return false
+			var is_active_sr := not (stage_s in ["paused", "relieved"])
+			if is_active_sr:
+				if str(cid_sr) == str(d["craft_id"]):
+					return false
+				if seen_sr_craft.has(str(cid_sr)):
+					return false
+				seen_sr_craft[str(cid_sr)] = true
+				if maint_craft_set.has(str(cid_sr)):
+					return false
+				if not str(pid_sr).is_empty():
+					if seen_sr_pilot.has(str(pid_sr)) or seen_maint_crew.has(str(pid_sr)):
+						return false
+					seen_sr_pilot[str(pid_sr)] = true
+			var clean_out_c: Dictionary = {}
+			if srd.has("outbound_cargo"):
+				if not srd["outbound_cargo"] is Dictionary:
+					return false
+				for ok_k in (srd["outbound_cargo"] as Dictionary):
+					var oqv: Variant = (srd["outbound_cargo"] as Dictionary)[ok_k]
+					if not ok_k is String or not str(ok_k) in CARGO_ITEMS or not _is_whole(oqv) or int(oqv) < 0 or int(oqv) > 32:
+						return false
+					if int(oqv) > 0:
+						clean_out_c[str(ok_k)] = int(oqv)
+			var clean_ret_c: Dictionary = {}
+			if srd.has("return_cargo"):
+				if not srd["return_cargo"] is Dictionary:
+					return false
+				for rk_k in (srd["return_cargo"] as Dictionary):
+					var rqv: Variant = (srd["return_cargo"] as Dictionary)[rk_k]
+					if not rk_k is String or not str(rk_k) in CARGO_ITEMS or not _is_whole(rqv) or int(rqv) < 0 or int(rqv) > 32:
+						return false
+					if int(rqv) > 0:
+						clean_ret_c[str(rk_k)] = int(rqv)
+			if not _is_whole(srd.get("reserved_scrip", 0)) or int(srd.get("reserved_scrip", 0)) < 0 or int(srd.get("reserved_scrip", 0)) > 9999:
+				return false
+			if not _is_whole(srd.get("fuel_cash", 0)) or int(srd.get("fuel_cash", 0)) < 0 or int(srd.get("fuel_cash", 0)) > 99:
+				return false
+			if not _is_whole(srd.get("pilot_share", 0)) or int(srd.get("pilot_share", 0)) < 0 or int(srd.get("pilot_share", 0)) > 500:
+				return false
+			if not _is_whole(srd.get("min_home_stock", 0)) or int(srd.get("min_home_stock", 0)) < 0 or int(srd.get("min_home_stock", 0)) > 999:
+				return false
+			if not _is_whole(srd.get("max_buy_price", 0)) or int(srd.get("max_buy_price", 0)) < 0 or int(srd.get("max_buy_price", 0)) > 999:
+				return false
+			if not _is_whole(srd.get("min_margin", 0)) or int(srd.get("min_margin", 0)) < -500 or int(srd.get("min_margin", 0)) > 999:
+				return false
+			if not _is_num(srd.get("stage_t", 0.0)) or float(srd.get("stage_t", 0.0)) < 0.0 or float(srd.get("stage_t", 0.0)) > 1.0:
+				return false
+			if not _is_num(srd.get("elapsed_s", 0.0)) or float(srd.get("elapsed_s", 0.0)) < 0.0 or float(srd.get("elapsed_s", 0.0)) > 3600.0:
+				return false
+			if not _is_num(srd.get("express_window_s", 0.0)) or float(srd.get("express_window_s", 0.0)) < 0.0 or float(srd.get("express_window_s", 0.0)) > 600.0:
+				return false
+			if not _is_num(srd.get("created_clock", 0.0)) or float(srd.get("created_clock", 0.0)) < 0.0 or float(srd.get("created_clock", 0.0)) > clk_f + 0.1:
+				return false
+			for bkey in ["fuel_paid", "used_drum", "aborted", "standing", "settled_hub", "settled_home", "saw_player_wake"]:
+				if srd.has(bkey) and typeof(srd[bkey]) != TYPE_BOOL:
+					return false
+			var div_h: Variant = srd.get("divert_hub_id", "")
+			if not div_h is String or (not str(div_h).is_empty() and not str(div_h) in ["first_light", "crown_express"] and NeighbourHubs._by_id(str(div_h)).is_empty()):
+				return false
+			var pr_s: Variant = "Legacy unpaid route — review & rebook at Hangar" if is_legacy_unpaid else srd.get("pause_reason", "")
+			var lop_s: Variant = srd.get("leg_op_id", "")
+			if not pr_s is String or str(pr_s).length() > 160 or not lop_s is String or str(lop_s).length() > 80:
 				return false
 			sr_val.append({
-				"id": str(srd.get("id", "sr_1")),
-				"craft_id": str(srd["craft_id"]),
-				"hub_id": str(srd["hub_id"]),
-				"progress": clampf(float(srd.get("progress", 0.0)), 0.0, 1.0),
+				"id": str(srd.get("id", "sr_%d" % (sr_val.size() + 1))),
+				"craft_id": str(cid_sr),
+				"hub_id": str(hid_sr),
+				"origin_id": orig_s,
+				"route_kind": rkind_s,
+				"pilot_id": str(pid_sr),
+				"relief_pilot_id": str(rpid_sr),
+				"stage": stage_s,
+				"progress": 0.0 if is_legacy_unpaid else prog_sr,
+				"stage_t": float(srd.get("stage_t", 0.0)),
+				"outbound_cargo": clean_out_c,
+				"return_cargo": clean_ret_c,
+				"reserved_scrip": int(srd.get("reserved_scrip", 0)),
+				"fuel_paid": bool(srd.get("fuel_paid", false)),
+				"used_drum": bool(srd.get("used_drum", false)),
+				"fuel_cash": int(srd.get("fuel_cash", 0)),
+				"aborted": bool(srd.get("aborted", false)),
+				"pilot_share": int(srd.get("pilot_share", 0)),
+				"express_window_s": float(srd.get("express_window_s", 0.0)),
+				"elapsed_s": float(srd.get("elapsed_s", 0.0)),
+				"divert_hub_id": str(div_h),
+				"standing": false if is_legacy_unpaid else bool(srd.get("standing", true)),
+				"min_home_stock": int(srd.get("min_home_stock", 0)),
+				"max_buy_price": int(srd.get("max_buy_price", 0)),
+				"min_margin": int(srd.get("min_margin", 0)),
+				"pause_reason": str(pr_s),
+				"leg_op_id": str(lop_s),
+				"settled_hub": bool(srd.get("settled_hub", false)),
+				"settled_home": bool(srd.get("settled_home", false)),
+				"saw_player_wake": bool(srd.get("saw_player_wake", false)),
+				"created_clock": float(srd.get("created_clock", 0.0)),
 			})
+	# Strictly forbid saves where 0 owned hulls remain idle/playable (even when supply_routes is absent/empty)!
+	var locked_total := seen_sr_craft.size() + maint_craft_set.size()
+	if locked_total >= owned_val.size():
+		return false
 	var cu_val: Array[String] = []
 	if b.has("carrier_upgrades"):
 		if not b["carrier_upgrades"] is Array:
@@ -1344,6 +1565,7 @@ func restore(data: Variant) -> bool:
 	kiln_tow = ktow_val
 	reef_circuit = rcirc_val
 	supply_routes = sr_val
+	hull_states = hs_hull_val
 	carrier_upgrades = cu_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])

@@ -682,10 +682,79 @@ static func count_job(save, job: String) -> int:
 			c += 1
 	return c
 
+static func active_flight_pilot_ids(save) -> Dictionary:
+	## Sprint 07 · Returns {pilot_id: route_dict} for every resident actively flying a scheduled hull!
+	## Guarantees single active duty: a pilot away flying cannot simultaneously run a crane or eat at the tavern.
+	var out: Dictionary = {}
+	if save == null:
+		return out
+	for r_raw in save.supply_routes:
+		if not r_raw is Dictionary:
+			continue
+		var rd: Dictionary = r_raw
+		var st := str(rd.get("stage", "outbound"))
+		if st in ["paused", "relieved"]:
+			continue
+		var pid := str(rd.get("pilot_id", ""))
+		if not pid.is_empty():
+			out[pid] = rd
+	return out
+
+static func active_maint_crew_ids(save) -> Dictionary:
+	## Sprint 07 · Returns {crew_id: craft_id} for any ground mechanic currently running Hangar Maintenance!
+	var out: Dictionary = {}
+	if save == null:
+		return out
+	for cid in save.hull_states:
+		var hs: Dictionary = save.hull_states[cid] as Dictionary
+		if bool(hs.get("in_maintenance", false)):
+			var mcid := str(hs.get("maint_crew_id", ""))
+			if not mcid.is_empty():
+				out[mcid] = str(cid)
+	return out
+
+func crew_abandon_warning(pilot_id: String, save, bay_builder) -> String:
+	## Tells the player BEFORE dispatching a pilot which wharf station or task they will leave unmanned!
+	if save == null or pilot_id.is_empty():
+		return ""
+	var r_name := pilot_id
+	var r_job := ""
+	var r_idx := -1
+	for i in save.residents.size():
+		if str((save.residents[i] as Dictionary).get("id", "")) == pilot_id:
+			r_name = str((save.residents[i] as Dictionary).get("name", pilot_id))
+			r_job = resident_job(save.residents[i])
+			r_idx = i
+			break
+	if r_idx >= 0 and r_idx < _crew_nodes.size():
+		var cn: Dictionary = _crew_nodes[r_idx]
+		if bool(cn.get("stationed", false)) and not str(cn.get("station_piece_id", "")).is_empty() and bay_builder != null:
+			var rec: Dictionary = bay_builder.find_piece(str(cn["station_piece_id"]))
+			if not rec.is_empty():
+				return "%s leaves %s unmanned" % [r_name, _piece_display_name(rec)]
+		var cur_task := str(cn.get("task", ""))
+		if not cur_task.is_empty() and cur_task != "Idle":
+			return "%s leaves %s" % [r_name, cur_task]
+	if not r_job.is_empty():
+		return "%s leaves %s duty" % [r_name, r_job]
+	return ""
+
 func cycle_resident_job(res_idx: int, save, bay_builder) -> Dictionary:
 	if save == null or res_idx < 0 or res_idx >= save.residents.size():
 		return {"ok": false, "reason": "No resident in slot %d" % (res_idx + 1)}
 	var r: Dictionary = save.residents[res_idx]
+	var rid_c := str(r.get("id", ""))
+	var flying_map := active_flight_pilot_ids(save)
+	if flying_map.has(rid_c):
+		var rt: Dictionary = flying_map[rid_c]
+		return {"ok": false, "reason": "%s is away flying %s -> %s — relieve or wait for return before reassigning!" % [
+			str(r.get("name", rid_c)), str(rt.get("craft_id", "")).capitalize(), str(rt.get("hub_id", "")).capitalize(),
+		]}
+	var maint_map := active_maint_crew_ids(save)
+	if maint_map.has(rid_c):
+		return {"ok": false, "reason": "%s is servicing %s on the Hangar Maintenance Trestle — wait for service completion before reassigning!" % [
+			str(r.get("name", rid_c)), str(maint_map[rid_c]).capitalize(),
+		]}
 	var cur := resident_job(r)
 	var next_idx := (CREW_JOBS.find(cur) + 1) % CREW_JOBS.size()
 	var nxt := str(CREW_JOBS[next_idx])
@@ -700,8 +769,13 @@ func cycle_resident_job(res_idx: int, save, bay_builder) -> Dictionary:
 func haul_speed_multiplier(save) -> float:
 	if save == null:
 		return 1.0
+	var flying_map := active_flight_pilot_ids(save)
+	var maint_map := active_maint_crew_ids(save)
 	var active_rig := 0
 	for i in save.residents.size():
+		var rid_h := str((save.residents[i] as Dictionary).get("id", ""))
+		if flying_map.has(rid_h) or maint_map.has(rid_h):
+			continue
 		var job := resident_job(save.residents[i])
 		if job == "rigging" and i < _crew_nodes.size():
 			var cn: Dictionary = _crew_nodes[i]
@@ -715,7 +789,12 @@ func stationed_endpoints(save) -> Dictionary:
 	var out: Dictionary = {}
 	if save == null:
 		return out
+	var flying_map := active_flight_pilot_ids(save)
+	var maint_map := active_maint_crew_ids(save)
 	for i in mini(save.residents.size(), _crew_nodes.size()):
+		var rid_s := str((save.residents[i] as Dictionary).get("id", ""))
+		if flying_map.has(rid_s) or maint_map.has(rid_s):
+			continue
 		if resident_job(save.residents[i]) != "rigging":
 			continue
 		var cn: Dictionary = _crew_nodes[i]
@@ -854,6 +933,7 @@ func sync_residents(save, bay_builder) -> void:
 			var head := MeshInstance3D.new()
 			var hm := SphereMesh.new()
 			hm.radius = 0.19
+			hm.height = 0.38
 			head.mesh = hm
 			head.material_override = _std(Color("#e8be96"), 0.72)
 			head.position = Vector3(0, 1.62, 0)
@@ -891,15 +971,16 @@ func sync_residents(save, bay_builder) -> void:
 		var spark_m := MeshInstance3D.new()
 		spark_m.name = "RepairSparkMesh"
 		var ssm := SphereMesh.new()
-		ssm.radius = 0.14
+		ssm.radius = 0.07
+		ssm.height = 0.14
 		spark_m.mesh = ssm
 		var smat := StandardMaterial3D.new()
-		smat.albedo_color = Color("#7cf2ff")
+		smat.albedo_color = Color("#48e8ff")
 		smat.emission_enabled = true
-		smat.emission = Color("#5ce8ff")
-		smat.emission_energy_multiplier = 2.4
+		smat.emission = Color("#36dcff")
+		smat.emission_energy_multiplier = 2.2
 		spark_m.material_override = smat
-		spark_m.position = Vector3(0.0, 0.75, 0.48)
+		spark_m.position = Vector3(0.0, 0.68, 0.52)
 		spark_m.visible = false
 		rig.add_child(spark_m)
 
@@ -908,7 +989,12 @@ func sync_residents(save, bay_builder) -> void:
 			FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 20.0 + float(i % 3) * 6.0)
 		)
 		var saved_carry := str(r.get("carry_res", ""))
-		crate_m.visible = not saved_carry.is_empty()
+		var flying_now := active_flight_pilot_ids(save)
+		var maint_now := active_maint_crew_ids(save)
+		var is_flying := flying_now.has(str(r["id"]))
+		var is_maint := (not is_flying) and maint_now.has(str(r["id"]))
+		crate_m.visible = (not saved_carry.is_empty()) and (not is_flying) and (not is_maint)
+		rig.visible = not is_flying
 		rig.position = spawn_pos
 		_crew_nodes.append({
 			"id": str(r["id"]),
@@ -920,8 +1006,8 @@ func sync_residents(save, bay_builder) -> void:
 			"pos": spawn_pos,
 			"yaw": 0.0,
 			"job": job,
-			"state": "BLOCKED_CARRY" if not saved_carry.is_empty() else "IDLE",
-			"task": ("Carrying %s" % saved_carry.capitalize()) if not saved_carry.is_empty() else "Ready",
+			"state": "FLYING_ROUTE" if is_flying else ("MAINT_SERVICE" if is_maint else ("BLOCKED_CARRY" if not saved_carry.is_empty() else "IDLE")),
+			"task": ("Flying %s" % str((flying_now[str(r["id"])] as Dictionary).get("craft_id", "")).capitalize()) if is_flying else (("Servicing %s on Trestle" % str(maint_now[str(r["id"])]).capitalize()) if is_maint else (("Carrying %s" % saved_carry.capitalize()) if not saved_carry.is_empty() else "Ready")),
 			"path": [],
 			"path_idx": 0,
 			"work_timer": 0.0,
@@ -1234,11 +1320,16 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 			hh["basket_due_shift"] = int(save.shift_index) + 2
 			hh_extra_meals += 1
 	# Step A: Staffed Tavern kitchen transforms 1 Fish Basket -> 4 meals as needed!
-	var meal_need := maxi(1, n_res + hh_extra_meals)
+	var flying_at_shift := active_flight_pilot_ids(save)
+	var home_res := 0
+	for r_h in save.residents:
+		if not flying_at_shift.has(str((r_h as Dictionary).get("id", ""))):
+			home_res += 1
+	var meal_need := maxi(1, home_res + hh_extra_meals) if home_res > 0 else hh_extra_meals
 	while has_kitchen and int(save.tavern_meals) < meal_need and int(save.fish_baskets) >= 1 and int(save.tavern_meals) <= 32 - MEALS_PER_BASKET:
 		save.fish_baskets -= 1
 		save.tavern_meals = mini(32, int(save.tavern_meals) + MEALS_PER_BASKET)
-	# Step B: Protected first hand + meal allocation for additional workers (ZERO starvation or eviction!)
+	# Step B: Protected first hand + meal allocation for grounded workers (away pilots don't eat at home supper!)
 	var b_status := _resident_bed_status(save)
 	var meals_served := 0
 	var uncovered := 0
@@ -1246,6 +1337,9 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 		var r: Dictionary = save.residents[i]
 		var has_bed: bool = bool((b_status[i] as Dictionary).get("has_bed", false)) if i < b_status.size() else (i < acc)
 		var cid_r := str(r.get("id", ""))
+		if flying_at_shift.has(cid_r):
+			# Away on active flight: never deduct a home Tavern meal or flag supper skipped while airborne!
+			continue
 		var rmem: Dictionary = save.person_memory.get(cid_r, {})
 		if i == 0:
 			# Protected first dock hand self-provisions when no kitchen yet!
@@ -1294,7 +1388,7 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 	if last_shift_visitor_meals > 0:
 		save.tavern_meals -= last_shift_visitor_meals
 	# Step C: Served vs Missed shift streak & Commuter Settlement Offer!
-	var shift_served: bool = (n_res > 0) and has_kitchen and meals_served >= n_res and blocked == 0 and uncovered == 0
+	var shift_served: bool = (home_res > 0) and has_kitchen and meals_served >= home_res and blocked == 0 and uncovered == 0
 	if shift_served:
 		save.served_shifts_streak = int(save.served_shifts_streak) + 1
 		save.missed_shifts_streak = 0
@@ -1436,9 +1530,77 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	var pos: Vector3 = cn["pos"]
 	var crate_m: MeshInstance3D = cn.get("crate_mesh") as MeshInstance3D
 	var spark_m: MeshInstance3D = cn.get("spark_mesh") as MeshInstance3D
+	var rig_node: Node3D = cn.get("node") as Node3D
 	var clip := "Idle_Loop"
 	if spark_m != null:
 		spark_m.visible = false
+	# Sprint 07 · Exclusive active duty: a resident flying a dispatched hull physically vacates the wharf,
+	# and a mechanic locked to Hangar Maintenance exclusively works the Maintenance Trestle (dropping crane/salvage/supper)!
+	var rid_ai := str(cn.get("id", ""))
+	var flying_map := active_flight_pilot_ids(save)
+	var maint_map := active_maint_crew_ids(save)
+	if flying_map.has(rid_ai):
+		var rt_f: Dictionary = flying_map[rid_ai]
+		cn["stationed"] = false
+		cn["station_piece_id"] = ""
+		cn["state"] = "FLYING_ROUTE"
+		cn["task"] = "Flying %s -> %s (%s)" % [str(rt_f.get("craft_id", "")).capitalize(), str(rt_f.get("hub_id", "")).capitalize(), str(rt_f.get("stage", "outbound"))]
+		if crate_m != null:
+			crate_m.visible = false
+		if rig_node != null and is_instance_valid(rig_node):
+			rig_node.visible = false
+		return
+	elif maint_map.has(rid_ai):
+		cn["stationed"] = false
+		cn["station_piece_id"] = ""
+		cn["state"] = "MAINT_SERVICE"
+		cn["task"] = "Servicing %s on Maintenance Trestle" % str(maint_map[rid_ai]).capitalize()
+		if crate_m != null:
+			crate_m.visible = false
+		if spark_m != null:
+			spark_m.visible = true
+		if rig_node != null and is_instance_valid(rig_node):
+			rig_node.visible = true
+			var hangars_m: Array = bay_builder.pieces_with_tag("hangar") if bay_builder != null else []
+			if not hangars_m.is_empty():
+				var hp_m: Vector3 = (hangars_m[0] as Dictionary)["pos"]
+				var hy_m := -float((hangars_m[0] as Dictionary).get("yaw", 0.0))
+				var work_p := hp_m + Vector3(-7.6, 0.0, -2.05).rotated(Vector3.UP, hy_m)
+				cn["pos"] = work_p
+				# aviator.glb faces +Z; facing hy_m looks directly toward the suspended hull at local z=+0.6!
+				cn["yaw"] = hy_m
+				rig_node.position = work_p
+				rig_node.rotation.y = float(cn["yaw"])
+		_set_resident_clip(cn, "Fixing_Kneeling", dt)
+		return
+	elif str(cn.get("state", "")) == "MAINT_SERVICE":
+		var kept_mc := str(cn.get("carry_res", ""))
+		if not kept_mc.is_empty():
+			cn["state"] = "BLOCKED_CARRY"
+			cn["task"] = "Carrying %s" % kept_mc.capitalize()
+			if crate_m != null:
+				crate_m.visible = true
+		else:
+			cn["state"] = "IDLE"
+			cn["task"] = "Finished Hangar service"
+		cn["path"] = []
+		cn["path_idx"] = 0
+	elif rig_node != null and is_instance_valid(rig_node) and not rig_node.visible:
+		rig_node.visible = true
+		cn["pos"] = WHARF_HOME_ANCHOR + Vector3(0.0, 0.0, float(idx) * 1.4)
+		rig_node.position = cn["pos"]
+		if str(cn.get("state", "")) == "FLYING_ROUTE":
+			var kept_carry := str(cn.get("carry_res", ""))
+			if not kept_carry.is_empty():
+				cn["state"] = "BLOCKED_CARRY"
+				cn["task"] = "Carrying %s" % kept_carry.capitalize()
+				if crate_m != null:
+					crate_m.visible = true
+			else:
+				cn["state"] = "IDLE"
+				cn["task"] = "Relieved from flight"
+			cn["path"] = []
+			cn["path_idx"] = 0
 	var r_rec: Dictionary = save.residents[idx] if (save != null and idx < save.residents.size()) else {}
 	var is_short := bool(r_rec.get("short_shift", false)) or bool(cn.get("bed_blocked", false))
 	var spd_scale := 0.65 if is_short else 1.0

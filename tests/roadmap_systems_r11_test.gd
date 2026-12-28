@@ -79,8 +79,8 @@ func _run() -> void:
 	var c: Vector3 = FirstLightBay.CENTER
 	var wb: Dictionary = scene.bay_builder.place_piece("workbench_shed", c + Vector3(-5.0, FirstLightBay.DECK_Y, 16.0), 0.0, false, scene.save)
 	var fd: Dictionary = scene.bay_builder.place_piece("fuel_pump_dock", c + Vector3(5.0, FirstLightBay.DECK_Y, 14.0), 0.0, false, scene.save)
-	var tv: Dictionary = scene.bay_builder.place_piece("tavern_hall", c + Vector3(-9.5, FirstLightBay.DECK_Y, 26.0), 0.0, false, scene.save)
-	var bk: Dictionary = scene.bay_builder.place_piece("crew_bunkhouse", c + Vector3(8.5, FirstLightBay.DECK_Y, 26.0), 0.0, false, scene.save)
+	var tv: Dictionary = scene.bay_builder.place_piece("tavern_hall", c + Vector3(-10.0, FirstLightBay.BEACH_Y, 64.0), 0.0, false, scene.save)
+	var bk: Dictionary = scene.bay_builder.place_piece("crew_bunkhouse", c + Vector3(10.0, FirstLightBay.BEACH_Y, 64.0), 0.0, false, scene.save)
 	var cr: Dictionary = scene.bay_builder.place_piece("crane_davit", c + Vector3(4.2, FirstLightBay.DECK_Y, 20.0), 0.0, false, scene.save)
 	var py: Dictionary = scene.bay_builder.place_piece("pylon_post", c + Vector3(-2.0, FirstLightBay.DECK_Y, 10.0), 0.0, false, scene.save)
 	var lf: Dictionary = scene.bay_builder.place_piece("cliff_cargo_lift", c + Vector3(-11.0, FirstLightBay.BEACH_Y, 54.0), 0.0, false, scene.save)

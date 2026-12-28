@@ -124,7 +124,7 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 	# Submerged hull & wingtip floats resist ~92% of airborne windage when floating/taxiing on water.
 	var wind_drift := Vector3.ZERO if on_deck else (wind * 0.08 if wet else wind)
 	var velocity := Vector3(sin(yaw) * speed, vs, -cos(yaw) * speed) + wind_drift
-	move_through_world(velocity, dt, query_contact, previous_yaw)
+	move_through_world(velocity, dt, query_contact, previous_yaw, has_runway, runway_y)
 	if pos.y < 0.12: # Prevent submergence on an intentionally rough landing.
 		pos.y = 0.12
 		vs = maxf(vs, 0.0)
@@ -167,12 +167,16 @@ func tick(dt: float, power: float, nose: float, turn: float, boost: bool, wind :
 				landing_grade = "Heavy splashdown"
 	dive_ratio = clampf((-vs - 1.5) / 9.5, 0.0, 1.0) if (not wet and not on_deck) else 0.0
 
-func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, previous_yaw: float) -> void:
+func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, previous_yaw: float, has_runway := false, runway_y := -1000.0) -> void:
 	var motion := velocity * dt
 	var start := pos
 	impact_speed = 0.0
 	hard_strike = false
 	var hit: Dictionary = query_contact.call(pos, motion, yaw, previous_yaw) if query_contact.is_valid() else {}
+	if not hit.is_empty() and has_runway and pos.y >= runway_y - 0.5 and float((hit["normal"] as Vector3).y) > 0.72:
+		# Flat upward support from a mesa/airfield slab beneath an active runway_y deck is landing gear
+		# support handled cleanly by deck_plane, NOT a cliff strike! Side walls/hangars (normal.y <= 0.72) still collide.
+		hit = {}
 	if hit.is_empty():
 		pos += motion
 	else:

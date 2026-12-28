@@ -108,7 +108,8 @@ func run() -> void:
 		root.size = Vector2i(1280, 720)
 
 	await boot(true)
-	scene.clock = 520.0  # Late-afternoon golden hour -> dusk
+	scene.clock = 210.0  # Clear fair-weather golden daylight (outside 475..588s coastal rain squall)
+	scene.save.capstan_charges = 12  # Powered winch capstan for full-speed aerial hauling
 
 	check(scene.outposts != null, "BayOutposts manager mounted")
 	check(scene.save.claimed_outposts.is_empty(), "Fresh save starts with 0 claimed outposts")
@@ -204,7 +205,7 @@ func run() -> void:
 	var ore0 := int(scene.save.resources["volcanic_ore"])
 	var scrap0 := int(scene.save.resources["scrap"])
 	var elapsed := 0.0
-	for _i in 660:  # 11.0 s < 60 s
+	for _i in 1500:  # 25.0 s < 60 s
 		scene.step_input(DT, {"power": 0.0, "nose": 0.0, "turn": 0.0, "walk": 0.0, "walk_turn": 0.0, "sprint": false, "keys": {}})
 		elapsed += DT
 	var silk_gain := int(scene.save.resources["caldera_silk"]) - silk0

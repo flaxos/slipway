@@ -852,23 +852,88 @@ func _continue_sky_harbour(scene) -> void:
 	_check("moth" in resumed.save.owned_craft and resumed.save.craft_id == "moth"
 		and resumed.save.scrip == scrip_pre_moth - 30,
 		"Commissioned Moth with trade-earned scrip and switched slip to Moth")
-	_key(resumed, KEY_5)  # Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk)
-	_key(resumed, KEY_6)  # Dispatch AI Pilot: Albatross <-> Kiln Bay (+2 Volcanic Ore)
-	_check(resumed.save.supply_routes.size() == 2
+	_key(resumed, KEY_5)  # Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk; keeps Albatross as playable hull!)
+	_check(resumed.save.supply_routes.size() == 1
 		and "RUNNING" in (resumed.hangar_panel._btns["route:moth:wrens"] as Button).text,
-		"Dispatched Moth (Wren's Silk) & Albatross (Kiln Ore) AI supply pilots with RUNNING status shown")
+		"Dispatched Moth (Wren's Silk) AI supply pilot with RUNNING status shown (keeping 1 playable hull free)")
+	_key(resumed, KEY_ESCAPE)
+	# Let Moth launch outbound (>10% progress), then schedule clean relief on return so home planks stay stocked!
+	for _launch in 90:
+		resumed.step_input(DT, {})
+	_key(resumed, KEY_G)
+	_key(resumed, KEY_R)
 	_key(resumed, KEY_ESCAPE)
 
-	# Wait for AI Supply Pilots to visibly fly out and deliver Caldera Silk + Volcanic Ore!
+	# Wait for Moth's finite Wren's rotation to deliver +2 Caldera Silk and relieve pilot!
 	for _ai in 1200:
 		resumed.step_input(DT, {})
-		if resumed.save.resources["caldera_silk"] >= 2 and resumed.save.resources["volcanic_ore"] >= 2 and resumed.fleet.deliveries_total >= 2:
+		if resumed.save.resources["caldera_silk"] >= 2 and resumed.fleet.deliveries_total >= 1 and resumed.fleet.ai_pilots.is_empty():
+			break
+	# Mill planks (gathering 1 charge from South Beach Driftwood if empty) & trade 1 lot to Mara if scrip < 18!
+	if resumed.save.scrip < 18 or resumed.save.resources["planks"] < 6:
+		if resumed.save.resources["driftwood"] < 4:
+			_walk_to(resumed, c + Vector3(0.0, FirstLightBay.BEACH_Y, 80.5))
+			_walk_to(resumed, c + Vector3(-10.0, FirstLightBay.BEACH_Y, 80.5))
+			_key(resumed, KEY_F)
+			_walk_to(resumed, c + Vector3(0.0, FirstLightBay.BEACH_Y, 80.5))
+		_walk_to(resumed, wharf_entry)
+		_walk_to(resumed, bench)
+		for _wd in 600:
+			if resumed.save.resources["driftwood"] >= 4:
+				break
+			resumed.step_input(DT, {})
+		_key(resumed, KEY_F)
+		_key(resumed, KEY_1)  # +4 Planks
+		_key(resumed, KEY_1)  # +4 Planks
+		_key(resumed, KEY_ESCAPE)
+		if resumed.save.scrip < 18:
+			for _wm in 1500:
+				if resumed.visitors.visitor_state == "docked":
+					break
+				resumed.step_input(DT, {})
+			_key(resumed, KEY_T)
+			_key(resumed, KEY_1)  # Sell 2 Planks -> +22 scrip
+			_key(resumed, KEY_ESCAPE)
+		_walk_to(resumed, wharf_entry)
+		_walk_to(resumed, c + Vector3(14.0, FirstLightBay.BEACH_Y, 69.0))
+	# Wait for Kiln's next real shift rollover if its quiet-shift ore bins were emptied by our earlier manual run!
+	for _ks in 12000:
+		var khs_cur: Dictionary = NeighbourHubs.ensure_hub_state(resumed.save, "kiln", resumed.clock)
+		if int(khs_cur.get("ore_bins", 0)) >= 2:
+			break
+		resumed.step_input(DT, {})
+	# Now select Moth onto active slip for our Outpost expedition and dispatch Albatross <-> Kiln Bay (+2 Volcanic Ore)!
+	_key(resumed, KEY_G)
+	_key(resumed, KEY_2)  # Select Moth onto active slip
+	_key(resumed, KEY_6)  # Dispatch Albatross <-> Kiln Bay (+2 Volcanic Ore; Moth stays free as playable hull!)
+	_key(resumed, KEY_ESCAPE)
+	for _launch2 in 90:
+		resumed.step_input(DT, {})
+	_key(resumed, KEY_G)
+	_key(resumed, KEY_R)
+	_key(resumed, KEY_ESCAPE)
+	for _ai2 in 1200:
+		resumed.step_input(DT, {})
+		if resumed.save.resources["volcanic_ore"] >= 2 and resumed.fleet.deliveries_total >= 2 and resumed.fleet.ai_pilots.is_empty():
 			break
 	_check(resumed.fleet.deliveries_total >= 2 and resumed.save.resources["caldera_silk"] >= 2 and resumed.save.resources["volcanic_ore"] >= 2,
 		"AI Supply Pilots completed live round trips delivering Caldera Silk & Volcanic Ore (deliveries=%d, silk=%d, ore=%d)" % [
 			resumed.fleet.deliveries_total, resumed.save.resources["caldera_silk"], resumed.save.resources["volcanic_ore"]])
 
-	# Build Trading Market Hall on West Beach!
+	# Build Trading Market Hall on West Beach (ensure 4 Planks + 2 Fittings at bench if raid repairs/Moth dispatch used stock)!
+	if resumed.save.resources["planks"] < 4 or resumed.save.resources["fittings"] < 2:
+		_walk_to(resumed, wharf_entry)
+		_walk_to(resumed, bench)
+		_key(resumed, KEY_F)
+		if resumed.save.resources["planks"] < 4 and resumed.save.resources["driftwood"] >= 2:
+			_key(resumed, KEY_1)
+		if resumed.save.resources["fittings"] < 2:
+			if resumed.save.resources["brass"] < 1 or resumed.save.resources["scrap"] < 2:
+				if resumed.save.resources["volcanic_ore"] >= 1:
+					_key(resumed, KEY_6)
+			_key(resumed, KEY_3)
+		_key(resumed, KEY_ESCAPE)
+		_walk_to(resumed, wharf_entry)
 	_walk_to(resumed, c + Vector3(-13.0, FirstLightBay.BEACH_Y, 69.0))
 	_build(resumed, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 69.0), "market_hall")
 	_check(resumed.bay_builder.count_with_tag("market") == 1, "Built Trading Market Hall on West Beach")
@@ -978,7 +1043,30 @@ func _continue_sky_harbour(scene) -> void:
 	await _snap(resumed, "06-tier5-sky-harbour-sovereign-dawn.png", Vector3(112.0, 68.0, 122.0), Vector3(0.0, 26.0, -24.0))
 
 	# Wait briefly if we need 1 extra ore/silk from AI pilots so BOTH Sky-Foundry AND Bulk Charter succeed!
-	for _mat_w in 600:
+	if resumed.save.resources["volcanic_ore"] < 3:
+		# Dispatch one finite Albatross -> Kiln Bay rotation if Kiln's next shift restocked ore_bins!
+		for _ks2 in 12000:
+			var khs2: Dictionary = NeighbourHubs.ensure_hub_state(resumed.save, "kiln", resumed.clock)
+			if int(khs2.get("ore_bins", 0)) >= 2:
+				break
+			resumed.step_input(DT, {})
+		if resumed.save.scrip < 18 and resumed.save.resources["planks"] >= 2:
+			for _wm2 in 1500:
+				if resumed.visitors.visitor_state == "docked":
+					break
+				resumed.step_input(DT, {})
+			_key(resumed, KEY_T)
+			_key(resumed, KEY_1)
+			_key(resumed, KEY_ESCAPE)
+		_key(resumed, KEY_G)
+		_key(resumed, KEY_6)  # Albatross -> Kiln Bay (+2 Volcanic Ore)
+		_key(resumed, KEY_ESCAPE)
+		for _la3 in 90:
+			resumed.step_input(DT, {})
+		_key(resumed, KEY_G)
+		_key(resumed, KEY_R)
+		_key(resumed, KEY_ESCAPE)
+	for _mat_w in 1200:
 		resumed.step_input(DT, {})
 		if resumed.save.resources["volcanic_ore"] >= 3 and resumed.save.resources["caldera_silk"] >= 1 and resumed.save.resources["scrap"] >= 1:
 			break
