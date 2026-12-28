@@ -189,10 +189,10 @@ void fragment() {
 	float crest = smoothstep(0.56, 0.84, (ribbon_noise * 0.58 + fine_ripple * 0.30 * far_aa + slope.y * 0.20 + gerstner_crest * 0.26) * (0.28 + 0.72 * far_aa));
 	float whitecap = smoothstep(0.58, 0.82, (gerstner_crest * 0.72 + lace_noise * 0.44) * (0.62 + 0.38 * sea_state)) * (1.0 - smoothstep(220.0, 560.0, cam_dist));
 
-	// Shallow shelf & beach tint around Barnacle Jack's and First Light Bay cove
+	// Shallow shelf & beach tint around Barnacle Jack's and First Light Bay cove (synced to FirstLightBay.beach_height_at waterline)
 	float drift = (vnoise(p * 0.005) - 0.5) * 0.30;
-	float fl_beach = length((p - vec2(-320.0, 692.0)) / vec2(44.0, 22.0));
-	float fl_cove_shelf = clamp(1.0 - smoothstep(0.95, 2.2, fl_beach), 0.0, 1.0);
+	float fl_beach = length((p - vec2(-320.0, 694.0)) / vec2(55.4, 21.7));
+	float fl_cove_shelf = clamp(1.0 - smoothstep(0.92, 2.05, fl_beach), 0.0, 1.0);
 	float sunbreak_shelf = clamp((1.0 - smoothstep(40.0, 320.0, length(p - vec2(420.0, 520.0)))) * 0.92
 		+ (1.0 - smoothstep(14.0, 195.0, length(p - vec2(-24.0, 16.0)))) * 0.85
 		+ fl_cove_shelf * 0.88
@@ -251,7 +251,7 @@ void fragment() {
 	water = mix(water, pearl_s, reef_crest * (0.28 + 0.25 * crest));
 
 	// Animated shoreline surf foam collars (First Light Bay beach + headlands, Jack's Reef, Shoals & Red-Arch!)
-	float fl_shore_ring = 1.0 - smoothstep(0.0, 0.28, abs(fl_beach + (vnoise(p * 0.09) - 0.5) * 0.22 - 1.06));
+	float fl_shore_ring = 1.0 - smoothstep(0.0, 0.22, abs(fl_beach + (vnoise(p * 0.09) - 0.5) * 0.16 - 1.02));
 	float fl_surf_wave = smoothstep(0.42, 0.84, sin((fl_beach * 24.0 + age * 2.2) * 0.95) * 0.5 + 0.5);
 	float fl_surf = fl_shore_ring * (0.45 + 0.55 * fl_surf_wave) * (1.0 - smoothstep(0.25, 0.95, 1.0 - lace_noise) * 0.35);
 	float foam = clamp(

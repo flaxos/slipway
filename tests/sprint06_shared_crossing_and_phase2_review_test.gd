@@ -746,9 +746,10 @@ func _run() -> void:
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.BEACH_Y, 74.0), 1.2, 1200)
 	_walk_to(scene, c + Vector3(-25.0, FirstLightBay.BEACH_Y, 77.5), 1.2, 1200)
 	for _h in 4: _key(scene, KEY_F, 4) # bay_sc_west (+8 sc -> 16 sc)
+	_walk_to(scene, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 72.0), 1.4, 900)
 	_walk_to(scene, c + Vector3(-27.0, FirstLightBay.BEACH_Y, 65.5), 1.2, 900)
 	for _h in 4: _key(scene, KEY_F, 4) # bay_br_cove (+8 br)
-	_walk_to(scene, c + Vector3(-12.0, FirstLightBay.BEACH_Y, 70.0), 1.2, 900)
+	_walk_to(scene, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 65.0), 1.4, 900)
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.BEACH_Y, 68.0), 1.2, 900)
 
 	# 2. Build Workbench & Fuel Dock on First Light Wharf via real Build Mode controls!
@@ -1049,7 +1050,7 @@ func _run() -> void:
 	_check(int(scene.save.vehicle_items("craft").get("caldera_silk", 0)) == 2 and int(scene.save.vehicle_items("craft").get("planks", 0)) == 2,
 		"TRACE SILK LOT #2: Bartered 2 Planks -> +2 Caldera Silk at Wren's Grotto alongside 2nd Pontoon kit & Fish Basket!")
 	_taxi_craft_to(scene, Vector3(175.0, 0.9, -310.0), 16.0, 2400)
-	_takeoff_heading(scene, PI * 0.5, 72.0)
+	_takeoff_heading(scene, PI * 0.5, 54.0)
 	_fly_waypoint(scene, Vector3(180.0, 76.0, -180.0), 55.0, 48.0, 3600, 18.0)
 	_fly_waypoint(scene, Vector3(-380.0, 74.0, -240.0), 60.0, 48.0, 4800, 18.0)
 	_fly_waypoint(scene, Vector3(-560.0, 62.0, -595.0), 50.0, 46.0, 3600, 18.0)

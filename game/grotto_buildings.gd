@@ -342,9 +342,14 @@ func _build_sprint04_grotto_precinct() -> void:
 	var copper := _make_mat(Color("#bd6638"), false, 0.62, 0.38)
 	var glow := _make_mat(Palette.AMBER_GLOW, true, 0.0, 0.30)
 
-	# 1. Sea-Cave Landing Pier extension + painted loading edge + pilings (y_local = 0.52 -> world 1.42)
+	# 1. Sea-Cave Landing Pier extension + painted loading edge + pilings + solid collider (y_local = 0.52 -> world 1.42)
 	var py := WrensLayout.QUAY_Y - WrensLayout.WRENS_ORIGIN.y
 	_add_box_mat(s4_root, Vector3(19.0, 0.28, 6.2), Vector3(4.0, py - 0.14, -1.6), timber)
+	var pier_col := BoxShape3D.new()
+	# Waterline fender & piling collider (world y in [-0.24, 0.52]): blocks Skiff, Swimmers, and seaplane
+	# hulls/keels cleanly at the pier edge while letting high parasol wings clear low docking aprons even in wave troughs.
+	pier_col.size = Vector3(19.0, 0.76, 6.2)
+	Contact.solid(s4_root, pier_col, Vector3(4.0, py - 1.28, -1.6))
 	_add_box_mat(s4_root, Vector3(16.0, 0.06, 0.34), Vector3(4.0, py + 0.02, 1.32), vermilion)
 	_add_box_mat(s4_root, Vector3(15.6, 0.07, 0.14), Vector3(4.0, py + 0.02, 0.98), cream)
 	for px in [-4.5, 0.5, 5.5, 10.5, 13.0]:
@@ -354,6 +359,12 @@ func _build_sprint04_grotto_precinct() -> void:
 	# Winding Sea-Cave Walkable Gallery & Basalt Sea-Cave Arch (east flank -> funicular foot)
 	_add_box_mat(s4_root, Vector3(10.0, 0.26, 5.8), Vector3(14.0, py - 0.13, -4.8), timber)
 	_add_box_mat(s4_root, Vector3(8.5, 0.26, 7.2), Vector3(14.8, py - 0.13, -10.0), timber)
+	var gal_a_sh := BoxShape3D.new()
+	gal_a_sh.size = Vector3(10.0, 0.76, 5.8)
+	Contact.solid(s4_root, gal_a_sh, Vector3(14.0, py - 1.28, -4.8))
+	var gal_b_sh := BoxShape3D.new()
+	gal_b_sh.size = Vector3(8.5, 0.76, 7.2)
+	Contact.solid(s4_root, gal_b_sh, Vector3(14.8, py - 1.28, -10.0))
 	# Sculpted basalt sea-cave arch ribs framing the winding gallery + warm cave wall lanterns
 	_add_box_mat(s4_root, Vector3(2.8, 7.5, 9.2), Vector3(19.4, py + 3.2, -7.8), basalt_wet, Vector3(0.0, 0.0, 0.14))
 	_add_box_mat(s4_root, Vector3(9.2, 2.2, 7.6), Vector3(15.8, py + 6.6, -9.2), basalt, Vector3(0.08, 0.0, -0.18))

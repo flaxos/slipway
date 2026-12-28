@@ -697,9 +697,10 @@ func _run() -> void:
 	_walk_to(scene, c + Vector3(-25.0, FirstLightBay.BEACH_Y, 77.5), 1.2, 1200)
 	_key(scene, KEY_F, 4)
 	_key(scene, KEY_F, 4)
+	_walk_to(scene, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 72.0), 1.4, 900)
 	_walk_to(scene, c + Vector3(-27.0, FirstLightBay.BEACH_Y, 65.5), 1.2, 900)
 	_key(scene, KEY_F, 4)
-	_walk_to(scene, c + Vector3(-16.0, FirstLightBay.BEACH_Y, 73.0), 1.2, 900)
+	_walk_to(scene, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 65.0), 1.4, 900)
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.BEACH_Y, 72.0), 1.0, 900)
 
 	# 2. Build Shipwright Workbench + Fuel Dock via real Build Mode controls!

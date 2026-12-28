@@ -17,9 +17,9 @@ const CENTER := Vector3(-320.0, 0.0, 620.0)
 ## Battered seaplane moors on the east side of the wharf's T-head, nose out to sea (yaw 0 = north).
 const MOORING := CENTER + Vector3(15.2, 0.9, 9.5)
 const MOORING_YAW := 0.0
-## Weathered utility Harbour Skiff moors on the sheltered west flank of the wharf.
-const SKIFF_MOORING := CENTER + Vector3(-5.2, 0.0, 17.5)
-const SKIFF_MOORING_YAW := 0.0
+## Weathered utility Harbour Skiff moors on the sheltered west flank of the wharf, cleanly clear of the T-head corner.
+const SKIFF_MOORING := CENTER + Vector3(-7.8, 0.0, 17.8)
+const SKIFF_MOORING_YAW := -0.35
 ## New saves start on foot at the head of the wharf, facing the beach salvage.
 const FOOT_SPAWN := CENTER + Vector3(-0.6, 1.05, 31.0)
 const FOOT_SPAWN_YAW := PI
@@ -32,10 +32,16 @@ const TIDE_RACK_CAP := 6
 const BEACH_Y := 1.25
 const DECK_Y := 1.05
 const LOOKOUT_Y := 10.6
-## Walkable surfaces in local XZ: [min_x, max_x, min_z, max_z, floor_y, name, is_ellipse].
+const BEACH_CENTER_Z := 74.0
+const BEACH_FLAT_RX := 44.0
+const BEACH_FLAT_RZ := 17.2
+const WADE_MIN_Y := -0.58
+## Walkable flat surfaces in local XZ: [min_x, max_x, min_z, max_z, floor_y, name, is_ellipse].
+## Note: First Light Beach is now backed by the continuous heightfield `beach_height_at(lx, lz)`
+## so dry terrace, foreshore slope, and shallow wading floor match the visual sand mesh to 0.00 m.
 const SURFACES := [
-	[-42.0, 42.0, 56.0, 88.0, BEACH_Y, "First Light Beach", true],
-	[-2.2, 2.2, 8.0, 57.5, DECK_Y, "Old Wharf", false],
+	[-44.0, 44.0, 56.8, 91.2, BEACH_Y, "First Light Beach", true],
+	[-2.2, 2.2, 8.0, 54.0, DECK_Y, "Old Wharf", false],
 	[-6.5, 6.5, 5.5, 13.5, DECK_Y, "Wharf T-Head", false],
 	[7.5, 16.5, 85.4, 92.8, LOOKOUT_Y, "Cliff Lookout", false],
 	[30.4, 34.8, 79.4, 83.4, 4.4, "Switchback Lower Landing", false],
@@ -184,10 +190,74 @@ static func pile_charge_units(yield_dict: Dictionary) -> Array[String]:
 				rem[k] = int(rem[k]) - 1
 	return out
 
-## Returns the floor height of the walkable surface under `world_pos`, or -1000 when off every surface.
-static func walkable_floor(world_pos: Vector3) -> float:
+## Single mathematical source of truth for First Light Bay's sculpted sandy beach, sloping foreshore,
+## shallow wading shelf, and rear coastal land bridge tying cleanly into Back Cliff & Overlook Plateaus.
+## Shared identically by the visual ArrayMesh, the physics ConcavePolygonShape3D collider, and PilotWalk.
+static func beach_height_at(lx: float, lz: float) -> float:
+	var dx := lx / BEACH_FLAT_RX
+	var dz := (lz - BEACH_CENTER_Z) / BEACH_FLAT_RZ
+	var r := sqrt(dx * dx + dz * dz)
+	var ang := atan2(lz - BEACH_CENTER_Z, lx)
+	var wobble := (sin(ang * 3.0 + 0.6) * 0.022 + cos(ang * 5.0 - 0.9) * 0.014) * smoothstep(1.0, 1.18, r)
+	var re := maxf(0.0, r + wobble)
+	var front_h := -2.40
+	if re <= 1.0:
+		front_h = BEACH_Y
+	elif re <= 1.26:
+		var t_dry := (re - 1.0) / 0.26
+		front_h = lerpf(BEACH_Y, 0.0, smoothstep(0.0, 1.0, t_dry))
+	elif re <= 1.44:
+		var t_wade := (re - 1.26) / 0.18
+		front_h = lerpf(0.0, -0.72, t_wade)
+	elif re <= 1.64:
+		var t_drop := (re - 1.44) / 0.20
+		front_h = lerpf(-0.72, -2.40, smoothstep(0.0, 1.0, t_drop))
+
+	# Rear coastal berm & flank talus tie-in (lz > 72) eliminating the water moat behind First Light Beach
+	var rear_h := -2.40
+	if lz > 70.0 and absf(lx) < 92.0:
+		var z_in := smoothstep(72.0, 84.0, lz) * (1.0 - smoothstep(126.0, 142.0, lz))
+		var x_in := 1.0 - smoothstep(56.0, 88.0, absf(lx))
+		var berm := z_in * x_in
+		if berm > 0.001:
+			var dune_rise := smoothstep(90.5, 130.0, lz) * 5.6
+			rear_h = lerpf(-2.40, BEACH_Y + dune_rise, berm)
+
+	return maxf(front_h, rear_h)
+
+## Sloped timber beach abutment ramp connecting Old Wharf (z=53.5, DECK_Y=1.05) to Beach (z=58.2, BEACH_Y=1.25).
+static func _wharf_ramp_floor(lp: Vector3) -> float:
+	if absf(lp.x) <= 2.3 and lp.z >= 53.3 and lp.z <= 58.4:
+		var t := clampf((lp.z - 53.5) / 4.7, 0.0, 1.0)
+		return lerpf(DECK_Y, BEACH_Y, t)
+	return -1000.0
+
+## Leeward stone fish steps descending cleanly on the foreshore at sx = +/-12 (z=58.2 -> 52.8).
+static func _fish_steps_floor(lp: Vector3) -> float:
+	if lp.z >= 52.4 and lp.z <= 58.6:
+		if absf(lp.x - 11.5) <= 2.3 or absf(lp.x + 12.0) <= 2.3:
+			var t := clampf((58.2 - lp.z) / 5.4, 0.0, 1.0)
+			return maxf(lerpf(BEACH_Y, 0.04, t), beach_height_at(lp.x, lp.z))
+	return -1000.0
+
+## Returns the continuous beach/foreshore floor Y at `world_pos` down to `min_y` (default 0.0 dry sand,
+## or WADE_MIN_Y = -0.58 when `include_wade` is true), or -1000 outside First Light Cove.
+static func beach_walk_floor(world_pos: Vector3, include_wade := false) -> float:
 	var lp := world_pos - CENTER
-	var best := -1000.0
+	if absf(lp.x) > 84.0 or lp.z < 42.0 or lp.z > 96.0:
+		return -1000.0
+	var h := beach_height_at(lp.x, lp.z)
+	var min_h := WADE_MIN_Y if include_wade else 0.02
+	if h < min_h or h > BEACH_Y + 1.45:
+		return -1000.0
+	return h
+
+## Returns the floor height of the walkable surface under `world_pos`, or -1000 when off every surface.
+static func walkable_floor(world_pos: Vector3, include_wade := false) -> float:
+	var lp := world_pos - CENTER
+	var best := beach_walk_floor(world_pos, include_wade)
+	best = maxf(best, _wharf_ramp_floor(lp))
+	best = maxf(best, _fish_steps_floor(lp))
 	for s in SURFACES:
 		if _inside_surface(lp, s):
 			best = maxf(best, float(s[4]))
@@ -203,22 +273,30 @@ static func surface_name(world_pos: Vector3) -> String:
 	var sb := _switchback_floor(lp)
 	if float(sb["y"]) > -100.0:
 		return str(sb["name"])
+	if _wharf_ramp_floor(lp) > -100.0:
+		return "Old Wharf Beach Ramp"
+	if _fish_steps_floor(lp) > -100.0:
+		return "First Light Fish Steps"
 	for s in SURFACES:
 		if _inside_surface(lp, s):
 			return str(s[5])
 	for s in extra_surfaces:
 		if _inside_surface(lp, s):
 			return str(s[5])
+	var bh := beach_walk_floor(world_pos, true)
+	if bh > -100.0:
+		return "First Light Shallows" if bh < 0.12 else "First Light Beach"
 	return ""
 
-## Closest walkable point to a craft afloat nearby (for stepping ashore), or an empty dictionary.
+## Closest guaranteed-walkable dry point to a craft afloat nearby (for stepping ashore), or an empty dictionary.
 static func nearest_step_ashore(craft_pos: Vector3, reach := 16.0) -> Dictionary:
 	var best := {}
 	var best_d := reach
+	var lp := craft_pos - CENTER
+	# 1. Check rectangular docks / wharf T-Head (excluding elliptical beach so corners never return open water!)
 	for s in SURFACES:
-		if float(s[4]) > 3.0:
+		if float(s[4]) > 3.0 or (s.size() > 6 and bool(s[6])):
 			continue
-		var lp := craft_pos - CENTER
 		var cx := clampf(lp.x, float(s[0]) + 0.6, float(s[1]) - 0.6)
 		var cz := clampf(lp.z, float(s[2]) + 0.6, float(s[3]) - 0.6)
 		var p := CENTER + Vector3(cx, float(s[4]), cz)
@@ -226,22 +304,58 @@ static func nearest_step_ashore(craft_pos: Vector3, reach := 16.0) -> Dictionary
 		if d < best_d:
 			best_d = d
 			best = {"pos": p, "name": str(s[5]), "distance": d}
+	# 2. Check sculpted curved First Light Beach dry foreshore (along radial line toward beach bowl center)
+	if absf(lp.x) <= 72.0 and lp.z >= 32.0 and lp.z <= 96.0:
+		var ang := atan2(lp.z - BEACH_CENTER_Z, lp.x)
+		# Step inward along ray from water until dry foreshore (h >= 0.45 m) is found
+		var found_p := Vector3.ZERO
+		var found := false
+		for si in 24:
+			var r_try := lerpf(1.22, 0.90, float(si) / 23.0)
+			var tx := cos(ang) * BEACH_FLAT_RX * r_try
+			var tz := BEACH_CENTER_Z + sin(ang) * BEACH_FLAT_RZ * r_try
+			if tz > 89.0:
+				continue
+			var th := beach_height_at(tx, tz)
+			if th >= 0.48 and th <= BEACH_Y + 0.05:
+				found_p = CENTER + Vector3(tx, th, tz)
+				found = true
+				break
+		if found:
+			var db := Vector2(found_p.x - craft_pos.x, found_p.z - craft_pos.z).length()
+			if db < best_d:
+				best_d = db
+				best = {"pos": found_p, "name": "First Light Beach", "distance": db}
 	return best
 
-## Returns true when wading off the sandy shorefront (never off narrow wharf planks) should enter water swim.
+## Legacy helper kept for compatibility: true on the sloping First Light foreshore & wading shallows.
 static func beach_swim_exit(world_pos: Vector3) -> bool:
 	var lp := world_pos - CENTER
-	# Front curve of First Light Beach meets open cove water around z ~ 56..63, outside Old Wharf width.
-	return absf(lp.x) >= 4.2 and absf(lp.x) <= 44.0 and lp.z >= 49.0 and lp.z <= 63.0
+	if absf(lp.x) > 76.0 or lp.z < 42.0 or lp.z > 90.0:
+		return false
+	var h := beach_height_at(lp.x, lp.z)
+	return h >= WADE_MIN_Y - 0.18 and h < BEACH_Y - 0.02
 
-## Checks if a floor height matches current player altitude so standing on the ground beneath Lookout doesn't snap up onto the 10.6m deck.
-static func walkable_floor_near(world_pos: Vector3, player_y: float) -> float:
+## Checks if a floor height matches current player altitude so standing beneath Cliff Lookout never snaps up,
+## and wading in shallows (player_y <= 0.15) never pops +1.4 m upward through the underside of Old Wharf.
+static func walkable_floor_near(world_pos: Vector3, player_y: float, include_wade := false) -> float:
 	var lp := world_pos - CENTER
 	var best := -1000.0
+	var bh := beach_walk_floor(world_pos, include_wade)
+	if bh > -100.0 and absf(bh - player_y) <= 2.1:
+		best = maxf(best, bh)
+	var wr := _wharf_ramp_floor(lp)
+	if wr > -100.0 and absf(wr - player_y) <= 2.1 and (player_y > 0.15 or wr <= player_y + 0.55):
+		best = maxf(best, wr)
+	var fs := _fish_steps_floor(lp)
+	if fs > -100.0 and absf(fs - player_y) <= 2.1 and (player_y > 0.15 or fs <= player_y + 0.55):
+		best = maxf(best, fs)
 	for arr in [SURFACES, extra_surfaces]:
 		for s in arr:
 			var sy := float(s[4])
 			if absf(sy - player_y) > 2.1:
+				continue
+			if player_y <= 0.15 and sy > player_y + 0.55:
 				continue
 			if _inside_surface(lp, s):
 				best = maxf(best, sy)
@@ -370,7 +484,8 @@ func _build_landmass() -> void:
 	add_child(_builder)
 	var rock := Archipelago.shared_rock_material()
 	# Towering sculpted headlands & multi-stepped cove cliffs framing First Light Bay (W1).
-	_builder.mesa_landform("West Headland", Vector3(-136.0, -4.0, 18.0), Vector2(54.0, 76.0), 74.0, 0.9, 48, 20, 0.74, 0.36).material_override = rock
+	# Carve a natural sea-cave alcove (nook_angle=0.0) into West Headland so WestCoveGrotto's mouth stays open for boats!
+	_builder.mesa_landform("West Headland", Vector3(-142.0, -4.0, 18.0), Vector2(54.0, 76.0), 74.0, 0.9, 48, 20, 0.74, 0.36, 0.0, 0.34).material_override = rock
 	_builder.mesa_landform("East Headland", Vector3(138.0, -4.0, 8.0), Vector2(52.0, 72.0), 88.0, 3.1, 48, 20, 0.70, 0.34).material_override = rock
 	_builder.mesa_landform("Back Cliff", Vector3(0.0, -5.0, 152.0), Vector2(134.0, 48.0), 112.0, 1.7, 56, 22, 0.72, 0.34, -PI * 0.5, 0.32).material_override = rock
 
@@ -399,22 +514,76 @@ func _build_landmass() -> void:
 		extra_sockets.append(sk)
 
 func _build_beach() -> void:
-	var shelf := SphereMesh.new()
-	shelf.radius = 1.0
-	shelf.height = 2.0
-	shelf.radial_segments = 32
-	shelf.rings = 12
+	## Continuous single-source-of-truth procedural cove beach & rear coastal berm built directly
+	## from `beach_height_at(lx, lz)`. Zero Sphere/Cylinder coplanar Z-fighting and exact 1:1
+	## visual-to-physics-to-walkable match along the entire shoreline!
+	var nx := 76
+	var nz := 52
+	var x_min := -88.0
+	var x_max := 88.0
+	var z_min := 38.0
+	var z_max := 138.0
+	var pts := PackedVector3Array()
+	var nrms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	pts.resize((nx + 1) * (nz + 1))
+	nrms.resize((nx + 1) * (nz + 1))
+	uvs.resize((nx + 1) * (nz + 1))
+	var eps := 0.85
+	for iz in nz + 1:
+		var tz := float(iz) / float(nz)
+		var lz := lerpf(z_min, z_max, tz)
+		for ix in nx + 1:
+			var tx := float(ix) / float(nx)
+			var lx := lerpf(x_min, x_max, tx)
+			var h := beach_height_at(lx, lz)
+			var idx := iz * (nx + 1) + ix
+			pts[idx] = Vector3(lx, h, lz)
+			var hx := beach_height_at(lx + eps, lz) - beach_height_at(lx - eps, lz)
+			var hz := beach_height_at(lx, lz + eps) - beach_height_at(lx, lz - eps)
+			nrms[idx] = Vector3(-hx, 2.0 * eps, -hz).normalized()
+			uvs[idx] = Vector2(tx * 16.0, tz * 10.0)
+	var indices := PackedInt32Array()
+	for iz in nz:
+		for ix in nx:
+			var a := iz * (nx + 1) + ix
+			var b := a + 1
+			var c := a + (nx + 1)
+			var d := c + 1
+			# Skip completely flat deep seabed quads far offshore to keep triangle count lean
+			var max_y := maxf(maxf(pts[a].y, pts[b].y), maxf(pts[c].y, pts[d].y))
+			if max_y < -2.36:
+				continue
+			# Front-facing (+Y up) winding for Godot
+			indices.append_array([a, b, c, b, d, c])
+	# Stride-2 beach collider (38x26, <8mm height delta on smooth foreshore) cuts physics BVH build & sweeps 4x!
+	var col_faces := PackedVector3Array()
+	for iz in range(0, nz, 2):
+		for ix in range(0, nx, 2):
+			var a := iz * (nx + 1) + ix
+			var b := a + 2
+			var c := (iz + 2) * (nx + 1) + ix
+			var d := c + 2
+			var max_y := maxf(maxf(pts[a].y, pts[b].y), maxf(pts[c].y, pts[d].y))
+			if max_y >= -0.30:
+				col_faces.append_array([pts[a], pts[b], pts[c], pts[b], pts[d], pts[c]])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	arrays[Mesh.ARRAY_NORMAL] = nrms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var sand := MeshInstance3D.new()
 	sand.name = "BeachSand"
-	sand.mesh = shelf
+	sand.mesh = mesh
 	sand.material_override = _sand
-	sand.position = Vector3(0.0, -2.55, 72.0)
-	sand.scale = Vector3(68.0, 3.80, 29.0)
 	add_child(sand)
-	# Curved flat walkable sand terrace seated cleanly inside the sand dome (no overhanging rectangle corners).
-	var cap := _cyl(self, 1.0, 1.06, 0.45, Vector3(0.0, BEACH_Y - 0.22, 72.0), _sand, 32)
-	cap.scale = Vector3(44.0, 1.0, 16.5)
-	_solid(Vector3(74.0, 3.0, 26.0), Vector3(0.0, -0.3, 72.0))
+	var col_shape := ConcavePolygonShape3D.new()
+	col_shape.set_faces(col_faces)
+	col_shape.backface_collision = true
+	Contact.solid(sand, col_shape, Vector3.ZERO, Contact.TERRAIN)
 
 func _build_wharf() -> void:
 	var wharf := Node3D.new()
@@ -428,16 +597,22 @@ func _build_wharf() -> void:
 			var h := 1.2 if snapped else 4.2
 			var lean := Vector3(0.06 * sin(float(zi) + sx), 0.0, 0.05 * cos(float(zi) * 1.7))
 			_cyl(wharf, 0.22, 0.27, h, Vector3(float(sx), DECK_Y - 2.2 + h * 0.5, z), _timber_dark, 7, lean)
-	# Deck planks extending cleanly onto First Light Beach (z = 57.0..8.0) with rustic gaps.
-	for pi in 50:
-		var z := 57.0 - float(pi) * 1.0
+	# Deck planks running cleanly across cove water (z = 53.0..8.0) with rustic gaps.
+	for pi in 46:
+		var z := 53.0 - float(pi) * 1.0
 		if pi % 9 == 4 or pi % 13 == 7:
 			continue
 		var warp := 0.03 * sin(float(pi) * 1.9)
 		_box(wharf, Vector3(4.2, 0.12, 0.86), Vector3(0.0, DECK_Y - 0.06, z), _timber if pi % 3 else _timber_dark, Vector3(warp, 0.0, warp * 0.6))
-	# Stringers keep the deck visually continuous onto beach & over missing boards.
+	# Sloped timber beach abutment ramp joining Old Wharf (z=53.5, y=1.05) cleanly onto dry beach (z=58.2, y=1.25)
+	var ramp_len := Vector2(4.9, BEACH_Y - DECK_Y).length()
+	var ramp_pitch := -atan2(BEACH_Y - DECK_Y, 4.7)
+	_box(wharf, Vector3(4.3, 0.18, ramp_len), Vector3(0.0, (DECK_Y + BEACH_Y) * 0.5 - 0.07, 55.85), _timber, Vector3(ramp_pitch, 0.0, 0.0))
+	for rx_k in [-2.05, 2.05]:
+		_box(wharf, Vector3(0.18, 0.22, ramp_len), Vector3(rx_k, (DECK_Y + BEACH_Y) * 0.5 + 0.04, 55.85), _timber_dark, Vector3(ramp_pitch, 0.0, 0.0))
+	# Stringers keep the deck visually continuous onto the beach abutment & over missing boards.
 	for sx in [-1.6, 0.0, 1.6]:
-		_box(wharf, Vector3(0.22, 0.22, 49.5), Vector3(float(sx), DECK_Y - 0.24, 32.5), _timber_dark)
+		_box(wharf, Vector3(0.22, 0.22, 46.0), Vector3(float(sx), DECK_Y - 0.24, 30.8), _timber_dark)
 	# T-head landing stage.
 	for pi in 8:
 		_box(wharf, Vector3(13.0, 0.12, 0.9), Vector3(0.0, DECK_Y - 0.06, 6.0 + float(pi) * 1.0), _timber if pi % 2 else _timber_dark)
@@ -454,8 +629,8 @@ func _build_wharf() -> void:
 	for z in [10.5, 7.5]:
 		_box(wharf, Vector3(0.5, 0.16, 0.18), Vector3(6.0, DECK_Y + 0.08, z), _rust)
 	_cyl(wharf, 0.05, 0.05, 6.5, Vector3(8.6, DECK_Y - 0.4, 9.0), _rope, 6, Vector3(0, 0, PI * 0.5 - 0.18))
-	# Aircraft solids: pilings and deck stop hulls and wingtips (wharf runs z = 6..52).
-	_solid(Vector3(4.6, 3.0, 46.0), Vector3(0.0, -0.2, 29.0))
+	# Aircraft & boat solids: pilings and deck stop hulls, swimmers, and wingtips (wharf runs z = 6..54).
+	_solid(Vector3(4.6, 3.0, 48.0), Vector3(0.0, -0.2, 30.0))
 	_solid(Vector3(13.6, 3.0, 8.6), Vector3(0.0, -0.2, 9.6))
 	# Leaning derelict lattice crane at the T-head.
 	var crane := Node3D.new()
@@ -522,18 +697,23 @@ func _build_apron_and_switchback() -> void:
 	var net_col := _std(Color("#5c685e"), 0.92)
 	var brass := _std(Palette.BRASS_BRIGHT, 0.34, 0.70)
 
-	# 1. Walkable beach apron seawall coping & leeward fish steps (z ~ 57..60, flanking Old Wharf)
+	# 1. Walkable beach apron seawall coping & leeward stone fish steps descending cleanly to the waterline!
 	for sx in [-12.0, 11.5]:
-		_box(ap, Vector3(14.0, 0.45, 2.2), Vector3(sx, BEACH_Y - 0.16, 58.2), _timber_dark)
-		for st in 3:
-			_box(ap, Vector3(4.2, 0.22, 0.58), Vector3(sx, BEACH_Y - 0.15 - float(st) * 0.24, 56.8 - float(st) * 0.56), stone)
-	# Leeward net drying racks on west shore frontage (-20, BEACH_Y, 58.5)
+		# Solid stone landing pad flush on dry berm (no coplanar sand Z-fighting!)
+		_box(ap, Vector3(6.4, 0.28, 2.2), Vector3(sx, BEACH_Y + 0.02, 58.6), stone)
+		for st in 5:
+			var t_st := float(st) / 4.0
+			var sz_st := lerpf(57.4, 52.8, t_st)
+			var sy_st := maxf(lerpf(BEACH_Y - 0.06, 0.08, t_st), beach_height_at(sx, sz_st) + 0.06)
+			_box(ap, Vector3(4.4, 0.34, 1.25), Vector3(sx, sy_st - 0.14, sz_st), stone)
+	# Leeward net drying racks on west shore frontage (-20, BEACH_Y, 61.5 — squarely on dry sand!)
 	for ri in 2:
 		var rx := -17.5 - float(ri) * 3.8
-		_cyl(ap, 0.08, 0.10, 2.5, Vector3(rx - 1.2, BEACH_Y + 1.2, 58.6), _timber_dark, 6)
-		_cyl(ap, 0.08, 0.10, 2.5, Vector3(rx + 1.2, BEACH_Y + 1.2, 58.6), _timber_dark, 6)
-		_cyl(ap, 0.06, 0.06, 2.7, Vector3(rx, BEACH_Y + 2.35, 58.6), _timber, 6, Vector3(0, 0, PI * 0.5))
-		_box(ap, Vector3(2.2, 1.55, 0.08), Vector3(rx, BEACH_Y + 1.45, 58.6), net_col, Vector3(0.08, 0.0, 0.0))
+		var ry := beach_height_at(rx, 61.5)
+		_cyl(ap, 0.08, 0.10, 2.5, Vector3(rx - 1.2, ry + 1.2, 61.5), _timber_dark, 6)
+		_cyl(ap, 0.08, 0.10, 2.5, Vector3(rx + 1.2, ry + 1.2, 61.5), _timber_dark, 6)
+		_cyl(ap, 0.06, 0.06, 2.7, Vector3(rx, ry + 2.35, 61.5), _timber, 6, Vector3(0, 0, PI * 0.5))
+		_box(ap, Vector3(2.2, 1.55, 0.08), Vector3(rx, ry + 1.45, 61.5), net_col, Vector3(0.08, 0.0, 0.0))
 
 	# 2. Public Tide-Catch Rack on east-lee shore frontage (22.0, BEACH_Y, 59.5)
 	tide_rack_node = Node3D.new()
@@ -772,7 +952,9 @@ func _build_ruins() -> void:
 	_box(shack, Vector3(7.6, 0.18, 4.2), Vector3(-0.4, 2.7, 1.2), _timber_dark, Vector3(-0.42, 0, 0.12))
 	_box(shack, Vector3(4.2, 0.18, 3.6), Vector3(1.6, 0.9, -2.0), _timber_dark, Vector3(0.9, 0.3, 0.2))
 	_box(shack, Vector3(1.1, 1.0, 0.1), Vector3(-1.4, 1.9, 3.02), _glass_dead)
-	_solid(Vector3(7.4, 3.2, 6.2), shack.position + Vector3(0, 1.4, 0))
+	var shack_sh := BoxShape3D.new()
+	shack_sh.size = Vector3(7.0, 3.0, 5.8)
+	Contact.solid(shack, shack_sh, Vector3(0, 1.4, 0))
 	# Rusted fuel shed with a punctured tank (the first thing a trader seaplane will need: P5).
 	var shed := Node3D.new()
 	shed.name = "RustedFuelShed"
@@ -784,12 +966,17 @@ func _build_ruins() -> void:
 		_box(shed, Vector3(0.3, 0.9, 2.6), Vector3(x, 0.45, 0), _timber_dark)
 	_box(shed, Vector3(0.6, 0.5, 0.06), Vector3(0.8, 2.2, 1.46), _std(Color("#1c1a18"), 0.9))
 	_cyl(shed, 0.08, 0.08, 6.0, Vector3(-2.2, 0.35, 3.8), _rust, 6, Vector3(PI * 0.5, 0.5, 0))
-	# Beached, half-swamped wooden coastal sailboat canted dramatically on the starter beach!
+	_solid(Vector3(5.2, 3.0, 3.4), shed.position + Vector3(0, 1.5, 0))
+	# Beached, half-swamped wooden coastal sailboat canted cleanly on the east foreshore sand (never floating offshore!)
+	var bsk_x := 36.5
+	var bsk_z := 61.5
+	var bsk_y := beach_height_at(bsk_x, bsk_z) + 0.12
 	var skiff := Node3D.new()
 	skiff.name = "BeachedSkiff"
-	skiff.position = Vector3(36.0, 0.72, 53.0)
+	skiff.position = Vector3(bsk_x, bsk_y, bsk_z)
 	skiff.rotation = Vector3(0.10, -0.85, 0.32)
 	add_child(skiff)
+	_solid(Vector3(3.2, 1.6, 5.2), Vector3(bsk_x, bsk_y + 0.65, bsk_z))
 	var bskiff_glb := KitVisuals.build_hero_prop("fishing_skiff")
 	if bskiff_glb != null:
 		bskiff_glb.name = "BeachedSkiffGLB"
@@ -865,17 +1052,22 @@ func sync_salvage_pile(pile: Dictionary) -> void:
 	node.visible = remaining > 0
 
 func _build_drowned_pilings() -> void:
-	# Rows of drowned pilings show where a bigger harbour once stood (room for the player's new docks).
-	for i in 18:
-		var row := i / 6
-		var x := -36.0 + float(i % 6) * 6.5 + float(row) * 1.5
-		var z := 34.0 - float(row) * 10.0
-		var h := 1.2 + float((i * 7) % 5) * 0.45
-		_cyl(self, 0.24, 0.3, h, Vector3(x, h * 0.5 - 0.4, z), _timber_dark, 7, Vector3(0.08 * sin(float(i)), 0, 0.1 * cos(float(i) * 1.3)))
+	# Rows of drowned pilings in the western ruins shallows (strictly clear of Old Wharf and Skiff mooring channel x in [-13, 0]).
+	for i in 15:
+		var row := i / 5
+		var x := -42.0 + float(i % 5) * 6.5 + float(row) * 1.4
+		var z := 40.0 - float(row) * 9.5
+		var h := 1.4 + float((i * 7) % 5) * 0.45
+		var p_pos := Vector3(x, h * 0.5 - 0.4, z)
+		_cyl(self, 0.24, 0.3, h, p_pos, _timber_dark, 7, Vector3(0.08 * sin(float(i)), 0, 0.1 * cos(float(i) * 1.3)))
+		var psh := CylinderShape3D.new()
+		psh.radius = 0.32
+		psh.height = h + 1.2
+		Contact.solid(self, psh, Vector3(x, h * 0.5 - 0.6, z))
 
 func _build_sign() -> void:
 	var post := Node3D.new()
-	post.position = Vector3(-3.4, BEACH_Y, 54.0)
+	post.position = Vector3(-3.8, beach_height_at(-3.8, 58.2), 58.2)
 	post.rotation.y = PI
 	add_child(post)
 	_cyl(post, 0.1, 0.12, 3.2, Vector3(0, 1.6, 0), _timber_dark, 6)
@@ -934,9 +1126,9 @@ func _build_bay_flora_and_dressing() -> void:
 
 	var tree_spots := [
 		# Grounded cleanly on beach rear fringe (y = BEACH_Y - 0.1), Lookout/Overlook plateaus (y = 10.6 / 24.0), and Headland/Back-Cliff rims!
-		Vector3(-42.0, BEACH_Y - 0.1, 79.0), Vector3(-35.0, BEACH_Y - 0.1, 82.0), Vector3(-28.0, BEACH_Y - 0.1, 84.5),
-		Vector3(-18.0, BEACH_Y - 0.1, 85.5), Vector3(-6.0, BEACH_Y - 0.1, 86.0), Vector3(3.0, BEACH_Y - 0.1, 85.5),
-		Vector3(37.5, BEACH_Y - 0.1, 84.5), Vector3(38.5, BEACH_Y - 0.1, 78.5), Vector3(42.0, BEACH_Y - 0.1, 75.0),
+		Vector3(-42.0, beach_height_at(-42.0, 81.0) - 0.1, 81.0), Vector3(-35.0, beach_height_at(-35.0, 84.0) - 0.1, 84.0), Vector3(-28.0, beach_height_at(-28.0, 86.5) - 0.1, 86.5),
+		Vector3(-18.0, beach_height_at(-18.0, 87.5) - 0.1, 87.5), Vector3(-6.0, beach_height_at(-6.0, 88.0) - 0.1, 88.0), Vector3(3.0, beach_height_at(3.0, 87.5) - 0.1, 87.5),
+		Vector3(37.5, beach_height_at(37.5, 86.0) - 0.1, 86.0), Vector3(39.5, beach_height_at(39.5, 80.5) - 0.1, 80.5), Vector3(44.0, beach_height_at(44.0, 77.0) - 0.1, 77.0),
 		Vector3(16.2, LOOKOUT_Y - 0.1, 96.5), Vector3(7.5, LOOKOUT_Y - 0.1, 96.5),
 		Vector3(-56.0, 23.8, 86.0), Vector3(-68.0, 23.8, 81.0), Vector3(-60.0, 23.8, 76.0),
 		Vector3(58.0, 23.8, 78.0), Vector3(70.0, 23.8, 77.0), Vector3(63.0, 23.8, 70.0),
@@ -993,7 +1185,7 @@ func _build_bay_flora_and_dressing() -> void:
 		Vector3(-34.0, BEACH_Y, 66.0), Vector3(-33.1, BEACH_Y, 66.8), Vector3(-16.5, BEACH_Y, 69.5),
 		Vector3(-15.7, BEACH_Y, 70.1), Vector3(-4.8, BEACH_Y, 56.8), Vector3(5.6, BEACH_Y, 56.4),
 		Vector3(16.2, BEACH_Y, 67.2), Vector3(17.1, BEACH_Y, 67.8), Vector3(29.0, BEACH_Y, 69.0),
-		Vector3(30.1, BEACH_Y, 68.4), Vector3(-2.6, DECK_Y, 44.0), Vector3(2.4, DECK_Y, 32.0),
+		Vector3(30.1, BEACH_Y, 68.4), Vector3(-1.75, DECK_Y, 44.0), Vector3(1.75, DECK_Y, 32.0),
 		Vector3(-5.2, DECK_Y, 12.0), Vector3(4.8, DECK_Y, 11.8), Vector3(-19.0, BEACH_Y, 76.0),
 		Vector3(21.5, BEACH_Y, 76.5), Vector3(-8.0, BEACH_Y, 79.0), Vector3(6.5, BEACH_Y, 80.5),
 	]

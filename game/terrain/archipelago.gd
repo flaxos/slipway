@@ -139,7 +139,7 @@ func _ready() -> void:
 	# Sprint 04 · Folded basalt headland chain framing the bright slit into Wren's Grotto cove
 	# (clear of Jack's x=14..24 lane, First Light takeoff, and Wren's z=-310 +/- 19 water runway).
 	mesa_landform("Wren Folded Buttress", Vector3(72, -4, -248), Vector2(18, 12), 44, 3.1, 32, 16, 0.60, 0.36, -0.35, 0.24).material_override = rock_mat
-	mesa_cluster("Grotto Outer Rampart", Vector3(172, -4, -273), Vector2(24, 18), 60, 2.6, 0.66, rock_mat)
+	mesa_cluster("Grotto Outer Rampart", Vector3(172, -4, -261), Vector2(24, 18), 60, 2.6, 0.66, rock_mat)
 	# Outer Peaks: wide flat green Crown plateau at y = 112.0 m hosting Wren's Crown Village & Airstrip!
 	mesa_cluster("Outer Peaks", Vector3(238, -6, -468), Vector2(52, 40), 118, 3.7, 0.78, rock_mat, 48, 20)
 	mesa_cluster("Far Kettle", Vector3(-290, -6, -482), Vector2(30, 19), 72, 2.2, 0.68, rock_mat)
@@ -203,8 +203,6 @@ func landform(label: String, center: Vector3, radii: Vector2, height: float,
 	feature.position = center
 	feature.rotation.y = heading
 	add_child(feature)
-	# Half-resolution faces follow the authored shoreline and ridges. They
-	# give gaps between landforms instead of treating a cluster as a wall.
 	var rock := ConcavePolygonShape3D.new()
 	var faces := PackedVector3Array()
 	faces.resize(half.size())

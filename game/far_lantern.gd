@@ -19,6 +19,7 @@ var crew_origin: Vector3
 var s6_root := Node3D.new()
 var _s6_state_driven := false
 var second_pontoon_root: Node3D
+var second_pontoon_body: StaticBody3D
 var second_pontoon_stakes: Node3D
 var ferry_vessel: Node3D
 var ferry_wake: MeshInstance3D
@@ -263,6 +264,9 @@ func _build_sprint06_raft_streets() -> void:
 	var spc := RaftLayout.SECOND_PONTOON_CENTER
 	world.box(second_pontoon_root, Vector3(17.6, 3.0, 13.6), spc, COPPER.darkened(0.22))
 	world.box(second_pontoon_root, Vector3(18.2, 0.38, 14.2), spc + Vector3.UP * 1.65, TIMBER)
+	var p2_sh := BoxShape3D.new()
+	p2_sh.size = Vector3(18.2, 3.2, 14.2)
+	second_pontoon_body = Contact.solid(s6_root, p2_sh, spc + Vector3(0.0, 0.1, 0.0), 0)
 	# Upright 6.0 m Hinged Brow cleanly spanning the 5.1 m open water gap between East Barge & Second Pontoon!
 	world.box(second_pontoon_root, Vector3(6.2, 0.30, 3.2), Vector3(-1140.6, dy - 0.16, -603.0), TIMBER)
 	var brow_p2 := Node3D.new()
@@ -329,6 +333,8 @@ func sync_raft_state(clock: float, berth_priority: String, second_pontoon: bool,
 
 	if second_pontoon_root != null:
 		second_pontoon_root.visible = second_pontoon
+	if second_pontoon_body != null:
+		second_pontoon_body.collision_layer = Contact.LAYER if second_pontoon else 0
 	if second_pontoon_stakes != null:
 		second_pontoon_stakes.visible = not second_pontoon
 

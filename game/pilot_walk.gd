@@ -16,6 +16,9 @@ const TURN_SPEED := 2.85
 const GRAVITY := 24.0
 const JUMP_SPEED := 8.8
 const SWIM_SURFACE_Y := -0.35
+const WADE_ENTER_Y := 0.12
+const WADE_TO_SWIM_Y := -0.58
+const SWIM_TO_WADE_Y := -0.50
 
 var active := false
 var pos := Vector3.ZERO
@@ -32,6 +35,7 @@ var floor_query: Callable
 
 # P1 traversal state: "ground", "climb", "swim"
 var travel_state := "ground"
+var is_wading := false
 var sprinting := false
 var carrying_id := ""
 var carrying_label := ""
@@ -60,6 +64,7 @@ var _tool_meshes: Array[Node3D] = []
 var _lantern_light: OmniLight3D
 var _held_crate_prop: Node3D
 var _procedural_fallback: Node3D
+var _wade_ripple: MeshInstance3D
 
 var _current_anim := ""
 var _walk_factor := 0.0
@@ -67,6 +72,7 @@ var _step_phase := 0.0
 var _swim_phase := 0.0
 var _jump_air_timer := 0.0
 var _swing_visual := 0.0
+var _rig_offset_y := 0.0
 
 const TOOL_NAMES := ["Hammer", "Hook", "Lantern"]
 const LOOPING_CLIPS := [
@@ -168,6 +174,25 @@ func _build_aviator() -> void:
 	_box(_zip_trolley, Vector3(0.14, 0.16, 0.58), Vector3(0.0, 0.22, 0.0), z_iron)
 	_box(_zip_trolley, Vector3(0.08, 0.32, 0.08), Vector3(0.0, 0.04, 0.0), z_iron)
 	_cyl(_zip_trolley, 0.032, 0.032, 0.72, Vector3(0.0, -0.12, 0.0), wood, 8, Vector3(0, 0, PI * 0.5))
+
+	# Subtle translucent water-surface foam ring visible while wading in shallows or swimming
+	var rip_t := TorusMesh.new()
+	rip_t.inner_radius = 0.38
+	rip_t.outer_radius = 0.58
+	rip_t.rings = 16
+	rip_t.ring_segments = 6
+	var rip_m := StandardMaterial3D.new()
+	rip_m.albedo_color = Color(0.92, 0.99, 0.98, 0.48)
+	rip_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rip_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wade_ripple = MeshInstance3D.new()
+	_wade_ripple.name = "WaterRippleRing"
+	_wade_ripple.mesh = rip_t
+	_wade_ripple.material_override = rip_m
+	_wade_ripple.scale = Vector3(1.0, 0.12, 1.0)
+	_wade_ripple.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wade_ripple.visible = false
+	add_child(_wade_ripple)
 
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:
@@ -318,6 +343,7 @@ func enter(world_pos: Vector3, heading_yaw: float, kind: String, s_name: String,
 	active = true
 	visible = true
 	travel_state = "ground"
+	is_wading = (ground_y <= WADE_ENTER_Y and ground_y >= WADE_TO_SWIM_Y - 0.08)
 	active_climbable = {}
 	pos = Vector3(world_pos.x, ground_y, world_pos.z)
 	yaw = wrapf(heading_yaw, -PI, PI)
@@ -332,10 +358,12 @@ func enter(world_pos: Vector3, heading_yaw: float, kind: String, s_name: String,
 	craft_ref_pos = craft_pos
 	_walk_factor = 0.0
 	_jump_air_timer = 0.0
+	_rig_offset_y = 0.0
 	_rig_pivot.position = Vector3.ZERO
 	_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
 	position = pos
 	rotation = Vector3(0.0, -yaw, 0.0)
+	_sync_water_ripple(0.0)
 	set_tool_slot(tool_slot)
 	_play_anim("Idle_Loop", 1.0, true)
 	if _anim_player != null:
@@ -345,7 +373,10 @@ func exit() -> void:
 	active = false
 	visible = false
 	zip_active = false
+	is_wading = false
 	active_climbable = {}
+	if _wade_ripple != null:
+		_wade_ripple.visible = false
 	if _lantern_light != null:
 		_lantern_light.visible = false
 
@@ -354,7 +385,10 @@ func start_climb(climb_spec: Dictionary) -> void:
 		return
 	active_climbable = climb_spec.duplicate(true)
 	travel_state = "climb"
+	is_wading = false
 	grounded = false
+	if _wade_ripple != null:
+		_wade_ripple.visible = false
 	vy = 0.0
 	sprinting = false
 	var cpos: Vector3 = active_climbable["pos"]
@@ -371,6 +405,7 @@ func start_climb(climb_spec: Dictionary) -> void:
 
 func enter_swim(water_pos: Vector3) -> void:
 	travel_state = "swim"
+	is_wading = false
 	active_climbable = {}
 	grounded = false
 	vy = 0.0
@@ -380,6 +415,11 @@ func enter_swim(water_pos: Vector3) -> void:
 	floor_y = SWIM_SURFACE_Y
 	surface_kind = "water"
 	surface_name = "Cove Water"
+	_rig_offset_y = clampf(_rig_offset_y, -0.78, -0.36)
+	position = pos
+	rotation = Vector3(0.0, -yaw, 0.0)
+	_rig_pivot.position = Vector3(0.0, _rig_offset_y, 0.0)
+	_sync_water_ripple(0.0)
 	set_tool_slot(tool_slot)
 	_play_anim("Swim_Idle_Loop", 1.0, true)
 
@@ -466,10 +506,14 @@ func tick(dt: float, walk: float, turn: float, jump: bool, clock: float, sprint 
 		_advance_anim(dt)
 		return
 
-	# Standard Ground Traversal ("ground"): walk, sprint, jump, carry
+	# Standard Ground Traversal ("ground"): walk, wade, sprint, jump, carry
 	yaw = wrapf(yaw + turn * TURN_SPEED * dt, -PI, PI)
+	is_wading = grounded and floor_y <= WADE_ENTER_Y and floor_y >= WADE_TO_SWIM_Y - 0.08
 	sprinting = sprint and not is_carrying() and absf(walk) > 0.1 and grounded
 	var base_spd := SPRINT_SPEED if sprinting else WALK_SPEED
+	if is_wading:
+		var depth_t := clampf((WADE_ENTER_Y - floor_y) / maxf(0.1, WADE_ENTER_Y - WADE_TO_SWIM_Y), 0.0, 1.0)
+		base_spd *= lerpf(1.0, 0.72, depth_t)
 	if is_carrying():
 		base_spd *= CARRY_FACTOR
 	last_speed = absf(walk) * base_spd if absf(walk) > 0.05 else 0.0
@@ -488,6 +532,7 @@ func tick(dt: float, walk: float, turn: float, jump: bool, clock: float, sprint 
 	if jump and grounded:
 		vy = JUMP_SPEED
 		grounded = false
+		is_wading = false
 		_jump_air_timer = 0.0
 		_play_anim("Jump_Start", 1.15, true)
 	if not grounded:
@@ -501,16 +546,19 @@ func tick(dt: float, walk: float, turn: float, jump: bool, clock: float, sprint 
 			if _jump_air_timer > 0.18:
 				_play_anim("Jump_Land", 1.1, true)
 	else:
-		pos.y = lerpf(pos.y, floor_y, minf(1.0, dt * 16.0))
+		pos.y = lerpf(pos.y, floor_y, minf(1.0, dt * 18.0))
 
+	is_wading = grounded and floor_y <= WADE_ENTER_Y and floor_y >= WADE_TO_SWIM_Y - 0.08
 	_walk_factor = lerpf(_walk_factor, absf(walk), minf(1.0, dt * 10.0))
 	if grounded and _walk_factor > 0.05:
 		_step_phase += dt * (11.5 if sprinting else 8.2) * _walk_factor
 
 	position = pos
 	rotation = Vector3(0.0, -yaw, 0.0)
-	_rig_pivot.position = Vector3(0.0, absf(sin(_step_phase)) * 0.025 if grounded else 0.0, 0.0)
+	_rig_offset_y = lerpf(_rig_offset_y, 0.0, minf(1.0, dt * 12.0))
+	_rig_pivot.position = Vector3(0.0, _rig_offset_y + (absf(sin(_step_phase)) * 0.025 if grounded else 0.0), 0.0)
 	_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
+	_sync_water_ripple(clock)
 	_sync_ground_anim(walk)
 	_advance_anim(dt)
 
@@ -558,20 +606,36 @@ func _tick_swim(dt: float, walk: float, turn: float, sprint: bool, clock: float)
 	rotation = Vector3(0.0, -yaw, 0.0)
 
 	var moving := absf(walk) > 0.1
+	var target_rig_y := -0.50 if moving else -0.78
+	_rig_offset_y = lerpf(_rig_offset_y, target_rig_y, minf(1.0, dt * 10.0))
 	if moving:
 		_swim_phase += dt * (6.8 if sprinting else 4.8)
 		# Horizontal Swim_Fwd_Loop has torso/head around y_local = +0.97: position pivot so cap/goggles/scarf crest waterline!
-		_rig_pivot.position = Vector3(0.0, -0.50, 0.0)
+		_rig_pivot.position = Vector3(0.0, _rig_offset_y, 0.0)
 		_rig_pivot.rotation = Vector3(0.0, PI, sin(_swim_phase) * 0.06)
 		_play_anim("Swim_Fwd_Loop", 1.25 if sprinting else 0.95)
 	else:
-		_rig_pivot.position = Vector3(0.0, -0.78, 0.0)
+		_rig_pivot.position = Vector3(0.0, _rig_offset_y, 0.0)
 		_rig_pivot.rotation = Vector3(0.0, PI, 0.0)
 		_play_anim("Swim_Idle_Loop", 1.0)
+	_sync_water_ripple(clock)
+
+func _sync_water_ripple(clock: float) -> void:
+	if _wade_ripple == null:
+		return
+	var show_r := active and (travel_state == "swim" or is_wading)
+	_wade_ripple.visible = show_r
+	if show_r:
+		_wade_ripple.position = Vector3(0.0, 0.04 - pos.y, 0.0)
+		var pulse := 1.0 + sin(clock * 4.2) * 0.08 + clampf(last_speed / 8.0, 0.0, 0.35)
+		_wade_ripple.scale = Vector3(pulse, 0.12, pulse)
 
 func sync_seated_boat(seat_transform: Transform3D, boat_speed: float, dt: float) -> void:
 	active = false
 	visible = true
+	is_wading = false
+	if _wade_ripple != null:
+		_wade_ripple.visible = false
 	last_speed = absf(boat_speed)
 	global_transform = seat_transform
 	_rig_pivot.position = Vector3(0.0, -0.44, 0.0)

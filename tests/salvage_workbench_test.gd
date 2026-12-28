@@ -117,14 +117,17 @@ func run() -> void:
 	tap(KEY_E)
 	check(scene.mode == "boat", "Boarded Harbour Skiff to raid Brass Wreck Field")
 
-	# Navigate out past Wharf T-Head -> Wreck Field northwest
+	# Navigate out past Wharf T-Head & clear north of MouthStackWest (-80, -62) -> Wreck Field northwest
 	steer_boat(FirstLightBay.CENTER + Vector3(-18.0, 0.0, -10.0), 300, 7.0)
+	steer_boat(FirstLightBay.CENTER + Vector3(-52.0, 0.0, -96.0), 600, 10.0)
 	steer_boat(WreckField.WRECK_CENTER + Vector3(11.0, 0.0, -6.0), 1200, 10.0)
 	tap(KEY_F)
 	check(scene.skiff.cargo_count == 1, "Harbour Skiff hauled Brass Relic Crate at Wreck Field")
 	_frame_cam(scene.skiff.pos + Vector3(-3.0, 1.8, -1.0), scene.skiff.pos + Vector3(10.0, 5.2, 11.0))
 	await capture("p3-01-wreck-field-skiff-salvage")
 
+	steer_boat(FirstLightBay.CENTER + Vector3(-52.0, 0.0, -96.0), 900, 12.0)
+	steer_boat(FirstLightBay.CENTER + Vector3(-18.0, 0.0, -10.0), 600, 9.0)
 	steer_boat(FirstLightBay.CENTER + Vector3(-6.5, 0.0, 17.5), 1200, 8.5)
 	tap(KEY_F)
 	check(scene.skiff.cargo_count == 0 and int(scene.save.resources["brass"]) >= 2, "Unloaded Skiff Brass Crate (+brass/+scrap)")

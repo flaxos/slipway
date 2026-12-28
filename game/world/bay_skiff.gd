@@ -24,6 +24,7 @@ var pitch := 0.0
 var seated := false
 var cargo_count := 0
 var has_regional_cargo := false
+var last_contact_speed := 0.0
 
 var seat_anchor: Node3D
 var _hull_root: Node3D
@@ -288,15 +289,26 @@ func tick(dt: float, power: float, turn: float, surge: bool, stop_motion: Callab
 	var steer_dir := -1.0 if speed < -0.6 else 1.0
 	yaw = wrapf(yaw + turn * TURN_RATE * steer_auth * steer_dir * dt, -PI, PI)
 
+	last_contact_speed = 0.0
 	var fwd := Vector3(sin(yaw), 0.0, -cos(yaw))
-	var cand := pos + fwd * speed * dt
+	var motion := fwd * speed * dt
+	var cand := pos + motion
 	if stop_motion.is_valid():
-		var hit: Dictionary = stop_motion.call(cand, Vector3(fwd.x * speed, 0.0, fwd.z * speed), 2.1, -0.25)
+		var hit: Dictionary = stop_motion.call(pos, motion, yaw)
 		if bool(hit.get("hit", false)):
-			var push: Vector3 = hit.get("pos", cand)
+			var push: Vector3 = hit.get("pos", pos)
+			var n: Vector3 = hit.get("normal", Vector3.ZERO)
+			var hn := Vector3(n.x, 0.0, n.z)
+			var into := -(fwd * speed).dot(hn.normalized()) if hn.length_squared() > 0.0001 else absf(speed)
+			last_contact_speed = maxf(0.0, into)
 			pos.x = push.x
 			pos.z = push.z
-			speed *= 0.25
+			# Keep glancing tangential velocity smoothly along curved shores/docks while arresting head-on beaching
+			var v_tan := sqrt(maxf(0.0, speed * speed - into * into))
+			var sign_s := 1.0 if speed >= 0.0 else -1.0
+			speed = sign_s * minf(absf(speed), v_tan) * exp(-dt * 2.2)
+			if absf(speed) < 0.25:
+				speed = 0.0
 		else:
 			pos.x = cand.x
 			pos.z = cand.z

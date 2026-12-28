@@ -85,6 +85,7 @@ func run() -> void:
 	steer_walk(FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.BEACH_Y, 57.0), 320, true, 0.8)
 	steer_walk(FirstLightBay.CENTER + Vector3(-4.0, FirstLightBay.BEACH_Y, 58.2), 180, true, 1.0)
 	for _i in 4: tap(KEY_F)
+	steer_walk(FirstLightBay.CENTER + Vector3(-14.0, FirstLightBay.BEACH_Y, 74.0), 260, true, 1.5)
 	steer_walk(FirstLightBay.CENTER + Vector3(-25.5, FirstLightBay.BEACH_Y, 77.5), 420, true, 1.5)
 	for _i in 4: tap(KEY_F)
 	steer_walk(FirstLightBay.CENTER + Vector3(13.5, FirstLightBay.BEACH_Y, 73.5), 420, true, 1.5)

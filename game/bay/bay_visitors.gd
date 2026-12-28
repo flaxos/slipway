@@ -10,6 +10,7 @@ const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const Contact = preload("res://game/shore_contact.gd")
 
 const AVIATOR_GLB_PATH := "res://game/assets/aviator/aviator.glb"
 static var _aviator_tmpl: PackedScene = null
@@ -17,7 +18,7 @@ static var _aviator_checked := false
 
 const VISITOR_DOCK_POS := FirstLightBay.CENTER + Vector3(-16.5, 0.85, -4.0)
 const WHARF_HOME_ANCHOR := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 20.0)
-const FISH_SELLER_POS := FirstLightBay.CENTER + Vector3(11.5, 0.10, 52.6)
+const FISH_SELLER_POS := FirstLightBay.CENTER + Vector3(11.5, 0.12, 48.2)
 const FISH_STEPS_POS := FirstLightBay.CENTER + Vector3(11.5, FirstLightBay.BEACH_Y, 56.8)
 const VISITOR_BOARD_REACH_M := 8.5
 const SHIFT_SECONDS := 360.0
@@ -96,6 +97,7 @@ var fish_seller_state := "away"  ## "away" | "approaching" | "docked" | "departi
 var fish_seller_progress := 0.0
 var fish_seller_pos := FISH_SELLER_POS + Vector3(45.0, 0.0, -55.0)
 var _fish_skiff_root: Node3D
+var _fish_skiff_body: StaticBody3D
 var _fish_skiff_label: Label3D
 var _cached_bed_survey: Dictionary = {"total_beds": 0, "accessible_beds": 0, "blocked_beds": 0, "blocked_names": [], "bunk_positions": []}
 
@@ -142,6 +144,9 @@ func _build_fish_seller_skiff() -> void:
 	_fish_skiff_label.position = Vector3(0.0, 2.85, 0.0)
 	_fish_skiff_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_fish_skiff_root.add_child(_fish_skiff_label)
+	var fsh := BoxShape3D.new()
+	fsh.size = Vector3(2.15, 1.4, 5.95)
+	_fish_skiff_body = Contact.solid(_fish_skiff_root, fsh, Vector3(0.0, 0.45, -0.18), 0)
 	if _npr != null:
 		_npr.convert_subtree(_fish_skiff_root)
 
@@ -435,7 +440,9 @@ func near_fish_seller(foot_pos: Vector3) -> bool:
 		return false
 	if absf(foot_pos.y - FirstLightBay.BEACH_Y) > 2.6:
 		return false
-	return Vector2(foot_pos.x - FISH_STEPS_POS.x, foot_pos.z - FISH_STEPS_POS.z).length() <= 6.8
+	var d_steps := Vector2(foot_pos.x - FISH_STEPS_POS.x, foot_pos.z - FISH_STEPS_POS.z).length()
+	var d_skiff := Vector2(foot_pos.x - FISH_SELLER_POS.x, foot_pos.z - FISH_SELLER_POS.z).length()
+	return d_steps <= 7.2 or d_skiff <= 7.5
 
 func buy_fish_basket(save, use_barter := false, clock := -1.0) -> Dictionary:
 	if save == null:
@@ -1099,6 +1106,8 @@ func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 			fish_seller_state = "away"
 			if _fish_skiff_root != null:
 				_fish_skiff_root.visible = false
+	if _fish_skiff_body != null:
+		_fish_skiff_body.collision_layer = Contact.LAYER if (_fish_skiff_root != null and _fish_skiff_root.visible) else 0
 	if _fish_skiff_root != null and _fish_skiff_root.visible:
 		_fish_skiff_root.position = fish_seller_pos
 		var yaw_sk := -0.35 if fish_seller_state == "docked" else (0.65 if fish_seller_state == "departing" else -2.35)

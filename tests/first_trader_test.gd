@@ -409,7 +409,7 @@ func _continue_trade_journey(scene) -> void:
 	var start: float = scene.clock
 	# Leave to the west of the T-head, then cross the shoals to Jack's pier.
 	_motor_to(scene, c + Vector3(-12, 0, -13))
-	_motor_to(scene, Vector3(-13, 0, 29))
+	_motor_to(scene, Vector3(-2.0, 0, 26))
 	_check("Trade at Barnacle Jack" in scene.cockpit_hud._last_pill_sig, "Dockside HUD offers the trade interaction")
 	_key(scene, KEY_F)
 	_check(scene.hub_open and scene.active_hub_id == "jacks", "F opens Barnacle Jack's dockside board from the skiff")

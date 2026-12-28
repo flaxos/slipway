@@ -628,9 +628,10 @@ func _part_b_zero_cheat_journey() -> void:
 	_walk_to(scene, c + Vector3(-25.0, FirstLightBay.BEACH_Y, 77.5), 1.2)
 	_key(scene, KEY_F)  # bay_sc_west (+4 sc, +1 br)
 	_key(scene, KEY_F)  # bay_sc_west (+4 sc, +1 br -> 12 sc, 2 br)
+	_walk_to(scene, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 72.0), 1.4)
 	_walk_to(scene, c + Vector3(-27.0, FirstLightBay.BEACH_Y, 65.5), 1.2)
 	_key(scene, KEY_F)  # bay_dw_west (+6 dw, +2 rp -> 18 dw, 2 rp)
-	_walk_to(scene, c + Vector3(-16.0, FirstLightBay.BEACH_Y, 73.0), 1.2)
+	_walk_to(scene, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 65.0), 1.4)
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.BEACH_Y, 72.0), 1.0)
 
 	# Build Workbench & Fuel Dock on Wharf (matching proven snap targets!)
@@ -702,7 +703,7 @@ func _part_b_zero_cheat_journey() -> void:
 		scene.free()
 		return
 	_motor_to(scene, c + Vector3(-12.0, 0.0, -13.0), 5.0)
-	_motor_to(scene, Vector3(-13.0, 0.0, 29.0), 6.0)
+	_motor_to(scene, Vector3(-2.0, 0.0, 26.0), 6.0)
 	_key(scene, KEY_F)  # Open Barnacle Jack's
 	_key(scene, KEY_2)  # Sell 1 Fitting (+40 scrip -> 49 scrip!)
 	_key(scene, KEY_1)  # Barter 1 Rope -> +4 Driftwood

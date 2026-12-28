@@ -19,6 +19,10 @@ const LAGOON_ANCHOR := ATOLL_CENTER + Vector3(0.0, 0.9, 10.0)
 const PIER_Y := 2.15
 const PIER_STEP_POS := ATOLL_CENTER + Vector3(49.0, PIER_Y, -30.5)
 const FISH_RACK_POS := ATOLL_CENTER + Vector3(52.0, PIER_Y, -44.0)
+const CAY_CENTER_LOCAL := Vector2(52.0, -52.0)
+const CAY_FLAT_RX := 20.5
+const CAY_FLAT_RZ := 14.5
+const CAY_WADE_MIN_Y := -0.58
 
 # Two charted navigable passes into the Blue Lagoon + Deep Safe Bypass outside the white reef!
 const SOUTH_PASS_OUTER := ATOLL_CENTER + Vector3(0.0, 0.9, 155.0)
@@ -72,7 +76,45 @@ static func near_fish_rack(foot_pos: Vector3, reach := 10.0) -> bool:
 		return false
 	return Vector2(foot_pos.x - FISH_RACK_POS.x, foot_pos.z - FISH_RACK_POS.z).length() <= reach
 
-static func walkable_floor_y(pos: Vector3, current_y: float) -> float:
+## Single mathematical source of truth for NE Settlement Sand Cay's sculpted coral terrace,
+## sloping sandy beach foreshore, and shallow turquoise lagoon wading shelf.
+static func cay_height_at(lx: float, lz: float) -> float:
+	var dx := (lx - CAY_CENTER_LOCAL.x) / CAY_FLAT_RX
+	var dz := (lz - CAY_CENTER_LOCAL.y) / CAY_FLAT_RZ
+	var r := sqrt(dx * dx + dz * dz)
+	var ang := atan2(lz - CAY_CENTER_LOCAL.y, lx - CAY_CENTER_LOCAL.x)
+	var wobble := (sin(ang * 3.0 + 0.9) * 0.036 + cos(ang * 5.0 - 0.6) * 0.020) * smoothstep(0.92, 1.25, r)
+	var re := maxf(0.0, r + wobble)
+	if re <= 1.0:
+		return PIER_Y
+	if re <= 1.42:
+		var t_dry := (re - 1.0) / 0.42
+		return lerpf(PIER_Y, 0.0, smoothstep(0.0, 1.0, t_dry))
+	if re <= 1.66:
+		var t_wade := (re - 1.42) / 0.24
+		return lerpf(0.0, -0.68, t_wade)
+	if re <= 1.92:
+		var t_drop := (re - 1.66) / 0.26
+		return lerpf(-0.68, -2.10, smoothstep(0.0, 1.0, t_drop))
+	return -2.10
+
+static func cay_walk_floor(world_pos: Vector3, include_wade := false) -> float:
+	if not is_at_atoll(world_pos):
+		return -1000.0
+	var lp := world_pos - ATOLL_CENTER
+	if lp.x >= 55.5 and lp.x <= 65.5 and lp.z >= -60.5 and lp.z <= -51.5:
+		return -1000.0
+	if lp.x >= 37.5 and lp.x <= 46.5 and lp.z >= -61.5 and lp.z <= -52.5:
+		return -1000.0
+	if absf(lp.x - CAY_CENTER_LOCAL.x) > 42.0 or absf(lp.z - CAY_CENTER_LOCAL.y) > 32.0:
+		return -1000.0
+	var h := cay_height_at(lp.x, lp.z)
+	var min_h := CAY_WADE_MIN_Y if include_wade else 0.02
+	if h < min_h:
+		return -1000.0
+	return h
+
+static func walkable_floor_y(pos: Vector3, current_y: float, include_wade := false) -> float:
 	if not is_at_atoll(pos):
 		return -1000.0
 	var lp := pos - ATOLL_CENTER
@@ -81,22 +123,36 @@ static func walkable_floor_y(pos: Vector3, current_y: float) -> float:
 		return -1000.0
 	if lp.x >= 37.5 and lp.x <= 46.5 and lp.z >= -61.5 and lp.z <= -52.5:
 		return -1000.0
-	var ok := false
+	var candidates: Array[float] = []
 	# Fish Pier jutting south into Blue Lagoon
-	if lp.x >= 44.5 and lp.x <= 53.5 and lp.z >= -41.0 and lp.z <= -26.0:
-		ok = true
-	# Main NE Sand Cay & Coral Terrace around fish racks & weather station
-	elif lp.x >= 34.0 and lp.x <= 69.0 and lp.z >= -64.0 and lp.z <= -40.0:
-		ok = true
-	if not ok:
+	if lp.x >= 44.4 and lp.x <= 53.6 and lp.z >= -41.5 and lp.z <= -25.5:
+		candidates.append(PIER_Y)
+	# Sculpted NE Sand Cay & sloping lagoon foreshore
+	var ch := cay_walk_floor(pos, include_wade)
+	if ch > -100.0:
+		candidates.append(ch)
+	if candidates.is_empty():
 		return -1000.0
-	if current_y > -500.0 and absf(PIER_Y - current_y) > 2.0:
-		return -1000.0
-	return PIER_Y
+	if current_y < -500.0:
+		var hi := -1000.0
+		for cy in candidates:
+			hi = maxf(hi, cy)
+		return hi
+	var best_y := -1000.0
+	var best_diff := 9999.0
+	for cy in candidates:
+		var diff := absf(cy - current_y)
+		if diff <= 2.3 and diff < best_diff:
+			best_diff = diff
+			best_y = cy
+	return best_y
 
 static func surface_name(pos: Vector3) -> String:
-	if walkable_floor_y(pos, -1000.0) <= -100.0:
+	var fy := walkable_floor_y(pos, pos.y, true)
+	if fy <= -100.0:
 		return ""
+	if fy < 0.12:
+		return "Coral Atoll · Blue Lagoon Shallows"
 	return "Coral Atoll · Reef Fish Pier & Weather Cay"
 
 func _mat(key: String, col: Color, rough := 0.86, glow := 0.0) -> StandardMaterial3D:
@@ -214,12 +270,14 @@ func _ready() -> void:
 	sw_coral.scale = Vector3(18.0, 2.2, 14.5)
 	add_child(sw_coral)
 
-	# 4. NE Leeward Settlement Cay (Walkable Sand Terrace + Cistern Roofs + Fish Racks + Weather Station!)
+	# 4. NE Leeward Settlement Cay (Single sculpted sand+coral ArrayMesh + exact ConcavePolygonShape3D collider!)
 	#    Local center (+52, 0, -52) => World (-508, 0, -1192)
-	_box(self, Vector3(38.0, 2.5, 28.0), Vector3(52.0, 0.90, -52.0), sand_m, Vector3.ZERO, true)
-	_cyl(self, 24.0, 31.0, 2.2, Vector3(52.0, 0.65, -52.0), coral_m, 14, false)
+	_build_ne_sand_cay()
 	# Timber Fish Pier jutting south into Blue Lagoon (local X [44.5, 53.5], Z [-41, -26])
-	_box(self, Vector3(9.2, 0.45, 16.5), Vector3(49.0, PIER_Y - 0.22, -33.5), timber_m, Vector3.ZERO, true)
+	_box(self, Vector3(9.2, 0.45, 16.5), Vector3(49.0, PIER_Y - 0.22, -33.5), timber_m, Vector3.ZERO, false)
+	var pier_sh := BoxShape3D.new()
+	pier_sh.size = Vector3(9.2, 2.75, 16.5)
+	Contact.solid(self, pier_sh, Vector3(49.0, PIER_Y - 1.38, -33.5))
 	for px in [45.0, 53.0]:
 		for pz in [-39.0, -33.0, -27.0]:
 			_cyl(self, 0.22, 0.26, 3.4, Vector3(px, 0.6, pz), timber_m, 6, false)
@@ -312,6 +370,88 @@ func _ready() -> void:
 	atoll_sign.modulate = Color("#fff3d4")
 	atoll_sign.position = Vector3(49.0, PIER_Y + 9.2, -38.0)
 	add_child(atoll_sign)
+
+func _build_ne_sand_cay() -> void:
+	var nx := 46
+	var nz := 36
+	var x0 := CAY_CENTER_LOCAL.x - 42.0
+	var x1 := CAY_CENTER_LOCAL.x + 42.0
+	var z0 := CAY_CENTER_LOCAL.y - 30.0
+	var z1 := CAY_CENTER_LOCAL.y + 30.0
+	var cols := nx + 1
+	var pts := PackedVector3Array()
+	var nrms := PackedVector3Array()
+	var cols_arr := PackedColorArray()
+	var uvs := PackedVector2Array()
+	pts.resize(cols * (nz + 1))
+	nrms.resize(cols * (nz + 1))
+	cols_arr.resize(cols * (nz + 1))
+	uvs.resize(cols * (nz + 1))
+	for iz in nz + 1:
+		var vz := float(iz) / float(nz)
+		var lz := lerpf(z0, z1, vz)
+		for ix in nx + 1:
+			var vx := float(ix) / float(nx)
+			var lx := lerpf(x0, x1, vx)
+			var h := cay_height_at(lx, lz)
+			var idx := iz * cols + ix
+			pts[idx] = Vector3(lx, h, lz)
+			uvs[idx] = Vector2(lx * 0.08, lz * 0.08)
+			var wet_t := clampf((0.45 - h) / 0.95, 0.0, 1.0)
+			var c_sand := CORAL_SAND.lerp(CORAL_PALE.darkened(0.18), wet_t * 0.65)
+			if h < -0.35:
+				c_sand = c_sand.lerp(LAGOON_MINT.darkened(0.15), clampf((-0.35 - h) / 1.4, 0.0, 0.85))
+			cols_arr[idx] = c_sand
+	var eps := 0.45
+	for iz in nz + 1:
+		for ix in nx + 1:
+			var idx := iz * cols + ix
+			var p := pts[idx]
+			var hx := cay_height_at(p.x + eps, p.z) - cay_height_at(p.x - eps, p.z)
+			var hz := cay_height_at(p.x, p.z + eps) - cay_height_at(p.x, p.z - eps)
+			nrms[idx] = Vector3(-hx, 2.0 * eps, -hz).normalized()
+	var indices := PackedInt32Array()
+	for iz in nz:
+		for ix in nx:
+			var a := iz * cols + ix
+			var b := a + 1
+			var c := (iz + 1) * cols + ix
+			var d := c + 1
+			var max_y := maxf(maxf(pts[a].y, pts[b].y), maxf(pts[c].y, pts[d].y))
+			if max_y < -2.04:
+				continue
+			indices.append_array([a, b, c, b, d, c])
+	var col_faces := PackedVector3Array()
+	for iz in range(0, nz, 2):
+		for ix in range(0, nx, 2):
+			var a := iz * cols + ix
+			var b := a + 2
+			var c := (iz + 2) * cols + ix
+			var d := c + 2
+			var max_y := maxf(maxf(pts[a].y, pts[b].y), maxf(pts[c].y, pts[d].y))
+			if max_y >= -0.30:
+				col_faces.append_array([pts[a], pts[b], pts[c], pts[b], pts[d], pts[c]])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	arrays[Mesh.ARRAY_NORMAL] = nrms
+	arrays[Mesh.ARRAY_COLOR] = cols_arr
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.90
+	var mi := MeshInstance3D.new()
+	mi.name = "AtollNESandCay"
+	mi.mesh = mesh
+	mi.material_override = mat
+	add_child(mi)
+	var col_shape := ConcavePolygonShape3D.new()
+	col_shape.set_faces(col_faces)
+	col_shape.backface_collision = true
+	Contact.solid(mi, col_shape, Vector3.ZERO, Contact.TERRAIN)
 
 func sync_atoll_state(clock: float, baskets: int, missed_delivery: bool, second_ferry_active: bool, wind_speed: float) -> void:
 	if weather_vane != null:

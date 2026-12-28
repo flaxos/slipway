@@ -125,6 +125,7 @@ func run() -> void:
 	steer_to(FirstLightBay.CENTER + Vector3(-25.5, FirstLightBay.BEACH_Y, 76.5), 420, true)
 	for _i in 4:
 		tap(KEY_F)
+	steer_to(FirstLightBay.CENTER + Vector3(-30.5, FirstLightBay.BEACH_Y, 72.0), 260, true)
 	steer_to(FirstLightBay.CENTER + Vector3(-26.5, FirstLightBay.BEACH_Y, 64.5), 320, true)
 	for _i in 4:
 		tap(KEY_F)

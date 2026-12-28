@@ -341,6 +341,7 @@ func _run() -> void:
 	_key(scene, KEY_F)  # 4 scrap
 	_walk_to(scene, c + Vector3(-24.0, FirstLightBay.BEACH_Y, 77.0))
 	_key(scene, KEY_F)  # 4 scrap + 1 brass
+	_walk_to(scene, c + Vector3(-16.0, FirstLightBay.BEACH_Y, 77.0))
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 57.0))
 	_walk_to(scene, c + Vector3(0.0, FirstLightBay.DECK_Y, 19.0))
 	_build(scene, c + Vector3(-4.0, FirstLightBay.DECK_Y, 16.0), "workbench_shed")
@@ -365,7 +366,7 @@ func _run() -> void:
 	_key(scene, KEY_E)  # Board empty Harbour Skiff
 	_check(scene.mode == "boat" and not scene.save.has_vehicle_cargo("skiff"), "Boarded empty skiff")
 	_motor_to(scene, c + Vector3(-12, 0, -13))
-	_motor_to(scene, Vector3(-13, 0, 29))
+	_motor_to(scene, Vector3(-2.0, 0, 26))
 	_key(scene, KEY_F)
 	_check(scene.hub_open and scene.active_hub_id == "jacks", "Opened Barnacle Jack's board from empty skiff")
 	var carriage_z_broken: float = scene.hubs.jacks_carriage.position.z
@@ -382,7 +383,7 @@ func _run() -> void:
 	_key(scene, KEY_ESCAPE)
 
 	# Step ashore on foot at Jack's -> verify on-foot HUD trade prompt & blocked remote [T] home board!
-	_motor_to(scene, Vector3(-5.0, 0.0, 12.0), 4.5)
+	_motor_to(scene, Vector3(-2.5, 0.0, 12.0), 4.5)
 	_key(scene, KEY_E)
 	_check(scene.mode == "foot" and "Trade at Barnacle Jack" in scene.cockpit_hud._last_pill_sig,
 		"Stepping ashore on foot at Barnacle Jack's offers [F] Trade HUD prompt")
@@ -440,7 +441,7 @@ func _run() -> void:
 		"Cold reload at sea preserved mixed outbound parcel aboard skiff and reduced home stock")
 
 	# 5. Arrive at Barnacle Jack's -> Pure keyboard inputs [F] -> [5] Lock Quote -> [2] Deliver Fitting -> Repaired Moving Carriage -> [1] Barter -> [3] Plans!
-	_motor_to(resumed, Vector3(-13, 0, 29))
+	_motor_to(resumed, Vector3(-2.0, 0, 26))
 	_key(resumed, KEY_F)
 	_check(resumed.hub_open and resumed.active_hub_id == "jacks", "F opened Jack's board after sea reload")
 	_key(resumed, KEY_5)  # Lock quote at 40 scrip via real keyboard input!
@@ -500,7 +501,7 @@ func _run() -> void:
 	_key(resumed, KEY_5)  # Pack 1 Rope
 	_key(resumed, KEY_ESCAPE)
 	_motor_to(resumed, c + Vector3(-12, 0, -13))
-	_motor_to(resumed, Vector3(-13, 0, 29))
+	_motor_to(resumed, Vector3(-2.0, 0, 26))
 	# Step gently until golden dusk window for visual comparison of repaired yard!
 	for _dusk in 1200:
 		var hr: float = resumed.sky_clock.hour_at(resumed.clock)
