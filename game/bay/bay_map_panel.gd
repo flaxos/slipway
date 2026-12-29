@@ -477,10 +477,11 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		op_lines.append("%s [%s]" % [str(s["name"]).get_slice(" ", 0) + " " + str(s["name"]).get_slice(" ", 1), st])
 	_outpost_summary_lbl.text = "Outposts (%d/4): %s" % [save.claimed_outposts.size(), " · ".join(op_lines)]
 
-	var frontier_pin_lbl := "Storm Wall Frontier (N)"
+	var fr_open: bool = (save.civic_state is Dictionary) and bool((save.civic_state as Dictionary).get("frontier_unlocked", false))
+	var frontier_pin_lbl := "Storm Wall Frontier (OPEN ✓)" if fr_open else "Storm Wall Frontier (LOCKED · [J] Ambition)"
 	var frontier_pin_pos := Vector3(0.0, 24.0, -4850.0)
 	if not fpois.is_empty():
-		frontier_pin_lbl = str(fpois[0]["label"])
+		frontier_pin_lbl = str(fpois[0]["label"]) + ("" if fr_open else " [LOCKED]")
 		frontier_pin_pos = fpois[0]["pos"] as Vector3
 
 	_pin_entries = [

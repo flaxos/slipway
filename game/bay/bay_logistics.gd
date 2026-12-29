@@ -1421,7 +1421,7 @@ func has_sheltered_active_transfer(builder) -> bool:
 var _last_exposed_rain_cranes := 0
 var _last_hand_crank_cranes := 0
 
-func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder, rain_intensity := 0.0) -> int:
+func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder, rain_intensity := 0.0, quieted_eids := {}) -> int:
 	var held_count := 0
 	_last_exposed_rain_cranes = 0
 	_last_hand_crank_cranes = 0
@@ -1432,6 +1432,11 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 		var cep: Dictionary = endpoints[cid]
 		var cpos: Vector3 = cep["pos"]
 		var cs: Dictionary = crane_states[cid]
+		if quieted_eids.has(cid):
+			cs["status"] = "QUIETED · 2 MISSED SHIFTS"
+			if not str(cs.get("suspended_load", "")).is_empty():
+				held_count += 1
+			continue
 		var hp_r := float(cep.get("hp_ratio", 1.0))
 		var dmg_m := 0.5 if hp_r < 0.5 else 1.0
 		var staff_m := 1.0 + float(stationed_map.get(cid, 0.0))
@@ -1499,6 +1504,8 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 				cs["swing_progress"] = 0.0
 				cs["powered_token"] = tok_c
 				cs["status"] = "SWINGING" if tok_c else "HAND CRANK (NO FUEL)"
+			else:
+				cs["status"] = "IDLE"
 		else:
 			var tid := str(cs.get("target_eid", ""))
 			if tid.is_empty() or not endpoints.has(tid):
@@ -1569,9 +1576,9 @@ func _sync_crane_and_pad_visuals() -> void:
 		if cr != null and is_instance_valid(cr):
 			cr.visible = has_load
 		if lbl != null and is_instance_valid(lbl):
-			lbl.visible = has_load and (st.begins_with("PAD FULL") or st.begins_with("HOLDING") or st.begins_with("HAND CRANK"))
+			lbl.visible = st.begins_with("QUIETED") or (has_load and (st.begins_with("PAD FULL") or st.begins_with("HOLDING") or st.begins_with("HAND CRANK")))
 			if lbl.visible:
-				lbl.text = "%s: %s" % [st, sl.capitalize()] if st.begins_with("HAND CRANK") else "HOOK HELD: %s\n%s" % [sl.capitalize(), st]
+				lbl.text = st if st.begins_with("QUIETED") else ("%s: %s" % [st, sl.capitalize()] if st.begins_with("HAND CRANK") else "HOOK HELD: %s\n%s" % [sl.capitalize(), st])
 	for seid in _pad_visuals:
 		var arr: Array = _pad_visuals[seid]
 		var buf_n := (node_buffers.get(seid, []) as Array).size()
@@ -1580,7 +1587,7 @@ func _sync_crane_and_pad_visuals() -> void:
 			if mi != null and is_instance_valid(mi):
 				mi.visible = (i < buf_n)
 
-func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0, stationed_map := {}, bay_builder = null, rain_intensity := 0.0) -> Dictionary:
+func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0, stationed_map := {}, bay_builder = null, rain_intensity := 0.0, quieted_eids := {}) -> Dictionary:
 	_bay_save = save
 	var builder = bay_builder if bay_builder != null else _bay_builder
 	rain_transfer_events.clear()
@@ -1689,7 +1696,10 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					dn_can_accept = true
 
 			var link_is_powered := _link_is_powered(l)
-			if carry.is_empty():
+			if quieted_eids.has(up_id) or quieted_eids.has(dn_id):
+				l["status"] = "QUIETED · 2 MISSED SHIFTS"
+				hauling_now = not carry.is_empty()
+			elif carry.is_empty():
 				if not up_buf.is_empty() and dn_can_accept:
 					carry = str(up_buf.pop_front())
 					l["carrying"] = carry
@@ -1778,6 +1788,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				else:
 					l["progress"] = next_p
 		else:
+			l["status"] = "IDLE"
 			idle_count += 1
 			if first_idle_msg.is_empty():
 				first_idle_msg = str(l.get("idle_reason", "Idle line"))
@@ -1798,7 +1809,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				if hauling_now:
 					pm.rotate_object_local(Vector3.RIGHT, clock * 3.4)
 			var is_dmg_link: bool = (str(l.get("status", "")) == "DAMAGED (50%)")
-			var lcol_mat := _active_lamp_mat if (is_active and not is_dmg_link) else _idle_lamp_mat
+			var is_quiet_link: bool = str(l.get("status", "")).begins_with("QUIETED")
+			var lcol_mat := _active_lamp_mat if (is_active and not is_dmg_link and not is_quiet_link) else _idle_lamp_mat
 			for lm in vn["lanterns"]:
 				var lmm: MeshInstance3D = lm
 				lmm.material_override = lcol_mat
@@ -1812,7 +1824,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
 
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!
-	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity)
+	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity, quieted_eids)
 	exposed_rain_links += _last_exposed_rain_cranes
 	hand_crank_links += _last_hand_crank_cranes
 	_sync_crane_and_pad_visuals()
@@ -1843,13 +1855,21 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	var rate_pm := roundi(float(live_sources) * (60.0 / SOURCE_CADENCE_S) * maxf(0.25, speed_mult))
 	var pad_full_cranes := 0
 	var no_target_cranes := 0
+	var quieted_cnt := 0
 	for cid in crane_states:
 		var st_c := str((crane_states[cid] as Dictionary).get("status", ""))
 		if st_c.begins_with("PAD FULL"):
 			pad_full_cranes += 1
 		elif st_c.begins_with("HOLDING"):
 			no_target_cranes += 1
+		elif st_c.begins_with("QUIETED"):
+			quieted_cnt += 1
+	for l_q in links:
+		if str((l_q as Dictionary).get("status", "")).begins_with("QUIETED"):
+			quieted_cnt += 1
 	var warn_parts: Array[String] = []
+	if quieted_cnt > 0:
+		warn_parts.append("QUIETED (%d machine/line paused · 2 missed shifts — serve next shift to reopen)" % quieted_cnt)
 	if idle_count > 0:
 		warn_parts.append("IDLE LINE (%d): %s" % [idle_count, first_idle_msg])
 	if pad_full_cranes > 0:
@@ -1921,6 +1941,18 @@ func hud_summary() -> Dictionary:
 			idle_c += 1
 			if first_idle.is_empty():
 				first_idle = str(l.get("idle_reason", "Idle line"))
+	var q_cnt := 0
+	for cid in crane_states:
+		if str((crane_states[cid] as Dictionary).get("status", "")).begins_with("QUIETED"):
+			q_cnt += 1
+	for l in links:
+		if str((l as Dictionary).get("status", "")).begins_with("QUIETED"):
+			q_cnt += 1
+	var w_parts: Array[String] = []
+	if q_cnt > 0:
+		w_parts.append("QUIETED (%d machine/line paused · 2 missed shifts — serve next shift to reopen)" % q_cnt)
+	if idle_c > 0:
+		w_parts.append("IDLE LINE (%d): %s" % [idle_c, first_idle])
 	return {
 		"total": links.size(),
 		"active": active_c,
@@ -1930,5 +1962,5 @@ func hud_summary() -> Dictionary:
 		"produced_total": produced_total,
 		"buffered_total": total_buffered_and_in_transit(),
 		"last_delivery": last_delivery_text,
-		"warning": "IDLE LINE (%d): %s" % [idle_c, first_idle] if idle_c > 0 else "",
+		"warning": " · ".join(w_parts),
 	}

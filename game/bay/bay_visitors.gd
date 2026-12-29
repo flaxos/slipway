@@ -700,6 +700,11 @@ static func active_flight_pilot_ids(save) -> Dictionary:
 		var pid := str(rd.get("pilot_id", ""))
 		if not pid.is_empty():
 			out[pid] = rd
+	# Sprint 09 · Also reserve pilot actively flying Branch A evening commuter ferry crossing!
+	if save.civic_state is Dictionary and float((save.civic_state as Dictionary).get("evening_duty_left_s", 0.0)) > 0.0:
+		var ev_pid := str((save.civic_state as Dictionary).get("evening_pilot_id", ""))
+		if not ev_pid.is_empty() and not out.has(ev_pid):
+			out[ev_pid] = {"craft_id": "evening_ferry", "hub_id": "far_lantern", "stage": "evening_crossing"}
 	return out
 
 static func active_maint_crew_ids(save) -> Dictionary:

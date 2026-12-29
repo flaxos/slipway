@@ -100,6 +100,17 @@ func run() -> void:
 	scene.save.resources["planks"] = 10
 	scene.save.resources["fittings"] = 8
 	scene.save.resources["brass"] = 6
+	# Unlock Sprint 09 Post-Festival Frontier gate for this isolated W3 Frontier unit suite!
+	scene.save.civic_state = {
+		"evening_pilot_id": "", "evening_rotations": 0, "evening_duty_left_s": 0.0, "evening_last_shift_run": -1,
+		"evening_pending_oid": "", "last_rotation_clock": -999.0, "lit_windows": 2,
+		"lee_build_state": "built", "lee_build_progress": 1.0, "lee_market_stock": 3,
+		"timetable_open": true, "festival_active": true, "festival_clock": 0.0,
+		"queue_board_up": false, "quieted_piece_id": "", "quieted_label": "", "recoveries_count": 0,
+		"collective_budget": 120, "last_shift_restocked": 0, "civic_plots": {},
+		"post_festival_choice": "compact_owner", "ambition_progress": 1, "ambition_complete": true,
+		"frontier_unlocked": true, "challenges_completed": 0, "active_challenge": {},
+	}
 	var fc = scene.frontier_content
 	check(fc != null, "FrontierContent manager mounted")
 

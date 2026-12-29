@@ -373,6 +373,8 @@ func interact_f(pos: Vector3, reach: float, save, free_author := false) -> Dicti
 		if save == null:
 			return {"ok": false, "reason": "No save"}
 		if not free_author:
+			if not (save.civic_state is Dictionary) or not bool((save.civic_state as Dictionary).get("frontier_unlocked", false)):
+				return {"ok": false, "reason": "Frontier Expansion locked — celebrate Harbour Festival & complete a Post-Festival Ambition in Timetable [J] first!"}
 			for k in OUTPOST_CLAIM_COST:
 				if int(save.resources.get(k, 0)) < int(OUTPOST_CLAIM_COST[k]):
 					return {"ok": false, "reason": "Need 3 Planks, 2 Fittings & 2 Brass to claim Frontier Island"}

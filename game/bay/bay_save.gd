@@ -16,6 +16,7 @@ const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums", "fish_baskets"]
+const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums", "fish_baskets", "commuter_fare"]
 const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
@@ -33,6 +34,13 @@ const TWO_WAKES_STATES := ["unseen", "active", "complete"]
 const TWO_WAKES_METHODS := ["", "water_lane", "crown_strip"]
 const WORKSHOP_BAY_STATES := ["unseen", "active", "complete"]
 const WORKSHOP_BAY_METHODS := ["", "first_light_mast", "kiln_crown_mast", "orlov_berth"]
+const LAST_FERRY_STATES := ["unseen", "active", "declined", "complete"]
+const LAST_FERRY_METHODS := ["", "evening_berth", "lee_interchange"]
+const CIVIC_PLOT_IDS := ["west_promenade", "south_terrace"]
+const CIVIC_PLOT_STATUSES := ["unoffered", "offered", "building", "built", "postponed"]
+const LEE_BUILD_STATES := ["none", "building", "built"]
+const AMBITION_IDS := ["", "satellite_rebuild", "all_layers_staffed", "compact_owner"]
+const CHALLENGE_IDS := ["mist_timber_run", "galley_provision_crossing", "caldera_spare_fittings"]
 const SKY_BERTHS := ["first_light", "kiln_crown", "orlov_berth"]
 const SKY_DOCK_STATES := ["patrol", "approaching", "docked", "wind_hold"]
 const BULK_CONTRACT_STAGES := ["idle", "loading", "in_transit", "handoff"]
@@ -119,6 +127,7 @@ var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (
 var sky_harbour_docked := false
 var outpost_stocks: Dictionary = {}      # Sprint 08 finite per-shift Outpost Hopper stocks (site_id -> int 0..6)
 var sky_harbour_state: Dictionary = {}   # Sprint 08 berth, finite onboard stores, workshop job, lift/pad & named bulk buyers
+var civic_state: Dictionary = {}         # Sprint 09 evening crossing, timetable, festival, civic plots, reversals & post-festival ambitions
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -187,6 +196,7 @@ func record() -> Dictionary:
 			"sky_harbour_docked": sky_harbour_docked,
 			"outpost_stocks": outpost_stocks.duplicate(),
 			"sky_harbour_state": sky_harbour_state.duplicate(true),
+			"civic_state": civic_state.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -656,7 +666,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var clean_ri: Dictionary = {}
 			for rk in (ritems as Dictionary):
-				if not rk is String or not str(rk) in CARGO_ITEMS or not _is_whole((ritems as Dictionary)[rk]) or int((ritems as Dictionary)[rk]) <= 0:
+				if not rk is String or not str(rk) in RECEIPT_ITEMS or not _is_whole((ritems as Dictionary)[rk]) or int((ritems as Dictionary)[rk]) <= 0:
 					return false
 				clean_ri[str(rk)] = int((ritems as Dictionary)[rk])
 			rcpt_sum += int(rrd["gross"])
@@ -702,6 +712,7 @@ func restore(data: Variant) -> bool:
 		return false
 	var pieces_val: Array = []
 	var seen_pids: Dictionary = {}
+	var complete_pids: Dictionary = {}
 	var complete_crane_eids: Dictionary = {}
 	for raw_p in b["pieces"]:
 		if not raw_p is Dictionary:
@@ -750,6 +761,8 @@ func restore(data: Variant) -> bool:
 					if int(deliv_clean.get(str(ck), 0)) < int(kp_res.cost[ck]):
 						return false
 		seen_pids[str(pid_v)] = true
+		if st_s == "complete":
+			complete_pids[str(pid_v)] = true
 		if st_s == "complete" and str(kid_v) == "crane_davit":
 			complete_crane_eids["piece:" + str(pid_v)] = true
 		var p_out := {
@@ -1264,6 +1277,30 @@ func restore(data: Variant) -> bool:
 					"state": str(wbs),
 					"method": str(wbm),
 					"commissioned_clock": float(wbc),
+				}
+			elif str(ch_k) == "last_ferry_mist":
+				var lfs: Variant = chd.get("state", "unseen")
+				var lfm: Variant = chd.get("method", "")
+				var lfc: Variant = chd.get("commissioned_clock", 0.0)
+				if not lfs is String or not str(lfs) in LAST_FERRY_STATES:
+					return false
+				if not lfm is String or not str(lfm) in LAST_FERRY_METHODS:
+					return false
+				if not _is_num(lfc) or float(lfc) < 0.0:
+					return false
+				if str(lfs) == "complete":
+					if str(lfm).is_empty() or float(lfc) > clk_f + 0.1:
+						return false
+				elif str(lfs) in ["unseen", "declined"]:
+					if not str(lfm).is_empty() or float(lfc) > 0.0:
+						return false
+				else:
+					if float(lfc) > 0.0:
+						return false
+				chap_val["last_ferry_mist"] = {
+					"state": str(lfs),
+					"method": str(lfm),
+					"commissioned_clock": float(lfc),
 				}
 			else:
 				return false
@@ -1782,6 +1819,205 @@ func restore(data: Variant) -> bool:
 				"last_shift_restocked": int(shsd.get("last_shift_restocked", 0)),
 				"selected_buyer_id": str(sel_b),
 			}
+	var civic_val: Dictionary = {}
+	if b.has("civic_state"):
+		var raw_cs: Variant = b["civic_state"]
+		if not raw_cs is Dictionary:
+			return false
+		var csd: Dictionary = raw_cs
+		if not csd.is_empty():
+			var ev_pid: Variant = csd.get("evening_pilot_id", "")
+			if not ev_pid is String or str(ev_pid).length() > 64:
+				return false
+			if not str(ev_pid).is_empty() and not res_id_set.has(str(ev_pid)):
+				return false
+			if not _is_whole(csd.get("evening_rotations", 0)) or int(csd.get("evening_rotations", 0)) < 0 or int(csd.get("evening_rotations", 0)) > 999:
+				return false
+			var ev_duty: Variant = csd.get("evening_duty_left_s", 0.0)
+			if not _is_num(ev_duty) or float(ev_duty) < 0.0 or float(ev_duty) > 60.0:
+				return false
+			if float(ev_duty) > 0.0 and str(ev_pid).is_empty():
+				return false
+			var ev_last_sh: Variant = csd.get("evening_last_shift_run", -1)
+			if not _is_whole(ev_last_sh) or int(ev_last_sh) < -1 or int(ev_last_sh) > sh_idx_val:
+				return false
+			var ev_poid: Variant = csd.get("evening_pending_oid", "")
+			if not ev_poid is String or str(ev_poid).length() > 64:
+				return false
+			if not _is_num(csd.get("last_rotation_clock", -999.0)) or float(csd.get("last_rotation_clock", -999.0)) > clk_f + 0.1:
+				return false
+			if not _is_whole(csd.get("lit_windows", 0)) or int(csd.get("lit_windows", 0)) < 0 or int(csd.get("lit_windows", 0)) > 6:
+				return false
+			var lee_st: Variant = csd.get("lee_build_state", "none")
+			if not lee_st is String or not str(lee_st) in LEE_BUILD_STATES:
+				return false
+			var lee_pr: Variant = csd.get("lee_build_progress", 0.0)
+			if not _is_num(lee_pr) or float(lee_pr) < 0.0 or float(lee_pr) > 1.0:
+				return false
+			if str(lee_st) == "none" and float(lee_pr) > 0.001:
+				return false
+			if str(lee_st) == "built" and float(lee_pr) < 0.999:
+				return false
+			var lee_stk: Variant = csd.get("lee_market_stock", 0)
+			if not _is_whole(lee_stk) or int(lee_stk) < 0 or int(lee_stk) > 3:
+				return false
+			if str(lee_st) != "built" and int(lee_stk) > 0:
+				return false
+			for bfk in ["timetable_open", "festival_active", "queue_board_up", "frontier_unlocked", "ambition_complete"]:
+				if csd.has(bfk) and typeof(csd[bfk]) != TYPE_BOOL:
+					return false
+			var fest_clk: Variant = csd.get("festival_clock", 0.0)
+			if not _is_num(fest_clk) or float(fest_clk) < 0.0 or float(fest_clk) > clk_f + 0.1:
+				return false
+			var is_fest := bool(csd.get("festival_active", false))
+			var is_tt := bool(csd.get("timetable_open", false))
+			if is_fest and not is_tt:
+				return false
+			var ev_rots := int(csd.get("evening_rotations", 0))
+			if ev_rots >= 3 and str(lee_st) == "built":
+				return false
+			var qpid: Variant = csd.get("quieted_piece_id", "")
+			var qlbl: Variant = csd.get("quieted_label", "")
+			if not qpid is String or str(qpid).length() > 64 or not qlbl is String or str(qlbl).length() > 80:
+				return false
+			var q_up := bool(csd.get("queue_board_up", false))
+			if q_up and mis_str_val < 2:
+				return false
+			if not str(qpid).is_empty() and (mis_str_val < 2 or not q_up or not complete_pids.has(str(qpid))):
+				return false
+			if not _is_whole(csd.get("recoveries_count", 0)) or int(csd.get("recoveries_count", 0)) < 0 or int(csd.get("recoveries_count", 0)) > 999:
+				return false
+			if not _is_whole(csd.get("collective_budget", 120)) or int(csd.get("collective_budget", 120)) < 0 or int(csd.get("collective_budget", 120)) > 180:
+				return false
+			if not _is_whole(csd.get("last_shift_restocked", 0)) or int(csd.get("last_shift_restocked", 0)) < 0 or int(csd.get("last_shift_restocked", 0)) > sh_idx_val:
+				return false
+			var cplots_clean: Dictionary = {}
+			if csd.has("civic_plots"):
+				if not csd["civic_plots"] is Dictionary:
+					return false
+				for cpk in (csd["civic_plots"] as Dictionary):
+					if not cpk is String or not str(cpk) in CIVIC_PLOT_IDS:
+						return false
+					var cpv: Variant = (csd["civic_plots"] as Dictionary)[cpk]
+					if not cpv is Dictionary:
+						return false
+					var cpd: Dictionary = cpv
+					var cpst: Variant = cpd.get("status", "unoffered")
+					if not cpst is String or not str(cpst) in CIVIC_PLOT_STATUSES:
+						return false
+					if cpd.has("use_alternate") and typeof(cpd["use_alternate"]) != TYPE_BOOL:
+						return false
+					var cppr: Variant = cpd.get("progress", 0.0)
+					if not _is_num(cppr) or float(cppr) < 0.0 or float(cppr) > 1.0:
+						return false
+					if str(cpst) in ["unoffered", "offered", "postponed"] and float(cppr) > 0.001:
+						return false
+					if str(cpst) == "built" and float(cppr) < 0.999:
+						return false
+					var cpblk: Variant = cpd.get("blocked_by", "")
+					if not cpblk is String or str(cpblk).length() > 80:
+						return false
+					cplots_clean[str(cpk)] = {
+						"status": str(cpst),
+						"use_alternate": bool(cpd.get("use_alternate", false)),
+						"progress": float(cppr),
+						"blocked_by": str(cpblk),
+					}
+			var pfc: Variant = csd.get("post_festival_choice", "")
+			if not pfc is String or not str(pfc) in AMBITION_IDS:
+				return false
+			if not str(pfc).is_empty() and not is_fest:
+				return false
+			if not _is_whole(csd.get("ambition_progress", 0)) or int(csd.get("ambition_progress", 0)) < 0 or int(csd.get("ambition_progress", 0)) > 12:
+				return false
+			var amb_pr := int(csd.get("ambition_progress", 0))
+			var amb_done := bool(csd.get("ambition_complete", false))
+			var fr_open := bool(csd.get("frontier_unlocked", false))
+			if amb_pr > 0 and (not is_fest or str(pfc).is_empty()):
+				return false
+			if amb_done and (not is_fest or str(pfc).is_empty() or amb_pr < 1):
+				return false
+			if fr_open and (not is_fest or not amb_done):
+				return false
+			# Cross-check chapters["last_ferry_mist"] against civic_state (forbid contradictory branch/festival records!)
+			var lfc_chk: Dictionary = chap_val.get("last_ferry_mist", {}) as Dictionary
+			if not lfc_chk.is_empty():
+				var lf_st := str(lfc_chk.get("state", "unseen"))
+				var lf_mt := str(lfc_chk.get("method", ""))
+				if lf_st == "declined" and (is_fest or str(lee_st) != "none" or ev_rots >= 3):
+					return false
+				if lf_st == "complete":
+					if not is_fest or not is_tt:
+						return false
+					if lf_mt == "evening_berth" and ev_rots < 3:
+						return false
+					if lf_mt == "lee_interchange" and str(lee_st) != "built":
+						return false
+			if not _is_whole(csd.get("challenges_completed", 0)) or int(csd.get("challenges_completed", 0)) < 0 or int(csd.get("challenges_completed", 0)) > 999:
+				return false
+			var act_ch_clean: Dictionary = {}
+			if csd.has("active_challenge"):
+				if not csd["active_challenge"] is Dictionary:
+					return false
+				var achd: Dictionary = csd["active_challenge"]
+				if not achd.is_empty():
+					if not achd.get("id", "") is String or not str(achd.get("id", "")) in CHALLENGE_IDS:
+						return false
+					if not achd.get("label", "") is String or str(achd.get("label", "")).length() > 120:
+						return false
+					if not _is_whole(achd.get("shift_index", 0)) or int(achd.get("shift_index", 0)) < 0 or int(achd.get("shift_index", 0)) > sh_idx_val:
+						return false
+					if not _is_whole(achd.get("reward", 0)) or int(achd.get("reward", 0)) <= 0 or int(achd.get("reward", 0)) > 35:
+						return false
+					if achd.has("done") and typeof(achd["done"]) != TYPE_BOOL:
+						return false
+					var ch_req_clean: Dictionary = {}
+					var raw_creq: Variant = achd.get("inputs", {})
+					if not raw_creq is Dictionary or (raw_creq as Dictionary).is_empty():
+						return false
+					for crk in (raw_creq as Dictionary):
+						if not crk is String or not str(crk) in CARGO_ITEMS:
+							return false
+						var crv: Variant = (raw_creq as Dictionary)[crk]
+						if not _is_whole(crv) or int(crv) <= 0 or int(crv) > 32:
+							return false
+						ch_req_clean[str(crk)] = int(crv)
+					act_ch_clean = {
+						"id": str(achd["id"]),
+						"label": str(achd["label"]),
+						"shift_index": int(achd.get("shift_index", 0)),
+						"inputs": ch_req_clean,
+						"reward": int(achd["reward"]),
+						"done": bool(achd.get("done", false)),
+					}
+			civic_val = {
+				"evening_pilot_id": str(ev_pid),
+				"evening_rotations": ev_rots,
+				"evening_duty_left_s": float(ev_duty),
+				"evening_last_shift_run": int(ev_last_sh),
+				"evening_pending_oid": str(ev_poid),
+				"last_rotation_clock": float(csd.get("last_rotation_clock", -999.0)),
+				"lit_windows": int(csd.get("lit_windows", 0)),
+				"lee_build_state": str(lee_st),
+				"lee_build_progress": float(lee_pr),
+				"lee_market_stock": int(lee_stk),
+				"timetable_open": is_tt,
+				"festival_active": is_fest,
+				"festival_clock": float(fest_clk),
+				"queue_board_up": q_up,
+				"quieted_piece_id": str(qpid),
+				"quieted_label": str(qlbl),
+				"recoveries_count": int(csd.get("recoveries_count", 0)),
+				"collective_budget": int(csd.get("collective_budget", 120)),
+				"last_shift_restocked": int(csd.get("last_shift_restocked", 0)),
+				"civic_plots": cplots_clean,
+				"post_festival_choice": str(pfc),
+				"ambition_progress": amb_pr,
+				"ambition_complete": amb_done,
+				"frontier_unlocked": fr_open,
+				"challenges_completed": int(csd.get("challenges_completed", 0)),
+				"active_challenge": act_ch_clean,
+			}
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -1849,6 +2085,7 @@ func restore(data: Variant) -> bool:
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	outpost_stocks = ostocks_val
 	sky_harbour_state = sh_state_val
+	civic_state = civic_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

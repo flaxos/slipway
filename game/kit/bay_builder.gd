@@ -678,6 +678,36 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 			return {"ok": false, "reason": "Cannot remove — supports %s (remove it first or add a Piling Post)" % nm}
 	return {"ok": true, "reason": ""}
 
+func _overlaps_civic_structure(piece: Resource, pos: Vector3, bay_save) -> String:
+	if piece == null or bay_save == null or not (bay_save.civic_state is Dictionary) or (bay_save.civic_state as Dictionary).is_empty():
+		return ""
+	var cs: Dictionary = bay_save.civic_state
+	var fp_r: float = maxf(float(piece.footprint.x), float(piece.footprint.z)) * 0.5
+	var c := FirstLightBay.CENTER
+	# Lee-Side Interchange Pier footprint (x=+8.7..+18.3, z=26.3..32.7 & gangway x=+2.0..+9.0, z=28.1..30.9)
+	if str(cs.get("lee_build_state", "none")) in ["building", "built"]:
+		var lp := pos - c
+		if absf(lp.y - FirstLightBay.DECK_Y) < 4.0:
+			if lp.x + fp_r > 8.2 and lp.x - fp_r < 18.8 and lp.z + fp_r > 25.8 and lp.z - fp_r < 33.2:
+				return "Lee-Side Interchange Pier"
+			if lp.x + fp_r > 2.4 and lp.x - fp_r < 8.8 and lp.z + fp_r > 27.9 and lp.z - fp_r < 31.1:
+				return "Lee Interchange Gangway"
+	# Building / built Neighbourhood Civic Pavilions
+	var plot_coords := {
+		"west_promenade": [Vector3(-6.5, FirstLightBay.BEACH_Y, 72.5), Vector3(5.5, FirstLightBay.BEACH_Y, 72.5)],
+		"south_terrace": [Vector3(-17.5, FirstLightBay.BEACH_Y, 81.0), Vector3(18.5, FirstLightBay.BEACH_Y, 81.5)],
+	}
+	var cplots: Dictionary = cs.get("civic_plots", {}) as Dictionary
+	for pid in plot_coords:
+		var pd: Dictionary = cplots.get(pid, {}) as Dictionary
+		if not (str(pd.get("status", "unoffered")) in ["building", "built"]):
+			continue
+		var loc_v: Vector3 = (plot_coords[pid] as Array)[1 if bool(pd.get("use_alternate", false)) else 0]
+		var wpos := c + loc_v
+		if absf(pos.y - wpos.y) < 4.2 and Vector2(pos.x - wpos.x, pos.z - wpos.z).length() < (3.4 + fp_r):
+			return "Civic Market Pavilion"
+	return ""
+
 func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = [], bay_save = null) -> Dictionary:
 	if piece == null:
 		return {"ok": false, "reason": "No piece selected", "support": ""}
@@ -692,6 +722,9 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on complete deck or piling under complete deck)
 	if _overlaps_placed(piece, pos):
 		return {"ok": false, "reason": "Overlaps existing piece", "support": ""}
+	var civic_hit := _overlaps_civic_structure(piece, pos, bay_save)
+	if not civic_hit.is_empty():
+		return {"ok": false, "reason": "Overlaps %s" % civic_hit, "support": ""}
 	if not town_author:
 		var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 		if not bool(sup["ok"]):
@@ -708,6 +741,9 @@ func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save
 		return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
 	if _overlaps_placed(piece, pos):
 		return {"ok": false, "reason": "Overlaps existing piece", "support": ""}
+	var civic_hit := _overlaps_civic_structure(piece, pos, bay_save)
+	if not civic_hit.is_empty():
+		return {"ok": false, "reason": "Overlaps %s" % civic_hit, "support": ""}
 	var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 	if not bool(sup["ok"]):
 		return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
