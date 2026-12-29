@@ -17,19 +17,39 @@ const STARTER_IDS := [
 	"watch_lantern_shack",
 ]
 
+const MA1_ENGINEERING_IDS := [
+	"stone_foundation",
+	"truss_beam",
+	"cliff_bracket",
+	"cable_anchor_block",
+	"steel_truss_pylon",
+	"drive_axle",
+	"pillow_bearing",
+	"brass_gear_wheel",
+	"overhead_pulley",
+	"rope_drum_winch",
+	"drive_belt_span",
+	"stone_counterweight",
+	"modular_transfer_station",
+]
+
 static var _cache: Dictionary = {}
 
-static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array) -> Array:
+static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array, socket_type := "structural") -> Array:
 	return [
-		{"id": "n", "offset": Vector3(0.0, y, -half_z), "dir": Vector3(0.0, 0.0, -1.0), "accepts": accepts},
-		{"id": "s", "offset": Vector3(0.0, y, half_z), "dir": Vector3(0.0, 0.0, 1.0), "accepts": accepts},
-		{"id": "e", "offset": Vector3(half_x, y, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": accepts},
-		{"id": "w", "offset": Vector3(-half_x, y, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": accepts},
+		{"id": "n", "offset": Vector3(0.0, y, -half_z), "dir": Vector3(0.0, 0.0, -1.0), "accepts": accepts, "socket_type": socket_type},
+		{"id": "s", "offset": Vector3(0.0, y, half_z), "dir": Vector3(0.0, 0.0, 1.0), "accepts": accepts, "socket_type": socket_type},
+		{"id": "e", "offset": Vector3(half_x, y, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": accepts, "socket_type": socket_type},
+		{"id": "w", "offset": Vector3(-half_x, y, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": accepts, "socket_type": socket_type},
 	]
 
 static func _specs() -> Array[Dictionary]:
-	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling"]
-	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret"]
+	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling", "foundation", "truss_beam", "cliff_bracket", "mechanical", "transfer_station"]
+	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret", "truss_beam", "mechanical", "transfer_station"]
+	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station"]
+	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source"]
+	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source"]
+	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node"]
 	return [
 		{
 			"id": "piling_post",
@@ -56,7 +76,7 @@ static func _specs() -> Array[Dictionary]:
 			"max_hp": 110,
 			"function_tags": ["dock"],
 			"sockets": _cardinal_sockets(2.0, 2.0, 0.0, deck_links) + [
-				{"id": "top", "offset": Vector3(0.0, 0.0, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast"]},
+				{"id": "top", "offset": Vector3(0.0, 0.0, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": top_mount_links, "socket_type": "structural"},
 			],
 		},
 		{
@@ -322,6 +342,219 @@ static func _specs() -> Array[Dictionary]:
 			"max_hp": 280,
 			"function_tags": ["airship_mast", "rig_node", "warehouse", "building"],
 			"sockets": _cardinal_sockets(2.8, 2.8, 0.0, deck_links),
+		},
+		# ------------------------------------------------------------------
+		# Mechanical Archipelago · Sprint MA-1 Engineering & Mechanical Kit
+		# Appended cleanly after index 20 so all starter/Phase I-IV hotkeys stay intact!
+		# ------------------------------------------------------------------
+		{
+			"id": "stone_foundation",
+			"display_name": "Basalt Stone Foundation",
+			"category": "mechanical",
+			"summary": "Heavy mortared basalt plinth with iron tie-downs; anchors remote cliffs, piers & heavy machinery at 0 hops.",
+			"cost": {"driftwood": 1, "scrap": 2},
+			"footprint": Vector3(4.0, 2.4, 4.0),
+			"walkable_half": Vector2(2.0, 2.0),
+			"walkable_top_y": 0.0,
+			"allows_cliff_mount": true,
+			"max_hp": 220,
+			"function_tags": ["foundation", "piling", "dock", "dock_support"],
+			"sockets": _cardinal_sockets(2.0, 2.0, 0.0, deck_links, "structural") + [
+				{"id": "top", "offset": Vector3(0.0, 0.0, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": top_mount_links, "socket_type": "structural"},
+			],
+		},
+		{
+			"id": "truss_beam",
+			"display_name": "Riveted Truss Span",
+			"category": "mechanical",
+			"summary": "4 m iron-and-timber structural girder extending elevated cantilevers (+1 hop) for shafts, cables & decks.",
+			"cost": {"planks": 1, "scrap": 2},
+			"footprint": Vector3(1.6, 1.1, 4.0),
+			"walkable_half": Vector2(0.85, 2.0),
+			"walkable_top_y": 0.0,
+			"max_hp": 165,
+			"function_tags": ["truss_beam", "walkway", "dock"],
+			"sockets": [
+				{"id": "n", "offset": Vector3(0.0, 0.0, -2.0), "dir": Vector3(0.0, 0.0, -1.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "s", "offset": Vector3(0.0, 0.0, 2.0), "dir": Vector3(0.0, 0.0, 1.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "top", "offset": Vector3(0.0, 0.0, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": top_mount_links, "socket_type": "structural"},
+			],
+		},
+		{
+			"id": "cliff_bracket",
+			"display_name": "Cliff Rock Bracket",
+			"category": "mechanical",
+			"summary": "Rock-bolted cantilevered iron corbel anchoring platforms, pylons & winches onto steep cliff ledges.",
+			"cost": {"planks": 1, "scrap": 2},
+			"footprint": Vector3(2.6, 2.8, 2.8),
+			"walkable_half": Vector2(1.3, 1.4),
+			"walkable_top_y": 0.0,
+			"allows_cliff_mount": true,
+			"max_hp": 195,
+			"function_tags": ["cliff_bracket", "foundation", "piling", "dock"],
+			"sockets": [
+				{"id": "n", "offset": Vector3(0.0, 0.0, -1.4), "dir": Vector3(0.0, 0.0, -1.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "e", "offset": Vector3(1.3, 0.0, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "w", "offset": Vector3(-1.3, 0.0, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "top", "offset": Vector3(0.0, 0.0, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": top_mount_links, "socket_type": "structural"},
+			],
+		},
+		{
+			"id": "cable_anchor_block",
+			"display_name": "Cable Anchor Block",
+			"category": "mechanical",
+			"summary": "Iron-banded basalt deadman block with twin brass turnbuckles terminating high-tension cableways.",
+			"cost": {"driftwood": 1, "scrap": 2},
+			"footprint": Vector3(2.5, 2.2, 2.5),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 210,
+			"function_tags": ["anchor_block", "rig_node", "rig_mount", "mechanical"],
+			"sockets": _cardinal_sockets(1.25, 1.25, 0.0, deck_links, "structural") + [
+				{"id": "cable_top", "offset": Vector3(0.0, 2.26, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "steel_truss_pylon",
+			"display_name": "Steel Truss Pylon",
+			"category": "mechanical",
+			"summary": "7.6 m tapered iron lattice cableway tower lifting long-span lines cleanly over cliffs & docks.",
+			"cost": {"planks": 1, "scrap": 2, "fittings": 1},
+			"footprint": Vector3(2.5, 7.6, 2.5),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 200,
+			"function_tags": ["truss_pylon", "rig_node", "rig_mount", "mechanical"],
+			"sockets": _cardinal_sockets(1.25, 1.25, 0.0, deck_links, "structural") + [
+				{"id": "cable_top", "offset": Vector3(0.0, 6.58, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "drive_axle",
+			"display_name": "Drive Axle Span",
+			"category": "mechanical",
+			"summary": "4 m turned-steel power shaft on braced saddles; snaps shaft-to-shaft between prime movers, gears & winches.",
+			"cost": {"driftwood": 1, "scrap": 1},
+			"footprint": Vector3(1.2, 1.3, 4.0),
+			"walkable_half": Vector2.ZERO,
+			"max_hp": 120,
+			"function_tags": ["axle", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_n", "offset": Vector3(0.0, 0.95, -2.0), "dir": Vector3(0.0, 0.0, -1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 2.0), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+			],
+		},
+		{
+			"id": "pillow_bearing",
+			"display_name": "Pillow Block Bearing",
+			"category": "mechanical",
+			"summary": "Cast-iron corner shaft pedestal with oil-cup lubricator linking 4-way axles across foundations.",
+			"cost": {"scrap": 1, "brass": 1},
+			"footprint": Vector3(1.4, 1.4, 1.4),
+			"walkable_half": Vector2.ZERO,
+			"max_hp": 135,
+			"function_tags": ["bearing", "mechanical", "rig_mount"],
+			"sockets": _cardinal_sockets(0.70, 0.70, 0.95, shaft_links, "shaft"),
+		},
+		{
+			"id": "brass_gear_wheel",
+			"display_name": "Brass Gear Wheel Box",
+			"category": "mechanical",
+			"summary": "Meshing 12-tooth brass spur gearbox stepping torque & speed between axles and belt drives.",
+			"cost": {"planks": 1, "brass": 1, "fittings": 1},
+			"footprint": Vector3(2.2, 2.2, 2.2),
+			"walkable_half": Vector2.ZERO,
+			"max_hp": 155,
+			"function_tags": ["gearbox", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_n", "offset": Vector3(0.0, 0.95, -1.1), "dir": Vector3(0.0, 0.0, -1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 1.1), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(1.1, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "belt_w", "offset": Vector3(-1.1, 1.15, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+			],
+		},
+		{
+			"id": "overhead_pulley",
+			"display_name": "Overhead Haul Pulley",
+			"category": "mechanical",
+			"summary": "5.2 m portal gallows with grooved brass overhead sheave guiding high-clearance cableways.",
+			"cost": {"planks": 1, "rope": 1, "scrap": 1},
+			"footprint": Vector3(2.2, 5.2, 2.0),
+			"walkable_half": Vector2(1.0, 0.9),
+			"walkable_top_y": 0.0,
+			"max_hp": 145,
+			"function_tags": ["pulley", "rig_node", "rig_mount", "mechanical"],
+			"sockets": _cardinal_sockets(1.1, 1.0, 0.0, deck_links, "structural") + [
+				{"id": "cable_top", "offset": Vector3(0.0, 4.18, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "rope_drum_winch",
+			"display_name": "Rope Drum Winch",
+			"category": "mechanical",
+			"summary": "Flanged hawser winding drum with bronze ratchet & belt/shaft drive hub; drives heavy freight & cliff lines.",
+			"cost": {"planks": 2, "rope": 1, "fittings": 1},
+			"footprint": Vector3(3.1, 2.6, 3.0),
+			"walkable_half": Vector2(1.4, 1.4),
+			"walkable_top_y": 0.0,
+			"max_hp": 175,
+			"function_tags": ["rope_drum", "winch", "rig_node", "rig_mount", "mechanical"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-1.55, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(1.55, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_n", "offset": Vector3(0.0, 2.38, -1.5), "dir": Vector3(0.0, 0.0, -1.0), "accepts": cable_links, "socket_type": "cable"},
+				{"id": "struct_s", "offset": Vector3(0.0, 0.0, 1.5), "dir": Vector3(0.0, 0.0, 1.0), "accepts": deck_links, "socket_type": "structural"},
+			],
+		},
+		{
+			"id": "drive_belt_span",
+			"display_name": "Flat Drive Belt Span",
+			"category": "mechanical",
+			"summary": "4 m tensioned canvas-and-leather belt linking gearboxes, winches & power wheels across open frames.",
+			"cost": {"rope": 2, "scrap": 1},
+			"footprint": Vector3(1.1, 1.7, 4.0),
+			"walkable_half": Vector2.ZERO,
+			"max_hp": 100,
+			"function_tags": ["belt", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -2.0), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "belt_s", "offset": Vector3(0.0, 1.15, 2.0), "dir": Vector3(0.0, 0.0, 1.0), "accepts": belt_links, "socket_type": "belt"},
+			],
+		},
+		{
+			"id": "stone_counterweight",
+			"display_name": "Stone Counterweight Tower",
+			"category": "mechanical",
+			"summary": "4.8 m guided basalt ballast tower balancing steep cableways & heavy inclined hoists.",
+			"cost": {"planks": 2, "rope": 1, "scrap": 2},
+			"footprint": Vector3(2.4, 4.8, 2.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 190,
+			"function_tags": ["counterweight", "rig_node", "rig_mount", "mechanical"],
+			"sockets": _cardinal_sockets(1.2, 1.2, 0.0, deck_links, "structural") + [
+				{"id": "cable_top", "offset": Vector3(0.0, 4.68, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "modular_transfer_station",
+			"display_name": "Modular Transfer Station",
+			"category": "mechanical",
+			"summary": "5.2 m covered transshipment hall bridging cableways, drive shafts, remote staging & depot stocks.",
+			"cost": {"planks": 3, "scrap": 2, "fittings": 1},
+			"footprint": Vector3(5.2, 4.6, 5.2),
+			"walkable_half": Vector2(2.6, 2.6),
+			"walkable_top_y": 0.0,
+			"allows_cliff_mount": true,
+			"max_hp": 225,
+			"function_tags": ["transfer_station", "warehouse", "rig_node", "rig_mount", "dock", "building", "mechanical"],
+			"sockets": [
+				{"id": "n", "offset": Vector3(0.0, 0.0, -2.6), "dir": Vector3(0.0, 0.0, -1.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "s", "offset": Vector3(0.0, 0.0, 2.6), "dir": Vector3(0.0, 0.0, 1.0), "accepts": deck_links, "socket_type": "structural"},
+				{"id": "shaft_w", "offset": Vector3(-2.6, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(2.6, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 3.35, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
 		},
 	]
 

@@ -6,6 +6,7 @@ extends RefCounted
 
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 
 const STEP_HEIGHT_MAX := 0.95  ## Max horizontal walk step-up without stairs/lift
 
@@ -92,6 +93,18 @@ func rebuild(bay_node, bay_builder) -> void:
 		var mid_lp := Vector3((min_x + max_x) * 0.5, sy, (min_z + max_z) * 0.5)
 		if FirstLightBay._inside_surface(mid_lp, s):
 			_add_node(c + mid_lp, "plateau", sname, "")
+	# 4b. MA-1 Remote Engineering Site ledges (walkable rock plateaus)
+	for rs in BayEngineering.REMOTE_SITES:
+		var rsp: Vector3 = rs["pos"]
+		var rhalf: Vector2 = rs["pad_half"]
+		var rname := str(rs["name"])
+		_add_node(rsp, "plateau", rname, "")
+		_add_node(BayEngineering.rack_world_pos(str(rs["id"])), "plateau", rname, "")
+		_add_node(BayEngineering.deposit_world_pos(str(rs["id"])), "salvage", str(rs["deposit_label"]), "")
+		for ox in [-rhalf.x * 0.6, 0.0, rhalf.x * 0.6]:
+			for oz in [-rhalf.y * 0.6, 0.0, rhalf.y * 0.6]:
+				if absf(ox) > 0.1 or absf(oz) > 0.1:
+					_add_node(rsp + Vector3(ox, 0.0, oz), "plateau", rname, "")
 
 	# 5. Placed walkable KitPieces (wharf_deck, walkway_ramp, rope_bridge, stairs_flight, cliff_cargo_lift, buildings)
 	var lift_pieces: Array[Dictionary] = []
@@ -221,6 +234,8 @@ func _add_edge(u: int, v: int, cost: float, kind: String) -> void:
 
 func _point_has_floor(p: Vector3) -> bool:
 	if FirstLightBay.walkable_floor_near(p, p.y) > -100.0:
+		return true
+	if BayEngineering.walkable_floor_near(p, p.y) > -100.0:
 		return true
 	for wb in _walk_boxes:
 		if p.y < float(wb["min_y"]) or p.y > float(wb["max_y"]):

@@ -13,11 +13,13 @@ extends Resource
 @export var ramp_rise_y := 0.0
 @export var requires_water := false
 @export var requires_land := false
+@export var allows_cliff_mount := false
 @export var min_tier := 0
 @export var requires_blueprint := false
 @export var max_hp := 100
 @export var function_tags: Array[String] = []
-## Array of {"id": String, "offset": Vector3, "dir": Vector3, "accepts": Array[String]}
+## Array of {"id": String, "offset": Vector3, "dir": Vector3, "accepts": Array[String], "socket_type": String}
+## Supported socket_type values: "structural" (default), "shaft", "belt", "cable", "rail", "pedestrian", "water_intake", "steam_pipe"
 @export var sockets: Array[Dictionary] = []
 
 static func create(spec: Dictionary) -> Resource:
@@ -34,6 +36,7 @@ static func create(spec: Dictionary) -> Resource:
 	kp.ramp_rise_y = float(spec.get("ramp_rise_y", 0.0))
 	kp.requires_water = bool(spec.get("requires_water", false))
 	kp.requires_land = bool(spec.get("requires_land", false))
+	kp.allows_cliff_mount = bool(spec.get("allows_cliff_mount", false))
 	kp.min_tier = int(spec.get("min_tier", 0))
 	kp.requires_blueprint = bool(spec.get("requires_blueprint", false))
 	kp.max_hp = int(spec.get("max_hp", 100))
@@ -43,12 +46,28 @@ static func create(spec: Dictionary) -> Resource:
 	kp.function_tags = tags
 	var socks: Array[Dictionary] = []
 	for s in spec.get("sockets", []):
-		socks.append((s as Dictionary).duplicate(true))
+		var sd := (s as Dictionary).duplicate(true)
+		if not sd.has("socket_type"):
+			sd["socket_type"] = "structural"
+		socks.append(sd)
 	kp.sockets = socks
 	return kp
 
 func has_tag(tag: String) -> bool:
 	return tag in function_tags
+
+func has_socket_type(stype: String) -> bool:
+	for s in sockets:
+		if str(s.get("socket_type", "structural")) == stype:
+			return true
+	return false
+
+func primary_socket_type() -> String:
+	for s in sockets:
+		var st := str(s.get("socket_type", "structural"))
+		if st != "structural":
+			return st
+	return "structural"
 
 func cost_text() -> String:
 	var parts: Array[String] = []

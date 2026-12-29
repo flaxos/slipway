@@ -530,6 +530,8 @@ func _build_kit_panel() -> void:
 	_build_status_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
 	_build_status_lbl.add_theme_font_size_override("font_size", 11)
 	_build_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_status_lbl.clip_text = true
+	_build_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	top.add_child(_build_status_lbl)
 
 	_build_stock_lbl = Label.new()
@@ -549,6 +551,8 @@ func _build_kit_panel() -> void:
 		b.text = names[i]
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		b.add_theme_font_size_override("font_size", 10)
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_stylebox_override("normal", _secondary_normal)
@@ -593,6 +597,11 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
 		"flak_turret_dock": "Flak Turret", "hangar_slip": "Hangar Slip", "market_hall": "Market Hall",
 		"warehouse_depot": "Warehouse", "outpost_beacon": "Outpost Mast", "airship_mast": "Sky Mast",
+		"stone_foundation": "Stone Base", "truss_beam": "Truss Span", "cliff_bracket": "Cliff Brkt",
+		"cable_anchor_block": "Cable Blk", "steel_truss_pylon": "Truss Pylon", "drive_axle": "Drive Axle",
+		"pillow_bearing": "Bearing", "brass_gear_wheel": "Gear Box", "overhead_pulley": "Pulley",
+		"rope_drum_winch": "Drum Winch", "drive_belt_span": "Drive Belt", "stone_counterweight": "Counterwt",
+		"modular_transfer_station": "Transfer",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():

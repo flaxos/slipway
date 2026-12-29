@@ -9,6 +9,7 @@ const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Flight = preload("res://game/flight.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -128,6 +129,9 @@ var sky_harbour_docked := false
 var outpost_stocks: Dictionary = {}      # Sprint 08 finite per-shift Outpost Hopper stocks (site_id -> int 0..6)
 var sky_harbour_state: Dictionary = {}   # Sprint 08 berth, finite onboard stores, workshop job, lift/pad & named bulk buyers
 var civic_state: Dictionary = {}         # Sprint 09 evening crossing, timetable, festival, civic plots, reversals & post-festival ambitions
+var staging_racks: Dictionary = {}       # MA-1 local remote-site flown/grappled material staging racks
+var proven_blueprints: Array = []        # MA-1 reusable commissioned assembly blueprints (always full material cost)
+var commissioned_pieces: Array[String] = [] # MA-1 piece IDs commissioned via real cargo transfer
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -197,6 +201,9 @@ func record() -> Dictionary:
 			"outpost_stocks": outpost_stocks.duplicate(),
 			"sky_harbour_state": sky_harbour_state.duplicate(true),
 			"civic_state": civic_state.duplicate(true),
+			"staging_racks": staging_racks.duplicate(true),
+			"proven_blueprints": proven_blueprints.duplicate(true),
+			"commissioned_pieces": commissioned_pieces.duplicate(),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -2018,6 +2025,122 @@ func restore(data: Variant) -> bool:
 				"challenges_completed": int(csd.get("challenges_completed", 0)),
 				"active_challenge": act_ch_clean,
 			}
+	# MA-1 · Strict validation of remote staging_racks, proven_blueprints & commissioned_pieces (additive, lossless on legacy v1 saves)
+	var sracks_val: Dictionary = {}
+	if b.has("staging_racks"):
+		if not b["staging_racks"] is Dictionary:
+			return false
+		var valid_sites := BayEngineering.valid_site_ids()
+		for rsid in (b["staging_racks"] as Dictionary):
+			if not rsid is String or not (str(rsid) in valid_sites):
+				return false
+			var rkd: Variant = (b["staging_racks"] as Dictionary)[rsid]
+			if not rkd is Dictionary:
+				return false
+			var rk_dict: Dictionary = rkd as Dictionary
+			var rpos_v: Variant = _vec3(rk_dict.get("pos", [0.0, 0.0, 0.0]))
+			if rpos_v == null:
+				return false
+			var rcap_v: Variant = rk_dict.get("cap", BayEngineering.RACK_CAP)
+			if not _is_whole(rcap_v) or int(rcap_v) < 1 or int(rcap_v) > 64:
+				return false
+			var dspent_v: Variant = rk_dict.get("deposit_spent", 0)
+			var site_spec := BayEngineering.site_by_id(str(rsid))
+			var max_dc := int(site_spec.get("deposit_charges", 12))
+			if not _is_whole(dspent_v) or int(dspent_v) < 0 or int(dspent_v) > max_dc:
+				return false
+			var ritems_v: Variant = rk_dict.get("items", {})
+			if not ritems_v is Dictionary:
+				return false
+			var ritems_clean: Dictionary = {}
+			var rtot := 0
+			for mk in (ritems_v as Dictionary):
+				var mq: Variant = (ritems_v as Dictionary)[mk]
+				if not mk is String or not (str(mk) in RESOURCES) or not _is_whole(mq) or int(mq) < 0 or int(mq) > int(rcap_v):
+					return false
+				if int(mq) > 0:
+					ritems_clean[str(mk)] = int(mq)
+					rtot += int(mq)
+			if rtot > int(rcap_v):
+				return false
+			sracks_val[str(rsid)] = {
+				"pos": [(rpos_v as Vector3).x, (rpos_v as Vector3).y, (rpos_v as Vector3).z],
+				"items": ritems_clean,
+				"cap": int(rcap_v),
+				"deposit_spent": int(dspent_v),
+			}
+	var pbps_val: Array = []
+	if b.has("proven_blueprints"):
+		if not b["proven_blueprints"] is Array or (b["proven_blueprints"] as Array).size() > BayEngineering.MAX_BLUEPRINTS:
+			return false
+		var seen_bp_ids: Dictionary = {}
+		for raw_bp in (b["proven_blueprints"] as Array):
+			if not raw_bp is Dictionary:
+				return false
+			var bpd: Dictionary = raw_bp as Dictionary
+			var bpid_v: Variant = bpd.get("id")
+			var bpnm_v: Variant = bpd.get("name")
+			if not bpid_v is String or str(bpid_v).is_empty() or seen_bp_ids.has(str(bpid_v)):
+				return false
+			if not bpnm_v is String or str(bpnm_v).is_empty():
+				return false
+			if typeof(bpd.get("commissioned", false)) != TYPE_BOOL or not bool(bpd.get("commissioned", false)):
+				return false
+			var okid_v: Variant = bpd.get("origin_kit_id", "")
+			if not okid_v is String or KitCatalog.get_piece(str(okid_v)) == null:
+				return false
+			var pcs_v: Variant = bpd.get("pieces")
+			if not pcs_v is Array or (pcs_v as Array).is_empty() or (pcs_v as Array).size() > BayEngineering.MAX_BP_PIECES:
+				return false
+			var pcs_clean: Array = []
+			for raw_pc in (pcs_v as Array):
+				if not raw_pc is Dictionary:
+					return false
+				var pcd: Dictionary = raw_pc as Dictionary
+				var pkid := str(pcd.get("kit_id", ""))
+				if KitCatalog.get_piece(pkid) == null:
+					return false
+				var rp_raw: Variant = pcd.get("rel_pos")
+				if not rp_raw is Array or (rp_raw as Array).size() != 3:
+					return false
+				var rpa: Array = rp_raw as Array
+				if not _is_num(rpa[0]) or not _is_num(rpa[1]) or not _is_num(rpa[2]):
+					return false
+				var rpv := Vector3(float(rpa[0]), float(rpa[1]), float(rpa[2]))
+				if rpv.length() > 64.0 or not _is_num(pcd.get("rel_yaw", 0.0)):
+					return false
+				pcs_clean.append({
+					"kit_id": pkid,
+					"rel_pos": [rpv.x, rpv.y, rpv.z],
+					"rel_yaw": float(pcd.get("rel_yaw", 0.0)),
+				})
+			var tc_v: Variant = bpd.get("total_cost")
+			if not tc_v is Dictionary:
+				return false
+			var expect_cost := BayEngineering.compute_blueprint_cost(pcs_clean)
+			if (tc_v as Dictionary).size() != expect_cost.size():
+				return false
+			for ck in expect_cost:
+				if not (tc_v as Dictionary).has(ck) or not _is_whole((tc_v as Dictionary)[ck]) or int((tc_v as Dictionary)[ck]) != int(expect_cost[ck]):
+					return false
+			seen_bp_ids[str(bpid_v)] = true
+			pbps_val.append({
+				"id": str(bpid_v),
+				"name": str(bpnm_v),
+				"commissioned": true,
+				"origin_kit_id": str(okid_v),
+				"pieces": pcs_clean,
+				"total_cost": expect_cost,
+			})
+	var comm_val: Array[String] = []
+	if b.has("commissioned_pieces"):
+		if not b["commissioned_pieces"] is Array:
+			return false
+		for raw_cp in (b["commissioned_pieces"] as Array):
+			if not raw_cp is String or str(raw_cp).is_empty() or not complete_pids.has(str(raw_cp)):
+				return false
+			if not (str(raw_cp) in comm_val):
+				comm_val.append(str(raw_cp))
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -2086,6 +2209,9 @@ func restore(data: Variant) -> bool:
 	outpost_stocks = ostocks_val
 	sky_harbour_state = sh_state_val
 	civic_state = civic_val
+	staging_racks = sracks_val
+	proven_blueprints = pbps_val
+	commissioned_pieces = comm_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

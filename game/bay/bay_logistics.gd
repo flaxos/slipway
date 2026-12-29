@@ -11,6 +11,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 
 const CYCLE_SECONDS := 3.0      ## Reference transit duration (actual duration scales with span length)
 const SOURCE_CADENCE_S := 5.0   ## Discrete crate extraction cadence per connected finite source / tide rack
@@ -173,6 +174,12 @@ static func _anchor_height_for(kit_id: String) -> float:
 		"hangar_slip": return 3.85
 		"outpost_beacon": return 5.85
 		"airship_mast": return 48.0
+		"cable_anchor_block": return 2.26
+		"steel_truss_pylon": return 6.58
+		"overhead_pulley": return 4.18
+		"rope_drum_winch": return 2.38
+		"stone_counterweight": return 4.68
+		"modular_transfer_station": return 3.35
 		_: return 2.2
 
 static func _role_for_tags(tags: Array) -> String:
@@ -183,11 +190,12 @@ static func _role_for_tags(tags: Array) -> String:
 	return ""
 
 func _max_span_for(id_a: String, id_b: String) -> float:
-	if id_a.begins_with("outpost:") or id_b.begins_with("outpost:"):
+	if id_a.begins_with("outpost:") or id_b.begins_with("outpost:") or id_a.begins_with("remote:") or id_b.begins_with("remote:"):
 		return MAX_OUTPOST_SPAN_M
 	var ka := str(endpoints.get(id_a, {}).get("kit_id", ""))
 	var kb := str(endpoints.get(id_b, {}).get("kit_id", ""))
-	if ka == "outpost_beacon" or kb == "outpost_beacon" or ka == "airship_mast" or kb == "airship_mast" or ka == "mast_ground_pad" or kb == "mast_ground_pad":
+	var long_kits := ["outpost_beacon", "airship_mast", "mast_ground_pad", "steel_truss_pylon", "cable_anchor_block", "modular_transfer_station", "rope_drum_winch"]
+	if ka in long_kits or kb in long_kits:
 		return MAX_OUTPOST_SPAN_M
 	return MAX_SPAN_M
 
@@ -259,6 +267,9 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null, 
 				}
 				continue
 			var role := _role_for_tags(kp.function_tags)
+			if role == "depot" and not BayEngineering.site_at_pos(ppos).is_empty():
+				# Any depot/transfer piece built on a remote engineering site acts as a cableway relay (never teleports remote freight home)!
+				role = "relay"
 			if role.is_empty():
 				continue
 			var eid := "piece:" + str(rec["id"])
@@ -280,6 +291,22 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null, 
 	if outp != null and sv != null:
 		for ep in outp.claimed_endpoints(sv):
 			endpoints[str(ep["id"])] = ep
+	# MA-1 · Register Remote Engineering Site finite deposits as live BayLogistics source endpoints!
+	for rs in BayEngineering.REMOTE_SITES:
+		var rsid := str(rs["id"])
+		var dpos := BayEngineering.deposit_world_pos(rsid)
+		var reid := "remote:" + rsid
+		endpoints[reid] = {
+			"id": reid,
+			"role": "source",
+			"kit_id": "remote_deposit",
+			"site_id": rsid,
+			"label": str(rs["deposit_label"]),
+			"pos": dpos,
+			"anchor": dpos + Vector3(0.0, 1.85, 0.0),
+			"yield": (rs["deposit_yield"] as Dictionary).duplicate(),
+		}
+		_spawn_bollard(dpos + Vector3(-1.35, 0.0, 0.0))
 	# Sprint 08 · Register grounded First Light Airship Mast Ground Transfer Pad as a live BayLogistics source endpoint!
 	# Always anchored to First Light's built Mast (never relocates when Sovereign Dawn switches to a remote berth!).
 	if _bay_builder != null and _bay_builder.count_with_tag("airship_mast") >= 1:
@@ -345,6 +372,8 @@ func consume_one_source_unit(sid: String, save) -> String:
 	if sid.begins_with("outpost:"):
 		var osid := sid.trim_prefix("outpost:")
 		return BayOutposts.consume_one_unit(osid, save, ep.get("yield", {}) as Dictionary, _outpost_cycle_idx)
+	if sid.begins_with("remote:"):
+		return BayEngineering.consume_one_deposit_unit(save, sid.trim_prefix("remote:"))
 	if _bay_node == null:
 		return ""
 	var pile_id := str(ep.get("pile_id", sid.trim_prefix("node:")))
@@ -381,6 +410,8 @@ func source_remaining_units(sid: String, save) -> int:
 		return BaySkyHarbour.pad_crate_count(save)
 	if sid.begins_with("outpost:"):
 		return BayOutposts.remaining_units(sid.trim_prefix("outpost:"), save)
+	if sid.begins_with("remote:"):
+		return BayEngineering.deposit_charges_left(save, sid.trim_prefix("remote:"))
 	if _bay_node == null:
 		return 0
 	var pile_id := str(ep.get("pile_id", sid.trim_prefix("node:")))
@@ -616,30 +647,48 @@ func reclaim_piece_cargo(piece_id: String, save) -> Dictionary:
 	if save == null:
 		return reclaimed
 	for eid in ["piece:" + piece_id, "site:" + piece_id]:
+		var rsite := ""
+		if endpoints.has(eid):
+			rsite = BayEngineering.site_at_pos(endpoints[eid]["pos"] as Vector3)
 		if node_buffers.has(eid):
 			var buf: Array = node_buffers[eid]
+			var keep_buf: Array = []
 			while not buf.is_empty():
 				var mat := str(buf.pop_front())
 				var rk := mat if save.resources.has(mat) else "driftwood"
-				save.resources[rk] = mini(99999, int(save.resources[rk]) + 1)
+				if not rsite.is_empty():
+					var rres := BayEngineering.deposit_crate_to_rack(save, rsite, rk, 1)
+					if not bool(rres.get("ok", false)):
+						keep_buf.append(mat)
+						continue
+				else:
+					save.resources[rk] = mini(99999, int(save.resources[rk]) + 1)
 				delivered_total += 1
 				delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + 1
 				reclaimed[rk] = int(reclaimed.get(rk, 0)) + 1
+			if not keep_buf.is_empty():
+				node_buffers[eid] = keep_buf
 		if crane_states.has(eid):
 			var cs: Dictionary = crane_states[eid]
 			var sl := str(cs.get("suspended_load", ""))
 			if not sl.is_empty():
 				var rk2 := sl if save.resources.has(sl) else "driftwood"
-				save.resources[rk2] = mini(99999, int(save.resources[rk2]) + 1)
-				delivered_total += 1
-				delivered_counts[rk2] = int(delivered_counts.get(rk2, 0)) + 1
-				reclaimed[rk2] = int(reclaimed.get(rk2, 0)) + 1
-				if bool(cs.get("powered_token", false)) and float(cs.get("swing_progress", 0.0)) <= 0.001:
-					_refund_capstan_token(save)
-				cs["suspended_load"] = ""
-				cs["swing_progress"] = 0.0
-				cs["powered_token"] = false
-				cs["status"] = "IDLE"
+				var deposited_ok := true
+				if not rsite.is_empty():
+					var rres2 := BayEngineering.deposit_crate_to_rack(save, rsite, rk2, 1)
+					deposited_ok = bool(rres2.get("ok", false))
+				else:
+					save.resources[rk2] = mini(99999, int(save.resources[rk2]) + 1)
+				if deposited_ok:
+					delivered_total += 1
+					delivered_counts[rk2] = int(delivered_counts.get(rk2, 0)) + 1
+					reclaimed[rk2] = int(reclaimed.get(rk2, 0)) + 1
+					if bool(cs.get("powered_token", false)) and float(cs.get("swing_progress", 0.0)) <= 0.001:
+						_refund_capstan_token(save)
+					cs["suspended_load"] = ""
+					cs["swing_progress"] = 0.0
+					cs["powered_token"] = false
+					cs["status"] = "IDLE"
 	if not reclaimed.is_empty():
 		_sync_crane_and_pad_visuals()
 		_sync_stockpile_visuals(save)
@@ -671,7 +720,13 @@ func retrieve_suspended_load(crane_eid: String, save) -> Dictionary:
 	if sl.is_empty():
 		return {"ok": false, "reason": "Crane hook is empty"}
 	var rk := sl if save.resources.has(sl) else "driftwood"
-	save.resources[rk] = mini(99999, int(save.resources[rk]) + 1)
+	var rsite_c := BayEngineering.site_at_pos(endpoints[crane_eid]["pos"] as Vector3) if endpoints.has(crane_eid) else ""
+	if not rsite_c.is_empty():
+		var dep_c := BayEngineering.deposit_crate_to_rack(save, rsite_c, rk, 1)
+		if not bool(dep_c.get("ok", false)):
+			return {"ok": false, "reason": str(dep_c.get("reason", "Remote Staging Rack full."))}
+	else:
+		save.resources[rk] = mini(99999, int(save.resources[rk]) + 1)
 	delivered_total += 1
 	delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + 1
 	if bool(cs.get("powered_token", false)) and float(cs.get("swing_progress", 0.0)) <= 0.001:
@@ -1756,6 +1811,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				if next_p >= 1.0:
 					if dn_is_depot:
 						_deposit_at_depot(carry, dn_ep, save, clock)
+						BayEngineering.on_real_logistics_delivery(save, l, builder)
 						if raining and not link_shelter.is_empty():
 							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Depot"))})
 						l["carrying"] = ""
@@ -1764,6 +1820,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					elif dn_is_site:
 						var s_res := _deliver_to_site_or_pad(carry, dn_id, dn_ep, save, clock, builder)
 						if bool(s_res.get("ok", false)):
+							BayEngineering.on_real_logistics_delivery(save, l, builder)
 							if raining and not link_shelter.is_empty():
 								rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Site"))})
 							l["carrying"] = ""
@@ -1776,6 +1833,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					elif dn_buf.size() < dn_cap:
 						dn_buf.append(carry)
 						node_buffers[dn_id] = dn_buf
+						BayEngineering.on_real_logistics_delivery(save, l, builder)
 						if raining and not link_shelter.is_empty():
 							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Relay"))})
 						l["carrying"] = ""
