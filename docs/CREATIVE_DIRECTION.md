@@ -1,5 +1,13 @@
 # Slipway & Spire — creative direction
 
+## 30 December 2026 expansion: Frontier Mechanical Expansion (builds on Mechanical Archipelago & Living Archipelago)
+
+Approved follow-on track extending the completed **Mechanical Archipelago Expansion** (`5277c6c`, PR #41 — `MA-1`–`MA-7` complete, `56/56` suites green) out past the **4,750 m Outer Storm Wall** into the seeded **Procedural Frontier**. See [FRONTIER_MECHANICAL_EXPANSION.md](FRONTIER_MECHANICAL_EXPANSION.md) for the 4-sprint roadmap (`FM-1`–`FM-4`), additive `BaySave.frontier_state` schema, Blender art specs, and test gates.
+
+- **Inhabitable Procedural Frontier (`FM-1`):** Claimed Frontier Islands register dynamically into `BayEngineering` as physical remote engineering sites with grounded **Frontier Staging Racks** (flown/grappled material delivery, zero Home Warehouse teleport), walkable/buildable coastal docks and `26–56 m` high mesa crowns, biome-typed finite Frontier veins, Caldera Geothermal `+25%` (`90 Tq`) waterwheels, Citadel Crown `+25%` ridge windmills, and clean chunk-stream visibility lifecycle.
+- **Vertical Frontier Industry & Skycars (`FM-2`):** Local-custody Frontier processing stations refine ore, scrap, and hemp on site; steep Crown → Wharf Funiculars and Heavy Cableways feed docks; Wharf ↔ Crown Passenger Skycars carry staffed Pioneer Commuters across `26–56 m` climbs with full squall recall, `0.42×` evacuation, and live/silent spatial 3D mechanical audio.
+- **Frontier Growth, `CSS Sovereign Dawn` Berths & Corsair Stakes (`FM-3`–`FM-4`):** Sustained Frontier service grows claimed islands `Lv 0..3` (Camp → Landing → Industrial Hold → Frontier Sky-Port); building an `airship_mast` opens a live Frontier Sky-Harbour Berth for `CSS Sovereign Dawn` 48 m Mast Lift bulk charters; nearby uncleared Pirate Havens launch telegraphed (`>= 45 s`, `peaceful_harbour`-safe) Frontier Corsair Raids defendable by Frontier Flak Turrets or Haven clearing, pausing convoys under `raid_blockaded` until Tier-1 repair.
+
 ## 29 December 2026 expansion: Mechanical Archipelago (builds on Living Archipelago & Harbour-Builder pivot)
 
 Approved expansion extending the verified Living Archipelago Phases I–IV (`0d2bf7a`, PR #40) without discarding any existing loop or system. See [MECHANICAL_ARCHIPELAGO.md](MECHANICAL_ARCHIPELAGO.md) for the full 7-track specification (`MA-1`–`MA-7`), additive `BaySave` schema, and test gates.
