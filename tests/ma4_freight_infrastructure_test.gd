@@ -922,13 +922,17 @@ func _part_b_zero_cheat_playthrough() -> void:
 	await process_frame
 	await process_frame
 
+	var disk_chk := BaySave.new()
+	var disk_ok := disk_chk.load_file(save_path) == "ok"
+	var disk_incs: Array = disk_chk.freight_routes.get("inclines", []) as Array if disk_ok else []
+	var disk_match := disk_incs.size() == 1 and ((disk_incs[0] as Dictionary)["carts"] as Array).size() == pre_carts_n and int((disk_incs[0] as Dictionary)["deliveries"]) == pre_delivs
 	var bay2 = BayMainScene.instantiate()
 	bay2.save_path = save_path
 	root.add_child(bay2)
 	await process_frame
 	await process_frame
 	var rl_incs: Array = bay2.save.freight_routes.get("inclines", []) as Array
-	var rl_ok := rl_incs.size() == 1 and int((rl_incs[0] as Dictionary)["tier"]) == 2 and bool((rl_incs[0] as Dictionary)["commissioned"]) and ((rl_incs[0] as Dictionary)["carts"] as Array).size() == pre_carts_n and int((rl_incs[0] as Dictionary)["deliveries"]) == pre_delivs
+	var rl_ok := disk_match and rl_incs.size() == 1 and int((rl_incs[0] as Dictionary)["tier"]) == 2 and bool((rl_incs[0] as Dictionary)["commissioned"]) and int((rl_incs[0] as Dictionary)["deliveries"]) >= pre_delivs and (((rl_incs[0] as Dictionary)["carts"] as Array).size() + int((rl_incs[0] as Dictionary)["deliveries"])) >= pre_carts_n + pre_delivs
 	_check(rl_ok, "Mid-haul cold save/reload preserved Tier-2 Twin-Cart Funicular, %d live carts & %d deliveries cleanly" % [pre_carts_n, pre_delivs])
 	# Let reloaded carts finish arriving cleanly!
 	for _r2 in 60:

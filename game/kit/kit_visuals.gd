@@ -27,6 +27,7 @@ const HERO_GLB_IDS := [
 	"sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop",
 	"biofuel_still",
 	"rail_track_segment", "funicular_station", "funicular_ore_cart", "heavy_gantry_crane",
+	"skycar_anchor_tower", "skycar_drive_station", "skycar_boarding_platform", "skycar_passenger_cabin",
 ]
 
 static var _atlas_tex: Texture2D
@@ -93,6 +94,18 @@ static func _mat(key: String, col: Color, rough := 0.80, metal := 0.0, glow := 0
 		m.emission_enabled = true
 		m.emission = col
 		m.emission_energy_multiplier = glow
+	_mats[key] = m
+	return m
+
+static func _glass_mat(key: String, col: Color) -> StandardMaterial3D:
+	if _mats.has(key):
+		return _mats[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.14
+	m.metallic = 0.08
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mats[key] = m
 	return m
 
@@ -192,6 +205,7 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 	var leather_belt := _mat("k_leather_belt", Color("#6c3e24"), 0.78, 0.0, 0.0, 1, 0.40)
 	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)
 	var peach_canvas := _mat("k_peach_canvas", Color("#e8be90"), 0.82, 0.0, 0.0, -1)
+	var cabin_glass := _glass_mat("k_cabin_glass", Color("#7fd2e0", 0.28))
 
 	if kit_id in HERO_GLB_IDS:
 		var hero_slots := {
@@ -214,6 +228,7 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			"LeatherBelt": leather_belt,
 			"MintTrim": mint_trim,
 			"PeachCanvas": peach_canvas,
+			"CabinGlass": cabin_glass,
 		}
 		var hero := _build_hero_glb(kit_id, hero_slots)
 		if hero != null:
@@ -524,6 +539,7 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 	var leather_belt := _mat("k_leather_belt", Color("#6c3e24"), 0.78, 0.0, 0.0, 1, 0.40)
 	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)
 	var peach_canvas := _mat("k_peach_canvas", Color("#e8be90"), 0.82, 0.0, 0.0, -1)
+	var cabin_glass := _glass_mat("k_cabin_glass", Color("#7fd2e0", 0.28))
 	return _build_hero_glb(glb_id, {
 		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "RopeHemp": rope, "Iron": iron,
 		"SootIron": soot_iron, "Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
@@ -533,6 +549,7 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 		"BannerRed": sail, "GlowVermilion": glow_red,
 		"BasaltStone": stone, "MortarStone": stone_lt,
 		"LeatherBelt": leather_belt, "MintTrim": mint_trim, "PeachCanvas": peach_canvas,
+		"CabinGlass": cabin_glass,
 	})
 
 static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:

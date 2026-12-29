@@ -11,6 +11,7 @@ const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const BayFreight = preload("res://game/bay/bay_freight.gd")
+const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 const BayLogistics = preload("res://game/bay/bay_logistics.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const Contact = preload("res://game/shore_contact.gd")
@@ -763,6 +764,13 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false, logisti
 				var inc_by_site: Dictionary = BayFreight.pending_incline_items_by_site(bay_save, pid, target_rec["pos"] as Vector3)
 				for isk in inc_by_site:
 					add_refund.call(str(isk), inc_by_site[isk] as Dictionary)
+			if target_kit in ["skycar_drive_station", "skycar_anchor_tower", "skycar_boarding_platform"]:
+				var sc_chk: Dictionary = BaySkycars.can_deconstruct_piece(pid, bay_save)
+				if not bool(sc_chk.get("ok", true)):
+					return sc_chk
+				var sc_by_site: Dictionary = BaySkycars.pending_skycar_items_by_site(bay_save, pid)
+				for sck in sc_by_site:
+					add_refund.call(str(sck), sc_by_site[sck] as Dictionary)
 			var links_by_site: Dictionary = {}
 			if logistics != null:
 				var tp_id := "piece:" + pid
@@ -1102,6 +1110,7 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 			BayPower.on_piece_removed(bay_save, pid, str(rec["kit_id"]), rec["pos"] as Vector3)
 			BayIndustry.on_piece_removed(bay_save, pid, rec["pos"] as Vector3)
 			BayFreight.on_piece_removed_save(bay_save, pid, rec["pos"] as Vector3, null, refund)
+			BaySkycars.on_piece_removed_save(bay_save, pid, refund)
 		var n: Node3D = rec.get("node")
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -1231,6 +1240,7 @@ func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace :=
 			bay_save.power_state = {}
 			bay_save.industry_stations = {}
 			bay_save.freight_routes = {"inclines": [], "commissioned_links": []}
+			bay_save.skycar_lines = []
 		if stamp_manager != null and stamp_manager.has_method("clear_all"):
 			stamp_manager.clear_all(bay_save)
 	if stamp_manager != null and data.has("stamps") and data["stamps"] is Array:

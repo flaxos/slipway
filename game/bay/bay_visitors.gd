@@ -152,23 +152,34 @@ func _build_fish_seller_skiff() -> void:
 	if _npr != null:
 		_npr.convert_subtree(_fish_skiff_root)
 
-func _nav_signature(bay_builder) -> String:
+func _nav_signature(bay_builder, save = null) -> String:
 	var n_extra := FirstLightBay.extra_surfaces.size()
-	if bay_builder == null:
-		return "0:%d" % n_extra
-	var parts: PackedStringArray = [str(bay_builder.placed.size()), str(n_extra)]
-	for p in bay_builder.placed:
-		parts.append("%s:%s" % [str(p.get("id", "")), str(p.get("state", "complete"))])
+	var parts: PackedStringArray = [str(bay_builder.placed.size() if bay_builder != null else 0), str(n_extra)]
+	if bay_builder != null:
+		for p in bay_builder.placed:
+			parts.append("%s:%s" % [str(p.get("id", "")), str(p.get("state", "complete"))])
+	if save != null:
+		if save.get("skycar_lines") is Array:
+			for ln_raw in save.skycar_lines:
+				if ln_raw is Dictionary:
+					var ln: Dictionary = ln_raw
+					parts.append("sc:%s:%s:%s" % [str(ln.get("id", "")), "1" if bool(ln.get("commissioned", false)) else "0", "1" if bool(ln.get("service_open", false)) else "0"])
+		if save.get("freight_routes") is Dictionary:
+			for inc_raw in ((save.freight_routes as Dictionary).get("inclines", []) as Array):
+				if inc_raw is Dictionary:
+					var inc: Dictionary = inc_raw
+					parts.append("inc:%s:%s" % [str(inc.get("id", "")), "1" if bool(inc.get("commissioned", false)) else "0"])
 	return ",".join(parts)
 
-func rebuild_nav_graph(bay_node, bay_builder) -> void:
+func rebuild_nav_graph(bay_node, bay_builder, save = null) -> void:
 	if nav_graph == null:
 		nav_graph = BayNavGraph.new()
-	nav_graph.rebuild(bay_node, bay_builder)
-	_last_nav_sig = _nav_signature(bay_builder)
+	nav_graph.rebuild(bay_node, bay_builder, save)
+	_last_nav_sig = _nav_signature(bay_builder, save)
 	for cn in _crew_nodes:
-		cn["path"] = []
-		cn["path_idx"] = 0
+		if str(cn.get("state", "")) != "RIDING_SKYCAR":
+			cn["path"] = []
+			cn["path_idx"] = 0
 		# Immediately drop station status if the stationed piece was cut off from the wharf!
 		var spid := str(cn.get("station_piece_id", ""))
 		if not spid.is_empty() and bay_builder != null:
@@ -416,6 +427,30 @@ func resident_ids_unique(save) -> bool:
 		var pcid := str((save.pending_commuter as Dictionary).get("id", ""))
 		if seen_r.has(pcid) or seen_h.has(pcid):
 			return false
+	# Sprint MA-5: Zero cloning across Skycar cabins & operators!
+	if save.get("skycar_lines") is Array:
+		var seen_pax: Dictionary = {}
+		var seen_ops: Dictionary = {}
+		for l_raw in save.skycar_lines:
+			if not (l_raw is Dictionary):
+				continue
+			var ln: Dictionary = l_raw
+			var opid := str(ln.get("operator_id", ""))
+			if not opid.is_empty():
+				if not seen_r.has(opid) or seen_ops.has(opid):
+					return false
+				seen_ops[opid] = true
+			for c_raw in (ln.get("cabins", []) as Array):
+				if not (c_raw is Dictionary):
+					continue
+				for pid_raw in ((c_raw as Dictionary).get("passengers", []) as Array):
+					var px := str(pid_raw)
+					if px.is_empty() or not seen_r.has(px) or seen_pax.has(px):
+						return false
+					seen_pax[px] = true
+		for op_k in seen_ops:
+			if seen_pax.has(op_k):
+				return false
 	return true
 
 func has_resident_id(save, rid: String) -> bool:
@@ -720,6 +755,43 @@ static func active_maint_crew_ids(save) -> Dictionary:
 				out[mcid] = str(cid)
 	return out
 
+static func active_skycar_operator_ids(save) -> Dictionary:
+	## Sprint MA-5 · Returns {operator_id: line_dict} for any named resident exclusively staffing a Skycar line!
+	var out: Dictionary = {}
+	if save == null or not (save.get("skycar_lines") is Array):
+		return out
+	for l_raw in save.skycar_lines:
+		if not (l_raw is Dictionary):
+			continue
+		var ln: Dictionary = l_raw
+		var opid := str(ln.get("operator_id", ""))
+		if not opid.is_empty():
+			out[opid] = ln
+	return out
+
+static func active_skycar_passenger_ids(save) -> Dictionary:
+	## Sprint MA-5 · Returns {resident_id: {line_id, cabin_id, line_name}} for every resident currently riding inside a Skycar cabin!
+	var out: Dictionary = {}
+	if save == null or not (save.get("skycar_lines") is Array):
+		return out
+	for l_raw in save.skycar_lines:
+		if not (l_raw is Dictionary):
+			continue
+		var ln: Dictionary = l_raw
+		for c_raw in (ln.get("cabins", []) as Array):
+			if not (c_raw is Dictionary):
+				continue
+			var cab: Dictionary = c_raw
+			for p_raw in (cab.get("passengers", []) as Array):
+				var pid_s := str(p_raw)
+				if not pid_s.is_empty():
+					out[pid_s] = {
+						"line_id": str(ln.get("id", "")),
+						"cabin_id": str(cab.get("id", "")),
+						"line_name": str(ln.get("name", "Skycar")),
+					}
+	return out
+
 func crew_abandon_warning(pilot_id: String, save, bay_builder) -> String:
 	## Tells the player BEFORE dispatching a pilot which wharf station or task they will leave unmanned!
 	if save == null or pilot_id.is_empty():
@@ -762,6 +834,15 @@ func cycle_resident_job(res_idx: int, save, bay_builder) -> Dictionary:
 		return {"ok": false, "reason": "%s is servicing %s on the Hangar Maintenance Trestle — wait for service completion before reassigning!" % [
 			str(r.get("name", rid_c)), str(maint_map[rid_c]).capitalize(),
 		]}
+	var sky_op_map := active_skycar_operator_ids(save)
+	if sky_op_map.has(rid_c):
+		var ln_op: Dictionary = sky_op_map[rid_c]
+		return {"ok": false, "reason": "%s is operating %s — relieve them at the Skycar Drive Station [Shift+F] before reassigning!" % [
+			str(r.get("name", rid_c)), str(ln_op.get("name", "Skycar")),
+		]}
+	var sky_pax_map := active_skycar_passenger_ids(save)
+	if sky_pax_map.has(rid_c):
+		return {"ok": false, "reason": "%s is riding inside a Skycar cabin — wait until disembarked before reassigning!" % str(r.get("name", rid_c))}
 	var cur := resident_job(r)
 	var next_idx := (CREW_JOBS.find(cur) + 1) % CREW_JOBS.size()
 	var nxt := str(CREW_JOBS[next_idx])
@@ -778,10 +859,12 @@ func haul_speed_multiplier(save) -> float:
 		return 1.0
 	var flying_map := active_flight_pilot_ids(save)
 	var maint_map := active_maint_crew_ids(save)
+	var sky_op_map := active_skycar_operator_ids(save)
+	var sky_pax_map := active_skycar_passenger_ids(save)
 	var active_rig := 0
 	for i in save.residents.size():
 		var rid_h := str((save.residents[i] as Dictionary).get("id", ""))
-		if flying_map.has(rid_h) or maint_map.has(rid_h):
+		if flying_map.has(rid_h) or maint_map.has(rid_h) or sky_op_map.has(rid_h) or sky_pax_map.has(rid_h):
 			continue
 		var job := resident_job(save.residents[i])
 		if job == "rigging" and i < _crew_nodes.size():
@@ -798,9 +881,11 @@ func stationed_endpoints(save) -> Dictionary:
 		return out
 	var flying_map := active_flight_pilot_ids(save)
 	var maint_map := active_maint_crew_ids(save)
+	var sky_op_map := active_skycar_operator_ids(save)
+	var sky_pax_map := active_skycar_passenger_ids(save)
 	for i in mini(save.residents.size(), _crew_nodes.size()):
 		var rid_s := str((save.residents[i] as Dictionary).get("id", ""))
-		if flying_map.has(rid_s) or maint_map.has(rid_s):
+		if flying_map.has(rid_s) or maint_map.has(rid_s) or sky_op_map.has(rid_s) or sky_pax_map.has(rid_s):
 			continue
 		if resident_job(save.residents[i]) != "rigging":
 			continue
@@ -827,6 +912,7 @@ func crew_status_summary(res_idx: int) -> Dictionary:
 		"deliveries": int(cn.get("deliveries", 0)),
 		"repairs": int(cn.get("repairs", 0)),
 		"lift_rides": int(cn.get("lift_rides", 0)),
+		"skycar_rides": int(cn.get("skycar_rides", 0)),
 		"suppers": int(cn.get("suppers", 0)),
 	}
 
@@ -886,7 +972,60 @@ func _tint_resident_garments(node: Node, coat_mat: Material, scarf_mat: Material
 	for c in node.get_children():
 		_tint_resident_garments(c, coat_mat, scarf_mat)
 
-func sync_residents(save, bay_builder) -> void:
+static func _skycar_seat_fallback_pos(rid: String, save, bay_builder) -> Vector3:
+	if save == null or bay_builder == null or rid.is_empty() or not (save.skycar_lines is Array):
+		return FirstLightBay.FOOT_SPAWN
+	const SEAT_OFFS := [
+		Vector3(-0.36, 0.24, -0.30), Vector3(0.36, 0.24, -0.30),
+		Vector3(-0.36, 0.24, 0.30), Vector3(0.36, 0.24, 0.30),
+	]
+	for l_raw in save.skycar_lines:
+		if not (l_raw is Dictionary):
+			continue
+		var ln: Dictionary = l_raw
+		var ra: Dictionary = bay_builder.find_piece(str(ln.get("station_a_pid", "")))
+		var rb: Dictionary = bay_builder.find_piece(str(ln.get("station_b_pid", "")))
+		if ra.is_empty() or rb.is_empty():
+			continue
+		var pts: Array[Vector3] = [
+			(ra["pos"] as Vector3) + Basis(Vector3.UP, -float(ra.get("yaw", 0.0))) * Vector3(0.0, 4.25, -0.55)
+		]
+		for tpid in (ln.get("tower_pids", []) as Array):
+			var tr: Dictionary = bay_builder.find_piece(str(tpid))
+			if not tr.is_empty():
+				pts.append((tr["pos"] as Vector3) + Vector3(0.0, 7.45, 0.0))
+		pts.append((rb["pos"] as Vector3) + Basis(Vector3.UP, -float(rb.get("yaw", 0.0))) * Vector3(0.0, 4.25, -0.55))
+		var total := 0.0
+		for pi in range(pts.size() - 1):
+			total += pts[pi].distance_to(pts[pi + 1])
+		total = maxf(1.0, total)
+		var dock_f := clampf(3.2 / maxf(12.0, total), 0.03, 0.18)
+		var cabs: Array = ln.get("cabins", []) as Array
+		for ci in cabs.size():
+			var cab: Dictionary = cabs[ci]
+			var pax: Array = cab.get("passengers", []) as Array
+			var s_idx := pax.find(rid)
+			if s_idx >= 0:
+				var p_eff := lerpf(dock_f, 1.0 - dock_f, clampf(float(cab.get("progress", 0.0)), 0.0, 1.0))
+				var target_d := p_eff * total
+				var acc := 0.0
+				var lat := 1.0 if ci == 0 else -1.0
+				for si in range(pts.size() - 1):
+					var a := pts[si]
+					var b := pts[si + 1]
+					var seg_l := maxf(0.001, a.distance_to(b))
+					if acc + seg_l >= target_d or si == pts.size() - 2:
+						var lt := clampf((target_d - acc) / seg_l, 0.0, 1.0)
+						var sag := clampf(seg_l * 0.032, 0.35, 3.6)
+						var fwd := (b - a).normalized()
+						var right := fwd.cross(Vector3.UP)
+						right = Vector3.RIGHT if right.length_squared() < 0.001 else right.normalized()
+						var cab_root := a.lerp(b, lt) - Vector3(0.0, sin(lt * PI) * sag + 2.68, 0.0) + right * (1.45 * lat)
+						return cab_root + Basis(Vector3.UP, atan2(fwd.x, fwd.z)) * SEAT_OFFS[s_idx % SEAT_OFFS.size()]
+					acc += seg_l
+	return FirstLightBay.FOOT_SPAWN
+
+func sync_residents(save, bay_builder, skycars = null) -> void:
 	if _crew_root == null:
 		return
 	for c in _crew_root.get_children():
@@ -998,13 +1137,39 @@ func sync_residents(save, bay_builder) -> void:
 		var saved_carry := str(r.get("carry_res", ""))
 		var flying_now := active_flight_pilot_ids(save)
 		var maint_now := active_maint_crew_ids(save)
-		var is_flying := flying_now.has(str(r["id"]))
-		var is_maint := (not is_flying) and maint_now.has(str(r["id"]))
-		crate_m.visible = (not saved_carry.is_empty()) and (not is_flying) and (not is_maint)
+		var sky_op_now := active_skycar_operator_ids(save)
+		var sky_pax_now := active_skycar_passenger_ids(save)
+		var rid_sync := str(r["id"])
+		var is_flying := flying_now.has(rid_sync)
+		var is_maint := (not is_flying) and maint_now.has(rid_sync)
+		var is_sky_pax := (not is_flying) and (not is_maint) and sky_pax_now.has(rid_sync)
+		var is_sky_op := (not is_flying) and (not is_maint) and (not is_sky_pax) and sky_op_now.has(rid_sync)
+		if is_sky_pax:
+			if skycars != null and skycars.has_method("passenger_world_pos"):
+				spawn_pos = skycars.passenger_world_pos(rid_sync, save, bay_builder)
+			else:
+				spawn_pos = _skycar_seat_fallback_pos(rid_sync, save, bay_builder)
+		crate_m.visible = (not saved_carry.is_empty()) and (not is_flying) and (not is_maint) and (not is_sky_pax) and (not is_sky_op)
 		rig.visible = not is_flying
 		rig.position = spawn_pos
+		var init_state := "FLYING_ROUTE" if is_flying else (
+			"MAINT_SERVICE" if is_maint else (
+				"RIDING_SKYCAR" if is_sky_pax else (
+					"SKYCAR_OPERATOR" if is_sky_op else ("BLOCKED_CARRY" if not saved_carry.is_empty() else "IDLE")
+				)
+			)
+		)
+		var init_task := ("Flying %s" % str((flying_now[rid_sync] as Dictionary).get("craft_id", "")).capitalize()) if is_flying else (
+			("Servicing %s on Trestle" % str(maint_now[rid_sync]).capitalize()) if is_maint else (
+				("Riding %s" % str((sky_pax_now[rid_sync] as Dictionary).get("line_name", "Skycar"))) if is_sky_pax else (
+					("Operating %s" % str((sky_op_now[rid_sync] as Dictionary).get("name", "Skycar"))) if is_sky_op else (
+						("Carrying %s" % saved_carry.capitalize()) if not saved_carry.is_empty() else "Ready"
+					)
+				)
+			)
+		)
 		_crew_nodes.append({
-			"id": str(r["id"]),
+			"id": rid_sync,
 			"name": str(r.get("name", "Crew")),
 			"node": rig,
 			"anim": anim_player,
@@ -1013,8 +1178,8 @@ func sync_residents(save, bay_builder) -> void:
 			"pos": spawn_pos,
 			"yaw": 0.0,
 			"job": job,
-			"state": "FLYING_ROUTE" if is_flying else ("MAINT_SERVICE" if is_maint else ("BLOCKED_CARRY" if not saved_carry.is_empty() else "IDLE")),
-			"task": ("Flying %s" % str((flying_now[str(r["id"])] as Dictionary).get("craft_id", "")).capitalize()) if is_flying else (("Servicing %s on Trestle" % str(maint_now[str(r["id"])]).capitalize()) if is_maint else (("Carrying %s" % saved_carry.capitalize()) if not saved_carry.is_empty() else "Ready")),
+			"state": init_state,
+			"task": init_task,
 			"path": [],
 			"path_idx": 0,
 			"work_timer": 0.0,
@@ -1030,6 +1195,9 @@ func sync_residents(save, bay_builder) -> void:
 			"deliveries": 0,
 			"repairs": 0,
 			"lift_rides": 0,
+			"skycar_rides": 0,
+			"commute_leg": 0,
+			"commute_wait": 0.0,
 			"suppers": 0,
 			"last_supper_shift": -1,
 			"patrol_idx": i,
@@ -1086,16 +1254,54 @@ func _visitor_called(bay_builder) -> bool:
 		return false
 	return bay_builder.count_with_tag("fuel") >= 1 or bay_builder.count_with_tag("tavern") >= 1
 
-func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null, forecast := {}) -> void:
+func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null, forecast := {}, skycars = null) -> void:
 	last_job_msg = ""
 	last_radio_speaker = ""
 	last_radio_line = ""
 	evaluate_tier(save, bay_builder, bay_node)
 	if save != null and _crew_nodes.size() != save.residents.size():
-		sync_residents(save, bay_builder)
-	var cur_sig := _nav_signature(bay_builder)
+		sync_residents(save, bay_builder, skycars)
+	var cur_sig := _nav_signature(bay_builder, save)
 	if nav_graph == null or nav_graph.nodes.is_empty() or cur_sig != _last_nav_sig:
-		rebuild_nav_graph(bay_node, bay_builder)
+		rebuild_nav_graph(bay_node, bay_builder, save)
+	# Sprint MA-5: Hand off any passengers who just disembarked a Skycar cabin onto the destination Boarding Platform!
+	if skycars != null and skycars.has_method("consume_disembarked_events"):
+		var disembarks: Array = skycars.consume_disembarked_events()
+		for ev in disembarks:
+			var ev_rid := str((ev as Dictionary).get("rid", ""))
+			for cn_d in _crew_nodes:
+				if str(cn_d.get("id", "")) != ev_rid:
+					continue
+				# Smooth physical gangway step-out from cabin doorway onto Boarding Platform (ZERO 1-tick teleport!)
+				var dest_ev: Vector3 = ev["pos"] as Vector3
+				cn_d["disembark_target"] = dest_ev
+				cn_d["disembark_active"] = true
+				var rn_d: Node3D = cn_d.get("node") as Node3D
+				if rn_d != null and is_instance_valid(rn_d):
+					rn_d.visible = true
+				var has_carry := not str(cn_d.get("carry_res", "")).is_empty()
+				if bool(ev.get("completed_crossing", false)):
+					cn_d["skycar_rides"] = int(cn_d.get("skycar_rides", 0)) + 1
+					var p_arr: Array = cn_d.get("path", []) as Array
+					var p_i := int(cn_d.get("path_idx", 0))
+					if p_i < p_arr.size() and str((p_arr[p_i] as Dictionary).get("edge_kind", "")) == "skycar":
+						cn_d["path_idx"] = p_i + 1
+					if has_carry:
+						cn_d["commute_active"] = false
+						cn_d["state"] = "CARRYING" if int(cn_d.get("path_idx", 0)) < p_arr.size() else "BLOCKED_CARRY"
+					elif bool(cn_d.get("commute_active", false)):
+						cn_d["state"] = "SKYCAR_COMMUTE"
+					else:
+						cn_d["state"] = "WALKING" if int(cn_d.get("path_idx", 0)) < p_arr.size() else "IDLE"
+					cn_d["task"] = "Stepping onto Skycar Platform"
+				else:
+					# Safely recalled back to origin terminal during squall or evacuation!
+					cn_d["path"] = []
+					cn_d["path_idx"] = 0
+					cn_d["commute_active"] = false
+					cn_d["state"] = "BLOCKED_CARRY" if has_carry else "IDLE"
+					cn_d["task"] = ("Holding %s (Skycar closed)" % str(cn_d.get("carry_res", "")).capitalize()) if has_carry else "Safely disembarked (Skycar closed)"
+				break
 	_cached_bed_survey = bed_survey(bay_builder)
 	_step_fish_seller(dt, clock, save, bay_builder)
 	_step_bed_accessibility(save)
@@ -1153,7 +1359,7 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 			p.rotation.z += dt * spin
 
 	for ci in _crew_nodes.size():
-		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics)
+		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics, skycars)
 
 func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 	if save == null:
@@ -1471,10 +1677,10 @@ func _set_resident_clip(cn: Dictionary, clip_name: String, dt: float) -> void:
 		ap.play(target)
 	ap.advance(dt * (1.25 if target == "Sprint_Loop" else 1.0))
 
-func _assign_path(cn: Dictionary, goal_pos: Vector3) -> bool:
+func _assign_path(cn: Dictionary, goal_pos: Vector3, allow_skycar := true) -> bool:
 	if nav_graph == null:
 		return false
-	var p: Array[Dictionary] = nav_graph.find_path(cn["pos"] as Vector3, goal_pos)
+	var p: Array[Dictionary] = nav_graph.find_path(cn["pos"] as Vector3, goal_pos, true, allow_skycar)
 	if p.is_empty():
 		return false
 	cn["path"] = p
@@ -1482,7 +1688,7 @@ func _assign_path(cn: Dictionary, goal_pos: Vector3) -> bool:
 	cn["target_pos"] = goal_pos
 	return true
 
-func _follow_path(cn: Dictionary, dt: float, speed: float) -> bool:
+func _follow_path(cn: Dictionary, dt: float, speed: float, save = null, bay_builder = null, skycars = null, clock := 0.0) -> bool:
 	var path: Array = cn["path"]
 	var idx: int = int(cn["path_idx"])
 	if path.is_empty() or idx >= path.size():
@@ -1490,10 +1696,34 @@ func _follow_path(cn: Dictionary, dt: float, speed: float) -> bool:
 	var wp: Dictionary = path[idx]
 	var target: Vector3 = wp["pos"]
 	var ekind := str(wp.get("edge_kind", "walk"))
+	if ekind == "skycar":
+		if skycars == null or save == null:
+			cn["path"] = []
+			cn["path_idx"] = 0
+			return false
+		var lid := str(wp.get("line_id", ""))
+		var from_st := str(wp.get("from_station_pid", ""))
+		var rid := str(cn.get("id", ""))
+		var bres: Dictionary = skycars.request_board(lid, from_st, rid, save, bay_builder, clock)
+		if bool(bres.get("ok", false)):
+			cn["state"] = "RIDING_SKYCAR"
+			cn["task"] = "Riding %s" % str(bres.get("line_name", "Skycar"))
+			cn["stationed"] = false
+			cn["station_piece_id"] = ""
+			return false
+		if bool(bres.get("wait", false)):
+			cn["state"] = "SKYCAR_WAITING"
+			cn["task"] = "Waiting at Skycar Boarding Platform"
+			return false
+		# Line closed or unavailable — abandon path cleanly so resident replans without teleporting or losing carried cargo!
+		cn["path"] = []
+		cn["path_idx"] = 0
+		cn["state"] = "BLOCKED_CARRY" if not str(cn.get("carry_res", "")).is_empty() else "IDLE"
+		return false
 	var pos: Vector3 = cn["pos"]
 	var delta := target - pos
 	var dist := delta.length()
-	var move_spd := 5.4 if ekind == "lift" else (2.8 if ekind == "climb" else speed)
+	var move_spd := 5.4 if ekind in ["lift", "funicular"] else (2.8 if ekind == "climb" else speed)
 	if ekind == "lift":
 		cn["state"] = "RIDING_LIFT"
 	if dist <= move_spd * dt + 0.14:
@@ -1508,7 +1738,7 @@ func _follow_path(cn: Dictionary, dt: float, speed: float) -> bool:
 		cn["yaw"] = atan2(delta.x, delta.z)
 	return false
 
-func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array[String]) -> Dictionary:
+func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array, exclude_kits: Array = []) -> Dictionary:
 	if bay_builder == null or nav_graph == null:
 		return {}
 	var best_rec := {}
@@ -1517,6 +1747,8 @@ func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array[String
 	var first_any := {}
 	for t in tags:
 		for rec in bay_builder.pieces_with_tag(t):
+			if not exclude_kits.is_empty() and str(rec.get("kit_id", "")) in exclude_kits:
+				continue
 			if first_any.is_empty():
 				first_any = rec
 			var p: Array[Dictionary] = nav_graph.find_path(from_pos, rec["pos"] as Vector3)
@@ -1528,13 +1760,27 @@ func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array[String
 					best_path = p
 	return {"rec": best_rec, "path": best_path, "any": first_any}
 
+static func _mechanic_has_work(bay_builder) -> bool:
+	if bay_builder == null:
+		return false
+	for p in bay_builder.placed:
+		if str(p.get("state", "complete")) == "staged":
+			if bay_builder.site_materials_ready(p):
+				return true
+			continue
+		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+		var mhp: int = int(kp.max_hp) if kp != null else 120
+		if int(p.get("hp", mhp)) < mhp:
+			return true
+	return false
+
 func _piece_display_name(rec: Dictionary) -> String:
 	var kp: Resource = KitCatalog.get_piece(str(rec.get("kit_id", "")))
 	if kp != null:
 		return str(kp.display_name)
 	return str(rec.get("kit_id", "Structure")).replace("_", " ").capitalize()
 
-func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, bay_builder, bay_node, raids, logistics) -> void:
+func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, bay_builder, bay_node, raids, logistics, skycars = null) -> void:
 	var job := str(cn["job"])
 	var pos: Vector3 = cn["pos"]
 	var crate_m: MeshInstance3D = cn.get("crate_mesh") as MeshInstance3D
@@ -1543,11 +1789,12 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	var clip := "Idle_Loop"
 	if spark_m != null:
 		spark_m.visible = false
-	# Sprint 07 · Exclusive active duty: a resident flying a dispatched hull physically vacates the wharf,
-	# and a mechanic locked to Hangar Maintenance exclusively works the Maintenance Trestle (dropping crane/salvage/supper)!
+	# Sprint 07 + MA-5 · Exclusive active duty: Flight pilot, Hangar maint mechanic, Skycar passenger, or Skycar operator!
 	var rid_ai := str(cn.get("id", ""))
 	var flying_map := active_flight_pilot_ids(save)
 	var maint_map := active_maint_crew_ids(save)
+	var sky_pax_map := active_skycar_passenger_ids(save)
+	var sky_op_map := active_skycar_operator_ids(save)
 	if flying_map.has(rid_ai):
 		var rt_f: Dictionary = flying_map[rid_ai]
 		cn["stationed"] = false
@@ -1582,7 +1829,64 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				rig_node.rotation.y = float(cn["yaw"])
 		_set_resident_clip(cn, "Fixing_Kneeling", dt)
 		return
-	elif str(cn.get("state", "")) == "MAINT_SERVICE":
+	elif sky_pax_map.has(rid_ai):
+		# Real-time physical seat lock inside moving Skycar cabin (smooth step-in during dwell, zero teleporting!)
+		cn["stationed"] = false
+		cn["station_piece_id"] = ""
+		cn["state"] = "RIDING_SKYCAR"
+		cn["task"] = "Riding %s" % str((sky_pax_map[rid_ai] as Dictionary).get("line_name", "Skycar"))
+		if crate_m != null:
+			crate_m.visible = false
+		if skycars != null and skycars.has_method("passenger_world_pos"):
+			var seat_p: Vector3 = skycars.passenger_world_pos(rid_ai, save, bay_builder)
+			var cur_p_sc: Vector3 = cn["pos"]
+			# Smoothly walk into cabin doorway during dock dwell (or snap directly if cold-reloaded from wharf spawn)
+			if cur_p_sc.distance_to(seat_p) <= 12.0 and cur_p_sc.distance_to(seat_p) > 0.35:
+				var d_sc := seat_p - cur_p_sc
+				var mv_sc := minf(d_sc.length(), maxf(6.5, d_sc.length() * 2.5) * dt)
+				cn["pos"] = cur_p_sc + d_sc.normalized() * mv_sc
+				if Vector2(d_sc.x, d_sc.z).length() > 0.05:
+					cn["yaw"] = atan2(d_sc.x, d_sc.z)
+			else:
+				cn["pos"] = seat_p
+		if rig_node != null and is_instance_valid(rig_node):
+			rig_node.visible = true
+			rig_node.position = cn["pos"]
+			rig_node.rotation.y = float(cn["yaw"])
+		_set_resident_clip(cn, "Idle_Loop", dt)
+		return
+	elif sky_op_map.has(rid_ai):
+		# Exclusive Skycar Drive Station operator shift (walks to Drive Station by footpath & mans controls!)
+		var ln_op: Dictionary = sky_op_map[rid_ai]
+		var st_a_rec: Dictionary = bay_builder.find_piece(str(ln_op.get("station_a_pid", ""))) if bay_builder != null else {}
+		var st_b_rec: Dictionary = bay_builder.find_piece(str(ln_op.get("station_b_pid", ""))) if bay_builder != null else {}
+		var op_target_rec := st_a_rec
+		if not st_a_rec.is_empty() and nav_graph != null and nav_graph.find_path(pos, st_a_rec["pos"] as Vector3, true, false).is_empty() and not st_b_rec.is_empty():
+			op_target_rec = st_b_rec
+		cn["stationed"] = false
+		cn["station_piece_id"] = str(op_target_rec.get("id", ""))
+		cn["state"] = "SKYCAR_OPERATOR"
+		if crate_m != null:
+			crate_m.visible = false
+		if not op_target_rec.is_empty():
+			var op_pos: Vector3 = (op_target_rec["pos"] as Vector3) + Vector3(0.0, 0.42, 0.85)
+			if pos.distance_to(op_pos) > 2.6:
+				if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(op_pos) > 2.2:
+					_assign_path(cn, op_pos, false)
+				cn["task"] = "Walking to operate %s" % str(ln_op.get("name", "Skycar"))
+				clip = "Walk_Loop"
+				if not (cn["path"] as Array).is_empty():
+					_follow_path(cn, dt, 4.4, save, bay_builder, null, clock)
+			else:
+				cn["task"] = "Operating %s" % str(ln_op.get("name", "Skycar"))
+				clip = "Idle_Loop"
+		if rig_node != null and is_instance_valid(rig_node):
+			rig_node.visible = true
+			rig_node.position = cn["pos"]
+			rig_node.rotation.y = float(cn["yaw"])
+		_set_resident_clip(cn, clip, dt)
+		return
+	elif str(cn.get("state", "")) in ["MAINT_SERVICE", "SKYCAR_OPERATOR", "RIDING_SKYCAR"]:
 		var kept_mc := str(cn.get("carry_res", ""))
 		if not kept_mc.is_empty():
 			cn["state"] = "BLOCKED_CARRY"
@@ -1591,9 +1895,27 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				crate_m.visible = true
 		else:
 			cn["state"] = "IDLE"
-			cn["task"] = "Finished Hangar service"
+			cn["task"] = "Returned to wharf duty"
 		cn["path"] = []
 		cn["path_idx"] = 0
+	if bool(cn.get("disembark_active", false)):
+		var d_tgt: Vector3 = cn.get("disembark_target", pos) as Vector3
+		var d_vec := d_tgt - pos
+		var d_len := d_vec.length()
+		var step_out := 5.8 * dt
+		if d_len <= step_out + 0.12 or d_len > 16.0:
+			cn["pos"] = d_tgt
+			cn["disembark_active"] = false
+		else:
+			cn["pos"] = pos + (d_vec / d_len) * step_out
+			if Vector2(d_vec.x, d_vec.z).length() > 0.05:
+				cn["yaw"] = atan2(d_vec.x, d_vec.z)
+			if rig_node != null and is_instance_valid(rig_node):
+				rig_node.visible = true
+				rig_node.position = cn["pos"]
+				rig_node.rotation.y = float(cn["yaw"])
+			_set_resident_clip(cn, "Walk_Loop", dt)
+			return
 	elif rig_node != null and is_instance_valid(rig_node) and not rig_node.visible:
 		rig_node.visible = true
 		cn["pos"] = WHARF_HOME_ANCHOR + Vector3(0.0, 0.0, float(idx) * 1.4)
@@ -1629,7 +1951,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				cn["state"] = "SUPPER_WALK"
 				cn["task"] = "Walking to Tavern Supper"
 				clip = "Walk_Loop"
-				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.2 * spd_scale):
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.2 * spd_scale, save, bay_builder, skycars, clock):
 					cn["state"] = "SUPPER"
 			else:
 				cn["state"] = "SUPPER"
@@ -1670,7 +1992,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				cn["state"] = "HOME_WALK"
 				cn["task"] = "Returning to %s" % home_lbl
 				clip = "Walk_Loop"
-				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.4 * spd_scale):
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.4 * spd_scale, save, bay_builder, skycars, clock):
 					cn["last_home_shift"] = int(save.shift_index)
 					cn["state"] = "IDLE"
 					cn["task"] = "Starting morning shift from %s" % home_lbl
@@ -1692,6 +2014,87 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			cn["path_idx"] = 0
 	elif str(cn.get("state", "")) == "HOME_WALK":
 		cn["state"] = "IDLE"
+		cn["path"] = []
+		cn["path_idx"] = 0
+
+	# Sprint MA-5 · Multi-modal Skycar Commute Routine: when an open Passenger Skycar connects wharf & terrace/remote housing,
+	# available commuters ride back and forth between home bunks, workplaces & Tavern/Market in real simulated time!
+	var mech_busy := (job == "mechanic" and _mechanic_has_work(bay_builder))
+	var rig_busy: bool = (job == "rigging" and bay_builder != null and (
+		not (bay_builder.pieces_with_tag("crane") as Array).is_empty()
+		or not (bay_builder.pieces_with_tag("winch") as Array).is_empty()
+		or not (bay_builder.pieces_with_tag("lift") as Array).is_empty()
+	))
+	var open_ln := {}
+	if (not raid_alarm) and (not mech_busy) and (not rig_busy) and skycars != null and save != null and str(cn.get("carry_res", "")).is_empty() and not (save.skycar_lines as Array).is_empty():
+		for l_raw in save.skycar_lines:
+			if l_raw is Dictionary and bool((l_raw as Dictionary).get("commissioned", false)) and bool((l_raw as Dictionary).get("service_open", false)):
+				open_ln = l_raw as Dictionary
+				break
+	var can_commute := not open_ln.is_empty() and (
+		job == "gunner"
+		or bool(cn.get("commute_active", false))
+		or (job == "rigging" and not bool(cn.get("stationed", false)))
+		or (job == "mechanic" and str(cn.get("state", "")) == "IDLE")
+	)
+	if can_commute:
+		var ra_sc: Dictionary = bay_builder.find_piece(str(open_ln.get("platform_a_pid", open_ln.get("station_a_pid", "")))) if bay_builder != null else {}
+		var rb_sc: Dictionary = bay_builder.find_piece(str(open_ln.get("platform_b_pid", open_ln.get("station_b_pid", "")))) if bay_builder != null else {}
+		if not ra_sc.is_empty() and not rb_sc.is_empty():
+			var dest_a: Vector3 = ra_sc["pos"] as Vector3
+			var dest_b: Vector3 = rb_sc["pos"] as Vector3
+			# Prefer real authored buildings near each terminal (Bunkhouse, Tavern, Market) when reachable!
+			for b_tag in ["tavern", "market", "workbench", "bunkhouse"]:
+				for brec in (bay_builder.pieces_with_tag(b_tag) if bay_builder != null else []):
+					var bp_v: Vector3 = brec["pos"]
+					if bp_v.distance_to(dest_b) <= 24.0:
+						dest_b = bp_v
+						break
+					elif bp_v.distance_to(dest_a) <= 24.0:
+						dest_a = bp_v
+						break
+			var leg := int(cn.get("commute_leg", 0))
+			var goal_c := dest_b if (leg % 2 == 0) else dest_a
+			var wait_c := float(cn.get("commute_wait", 0.0))
+			cn["commute_active"] = true
+			cn["stationed"] = false
+			cn["station_piece_id"] = ""
+			if wait_c > 0.0:
+				cn["commute_wait"] = maxf(0.0, wait_c - dt)
+				cn["state"] = "SKYCAR_COMMUTE"
+				cn["task"] = "At %s between Skycar shifts" % ("Upper Terrace" if leg % 2 == 1 else "First Light Wharf")
+				clip = "Idle_Loop"
+			else:
+				if pos.distance_to(goal_c) > 3.2:
+					if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(goal_c) > 3.0:
+						_assign_path(cn, goal_c, true)
+					cn["state"] = "SKYCAR_COMMUTE"
+					cn["task"] = "Commuting via %s" % str(open_ln.get("name", "Skycar"))
+					clip = "Walk_Loop"
+					if not (cn["path"] as Array).is_empty():
+						if _follow_path(cn, dt, 4.4 * spd_scale, save, bay_builder, skycars, clock):
+							cn["commute_leg"] = leg + 1
+							cn["commute_wait"] = 2.0
+							cn["path"] = []
+							cn["path_idx"] = 0
+				else:
+					cn["commute_leg"] = leg + 1
+					cn["commute_wait"] = 2.0
+					cn["path"] = []
+					cn["path_idx"] = 0
+			if str(cn.get("state", "")) == "SKYCAR_WAITING":
+				clip = "Idle_Loop"
+			if crate_m != null:
+				crate_m.visible = false
+			var rig_sc: Node3D = cn["node"]
+			if rig_sc != null and is_instance_valid(rig_sc):
+				rig_sc.position = cn["pos"]
+				rig_sc.rotation.y = float(cn["yaw"])
+			_set_resident_clip(cn, clip, dt)
+			return
+	elif bool(cn.get("commute_active", false)) or str(cn.get("state", "")) == "SKYCAR_COMMUTE":
+		cn["commute_active"] = false
+		cn["state"] = "BLOCKED_CARRY" if not str(cn.get("carry_res", "")).is_empty() else "IDLE"
 		cn["path"] = []
 		cn["path_idx"] = 0
 
@@ -1731,11 +2134,11 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			else:
 				cn["unreachable_msg"] = "No walkway to Beach Salvage"
 				cn["task"] = "Blocked"
-		elif st == "WALKING" or st == "RIDING_LIFT":
-			clip = "Idle_Loop" if st == "RIDING_LIFT" else "Walk_Loop"
+		elif st == "WALKING" or st == "RIDING_LIFT" or (st == "SKYCAR_WAITING" and str(cn.get("carry_res", "")).is_empty()):
+			clip = "Idle_Loop" if st in ["RIDING_LIFT", "SKYCAR_WAITING"] else "Walk_Loop"
 			if (cn["path"] as Array).is_empty():
 				cn["state"] = "IDLE"
-			elif _follow_path(cn, dt, 4.4 * spd_scale):
+			elif _follow_path(cn, dt, 4.4 * spd_scale, save, bay_builder, skycars, clock):
 				cn["state"] = "WORKING"
 				cn["work_timer"] = 0.0
 				cn["task"] = "Gathering Salvage"
@@ -1790,12 +2193,12 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				else:
 					cn["unreachable_msg"] = "No walkway to %s (holding %s)" % [goal_lbl2, held_k.capitalize()]
 					cn["task"] = "Blocked holding %s" % held_k.capitalize()
-		elif st == "CARRYING":
-			clip = "Carry_Walk"
+		elif st == "CARRYING" or (st == "SKYCAR_WAITING" and not str(cn.get("carry_res", "")).is_empty()):
+			clip = "Carry_Idle" if st == "SKYCAR_WAITING" else "Carry_Walk"
 			if (cn["path"] as Array).is_empty():
 				# Nav graph rebuilt mid-carry: re-validate route cleanly instead of teleport-depositing!
 				cn["state"] = "BLOCKED_CARRY"
-			elif _follow_path(cn, dt, 3.8 * spd_scale):
+			elif _follow_path(cn, dt, 3.8 * spd_scale, save, bay_builder, skycars, clock):
 				cn["state"] = "DELIVERING"
 		elif st == "DELIVERING":
 			clip = "Carry_Idle"
@@ -1845,9 +2248,9 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["unreachable_msg"] = "No walkway to %s" % dname
 					cn["task"] = "Blocked"
 					cn["state"] = "IDLE"
-			if str(cn["state"]) in ["WALKING", "RIDING_LIFT"]:
-				clip = "Idle_Loop" if str(cn["state"]) == "RIDING_LIFT" else "Walk_Loop"
-				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.8 * spd_scale):
+			if str(cn["state"]) in ["WALKING", "RIDING_LIFT", "SKYCAR_WAITING"]:
+				clip = "Idle_Loop" if str(cn["state"]) in ["RIDING_LIFT", "SKYCAR_WAITING"] else "Walk_Loop"
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.8 * spd_scale, save, bay_builder, skycars, clock):
 					cn["state"] = "WORKING"
 					cn["work_timer"] = 0.0
 					cn["task"] = "Mending %s" % dname
@@ -1884,9 +2287,9 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["unreachable_msg"] = "No walkway to %s site" % sname
 					cn["task"] = "Blocked"
 					cn["state"] = "IDLE"
-			if str(cn["state"]) in ["WALKING", "RIDING_LIFT"]:
-				clip = "Idle_Loop" if str(cn["state"]) == "RIDING_LIFT" else "Walk_Loop"
-				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.6 * spd_scale):
+			if str(cn["state"]) in ["WALKING", "RIDING_LIFT", "SKYCAR_WAITING"]:
+				clip = "Idle_Loop" if str(cn["state"]) in ["RIDING_LIFT", "SKYCAR_WAITING"] else "Walk_Loop"
+				if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.6 * spd_scale, save, bay_builder, skycars, clock):
 					cn["state"] = "WORKING"
 					cn["work_timer"] = 0.0
 					cn["task"] = "Assembling %s" % sname
@@ -1922,7 +2325,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["state"] = "WALKING"
 					cn["task"] = "Returning to %s" % _piece_display_name(wb_q["rec"])
 					clip = "Walk_Loop"
-					if _follow_path(cn, dt, 4.0 * spd_scale):
+					if _follow_path(cn, dt, 4.0 * spd_scale, save, bay_builder, skycars, clock):
 						cn["state"] = "WORKING"
 				else:
 					cn["state"] = "WORKING"
@@ -1940,7 +2343,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	# 3) RIGGING & CRANE HAND (e.g. Maren): Must have a live walkable path from the Wharf!
 	# Breaking the walkway drops her station boost immediately & logs person_memory so she remembers the repair!
 	elif job == "rigging":
-		var rq := _nearest_reachable_piece(pos, bay_builder, ["crane", "winch", "lift", "rig_node"])
+		var rq := _nearest_reachable_piece(pos, bay_builder, ["crane", "winch", "lift", "rig_node"], ["skycar_drive_station", "skycar_anchor_tower"])
 		var rec_r: Dictionary = rq.get("rec", {})
 		var wharf_connected := false
 		if not rec_r.is_empty() and nav_graph != null:
@@ -1959,7 +2362,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				cn["station_piece_id"] = ""
 				cn["task"] = "Walking to %s" % rlbl
 				clip = "Walk_Loop"
-				if _follow_path(cn, dt, 4.4 * spd_scale):
+				if _follow_path(cn, dt, 4.4 * spd_scale, save, bay_builder, skycars, clock):
 					cn["state"] = "WORKING"
 					cn["stationed"] = true
 					cn["station_piece_id"] = rpid
@@ -2031,7 +2434,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					cn["stationed"] = false
 					cn["task"] = "Sprinting to %s!" % tlbl
 					clip = "Sprint_Loop"
-					if _follow_path(cn, dt, 6.6):
+					if _follow_path(cn, dt, 6.6, save, bay_builder, skycars, clock):
 						cn["state"] = "WORKING"
 						cn["stationed"] = true
 						cn["task"] = "Manning %s" % tlbl
@@ -2047,7 +2450,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				clip = "Walk_Loop"
 
 	if crate_m != null:
-		crate_m.visible = (str(cn["state"]) in ["CARRYING", "DELIVERING", "BLOCKED_CARRY"])
+		crate_m.visible = (str(cn["state"]) in ["CARRYING", "DELIVERING", "BLOCKED_CARRY"]) or (str(cn["state"]) == "SKYCAR_WAITING" and not str(cn.get("carry_res", "")).is_empty())
 	var rig: Node3D = cn["node"]
 	if rig != null and is_instance_valid(rig):
 		rig.position = cn["pos"]
@@ -2063,7 +2466,7 @@ func _patrol_wharf(cn: Dictionary, idx: int, dt: float, spd: float) -> void:
 	if (cn["path"] as Array).is_empty() or int(cn["path_idx"]) >= (cn["path"] as Array).size():
 		var next_i := (int(cn.get("patrol_idx", idx)) + 1) % pts.size()
 		cn["patrol_idx"] = next_i
-		_assign_path(cn, pts[next_i])
+		_assign_path(cn, pts[next_i], false)
 	_follow_path(cn, dt, spd)
 
 func execute_trade(trade_id: String, save, bay_builder = null, live_clock := -1.0) -> Dictionary:

@@ -59,6 +59,13 @@ const MA4_FREIGHT_IDS := [
 	"heavy_gantry_crane",
 ]
 
+## Mechanical Archipelago · Sprint MA-5 Earned Passenger Skycar pieces (appended at indices 48..50, zero hotkey shifts!)
+const MA5_SKYCAR_IDS := [
+	"skycar_anchor_tower",
+	"skycar_drive_station",
+	"skycar_boarding_platform",
+]
+
 static var _cache: Dictionary = {}
 
 static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array, socket_type := "structural") -> Array:
@@ -70,13 +77,14 @@ static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: A
 	]
 
 static func _specs() -> Array[Dictionary]:
-	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling", "foundation", "truss_beam", "cliff_bracket", "mechanical", "transfer_station"]
-	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret", "truss_beam", "mechanical", "transfer_station"]
-	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel", "industry_station", "rail_track", "funicular", "gantry_crane"]
-	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station", "funicular", "gantry_crane"]
-	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station", "funicular", "gantry_crane"]
-	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node", "funicular", "gantry_crane"]
+	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling", "foundation", "truss_beam", "cliff_bracket", "mechanical", "transfer_station", "skycar_drive", "skycar_platform"]
+	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret", "truss_beam", "mechanical", "transfer_station", "skycar_drive", "skycar_platform"]
+	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel", "industry_station", "rail_track", "funicular", "gantry_crane", "skycar_tower", "skycar_drive", "skycar_platform"]
+	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station", "funicular", "gantry_crane", "skycar_drive"]
+	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station", "funicular", "gantry_crane", "skycar_drive"]
+	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node", "funicular", "gantry_crane", "skycar_tower", "skycar_drive"]
 	var rail_links := ["rail_track", "funicular"]
+	var pedestrian_links := ["dock", "walkway", "bridge", "stairs", "foundation", "truss_beam", "cliff_bracket", "skycar_drive", "skycar_platform"]
 	return [
 		{
 			"id": "piling_post",
@@ -830,6 +838,59 @@ static func _specs() -> Array[Dictionary]:
 				{"id": "shaft_w", "offset": Vector3(-2.5, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
 				{"id": "cable_top", "offset": Vector3(0.35, 5.56, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
 			],
+		},
+		# ------------------------------------------------------------------
+		# Mechanical Archipelago · Sprint MA-5 Earned Passenger Skycar Kit
+		# Appended cleanly at indices 48..50 (preserving 0..47 hotkeys!)
+		# ------------------------------------------------------------------
+		{
+			"id": "skycar_anchor_tower",
+			"display_name": "Skycar Anchor Tower",
+			"category": "mechanical",
+			"summary": "8.6 m riveted iron-and-brass twin-sheave aerial cableway tower required for Passenger Skycar spans over 75 m.",
+			"cost": {"planks": 2, "ingot_metal": 2, "fittings": 1},
+			"footprint": Vector3(3.4, 8.6, 3.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 260,
+			"function_tags": ["skycar_tower", "mechanical", "rig_mount"],
+			"sockets": _cardinal_sockets(1.65, 1.65, 0.0, deck_links, "structural") + [
+				{"id": "cable_top", "offset": Vector3(0.0, 7.45, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "skycar_drive_station",
+			"display_name": "Skycar Drive Station",
+			"category": "mechanical",
+			"summary": "Powered aerial bullwheel terminal (42 Tq). Link two stations [R] with Boarding Platforms & footpaths, test-run & staff [F].",
+			"cost": {"planks": 4, "ingot_metal": 2, "gears": 2, "fittings": 2},
+			"footprint": Vector3(5.2, 5.4, 5.2),
+			"walkable_half": Vector2(2.4, 2.4),
+			"walkable_top_y": 0.42,
+			"allows_cliff_mount": true,
+			"max_hp": 290,
+			"function_tags": ["skycar_drive", "rig_node", "rig_mount", "mechanical", "building"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.6, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -2.6), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "ped_s", "offset": Vector3(0.0, 0.0, 2.6), "dir": Vector3(0.0, 0.0, 1.0), "accepts": pedestrian_links, "socket_type": "pedestrian"},
+				{"id": "ped_e", "offset": Vector3(2.6, 0.0, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": pedestrian_links, "socket_type": "pedestrian"},
+				{"id": "cable_top", "offset": Vector3(0.0, 4.25, -0.55), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "skycar_boarding_platform",
+			"display_name": "Skycar Boarding Platform",
+			"category": "mechanical",
+			"summary": "Canopied lantern boarding deck with brass safety rails & benches. Connect to footpaths beside each Skycar Drive Station.",
+			"cost": {"planks": 3, "brass": 1, "fittings": 1},
+			"footprint": Vector3(5.0, 3.6, 4.2),
+			"walkable_half": Vector2(2.4, 2.0),
+			"walkable_top_y": 0.36,
+			"allows_cliff_mount": true,
+			"max_hp": 210,
+			"function_tags": ["skycar_platform", "dock", "walkway", "building"],
+			"sockets": _cardinal_sockets(2.45, 2.05, 0.0, pedestrian_links, "pedestrian"),
 		},
 	]
 

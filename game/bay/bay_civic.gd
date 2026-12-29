@@ -324,16 +324,18 @@ static func _find_rested_pilot(save, prefer_id := "") -> String:
 		return ""
 	var flying := BayVisitors.active_flight_pilot_ids(save)
 	var maint := BayVisitors.active_maint_crew_ids(save)
+	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
+	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
 	if not prefer_id.is_empty():
 		for r in save.residents:
 			var rd: Dictionary = r
 			if str(rd.get("id", "")) == prefer_id:
-				if not flying.has(prefer_id) and not maint.has(prefer_id) and not bool(rd.get("short_shift", false)):
+				if not flying.has(prefer_id) and not maint.has(prefer_id) and not sky_ops.has(prefer_id) and not sky_pax.has(prefer_id) and not bool(rd.get("short_shift", false)):
 					return prefer_id
 	for r in save.residents:
 		var rd: Dictionary = r
 		var rid := str(rd.get("id", ""))
-		if rid.is_empty() or flying.has(rid) or maint.has(rid) or bool(rd.get("short_shift", false)):
+		if rid.is_empty() or flying.has(rid) or maint.has(rid) or sky_ops.has(rid) or sky_pax.has(rid) or bool(rd.get("short_shift", false)):
 			continue
 		return rid
 	return ""

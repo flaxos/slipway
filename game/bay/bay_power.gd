@@ -57,6 +57,7 @@ const CONSUMER_LOADS := {
 	"biofuel_still": {"load": 30.0, "speed_class": "medium"},
 	"funicular_station": {"load": 28.0, "speed_class": "medium"},
 	"heavy_gantry_crane": {"load": 30.0, "speed_class": "medium"},
+	"skycar_drive_station": {"load": 42.0, "speed_class": "medium"},
 }
 
 const TRANSMISSION_IDS := ["drive_axle", "pillow_bearing", "brass_gear_wheel", "drive_belt_span"]
@@ -455,7 +456,7 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.8
 				prio_bonus = 2.0
 			elif bool(st.get("connected", false)) and st_s in ["NO FUEL", "NO WATER", "CALM WIND", "FURLED (GUST)", "OVERLOAD", "HAND CRANK"]:
 				verb = "Disengage Hand-Crank Fallback" if st_s == "HAND CRANK" else ("Toggle Hand-Crank Fallback (%s)" % st_s)
-				if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still", "funicular_station"]:
+				if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still", "funicular_station", "skycar_drive_station"]:
 					prio_bonus = -0.35
 		if not verb.is_empty():
 			var sc := d - prio_bonus
@@ -1128,6 +1129,8 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 			g_off = Vector3(-1.46, 1.38, 1.32)
 		"funicular_station":
 			g_off = Vector3(-1.62, 1.48, 1.48)
+		"skycar_drive_station":
+			g_off = Vector3(-2.68, 1.48, 2.20)
 		"heavy_gantry_crane":
 			g_off = Vector3(-2.15, 2.05, 1.42)
 		"cliff_cargo_lift", "modular_transfer_station":
@@ -1141,8 +1144,8 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 	root.position = ppos + g_basis * g_off
 	add_child(root)
 
-	# Grounded brass mounting stanchion down to deck plinth on MA-3/MA-4 stations (zero floating gauges!)
-	if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still", "funicular_station"]:
+	# Grounded brass mounting stanchion down to deck plinth on MA-3/MA-4/MA-5 stations (zero floating gauges!)
+	if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still", "funicular_station", "skycar_drive_station"]:
 		var st_post := MeshInstance3D.new()
 		var spm := CylinderMesh.new()
 		spm.top_radius = 0.045

@@ -193,13 +193,14 @@ static func _anchor_height_for(kit_id: String) -> float:
 		"biofuel_still": return 3.10
 		"funicular_station": return 3.85
 		"heavy_gantry_crane": return 5.56
+		"skycar_drive_station": return 4.25
 		_: return 2.2
 
 static func _role_for_tags(tags: Array) -> String:
 	if "workbench" in tags or "market_stall" in tags or "warehouse" in tags or "market" in tags or "fuel" in tags or "shelter" in tags:
 		return "depot"
 	# Pure power generators, flywheels & transmission shafts/belts/gearboxes are mechanical drive nodes, NEVER cableway endpoints!
-	if "power_source" in tags or "flywheel" in tags or "axle" in tags or "bearing" in tags or "gearbox" in tags or "belt" in tags:
+	if "power_source" in tags or "flywheel" in tags or "axle" in tags or "bearing" in tags or "gearbox" in tags or "belt" in tags or "skycar_tower" in tags:
 		return ""
 	if "rig_node" in tags or "rig_mount" in tags or "crane" in tags or "lift" in tags or "winch" in tags:
 		return "relay"
@@ -844,6 +845,8 @@ func deposit_manual_crate(world_pos: Vector3, res_id: String, amount: int, save,
 		if d >= reach:
 			continue
 		var r := str(cand.get("role", ""))
+		if str(cand.get("kit_id", "")) in ["skycar_drive_station", "skycar_anchor_tower"]:
+			continue
 		if r == "depot" and d < best_depot_d:
 			best_depot_d = d
 			best_depot = cand
@@ -1091,6 +1094,8 @@ func can_link(id_a: String, id_b: String, save, free_author := false, use_heavy 
 		return {"ok": false, "reason": "Pick a second rigging endpoint"}
 	if not endpoints.has(id_a) or not endpoints.has(id_b):
 		return {"ok": false, "reason": "Endpoint missing"}
+	if str(endpoints[id_a].get("kit_id", "")) in ["skycar_drive_station", "skycar_anchor_tower"] or str(endpoints[id_b].get("kit_id", "")) in ["skycar_drive_station", "skycar_anchor_tower"]:
+		return {"ok": false, "reason": "Skycar infrastructure only links to another Skycar Drive Station [R]!"}
 	if has_link(id_a, id_b):
 		return {"ok": false, "reason": "Line already strung between those anchors"}
 	var pa: Vector3 = endpoints[id_a]["anchor"]

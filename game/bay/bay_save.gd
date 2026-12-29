@@ -12,6 +12,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
+const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -139,6 +140,7 @@ var commissioned_pieces: Array[String] = [] # MA-1 piece IDs commissioned via re
 var power_state: Dictionary = {}         # MA-2 unified mechanical power network state (boiler/diesel fuel, water, flywheels, gear ratios, overrides, jams)
 var industry_stations: Dictionary = {}   # MA-3 industrial manufacturing stations (recipe, input_buf, output_rack, progress, maintenance_wear, halted_reason)
 var freight_routes: Dictionary = {"inclines": [], "commissioned_links": []}  # MA-4 player-built funicular inclines & commissioned freight links
+var skycar_lines: Array = []             # MA-5 earned aerial passenger skycars & commuter lines
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -214,6 +216,7 @@ func record() -> Dictionary:
 			"power_state": power_state.duplicate(true),
 			"industry_stations": industry_stations.duplicate(true),
 			"freight_routes": freight_routes.duplicate(true),
+			"skycar_lines": skycar_lines.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -2488,6 +2491,207 @@ func restore(data: Variant) -> bool:
 					return false
 				cl_clean.append(str(cl_raw))
 		froutes_val = {"inclines": inc_clean, "commissioned_links": cl_clean}
+	var slines_val: Array = []
+	if b.has("skycar_lines"):
+		if not b["skycar_lines"] is Array or (b["skycar_lines"] as Array).size() > 32:
+			return false
+		var active_flight_pilots: Dictionary = {}
+		for sr_chk in sr_val:
+			if sr_chk is Dictionary and not (str((sr_chk as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
+				var sp_id := str((sr_chk as Dictionary).get("pilot_id", ""))
+				if not sp_id.is_empty():
+					active_flight_pilots[sp_id] = true
+		var ev_op_chk := str(civic_val.get("evening_pilot_id", ""))
+		if not ev_op_chk.is_empty() and float(civic_val.get("evening_duty_left_s", 0.0)) > 0.0:
+			active_flight_pilots[ev_op_chk] = true
+		var skycar_fare_rcpt_sum := 0
+		for rc_sc in receipts_val:
+			if rc_sc is Dictionary and str((rc_sc as Dictionary).get("hub_id", "")) == "first_light":
+				var rci: Dictionary = (rc_sc as Dictionary).get("items", {}) as Dictionary
+				if rci.has("commuter_fare"):
+					skycar_fare_rcpt_sum += int((rc_sc as Dictionary).get("gross", 0))
+		var active_maint_crew: Dictionary = {}
+		for hk_chk in hs_hull_val:
+			var hsd_chk: Dictionary = hs_hull_val[hk_chk] as Dictionary
+			if bool(hsd_chk.get("in_maintenance", false)):
+				var mc_id := str(hsd_chk.get("maint_crew_id", ""))
+				if not mc_id.is_empty():
+					active_maint_crew[mc_id] = true
+		var seen_sl_ids: Dictionary = {}
+		var seen_sl_stations: Dictionary = {}
+		var seen_sl_ops: Dictionary = {}
+		var seen_sl_pax: Dictionary = {}
+		var total_sl_fares := 0
+		var valid_rsites_sc := BayEngineering.valid_site_ids()
+		for raw_sl in (b["skycar_lines"] as Array):
+			if not raw_sl is Dictionary:
+				return false
+			var sld: Dictionary = raw_sl
+			var slid_v: Variant = sld.get("id", "")
+			var slnm_v: Variant = sld.get("name", "")
+			var sta_v: Variant = sld.get("station_a_pid", "")
+			var stb_v: Variant = sld.get("station_b_pid", "")
+			var pla_v: Variant = sld.get("platform_a_pid", "")
+			var plb_v: Variant = sld.get("platform_b_pid", "")
+			if not slid_v is String or str(slid_v).is_empty() or seen_sl_ids.has(str(slid_v)):
+				return false
+			if not slnm_v is String or str(slnm_v).is_empty() or str(slnm_v).length() > 96:
+				return false
+			if not sta_v is String or not stb_v is String or str(sta_v).is_empty() or str(stb_v).is_empty() or str(sta_v) == str(stb_v):
+				return false
+			if str(complete_kit_by_pid.get(str(sta_v), "")) != "skycar_drive_station" or str(complete_kit_by_pid.get(str(stb_v), "")) != "skycar_drive_station":
+				return false
+			if seen_sl_stations.has(str(sta_v)) or seen_sl_stations.has(str(stb_v)):
+				return false
+			if not pla_v is String or not plb_v is String or str(pla_v).is_empty() or str(plb_v).is_empty() or str(pla_v) == str(plb_v):
+				return false
+			if str(complete_kit_by_pid.get(str(pla_v), "")) != "skycar_boarding_platform" or str(complete_kit_by_pid.get(str(plb_v), "")) != "skycar_boarding_platform":
+				return false
+			var tw_raw: Variant = sld.get("tower_pids", [])
+			if not tw_raw is Array or (tw_raw as Array).size() > 16:
+				return false
+			var tw_clean: Array = []
+			for rt in (tw_raw as Array):
+				if not rt is String or str(complete_kit_by_pid.get(str(rt), "")) != "skycar_anchor_tower" or (str(rt) in tw_clean):
+					return false
+				tw_clean.append(str(rt))
+			var pw_sc: Variant = sld.get("power_pid", str(sta_v))
+			if not pw_sc is String or not (str(pw_sc) in [str(sta_v), str(stb_v), ""]):
+				return false
+			var op_v: Variant = sld.get("operator_id", "")
+			if not op_v is String:
+				return false
+			var op_s := str(op_v)
+			if not op_s.is_empty():
+				if not res_id_set.has(op_s) or seen_sl_ops.has(op_s) or active_flight_pilots.has(op_s) or active_maint_crew.has(op_s):
+					return false
+				seen_sl_ops[op_s] = true
+			var comm_sc: Variant = sld.get("commissioned", false)
+			var tr_act: Variant = sld.get("test_run_active", false)
+			var tr_prog: Variant = sld.get("test_run_progress", 0.0)
+			var srv_open: Variant = sld.get("service_open", false)
+			var hce_v: Variant = sld.get("hand_crank_evac", false)
+			var creason_v: Variant = sld.get("closed_reason", "")
+			if typeof(comm_sc) != TYPE_BOOL or typeof(tr_act) != TYPE_BOOL or typeof(srv_open) != TYPE_BOOL or typeof(hce_v) != TYPE_BOOL:
+				return false
+			if not _is_num(tr_prog) or float(tr_prog) < 0.0 or float(tr_prog) > 1.0:
+				return false
+			if not creason_v is String or str(creason_v).length() > 96:
+				return false
+			var fares_v: Variant = sld.get("fares_collected", 0)
+			var trips_v: Variant = sld.get("trips_completed", 0)
+			if not _is_whole(fares_v) or int(fares_v) < 0 or int(fares_v) > 9999999:
+				return false
+			if not _is_whole(trips_v) or int(trips_v) < 0 or int(trips_v) > 9999999:
+				return false
+			if int(fares_v) != int(trips_v) * BaySkycars.COMMUTER_FARE_SCRIP:
+				return false
+			if not bool(comm_sc):
+				if bool(srv_open) or not op_s.is_empty() or int(fares_v) > 0 or int(trips_v) > 0:
+					return false
+			else:
+				if bool(tr_act):
+					return false
+			if op_s.is_empty() and bool(srv_open):
+				return false
+			total_sl_fares += int(fares_v)
+			var ps_sc := ""
+			if sld.has("paid_site"):
+				if not sld["paid_site"] is String:
+					return false
+				ps_sc = str(sld["paid_site"])
+				if not ps_sc.is_empty() and not (ps_sc in valid_rsites_sc):
+					return false
+			var fa_sc := false
+			if sld.has("free_author"):
+				if typeof(sld["free_author"]) != TYPE_BOOL:
+					return false
+				fa_sc = bool(sld["free_author"])
+			var cabs_raw: Variant = sld.get("cabins", [])
+			if not cabs_raw is Array or (cabs_raw as Array).size() != 2:
+				return false
+			var cabs_clean: Array = []
+			var seen_cids: Dictionary = {}
+			for raw_cab in (cabs_raw as Array):
+				if not raw_cab is Dictionary:
+					return false
+				var cbd: Dictionary = raw_cab
+				var cid_v: Variant = cbd.get("id", "")
+				if not cid_v is String or str(cid_v).is_empty() or seen_cids.has(str(cid_v)):
+					return false
+				var cpr_v: Variant = cbd.get("progress", 0.0)
+				var cdr_v: Variant = cbd.get("dir", 1)
+				var cst_v: Variant = cbd.get("state", "docked_a")
+				var cdw_v: Variant = cbd.get("dwell", 0.0)
+				var cor_v: Variant = cbd.get("origin_end", 0)
+				if not _is_num(cpr_v) or float(cpr_v) < 0.0 or float(cpr_v) > 1.0:
+					return false
+				if not _is_whole(cdr_v) or not (int(cdr_v) in [-1, 1]):
+					return false
+				if not cst_v is String or not (str(cst_v) in BaySkycars.VALID_CABIN_STATES):
+					return false
+				if not _is_num(cdw_v) or float(cdw_v) < 0.0 or float(cdw_v) > 30.0:
+					return false
+				if not _is_whole(cor_v) or not (int(cor_v) in [0, 1]):
+					return false
+				if str(cst_v) == "docked_a" and float(cpr_v) > 0.01:
+					return false
+				if str(cst_v) == "docked_b" and float(cpr_v) < 0.99:
+					return false
+				var pax_raw: Variant = cbd.get("passengers", [])
+				if not pax_raw is Array or (pax_raw as Array).size() > BaySkycars.CABIN_CAP:
+					return false
+				if not bool(comm_sc) and not (pax_raw as Array).is_empty():
+					return false
+				var pax_clean: Array = []
+				for px_r in (pax_raw as Array):
+					if not px_r is String or str(px_r).is_empty():
+						return false
+					var px_s := str(px_r)
+					if not res_id_set.has(px_s) or seen_sl_pax.has(px_s) or active_flight_pilots.has(px_s) or active_maint_crew.has(px_s):
+						return false
+					seen_sl_pax[px_s] = true
+					pax_clean.append(px_s)
+				seen_cids[str(cid_v)] = true
+				cabs_clean.append({
+					"id": str(cid_v),
+					"progress": float(cpr_v),
+					"dir": int(cdr_v),
+					"passengers": pax_clean,
+					"state": str(cst_v),
+					"dwell": float(cdw_v),
+					"origin_end": int(cor_v),
+				})
+			seen_sl_ids[str(slid_v)] = true
+			seen_sl_stations[str(sta_v)] = true
+			seen_sl_stations[str(stb_v)] = true
+			slines_val.append({
+				"id": str(slid_v),
+				"name": str(slnm_v),
+				"station_a_pid": str(sta_v),
+				"station_b_pid": str(stb_v),
+				"platform_a_pid": str(pla_v),
+				"platform_b_pid": str(plb_v),
+				"tower_pids": tw_clean,
+				"power_pid": str(pw_sc) if not str(pw_sc).is_empty() else str(sta_v),
+				"operator_id": op_s,
+				"commissioned": bool(comm_sc),
+				"test_run_active": bool(tr_act),
+				"test_run_progress": float(tr_prog),
+				"service_open": bool(srv_open),
+				"closed_reason": str(creason_v),
+				"hand_crank_evac": bool(hce_v),
+				"cabins": cabs_clean,
+				"fares_collected": int(fares_v),
+				"trips_completed": int(trips_v),
+				"paid_site": ps_sc,
+				"free_author": fa_sc,
+			})
+		for op_chk in seen_sl_ops:
+			if seen_sl_pax.has(op_chk):
+				return false
+		if total_sl_fares > comp_gross_val + skycar_fare_rcpt_sum:
+			return false
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -2562,6 +2766,7 @@ func restore(data: Variant) -> bool:
 	power_state = pstate_val
 	industry_stations = istations_val
 	freight_routes = froutes_val
+	skycar_lines = slines_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

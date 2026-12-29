@@ -94,7 +94,7 @@ static func valid_site_ids() -> Array[String]:
 static func site_at_pos(pos: Vector3) -> String:
 	for s in REMOTE_SITES:
 		var sp: Vector3 = s["pos"]
-		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= REMOTE_BUILD_RADIUS_M:
+		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= REMOTE_BUILD_RADIUS_M and absf(pos.y - sp.y) <= 10.5:
 			return str(s["id"])
 	return ""
 
