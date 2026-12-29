@@ -604,6 +604,8 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"modular_transfer_station": "Transfer",
 		"hand_crank_stand": "Hand Crank", "waterwheel_mill": "Waterwheel", "sail_windmill": "Windmill",
 		"steam_boiler_engine": "Steam Boiler", "diesel_generator_engine": "Diesel Gen", "flywheel_governor": "Flywheel",
+		"sawmill_station": "Sawmill", "foundry_furnace": "Foundry", "ropeworks_loft": "Ropeworks",
+		"machine_workshop": "Workshop", "biofuel_still": "Biofuel",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -616,7 +618,14 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var kp: Resource = catalog_items[idx]
 		var key_n := str((i + 1) % 10)
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
-		b.text = "[%s] %s (%s)" % [key_n, sname, "Free" if town_author else kp.cost_text()]
+		var ctxt: String = "Free" if town_author else str(kp.cost_text())
+		if not town_author and kp.cost.size() >= 3:
+			var abbr := {"driftwood": "Dw", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft"}
+			var cp: Array[String] = []
+			for ck in kp.cost:
+				cp.append("%d%s" % [int(kp.cost[ck]), str(abbr.get(str(ck), str(ck).left(2).capitalize()))])
+			ctxt = " ".join(cp)
+		b.text = "[%s] %s (%s)" % [key_n, sname, ctxt]
 		var on := (idx == active_idx)
 		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
 		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
@@ -735,7 +744,7 @@ func update_raid_hud(summary: Dictionary) -> void:
 	else:
 		raid_badge.visible = false
 
-func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}) -> void:
+func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}) -> void:
 	if logistics_badge == null:
 		return
 	var total := int(summary.get("total", 0))
@@ -746,7 +755,9 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	var prev: Dictionary = summary.get("preview", {})
 	var pw_sources := int(power_summary.get("sources", 0))
 	var pw_warn := str(power_summary.get("warning", ""))
-	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty():
+	var ind_cnt := int(industry_summary.get("count", 0))
+	var ind_warn := str(industry_summary.get("warning", ""))
+	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty():
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -796,6 +807,15 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		var p_ok := "POWER  ·  %d/%d Tq  ·  %d source(s)" % [int(power_summary.get("demand", 0)), int(power_summary.get("supply", 0)), pw_sources]
 		logistics_badge.text = (logistics_badge.text + "\n" + p_ok) if not logistics_badge.text.is_empty() else p_ok
 		if warn.is_empty() and crew_warns.is_empty():
+			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	if not ind_warn.is_empty():
+		var i_line := "⚠ %s" % ind_warn
+		logistics_badge.text = (logistics_badge.text + "\n" + i_line) if not logistics_badge.text.is_empty() else i_line
+		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	elif ind_cnt > 0:
+		var i_ok := "INDUSTRY  ·  %d/%d RUNNING" % [int(industry_summary.get("running", 0)), ind_cnt]
+		logistics_badge.text = (logistics_badge.text + "\n" + i_ok) if not logistics_badge.text.is_empty() else i_ok
+		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty():
 			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:

@@ -43,6 +43,15 @@ const MA2_POWER_IDS := [
 	"flywheel_governor",
 ]
 
+## Mechanical Archipelago · Sprint MA-3 Powered Processing Stations (appended at indices 40..44, zero hotkey shifts!)
+const MA3_INDUSTRY_IDS := [
+	"sawmill_station",
+	"foundry_furnace",
+	"ropeworks_loft",
+	"machine_workshop",
+	"biofuel_still",
+]
+
 static var _cache: Dictionary = {}
 
 static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array, socket_type := "structural") -> Array:
@@ -56,9 +65,9 @@ static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: A
 static func _specs() -> Array[Dictionary]:
 	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling", "foundation", "truss_beam", "cliff_bracket", "mechanical", "transfer_station"]
 	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret", "truss_beam", "mechanical", "transfer_station"]
-	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel"]
-	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel"]
-	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel"]
+	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel", "industry_station"]
+	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station"]
+	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station"]
 	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node"]
 	return [
 		{
@@ -669,6 +678,92 @@ static func _specs() -> Array[Dictionary]:
 				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 1.2), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
 				{"id": "belt_e", "offset": Vector3(1.3, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
 				{"id": "belt_w", "offset": Vector3(-1.3, 1.15, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+			],
+		},
+		# --- Mechanical Archipelago · Sprint MA-3 Powered Processing Stations (appended after MA-2!) ---
+		{
+			"id": "sawmill_station",
+			"display_name": "Powered Sawmill",
+			"category": "mechanical",
+			"summary": "Circular saw & charcoal retort (35 Tq). Mills Driftwood -> Planks + Coal Coke, or strips Hemp Fibre.",
+			"cost": {"planks": 3, "scrap": 2},
+			"footprint": Vector3(4.4, 3.4, 3.6),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 195,
+			"function_tags": ["industry_station", "sawmill", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.2, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.8), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 3.3, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "foundry_furnace",
+			"display_name": "Foundry Furnace",
+			"category": "mechanical",
+			"summary": "Blast cupola smelter (50 Tq). Smelts Volcanic Ore or Scrap with Coal Coke -> Ingot Metal & Brass.",
+			"cost": {"planks": 2, "scrap": 4, "fittings": 1},
+			"footprint": Vector3(4.2, 4.4, 3.6),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 235,
+			"function_tags": ["industry_station", "foundry", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.1, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.8), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 3.5, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "ropeworks_loft",
+			"display_name": "Ropeworks Loft",
+			"category": "mechanical",
+			"summary": "Powered ropewalk & cable braider (30 Tq). Spins Hemp -> Rope and braids Rope + Ingots -> Reinforced Cable.",
+			"cost": {"planks": 3, "rope": 2, "scrap": 1},
+			"footprint": Vector3(4.4, 3.1, 3.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 180,
+			"function_tags": ["industry_station", "ropeworks", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.2, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.7), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 3.0, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "machine_workshop",
+			"display_name": "Machine Workshop",
+			"category": "mechanical",
+			"summary": "Precision brass-gear lathe & shaft shop (55 Tq). Turns Ingots & Brass -> Gears, Shafts & batch Fittings.",
+			"cost": {"planks": 3, "scrap": 3, "fittings": 1, "brass": 1},
+			"footprint": Vector3(4.5, 4.1, 3.8),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 225,
+			"function_tags": ["industry_station", "machine_workshop", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.25, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.9), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 3.6, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "biofuel_still",
+			"display_name": "Fish-Oil Biofuel Still",
+			"category": "mechanical",
+			"summary": "Copper biofuel press & condenser (30 Tq). Presses surplus coastal Fish Baskets -> sealed Fuel Drums.",
+			"cost": {"planks": 2, "scrap": 3, "fittings": 1},
+			"footprint": Vector3(4.0, 2.7, 3.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 185,
+			"function_tags": ["industry_station", "biofuel_still", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.0, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.7), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 2.6, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
 			],
 		},
 	]

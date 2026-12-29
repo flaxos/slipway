@@ -49,6 +49,11 @@ const CONSUMER_LOADS := {
 	"cliff_cargo_lift": {"load": 40.0, "speed_class": "heavy"},
 	"rope_drum_winch": {"load": 45.0, "speed_class": "heavy"},
 	"modular_transfer_station": {"load": 25.0, "speed_class": "light"},
+	"sawmill_station": {"load": 35.0, "speed_class": "medium"},
+	"foundry_furnace": {"load": 50.0, "speed_class": "heavy"},
+	"ropeworks_loft": {"load": 30.0, "speed_class": "light"},
+	"machine_workshop": {"load": 55.0, "speed_class": "heavy"},
+	"biofuel_still": {"load": 30.0, "speed_class": "medium"},
 }
 
 const TRANSMISSION_IDS := ["drive_axle", "pillow_bearing", "brass_gear_wheel", "drive_belt_span"]
@@ -75,6 +80,7 @@ func setup(npr_pipeline) -> void:
 static func empty_power_state() -> Dictionary:
 	return {
 		"boiler_fuel": {},
+		"boiler_coke": {},
 		"boiler_water": {},
 		"diesel_fuel": {},
 		"flywheel_charge": {},
@@ -89,7 +95,7 @@ static func ensure_save_state(save) -> Dictionary:
 	if not (save.power_state is Dictionary) or (save.power_state as Dictionary).is_empty():
 		save.power_state = empty_power_state()
 	var ps: Dictionary = save.power_state
-	for dk in ["boiler_fuel", "boiler_water", "diesel_fuel", "flywheel_charge", "manual_override", "gear_ratios"]:
+	for dk in ["boiler_fuel", "boiler_coke", "boiler_water", "diesel_fuel", "flywheel_charge", "manual_override", "gear_ratios"]:
 		if not (ps.get(dk) is Dictionary):
 			ps[dk] = {}
 	if not (ps.get("jammed_ids") is Array):
@@ -133,21 +139,44 @@ static func evaluate_windmill(pos: Vector3, sky_clock, clock: float) -> Dictiona
 		return {"factor": 0.0, "status": "CALM WIND", "reason": "Dead calm mist — add Flywheel or Hand Crank"}
 	return {"factor": eff, "status": "POWERED", "reason": ""}
 
+## Computes exact unburned boiler fuel refund map (separates whole Coal Coke vs Driftwood so 1 coke NEVER transmutes into 2 driftwood!).
+static func boiler_refund_map(save, pid: String) -> Dictionary:
+	var out: Dictionary = {}
+	if save == null or not (save.power_state is Dictionary):
+		return out
+	var ps := ensure_save_state(save)
+	var bf: Dictionary = ps["boiler_fuel"]
+	var bc: Dictionary = ps["boiler_coke"]
+	var total_ch := int(bf.get(pid, 0))
+	if total_ch <= 0:
+		return out
+	var coke_ch := clampi(int(bc.get(pid, 0)), 0, total_ch)
+	var refund_coke := coke_ch / 2
+	var refund_wood := maxi(0, total_ch - coke_ch)
+	if refund_coke > 0:
+		out["coal_coke"] = refund_coke
+	if refund_wood > 0:
+		out["driftwood"] = refund_wood
+	return out
+
 ## Called when a piece is deconstructed so no dangling piece IDs remain in save.power_state (and unburned fuel is refunded locally!).
 static func on_piece_removed(save, pid: String, kit_id := "", pos := Vector3.ZERO) -> void:
 	if save == null or not (save.power_state is Dictionary) or (save.power_state as Dictionary).is_empty():
 		return
 	var ps := ensure_save_state(save)
 	var bf: Dictionary = ps["boiler_fuel"]
-	if bf.has(pid):
-		var left_wood := int(bf[pid])
-		if left_wood > 0:
+	var bc: Dictionary = ps["boiler_coke"]
+	if bf.has(pid) or bc.has(pid):
+		var ref_map := boiler_refund_map(save, pid)
+		if not ref_map.is_empty():
 			var rsite := BayEngineering.site_at_pos(pos) if pos != Vector3.ZERO else ""
 			if not rsite.is_empty():
-				BayEngineering.refund_to_rack(save, rsite, {"driftwood": left_wood})
+				BayEngineering.refund_to_rack(save, rsite, ref_map)
 			else:
-				save.resources["driftwood"] = mini(99999, int(save.resources.get("driftwood", 0)) + left_wood)
+				for rk in ref_map:
+					save.resources[rk] = mini(99999, int(save.resources.get(rk, 0)) + int(ref_map[rk]))
 		bf.erase(pid)
+		bc.erase(pid)
 	var df: Dictionary = ps["diesel_fuel"]
 	if df.has(pid):
 		var left_drums := int(df[pid]) / DIESEL_CHARGES_PER_DRUM
@@ -172,7 +201,7 @@ static func prune_stale_ids(save, builder) -> void:
 	for p in builder.placed:
 		if str(p.get("state", "complete")) == "complete":
 			valid[str(p["id"])] = str(p["kit_id"])
-	for dk in ["boiler_fuel", "boiler_water", "diesel_fuel", "flywheel_charge", "manual_override", "gear_ratios"]:
+	for dk in ["boiler_fuel", "boiler_coke", "boiler_water", "diesel_fuel", "flywheel_charge", "manual_override", "gear_ratios"]:
 		var d: Dictionary = ps[dk]
 		var drop: Array[String] = []
 		for k in d:
@@ -219,22 +248,23 @@ func interact_piece(pid: String, save, builder) -> Dictionary:
 	var ppos: Vector3 = rec["pos"]
 	var rsite := BayEngineering.site_at_pos(ppos)
 
-	# 1. Steam Boiler: top up water bucket if low & dry, or stoke solid fuel (driftwood)
+	# 1. Steam Boiler: top up water bucket if low & dry, or stoke solid fuel (Coal Coke preferred -> 2x burn, else Driftwood)
 	if kid == "steam_boiler_engine":
 		var bw: Dictionary = ps["boiler_water"]
 		var bf: Dictionary = ps["boiler_fuel"]
+		var bc: Dictionary = ps["boiler_coke"]
 		var cur_w := float(bw.get(pid, 0.0))
 		if cur_w < 0.85:
 			bw[pid] = 1.0
 			if int(bf.get(pid, 0)) <= 0:
-				var fueled := _load_solid_fuel(save, rsite, bf, pid, 2)
-				if fueled > 0:
-					return {"ok": true, "msg": "Filled Steam Boiler water (100%%) & stoked +%d timber (%d fuel)." % [fueled, int(bf[pid])]}
+				var fueled := _load_solid_fuel(save, rsite, bf, bc, pid, 2)
+				if int(fueled["charges"]) > 0:
+					return {"ok": true, "msg": "Filled Steam Boiler water (100%%) & stoked +%d %s (%d fuel)." % [int(fueled["items"]), str(fueled["label"]), int(bf[pid])]}
 			return {"ok": true, "msg": "Filled Steam Boiler water tank to 100%% (fuel: %d)." % int(bf.get(pid, 0))}
-		var added := _load_solid_fuel(save, rsite, bf, pid, 2)
-		if added > 0:
-			return {"ok": true, "msg": "Stoked Steam Boiler with +%d timber (%d fuel charges, water %d%%)." % [added, int(bf[pid]), roundi(cur_w * 100.0)]}
-		return {"ok": false, "reason": "Need Driftwood in %s to stoke Steam Boiler." % ("local Staging Rack" if not rsite.is_empty() else "First Light stores")}
+		var added := _load_solid_fuel(save, rsite, bf, bc, pid, 2)
+		if int(added["charges"]) > 0:
+			return {"ok": true, "msg": "Stoked Steam Boiler with +%d %s (+%d charges · total %d, water %d%%)." % [int(added["items"]), str(added["label"]), int(added["charges"]), int(bf[pid]), roundi(cur_w * 100.0)]}
+		return {"ok": false, "reason": "Need Coal Coke or Driftwood in %s to stoke Steam Boiler." % ("local Staging Rack" if not rsite.is_empty() else "First Light stores")}
 
 	# 2. Diesel Generator: pour 1 sealed fuel_drum (+4 diesel charges) into day tank without clipping charges or teleporting drums remotely!
 	if kid == "diesel_generator_engine":
@@ -322,26 +352,47 @@ func interact_piece(pid: String, save, builder) -> Dictionary:
 
 	return {"ok": false, "reason": "Inspecting %s (%s)." % [str(KitCatalog.get_piece(kid).display_name), str(node_status.get(pid, {}).get("status", "IDLE"))]}
 
-func _load_solid_fuel(save, rsite: String, bf: Dictionary, pid: String, max_units: int) -> int:
+func _load_solid_fuel(save, rsite: String, bf: Dictionary, bc: Dictionary, pid: String, max_units: int) -> Dictionary:
 	var cur := int(bf.get(pid, 0))
 	var room := maxi(0, 64 - cur)
+	if room <= 0:
+		return {"charges": 0, "items": 0, "label": ""}
+	# Prefer high-energy Coal Coke (1 coal_coke = 2 boiler fuel charges, 70s burn!) when available, else Driftwood (1 charge = 35s)
+	var coke_want := mini(max_units, room / 2)
+	if coke_want > 0:
+		if not rsite.is_empty():
+			var avail_c := int(BayEngineering.rack_items(save, rsite).get("coal_coke", 0))
+			var take_c := mini(coke_want, avail_c)
+			if take_c > 0 and BayEngineering.debit_rack(save, rsite, {"coal_coke": take_c}):
+				bf[pid] = cur + take_c * 2
+				bc[pid] = int(bc.get(pid, 0)) + take_c * 2
+				return {"charges": take_c * 2, "items": take_c, "label": "Coal Coke"}
+		else:
+			var avail_ch := int(save.resources.get("coal_coke", 0))
+			var take_ch := mini(coke_want, avail_ch)
+			if take_ch > 0:
+				save.resources["coal_coke"] = avail_ch - take_ch
+				bf[pid] = cur + take_ch * 2
+				bc[pid] = int(bc.get(pid, 0)) + take_ch * 2
+				return {"charges": take_ch * 2, "items": take_ch, "label": "Coal Coke"}
 	var want := mini(max_units, room)
 	if want <= 0:
-		return 0
+		return {"charges": 0, "items": 0, "label": ""}
 	var added := 0
 	if not rsite.is_empty():
 		var avail := int(BayEngineering.rack_items(save, rsite).get("driftwood", 0))
 		added = mini(want, avail)
 		if added > 0 and BayEngineering.debit_rack(save, rsite, {"driftwood": added}):
 			bf[pid] = cur + added
-			return added
-		return 0
+			return {"charges": added, "items": added, "label": "Driftwood"}
+		return {"charges": 0, "items": 0, "label": ""}
 	var avail_h := int(save.resources.get("driftwood", 0))
 	added = mini(want, avail_h)
 	if added > 0:
 		save.resources["driftwood"] = avail_h - added
 		bf[pid] = cur + added
-	return added
+		return {"charges": added, "items": added, "label": "Driftwood"}
+	return {"charges": 0, "items": 0, "label": ""}
 
 func clear_network_jam(save, net_id: int) -> int:
 	if save == null or net_id < 0:
@@ -385,7 +436,7 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.8
 		if kid == "steam_boiler_engine":
 			var bw: float = float((ps["boiler_water"] as Dictionary).get(pid, 0.0))
 			var bf: int = int((ps["boiler_fuel"] as Dictionary).get(pid, 0))
-			verb = ("Fill Steam Boiler Water (%d%%) & Stoke" % roundi(bw * 100.0)) if bw < 0.85 else ("Stoke Steam Boiler (+2 Driftwood · fuel %d)" % bf)
+			verb = ("Fill Steam Boiler Water (%d%%) & Stoke" % roundi(bw * 100.0)) if bw < 0.85 else ("Stoke Steam Boiler (Coal Coke/Wood · fuel %d)" % bf)
 		elif kid == "diesel_generator_engine":
 			var df: int = int((ps["diesel_fuel"] as Dictionary).get(pid, 0))
 			verb = "Refuel Diesel Generator (+1 Drum · %d/32)" % df
@@ -400,12 +451,14 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.8
 				verb = "Clear Jam & Hand-Crank Fallback"
 				prio_bonus = 2.0
 			elif bool(st.get("connected", false)) and st_s in ["NO FUEL", "NO WATER", "CALM WIND", "FURLED (GUST)", "OVERLOAD", "HAND CRANK"]:
-				verb = "Toggle Hand-Crank Fallback (%s)" % st_s
+				verb = "Disengage Hand-Crank Fallback" if st_s == "HAND CRANK" else ("Toggle Hand-Crank Fallback (%s)" % st_s)
+				if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still"]:
+					prio_bonus = -0.35
 		if not verb.is_empty():
 			var sc := d - prio_bonus
 			if sc < best_score:
 				best_score = sc
-				best_prompt = {"pid": pid, "verb": verb}
+				best_prompt = {"pid": pid, "verb": verb, "score": sc}
 	return best_prompt
 
 ## Queries live mechanical power delivery strictly for a powered CONSUMER machine (`crane_davit`, `brass_slip_winch`, `cliff_cargo_lift`, `rope_drum_winch`, `modular_transfer_station`).
@@ -423,6 +476,7 @@ func query_machine_power(piece_id: String) -> Dictionary:
 		"overloaded": st_s == "OVERLOAD",
 		"jammed": st_s == "JAMMED",
 		"manual_override": bool(st.get("manual_override", false)),
+		"can_resume_power": bool(st.get("can_resume_power", false)),
 		"speed_mult": float(st.get("speed_mult", 1.0)),
 		"status": st_s,
 		"torque": float(st.get("available_torque", 0.0)),
@@ -600,7 +654,7 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 					elif cur_f <= 0:
 						out_tq = 0.0
 						st_lbl = "NO FUEL"
-						st_rsn = "Press [F] to stoke Driftwood fuel"
+						st_rsn = "Press [F] to stoke Coal Coke or Driftwood"
 					else:
 						out_tq = float(spec["torque"])
 						st_lbl = "POWERED"
@@ -613,6 +667,13 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 								acc -= float(units_used) * STEAM_BURN_SECONDS_PER_UNIT
 								cur_f = maxi(0, cur_f - units_used)
 								bf_map[sid] = cur_f
+								var bc_map: Dictionary = ps["boiler_coke"]
+								if bc_map.has(sid):
+									var rem_bc := clampi(int(bc_map[sid]) - units_used, 0, cur_f)
+									if rem_bc <= 0:
+										bc_map.erase(sid)
+									else:
+										bc_map[sid] = rem_bc
 							_burn_accum[sid] = acc
 					bw_map[sid] = clampf(cur_w, 0.0, 1.0)
 				"diesel":
@@ -853,6 +914,7 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 				else:
 					c_st = net_state
 					c_spd = 0.0
+				var can_resume_pw := has_source_or_fw and not net_jammed and not is_jam and (total_supply >= total_eff_demand + cload / maxf(0.25, eff * tm) + 0.01)
 				new_status[pid] = {
 					"role": "consumer", "kit_id": kid, "net_id": net_id,
 					"status": c_st, "available_torque": total_supply * eff * tm,
@@ -861,6 +923,7 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 					"speed_class": best_class if c_st == "POWERED" else "light",
 					"rot_dir": rdir, "rpm": c_spd * 2.6 if c_st in ["POWERED", "OVERLOAD", "HAND CRANK"] else 0.0,
 					"connected": has_source_or_fw, "jammed": is_jam, "manual_override": is_ov,
+					"can_resume_power": can_resume_pw,
 				}
 
 		new_nets.append({
@@ -952,11 +1015,22 @@ func _animate_rotors_and_gauges(dt: float, pieces: Dictionary, save) -> void:
 				var needle_b: Node3D = g.get("needle_back") as Node3D
 				if needle_b != null and is_instance_valid(needle_b):
 					needle_b.rotation.z = -needle_ang
-				var jmat: StandardMaterial3D = g["jewel_mat"] as StandardMaterial3D
 				var col := _status_color(st_s)
-				if jmat != null:
-					jmat.albedo_color = col
-					jmat.emission = col
+				var jnode: MeshInstance3D = g.get("jewel") as MeshInstance3D
+				if jnode != null and is_instance_valid(jnode):
+					if jnode.material_override is ShaderMaterial:
+						var jsm := jnode.material_override as ShaderMaterial
+						jsm.set_shader_parameter("albedo_color", col)
+						jsm.set_shader_parameter("emission_color", col)
+					elif jnode.material_override is StandardMaterial3D:
+						var jstd := jnode.material_override as StandardMaterial3D
+						jstd.albedo_color = col
+						jstd.emission = col
+				else:
+					var jmat: StandardMaterial3D = g["jewel_mat"] as StandardMaterial3D
+					if jmat != null:
+						jmat.albedo_color = col
+						jmat.emission = col
 				var lbl: Label3D = g["label"] as Label3D
 				if lbl != null and is_instance_valid(lbl):
 					lbl.modulate = col
@@ -1047,6 +1121,8 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 			g_off = Vector3(0.0, 2.95, 0.0)
 		"crane_davit":
 			g_off = Vector3(0.0, 2.15, 1.05)
+		"sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still":
+			g_off = Vector3(-1.46, 1.38, 1.32)
 		"cliff_cargo_lift", "modular_transfer_station":
 			g_off = Vector3(0.0, 4.05, 0.0)
 		"brass_gear_wheel":
@@ -1057,6 +1133,23 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 	var g_basis := Basis(Vector3.UP, -float(rec.get("yaw", 0.0)))
 	root.position = ppos + g_basis * g_off
 	add_child(root)
+
+	# Grounded brass mounting stanchion down to deck plinth on MA-3 stations (zero floating gauges!)
+	if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still"]:
+		var st_post := MeshInstance3D.new()
+		var spm := CylinderMesh.new()
+		spm.top_radius = 0.045
+		spm.bottom_radius = 0.06
+		spm.height = 1.16
+		spm.radial_segments = 8
+		st_post.mesh = spm
+		st_post.position = Vector3(0.0, -0.58, 0.0)
+		var spmat := StandardMaterial3D.new()
+		spmat.albedo_color = Palette.BRASS
+		spmat.metallic = 0.58
+		spmat.roughness = 0.42
+		st_post.material_override = spmat
+		root.add_child(st_post)
 
 	# 3D Brass dial bezel + double-sided cream gauge face + front & back synchronized vermilion needles + crisp spherical jewel!
 	var bezel := MeshInstance3D.new()
@@ -1140,7 +1233,9 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 
 	if _npr != null:
 		_npr.convert_subtree(root)
-	var entry := {"root": root, "needle": needle_pivot, "needle_back": needle_back, "jewel_mat": jmat, "label": lbl}
+	if jewel.material_override != null:
+		jewel.material_override = jewel.material_override.duplicate()
+	var entry := {"root": root, "needle": needle_pivot, "needle_back": needle_back, "jewel": jewel, "jewel_mat": jmat, "label": lbl}
 	_gauge_visuals[pid] = entry
 	return entry
 

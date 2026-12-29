@@ -11,14 +11,17 @@ const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
+const BayIndustry = preload("res://game/bay/bay_industry.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
-const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
-const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums", "fish_baskets"]
-const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums", "fish_baskets", "commuter_fare"]
+const BASE_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const MA3_RESOURCES := ["hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
+const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
+const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets"]
+const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets", "commuter_fare"]
 const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
@@ -134,6 +137,7 @@ var staging_racks: Dictionary = {}       # MA-1 local remote-site flown/grappled
 var proven_blueprints: Array = []        # MA-1 reusable commissioned assembly blueprints (always full material cost)
 var commissioned_pieces: Array[String] = [] # MA-1 piece IDs commissioned via real cargo transfer
 var power_state: Dictionary = {}         # MA-2 unified mechanical power network state (boiler/diesel fuel, water, flywheels, gear ratios, overrides, jams)
+var industry_stations: Dictionary = {}   # MA-3 industrial manufacturing stations (recipe, input_buf, output_rack, progress, maintenance_wear, halted_reason)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -207,6 +211,7 @@ func record() -> Dictionary:
 			"proven_blueprints": proven_blueprints.duplicate(true),
 			"commissioned_pieces": commissioned_pieces.duplicate(),
 			"power_state": power_state.duplicate(true),
+			"industry_stations": industry_stations.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -297,12 +302,23 @@ func restore(data: Variant) -> bool:
 	if not b.get("tier") in TIERS:
 		return false
 	var res: Variant = b.get("resources")
-	if not res is Dictionary or (res as Dictionary).size() != RESOURCES.size():
+	if not res is Dictionary:
 		return false
+	var res_dict: Dictionary = res
+	for rk_chk in res_dict:
+		if not rk_chk is String or not (str(rk_chk) in RESOURCES):
+			return false
+	var res_clean: Dictionary = {}
 	for r in RESOURCES:
-		var amount: Variant = (res as Dictionary).get(r)
+		if not res_dict.has(r):
+			if r in MA3_RESOURCES:
+				res_clean[r] = 0
+				continue
+			return false
+		var amount: Variant = res_dict.get(r)
 		if not _is_whole(amount) or int(amount) < 0 or int(amount) > 99999:
 			return false
+		res_clean[r] = int(amount)
 	var spent: Variant = b.get("salvage_spent", {})
 	if not spent is Dictionary:
 		return false
@@ -496,10 +512,14 @@ func restore(data: Variant) -> bool:
 			for bool_f in ["sample_claimed", "frame_broken", "refurbished", "pump_repaired", "fuel_divert", "second_pontoon"]:
 				if hd.has(bool_f) and typeof(hd[bool_f]) != TYPE_BOOL:
 					return false
-			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk", "ore_bins", "fuel_hulk_drums", "awnings_built", "specialty_lots", "reef_baskets", "tender_spares", "priority_set_shift", "stock_lots", "salvage_lots"]:
+			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk", "ore_bins", "fuel_hulk_drums", "awnings_built", "specialty_lots", "reef_baskets", "tender_spares", "priority_set_shift", "stock_lots", "salvage_lots", "tanker_drums", "biofuel_drums_left"]:
 				if hd.has(int_f):
 					if not _is_whole(hd[int_f]) or int(hd[int_f]) < 0 or int(hd[int_f]) > 99999:
 						return false
+			if hd.has("tanker_drums") and (not (str(hid_k) in ["orlov", "bellwater"]) or int(hd["tanker_drums"]) > 4):
+				return false
+			if hd.has("biofuel_drums_left") and (str(hid_k) != "far_lantern" or int(hd["biofuel_drums_left"]) > 4):
+				return false
 			if hd.has("silk_lots") and int(hd["silk_lots"]) > 4:
 				return false
 			if hd.has("ore_bins") and int(hd["ore_bins"]) > 4:
@@ -637,14 +657,20 @@ func restore(data: Variant) -> bool:
 			if str(hid_k) == "orlov" or hd.has("awnings_built") or hd.has("specialty_lots"):
 				clean_hs["awnings_built"] = int(hd.get("awnings_built", 0))
 				clean_hs["specialty_lots"] = int(hd.get("specialty_lots", 2))
+				if hd.has("tanker_drums"):
+					clean_hs["tanker_drums"] = int(hd["tanker_drums"])
 			if str(hid_k) == "far_lantern" or hd.has("berth_priority") or hd.has("second_pontoon"):
 				clean_hs["berth_priority"] = str(hd.get("berth_priority", "unassigned"))
 				clean_hs["priority_set_shift"] = int(hd.get("priority_set_shift", 0))
 				clean_hs["second_pontoon"] = bool(hd.get("second_pontoon", false))
 				clean_hs["reef_baskets"] = int(hd.get("reef_baskets", 2))
 				clean_hs["tender_spares"] = int(hd.get("tender_spares", 0))
+				if hd.has("biofuel_drums_left"):
+					clean_hs["biofuel_drums_left"] = int(hd["biofuel_drums_left"])
 			if str(hid_k) == "bellwater" or hd.has("stock_lots"):
 				clean_hs["stock_lots"] = int(hd.get("stock_lots", 2))
+				if hd.has("tanker_drums"):
+					clean_hs["tanker_drums"] = int(hd["tanker_drums"])
 			if str(hid_k) == "blackwater" or hd.has("salvage_lots"):
 				clean_hs["salvage_lots"] = int(hd.get("salvage_lots", 2))
 			hstates_val[str(hid_k)] = clean_hs
@@ -802,7 +828,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var crd: Dictionary = crecv
 			var sload: Variant = crd.get("suspended_load", "")
-			if not sload is String or (not str(sload).is_empty() and not str(sload) in RESOURCES):
+			if not sload is String or (not str(sload).is_empty() and not str(sload) in CARGO_ITEMS):
 				return false
 			var c_ang: Variant = crd.get("angle", 0.0)
 			var c_prog: Variant = crd.get("swing_progress", 0.0)
@@ -842,7 +868,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var cargo: Variant = ld.get("carrying", "")
 			var progress: Variant = ld.get("progress", 0.0)
-			if not cargo is String or (cargo != "" and not cargo in RESOURCES) or not _is_num(progress):
+			if not cargo is String or (cargo != "" and not cargo in CARGO_ITEMS) or not _is_num(progress):
 				return false
 			if float(progress) < 0.0 or float(progress) > 1.0:
 				return false
@@ -871,7 +897,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var clean_arr: Array[String] = []
 			for it in arr_v:
-				if not it is String or not str(it) in RESOURCES:
+				if not it is String or not str(it) in CARGO_ITEMS:
 					return false
 				clean_arr.append(str(it))
 			nb_val[str(eid_k)] = clean_arr
@@ -2161,6 +2187,15 @@ func restore(data: Variant) -> bool:
 					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_whole(bv) or int(bv) < 0 or int(bv) > 64:
 						return false
 					bf_clean[str(bpid)] = int(bv)
+			var bc_clean: Dictionary = {}
+			if psd.has("boiler_coke"):
+				if not psd["boiler_coke"] is Dictionary:
+					return false
+				for bpid in (psd["boiler_coke"] as Dictionary):
+					var bcv: Variant = (psd["boiler_coke"] as Dictionary)[bpid]
+					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_whole(bcv) or int(bcv) < 0 or int(bcv) > int(bf_clean.get(str(bpid), 0)):
+						return false
+					bc_clean[str(bpid)] = int(bcv)
 			var bw_clean: Dictionary = {}
 			if psd.has("boiler_water"):
 				if not psd["boiler_water"] is Dictionary:
@@ -2217,12 +2252,74 @@ func restore(data: Variant) -> bool:
 					jam_clean.append(str(rj))
 			pstate_val = {
 				"boiler_fuel": bf_clean,
+				"boiler_coke": bc_clean,
 				"boiler_water": bw_clean,
 				"diesel_fuel": df_clean,
 				"flywheel_charge": fw_clean,
 				"manual_override": ov_clean,
 				"gear_ratios": gr_clean,
 				"jammed_ids": jam_clean,
+			}
+	var istations_val: Dictionary = {}
+	if b.has("industry_stations"):
+		var raw_is: Variant = b["industry_stations"]
+		if not raw_is is Dictionary:
+			return false
+		var isd: Dictionary = raw_is
+		for spid in isd:
+			if not spid is String or str(spid).is_empty():
+				return false
+			var sk_id := str(complete_kit_by_pid.get(str(spid), ""))
+			if not BayIndustry.is_station_kit(sk_id):
+				return false
+			var srec: Variant = isd[spid]
+			if not srec is Dictionary:
+				return false
+			var srd: Dictionary = srec
+			var r_id: Variant = srd.get("recipe_id", "")
+			var allowed_recipes: Array = BayIndustry.STATION_RECIPES.get(sk_id, []) as Array
+			if not r_id is String or not (str(r_id) in allowed_recipes):
+				return false
+			var raw_ib: Variant = srd.get("input_buf", {})
+			if not raw_ib is Dictionary:
+				return false
+			var clean_ib: Dictionary = {}
+			var ib_tot := 0
+			for ibk in (raw_ib as Dictionary):
+				if not ibk is String or not (str(ibk) in CARGO_ITEMS):
+					return false
+				var ibq: Variant = (raw_ib as Dictionary)[ibk]
+				if not _is_whole(ibq) or int(ibq) < 0 or int(ibq) > BayIndustry.INPUT_BUF_CAP:
+					return false
+				if int(ibq) > 0:
+					clean_ib[str(ibk)] = int(ibq)
+					ib_tot += int(ibq)
+			if ib_tot > BayIndustry.INPUT_BUF_CAP:
+				return false
+			var raw_or: Variant = srd.get("output_rack", [])
+			if not raw_or is Array or (raw_or as Array).size() > BayIndustry.OUTPUT_RACK_CAP:
+				return false
+			var clean_or: Array = []
+			for ori in (raw_or as Array):
+				if not ori is String or not (str(ori) in CARGO_ITEMS):
+					return false
+				clean_or.append(str(ori))
+			var prog_v: Variant = srd.get("progress", 0.0)
+			var wear_v: Variant = srd.get("maintenance_wear", 0.0)
+			if not _is_num(prog_v) or float(prog_v) < 0.0 or float(prog_v) > 1.0:
+				return false
+			if not _is_num(wear_v) or float(wear_v) < 0.0 or float(wear_v) > 1.0:
+				return false
+			var hlt_v: Variant = srd.get("halted_reason", "")
+			if not hlt_v is String or str(hlt_v).length() > 96:
+				return false
+			istations_val[str(spid)] = {
+				"recipe_id": str(r_id),
+				"input_buf": clean_ib,
+				"output_rack": clean_or,
+				"progress": float(prog_v),
+				"maintenance_wear": float(wear_v),
+				"halted_reason": str(hlt_v),
 			}
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
@@ -2241,7 +2338,7 @@ func restore(data: Variant) -> bool:
 	craft = (craft_v as Dictionary).duplicate(true)
 	tier = str(b["tier"])
 	for r in RESOURCES:
-		resources[r] = int((res as Dictionary)[r])
+		resources[r] = int(res_clean[r])
 	salvage_spent = (spent as Dictionary).duplicate()
 	source_partial_spent = partial_val
 	tide_rack_stock = tide_stock_val
@@ -2296,6 +2393,7 @@ func restore(data: Variant) -> bool:
 	proven_blueprints = pbps_val
 	commissioned_pieces = comm_val
 	power_state = pstate_val
+	industry_stations = istations_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

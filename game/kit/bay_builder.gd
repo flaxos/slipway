@@ -9,6 +9,7 @@ const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
+const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const Contact = preload("res://game/shore_contact.gd")
 
 const MAX_CANTILEVER_HOPS := 2
@@ -738,13 +739,22 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 				target_rec = p_chk
 		if not target_rec.is_empty():
 			var rsite_d := BayEngineering.site_at_pos(target_rec["pos"] as Vector3)
+			if BayIndustry.is_station_kit(target_kit):
+				var pend_chk: Dictionary = BayIndustry.pending_station_items(bay_save, pid)
+				if not pend_chk.is_empty() and not BayIndustry.can_credit_items(bay_save, rsite_d, pend_chk):
+					return {"ok": false, "reason": "Local storage/vessel lacks space for all pending items inside %s — unload first." % target_kit.replace("_", " ").capitalize()}
 			if not rsite_d.is_empty():
 				var kp_d := KitCatalog.get_piece(target_kit)
 				var ref_map: Dictionary = ((target_rec.get("delivered", {}) as Dictionary) if str(target_rec.get("state", "complete")) == "staged" else (kp_d.cost if kp_d != null else {})).duplicate()
-				if target_kit == "steam_boiler_engine" and bay_save.power_state is Dictionary:
-					var bfuel_d: int = int(((bay_save.power_state as Dictionary).get("boiler_fuel", {}) as Dictionary).get(pid, 0))
-					if bfuel_d > 0:
-						ref_map["driftwood"] = int(ref_map.get("driftwood", 0)) + bfuel_d
+				if target_kit == "steam_boiler_engine":
+					var bref: Dictionary = BayPower.boiler_refund_map(bay_save, pid)
+					for bk in bref:
+						ref_map[str(bk)] = int(ref_map.get(str(bk), 0)) + int(bref[bk])
+				if BayIndustry.is_station_kit(target_kit):
+					var pend_i: Dictionary = BayIndustry.pending_station_items(bay_save, pid)
+					for pk in pend_i:
+						if str(pk) in bay_save.RESOURCES:
+							ref_map[str(pk)] = int(ref_map.get(str(pk), 0)) + int(pend_i[pk])
 				if not BayEngineering.can_refund_to_rack(bay_save, rsite_d, ref_map):
 					return {"ok": false, "reason": "%s Staging Rack is too full for refund — free rack space first." % str(BayEngineering.site_by_id(rsite_d).get("short", rsite_d))}
 		if target_kit == "hangar_slip" and hangar_count <= 1:
@@ -1042,6 +1052,7 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 			bay_save.commissioned_pieces.erase(pid)
 		if bay_save != null:
 			BayPower.on_piece_removed(bay_save, pid, str(rec["kit_id"]), rec["pos"] as Vector3)
+			BayIndustry.on_piece_removed(bay_save, pid, rec["pos"] as Vector3)
 		var n: Node3D = rec.get("node")
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -1169,6 +1180,7 @@ func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace :=
 		clear_all()
 		if bay_save != null:
 			bay_save.power_state = {}
+			bay_save.industry_stations = {}
 		if stamp_manager != null and stamp_manager.has_method("clear_all"):
 			stamp_manager.clear_all(bay_save)
 	if stamp_manager != null and data.has("stamps") and data["stamps"] is Array:
