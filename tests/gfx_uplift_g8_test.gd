@@ -74,9 +74,9 @@ func _run() -> void:
 
 	var is_headless := DisplayServer.get_name() == "headless"
 
-	# 1. Verify 100% (21/21) Blender Hero Kit GLBs load cleanly
+	# 1. Verify 100% Blender Hero Kit GLBs load cleanly (catalog pieces + dynamic rolling-stock/cabin hero GLBs)
 	var all_pieces: Array = KitCatalog.all_pieces()
-	check(KitVisuals.HERO_GLB_IDS.size() == all_pieces.size(), "100%% Blender Hero Kit coverage (%d/%d)" % [KitVisuals.HERO_GLB_IDS.size(), all_pieces.size()])
+	check(KitVisuals.HERO_GLB_IDS.size() >= all_pieces.size(), "100%% Blender Hero Kit coverage (%d hero GLBs covering %d catalog pieces)" % [KitVisuals.HERO_GLB_IDS.size(), all_pieces.size()])
 	for kp in all_pieces:
 		var kid := str(kp.id)
 		check(kid in KitVisuals.HERO_GLB_IDS, "KitPiece registered as Hero GLB: " + kid)

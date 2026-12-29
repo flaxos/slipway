@@ -2593,7 +2593,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	if no_target_cranes > 0:
 		warn_parts.append("HOOK HELD (%d crane holding load — retrieve at crane [F])" % no_target_cranes)
 	if damaged_links > 0:
-		warn_parts.append("DAMAGED LINE (%d at 50%% speed — repair!)" % damaged_links)
+		warn_parts.append("DAMAGED (50%%) · %d damaged line(s) — repair!" % damaged_links)
 	if exposed_rain_links > 0:
 		warn_parts.append("WET LINE (%d exposed in rain · 68%% speed — cover pier or use cliff lift)" % exposed_rain_links)
 	if hand_crank_links > 0:

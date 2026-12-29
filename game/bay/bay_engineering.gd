@@ -61,7 +61,7 @@ const REMOTE_SITES := [
 		"id": "site_far_lantern_islet",
 		"name": "Far Lantern Reef Crag",
 		"short": "REEF CRAG",
-		"pos": Vector3(-1118.0, 5.5, -518.0),
+		"pos": Vector3(-1148.0, 5.5, -468.0),
 		"pad_half": Vector2(10.0, 9.0),
 		"rack_offset": Vector3(-4.2, 0.0, 2.8),
 		"deposit_offset": Vector3(4.6, 0.0, -2.6),

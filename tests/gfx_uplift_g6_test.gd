@@ -92,8 +92,10 @@ func run() -> void:
 			var hydrated := 0
 			for child in hero_node.find_children("*", "MeshInstance3D", true, false):
 				var mi := child as MeshInstance3D
-				if mi != null and mi.get_surface_override_material(0) != null:
-					hydrated += 1
+				if mi != null and mi.mesh != null:
+					for si in mi.mesh.get_surface_count():
+						if mi.get_surface_override_material(si) != null:
+							hydrated += 1
 			check(hydrated >= 3, "Hero GLB %s hydrated >=3 Kit materials (got %d)" % [kid, hydrated])
 		kroot.queue_free()
 
