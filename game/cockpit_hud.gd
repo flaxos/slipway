@@ -585,10 +585,19 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
 	_build_status_lbl.text = "%s (%d/%d) · %s [%s] · %s" % [prefix, page + 1, total_pages, piece_name, rot_tag, st_txt]
 	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT)))
-	_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [
-		int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
-		int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
-	]
+	var ind_sum := int(res.get("ingot_metal", 0)) + int(res.get("gears", 0)) + int(res.get("shafts", 0)) + int(res.get("reinforced_cable", 0)) + int(res.get("coal_coke", 0))
+	if page >= 3 or ind_sum > 0:
+		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d | In:%d Gr:%d Sh:%d Rc:%d Ck:%d" % [
+			int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
+			int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
+			int(res.get("ingot_metal", 0)), int(res.get("gears", 0)), int(res.get("shafts", 0)),
+			int(res.get("reinforced_cable", 0)), int(res.get("coal_coke", 0)),
+		]
+	else:
+		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [
+			int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
+			int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
+		]
 	var short_names := {
 		"piling_post": "Piling", "wharf_deck": "Wharf", "walkway_ramp": "Walkway",
 		"rope_bridge": "Bridge", "stairs_flight": "Stairs", "pylon_post": "Pylon",
@@ -606,6 +615,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"steam_boiler_engine": "Steam Boiler", "diesel_generator_engine": "Diesel Gen", "flywheel_governor": "Flywheel",
 		"sawmill_station": "Sawmill", "foundry_furnace": "Foundry", "ropeworks_loft": "Ropeworks",
 		"machine_workshop": "Workshop", "biofuel_still": "Biofuel",
+		"rail_track_segment": "Rail Bed", "funicular_station": "Funicular", "heavy_gantry_crane": "Gantry Crane",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -620,7 +630,10 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
 		var ctxt: String = "Free" if town_author else str(kp.cost_text())
 		if not town_author and kp.cost.size() >= 3:
-			var abbr := {"driftwood": "Dw", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft"}
+			var abbr := {
+				"driftwood": "Dw", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft",
+				"hemp_fibre": "Hf", "ingot_metal": "In", "gears": "Gr", "shafts": "Sh", "reinforced_cable": "Rc", "coal_coke": "Ck",
+			}
 			var cp: Array[String] = []
 			for ck in kp.cost:
 				cp.append("%d%s" % [int(kp.cost[ck]), str(abbr.get(str(ck), str(ck).left(2).capitalize()))])
@@ -744,7 +757,7 @@ func update_raid_hud(summary: Dictionary) -> void:
 	else:
 		raid_badge.visible = false
 
-func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}) -> void:
+func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}, freight_summary: Dictionary = {}) -> void:
 	if logistics_badge == null:
 		return
 	var total := int(summary.get("total", 0))
@@ -757,7 +770,9 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	var pw_warn := str(power_summary.get("warning", ""))
 	var ind_cnt := int(industry_summary.get("count", 0))
 	var ind_warn := str(industry_summary.get("warning", ""))
-	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty():
+	var fr_inc := int(freight_summary.get("inclines", 0))
+	var fr_hlt := int(freight_summary.get("halted", 0))
+	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty() and fr_inc <= 0:
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -817,6 +832,16 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		logistics_badge.text = (logistics_badge.text + "\n" + i_ok) if not logistics_badge.text.is_empty() else i_ok
 		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty():
 			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	if fr_inc > 0:
+		if fr_hlt > 0:
+			var f_warn := "⚠ FUNICULAR  ·  %s" % str(freight_summary.get("halted_reason", "HALTED"))
+			logistics_badge.text = (logistics_badge.text + "\n" + f_warn) if not logistics_badge.text.is_empty() else f_warn
+			logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		else:
+			var f_ok := "FREIGHT  ·  %d incline(s) · %d commissioned · %d deliv" % [fr_inc, int(freight_summary.get("commissioned", 0)), int(freight_summary.get("deliveries", 0))]
+			logistics_badge.text = (logistics_badge.text + "\n" + f_ok) if not logistics_badge.text.is_empty() else f_ok
+			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty():
+				logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship

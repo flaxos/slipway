@@ -10,6 +10,9 @@ const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
+const BayFreight = preload("res://game/bay/bay_freight.gd")
+const BayLogistics = preload("res://game/bay/bay_logistics.gd")
+const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const Contact = preload("res://game/shore_contact.gd")
 
 const MAX_CANTILEVER_HOPS := 2
@@ -719,7 +722,7 @@ func evaluate_structural_support(piece: Resource, pos: Vector3, yaw: float, bay_
 		return {"ok": false, "hops": -1, "label": "FLOATING", "reason": "Floating building — needs cliff plateau or supported Wharf Deck underneath"}
 	return {"ok": false, "hops": -1, "label": "DEEP WATER", "reason": "Deep water — extend a supported Wharf Deck + Piling Post here first"}
 
-func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dictionary:
+func can_deconstruct(pid: String, bay_save = null, town_author := false, logistics = null) -> Dictionary:
 	if town_author:
 		return {"ok": true, "reason": ""}
 	# Sprint 07: NEVER allow removing the Twin Seaplane Hangar while a hull is in maintenance or an AI flight is airborne!
@@ -739,24 +742,61 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 				target_rec = p_chk
 		if not target_rec.is_empty():
 			var rsite_d := BayEngineering.site_at_pos(target_rec["pos"] as Vector3)
+			var refunds_by_site: Dictionary = {}
+			var add_refund := func(site_k: String, items: Dictionary):
+				if items.is_empty():
+					return
+				if not refunds_by_site.has(site_k):
+					refunds_by_site[site_k] = {}
+				for rk in items:
+					var q := int(items[rk])
+					if q > 0:
+						refunds_by_site[site_k][str(rk)] = int((refunds_by_site[site_k] as Dictionary).get(str(rk), 0)) + q
+			var kp_d := KitCatalog.get_piece(target_kit)
+			var piece_ref: Dictionary = ((target_rec.get("delivered", {}) as Dictionary) if str(target_rec.get("state", "complete")) == "staged" else (kp_d.cost if kp_d != null else {})).duplicate()
+			add_refund.call(rsite_d, piece_ref)
+			if target_kit == "steam_boiler_engine":
+				add_refund.call(rsite_d, BayPower.boiler_refund_map(bay_save, pid))
 			if BayIndustry.is_station_kit(target_kit):
-				var pend_chk: Dictionary = BayIndustry.pending_station_items(bay_save, pid)
-				if not pend_chk.is_empty() and not BayIndustry.can_credit_items(bay_save, rsite_d, pend_chk):
-					return {"ok": false, "reason": "Local storage/vessel lacks space for all pending items inside %s — unload first." % target_kit.replace("_", " ").capitalize()}
-			if not rsite_d.is_empty():
-				var kp_d := KitCatalog.get_piece(target_kit)
-				var ref_map: Dictionary = ((target_rec.get("delivered", {}) as Dictionary) if str(target_rec.get("state", "complete")) == "staged" else (kp_d.cost if kp_d != null else {})).duplicate()
-				if target_kit == "steam_boiler_engine":
-					var bref: Dictionary = BayPower.boiler_refund_map(bay_save, pid)
-					for bk in bref:
-						ref_map[str(bk)] = int(ref_map.get(str(bk), 0)) + int(bref[bk])
-				if BayIndustry.is_station_kit(target_kit):
-					var pend_i: Dictionary = BayIndustry.pending_station_items(bay_save, pid)
-					for pk in pend_i:
-						if str(pk) in bay_save.RESOURCES:
-							ref_map[str(pk)] = int(ref_map.get(str(pk), 0)) + int(pend_i[pk])
-				if not BayEngineering.can_refund_to_rack(bay_save, rsite_d, ref_map):
-					return {"ok": false, "reason": "%s Staging Rack is too full for refund — free rack space first." % str(BayEngineering.site_by_id(rsite_d).get("short", rsite_d))}
+				add_refund.call(rsite_d, BayIndustry.pending_station_items(bay_save, pid))
+			if target_kit == "funicular_station":
+				var inc_by_site: Dictionary = BayFreight.pending_incline_items_by_site(bay_save, pid, target_rec["pos"] as Vector3)
+				for isk in inc_by_site:
+					add_refund.call(str(isk), inc_by_site[isk] as Dictionary)
+			var links_by_site: Dictionary = {}
+			if logistics != null:
+				var tp_id := "piece:" + pid
+				var ts_id := "site:" + pid
+				for l_live in logistics.links:
+					var lf := str(l_live["from_id"])
+					var lt := str(l_live["to_id"])
+					if lf == tp_id or lt == tp_id or lf == ts_id or lt == ts_id:
+						var lmap: Dictionary = logistics.link_refund_items_by_site(l_live, bay_save)
+						for lsk in lmap:
+							add_refund.call(str(lsk), lmap[lsk] as Dictionary)
+				for buf_eid in [tp_id, ts_id]:
+					for bm in (logistics.node_buffers.get(buf_eid, []) as Array):
+						add_refund.call(rsite_d, {str(bm): 1})
+				if logistics.crane_states.has(tp_id):
+					var csl := str((logistics.crane_states[tp_id] as Dictionary).get("suspended_load", ""))
+					if not csl.is_empty():
+						add_refund.call(rsite_d, {csl: 1})
+			else:
+				links_by_site = BayLogistics.pending_links_items_by_site(bay_save, pid, self)
+				for lsk in links_by_site:
+					add_refund.call(str(lsk), links_by_site[lsk] as Dictionary)
+				for buf_eid2 in ["piece:" + pid, "site:" + pid]:
+					for bm2 in (bay_save.node_buffers.get(buf_eid2, []) as Array):
+						add_refund.call(rsite_d, {str(bm2): 1})
+				if bay_save.crane_states.has("piece:" + pid):
+					var csl2 := str((bay_save.crane_states["piece:" + pid] as Dictionary).get("suspended_load", ""))
+					if not csl2.is_empty():
+						add_refund.call(rsite_d, {csl2: 1})
+			for chk_sid in refunds_by_site:
+				var chk_map: Dictionary = refunds_by_site[chk_sid] as Dictionary
+				if not chk_map.is_empty() and not BayIndustry.can_credit_items(bay_save, str(chk_sid), chk_map):
+					var sname := ("%s Staging Rack" % str(BayEngineering.site_by_id(str(chk_sid)).get("short", str(chk_sid)))) if not str(chk_sid).is_empty() else "Local storage/vessel"
+					return {"ok": false, "reason": "%s lacks space for combined piece, incline & cableway refunds — unload first." % sname}
 		if target_kit == "hangar_slip" and hangar_count <= 1:
 			for h_k in bay_save.hull_states:
 				if bool((bay_save.hull_states[h_k] as Dictionary).get("in_maintenance", false)):
@@ -841,6 +881,10 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 	if not civic_hit.is_empty():
 		return {"ok": false, "reason": "Overlaps %s" % civic_hit, "support": ""}
 	if not town_author:
+		var col_top := pos + Vector3(0.0, maxf(1.5, float(piece.footprint.y)), 0.0)
+		var cor_chk := NavBeacons.check_corridor_clearance(pos, col_top, 0.5)
+		if not bool(cor_chk.get("ok", true)):
+			return {"ok": false, "reason": str(cor_chk["reason"]), "support": ""}
 		var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 		if not bool(sup["ok"]):
 			return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
@@ -860,6 +904,10 @@ func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save
 	var civic_hit := _overlaps_civic_structure(piece, pos, bay_save)
 	if not civic_hit.is_empty():
 		return {"ok": false, "reason": "Overlaps %s" % civic_hit, "support": ""}
+	var col_top_s := pos + Vector3(0.0, maxf(1.5, float(piece.footprint.y)), 0.0)
+	var cor_chk_s := NavBeacons.check_corridor_clearance(pos, col_top_s, 0.5)
+	if not bool(cor_chk_s.get("ok", true)):
+		return {"ok": false, "reason": str(cor_chk_s["reason"]), "support": ""}
 	var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 	if not bool(sup["ok"]):
 		return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
@@ -1024,8 +1072,8 @@ func nearest_placed(world_pos: Vector3, reach := 5.5) -> Dictionary:
 			best = p
 	return best
 
-func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author := false) -> Dictionary:
-	var chk := can_deconstruct(pid, bay_save, town_author)
+func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author := false, logistics = null) -> Dictionary:
+	var chk := can_deconstruct(pid, bay_save, town_author, logistics)
 	if not bool(chk["ok"]):
 		return {"blocked": true, "reason": str(chk["reason"])}
 	for i in placed.size():
@@ -1053,6 +1101,7 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 		if bay_save != null:
 			BayPower.on_piece_removed(bay_save, pid, str(rec["kit_id"]), rec["pos"] as Vector3)
 			BayIndustry.on_piece_removed(bay_save, pid, rec["pos"] as Vector3)
+			BayFreight.on_piece_removed_save(bay_save, pid, rec["pos"] as Vector3, null, refund)
 		var n: Node3D = rec.get("node")
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -1181,6 +1230,7 @@ func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace :=
 		if bay_save != null:
 			bay_save.power_state = {}
 			bay_save.industry_stations = {}
+			bay_save.freight_routes = {"inclines": [], "commissioned_links": []}
 		if stamp_manager != null and stamp_manager.has_method("clear_all"):
 			stamp_manager.clear_all(bay_save)
 	if stamp_manager != null and data.has("stamps") and data["stamps"] is Array:

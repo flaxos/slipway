@@ -13,6 +13,8 @@ const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
+const BayFreight = preload("res://game/bay/bay_freight.gd")
+const NavBeacons = preload("res://game/world/nav_beacons.gd")
 
 const CYCLE_SECONDS := 3.0      ## Reference transit duration (actual duration scales with span length)
 const SOURCE_CADENCE_S := 5.0   ## Discrete crate extraction cadence per connected finite source / tide rack
@@ -31,6 +33,7 @@ const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
 const ROPE_SEGMENTS := 12
 
 var links: Array[Dictionary] = []
+var remote_deposit_dirty := false
 var endpoints: Dictionary = {}  ## endpoint_id -> {id, role, kit_id, label, pos, anchor, yield}
 var node_buffers: Dictionary = {}    ## eid -> Array[String] of discrete buffered crates
 var source_timers: Dictionary = {}   ## eid -> float extraction timer
@@ -65,6 +68,7 @@ var _sky_harbour = null
 var _outpost_cycle_idx: Dictionary = {}
 
 var _rope_mat: StandardMaterial3D
+var _heavy_rope_mat: StandardMaterial3D
 var _brass_mat: StandardMaterial3D
 var _crate_mat: StandardMaterial3D
 var _timber_mat: StandardMaterial3D
@@ -99,6 +103,7 @@ func setup(npr_pipeline) -> void:
 	add_child(_crane_fx_root)
 
 	_rope_mat = _std(Color("#947348"), 0.92)
+	_heavy_rope_mat = _std(Color("#2a3138"), 0.48, 0.55)
 	_brass_mat = _std(Palette.BRASS_BRIGHT, 0.34, 0.65)
 	_crate_mat = _std(Color("#b68652"), 0.85)
 	_timber_mat = _std(Palette.TIMBER.darkened(0.28), 0.92)
@@ -186,6 +191,8 @@ static func _anchor_height_for(kit_id: String) -> float:
 		"ropeworks_loft": return 3.15
 		"machine_workshop": return 3.25
 		"biofuel_still": return 3.10
+		"funicular_station": return 3.85
+		"heavy_gantry_crane": return 5.56
 		_: return 2.2
 
 static func _role_for_tags(tags: Array) -> String:
@@ -198,15 +205,24 @@ static func _role_for_tags(tags: Array) -> String:
 		return "relay"
 	return ""
 
-func _max_span_for(id_a: String, id_b: String) -> float:
+func _max_span_for(id_a: String, id_b: String, heavy := false) -> float:
 	if id_a.begins_with("outpost:") or id_b.begins_with("outpost:") or id_a.begins_with("remote:") or id_b.begins_with("remote:"):
-		return MAX_OUTPOST_SPAN_M
+		return BayFreight.HEAVY_LINK_MAX_REMOTE_SPAN_M if heavy else MAX_OUTPOST_SPAN_M
 	var ka := str(endpoints.get(id_a, {}).get("kit_id", ""))
 	var kb := str(endpoints.get(id_b, {}).get("kit_id", ""))
-	var long_kits := ["outpost_beacon", "airship_mast", "mast_ground_pad", "steel_truss_pylon", "cable_anchor_block", "modular_transfer_station", "rope_drum_winch"]
+	var long_kits := ["outpost_beacon", "airship_mast", "mast_ground_pad", "steel_truss_pylon", "cable_anchor_block", "modular_transfer_station", "rope_drum_winch", "funicular_station", "heavy_gantry_crane"]
 	if ka in long_kits or kb in long_kits:
-		return MAX_OUTPOST_SPAN_M
-	return MAX_SPAN_M
+		return BayFreight.HEAVY_LINK_MAX_REMOTE_SPAN_M if heavy else MAX_OUTPOST_SPAN_M
+	return BayFreight.HEAVY_LINK_MAX_SPAN_M if heavy else MAX_SPAN_M
+
+static func _is_crane_kit(kit_id: String) -> bool:
+	return kit_id in ["crane_davit", "heavy_gantry_crane"]
+
+static func _crane_reach_for(kit_id: String) -> float:
+	return 22.0 if kit_id == "heavy_gantry_crane" else CRANE_SWING_RADIUS_M
+
+static func _crane_speed_for(kit_id: String) -> float:
+	return 1.45 if kit_id == "heavy_gantry_crane" else 1.0
 
 func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null, sky_harbour = null) -> void:
 	if bay_node != null:
@@ -444,7 +460,7 @@ func _ensure_buffers_for_endpoints() -> void:
 			# Ready to draw the first genuine finite unit on the first connected tick without phantom pre-seeding!
 			source_timers[eid] = SOURCE_CADENCE_S
 		var ep: Dictionary = endpoints[eid]
-		if str(ep.get("kit_id", "")) == "crane_davit" and str(ep.get("role", "")) == "relay" and not crane_states.has(eid):
+		if _is_crane_kit(str(ep.get("kit_id", ""))) and str(ep.get("role", "")) == "relay" and not crane_states.has(eid):
 			crane_states[eid] = {
 				"angle": 0.0,
 				"suspended_load": "",
@@ -474,7 +490,8 @@ func _rebuild_crane_and_pad_visuals() -> void:
 	_pad_visuals.clear()
 	for eid in endpoints:
 		var ep: Dictionary = endpoints[eid]
-		if str(ep.get("kit_id", "")) == "crane_davit" and str(ep.get("role", "")) == "relay":
+		var ckid := str(ep.get("kit_id", ""))
+		if _is_crane_kit(ckid) and str(ep.get("role", "")) == "relay":
 			var croot := Node3D.new()
 			croot.name = "CraneHook_" + str(eid)
 			var base_p: Vector3 = ep["pos"]
@@ -482,7 +499,7 @@ func _rebuild_crane_and_pad_visuals() -> void:
 			_crane_fx_root.add_child(croot)
 			var arm := Node3D.new()
 			arm.name = "SwingArm"
-			arm.position = Vector3(0.0, 4.75, 0.0)
+			arm.position = Vector3(0.0, 5.45 if ckid == "heavy_gantry_crane" else 4.75, 0.0)
 			croot.add_child(arm)
 			var sling := MeshInstance3D.new()
 			sling.mesh = _cyl_mesh
@@ -578,6 +595,8 @@ func total_buffered_and_in_transit() -> int:
 	for l in links:
 		if not str(l.get("carrying", "")).is_empty():
 			n += 1
+		if not str(l.get("carrying_2", "")).is_empty():
+			n += 1
 	for cid in crane_states:
 		if not str((crane_states[cid] as Dictionary).get("suspended_load", "")).is_empty():
 			n += 1
@@ -603,7 +622,7 @@ func take_from_pad(site_eid: String) -> String:
 	return mat
 
 func _is_powered_kit(kit_id: String) -> bool:
-	return kit_id in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"]
+	return kit_id in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch", "heavy_gantry_crane", "funicular_station"]
 
 func _link_is_powered(l: Dictionary) -> bool:
 	var up_ep: Dictionary = endpoints.get(str(l.get("from_id", "")), {})
@@ -769,6 +788,10 @@ func preview_span_info(from_id: String, to_pos: Vector3) -> Dictionary:
 	var mid_pt := (a0 + a1) * 0.5 - Vector3(0.0, sag, 0.0)
 	var surf_y := maxf(0.0, FirstLightBay.walkable_floor(mid_pt))
 	var clear_m := mid_pt.y - surf_y
+	var clr_a := NavBeacons.check_corridor_clearance(a0, mid_pt)
+	var clr_b := NavBeacons.check_corridor_clearance(mid_pt, a1)
+	var clr_ok := bool(clr_a.get("ok", true)) and bool(clr_b.get("ok", true))
+	var clr_reason := str(clr_a.get("reason", "")) if not bool(clr_a.get("ok", true)) else (str(clr_b.get("reason", "")) if not bool(clr_b.get("ok", true)) else "")
 	var buf_arr: Array = node_buffers.get(from_id, [])
 	var next_crate := str(buf_arr[0]).capitalize() if not buf_arr.is_empty() else ""
 	if next_crate.is_empty() and str(ep.get("role", "")) == "source":
@@ -784,7 +807,8 @@ func preview_span_info(from_id: String, to_pos: Vector3) -> Dictionary:
 		"max_span": max_span,
 		"sag": sag,
 		"clearance": clear_m,
-		"valid": dist <= max_span and dist >= 1.2,
+		"corridor_reason": clr_reason,
+		"valid": dist <= max_span and dist >= 1.2 and clr_ok,
 		"buffer_used": buf_arr.size(),
 		"buffer_cap": int(ep.get("pad_cap", NODE_BUFFER_CAP)),
 	}
@@ -861,8 +885,12 @@ func _prune_orphaned_links() -> void:
 	for l in links:
 		if endpoints.has(str(l["from_id"])) and endpoints.has(str(l["to_id"])):
 			kept.append(l)
-		elif not str(l.get("carrying", "")).is_empty():
-			discarded_total += 1
+		else:
+			if not str(l.get("carrying", "")).is_empty():
+				discarded_total += 1
+			if not str(l.get("carrying_2", "")).is_empty():
+				discarded_total += 1
+			BayFreight.prune_commissioned_link(_bay_save, str(l.get("id", "")))
 	if kept.size() != links.size():
 		links = kept
 		sync_to_save()
@@ -917,6 +945,8 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null, sky_harbou
 			var tid := str(raw_l["to_id"])
 			if endpoints.has(fid) and endpoints.has(tid) and fid != tid:
 				var cargo := str(raw_l.get("carrying", ""))
+				var is_hvy := bool(raw_l.get("heavy", false))
+				var cargo2 := str(raw_l.get("carrying_2", "")) if is_hvy else ""
 				links.append({
 					"id": lid,
 					"from_id": fid,
@@ -926,10 +956,18 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null, sky_harbou
 					"flow_forward": true,
 					"haul_res": "driftwood",
 					"carrying": cargo,
+					"heavy": is_hvy,
+					"heavy_paid_site": str(raw_l.get("heavy_paid_site", "")) if is_hvy else "",
+					"upgraded_from_spool": bool(raw_l.get("upgraded_from_spool", false)) if is_hvy else false,
+					"carrying_2": cargo2,
+					"progress_2": clampf(float(raw_l.get("progress_2", 0.0)), 0.0, 1.0) if not cargo2.is_empty() else 0.0,
 					"powered_token": bool(raw_l.get("powered_token", false)) if not cargo.is_empty() else false,
+					"powered_token_2": bool(raw_l.get("powered_token_2", false)) if (is_hvy and not cargo2.is_empty()) else false,
 					"idle_reason": "",
 				})
 				if not cargo.is_empty():
+					produced_total += 1
+				if not cargo2.is_empty():
 					produced_total += 1
 				if lid.begins_with("rig_"):
 					_next_seq = maxi(_next_seq, int(lid.trim_prefix("rig_")) + 1)
@@ -943,14 +981,22 @@ func sync_to_save() -> void:
 		return
 	var arr: Array = []
 	for l in links:
-		arr.append({
+		var entry := {
 			"id": str(l["id"]),
 			"from_id": str(l["from_id"]),
 			"to_id": str(l["to_id"]),
 			"progress": float(roundi(float(l.get("progress", 0.0)) * 1000.0)) / 1000.0,
 			"carrying": str(l.get("carrying", "")),
 			"powered_token": bool(l.get("powered_token", false)) if not str(l.get("carrying", "")).is_empty() else false,
-		})
+		}
+		if bool(l.get("heavy", false)):
+			entry["heavy"] = true
+			entry["heavy_paid_site"] = str(l.get("heavy_paid_site", ""))
+			entry["upgraded_from_spool"] = bool(l.get("upgraded_from_spool", false))
+			entry["carrying_2"] = str(l.get("carrying_2", ""))
+			entry["progress_2"] = float(roundi(float(l.get("progress_2", 0.0)) * 1000.0)) / 1000.0 if not str(l.get("carrying_2", "")).is_empty() else 0.0
+			entry["powered_token_2"] = bool(l.get("powered_token_2", false)) if not str(l.get("carrying_2", "")).is_empty() else false
+		arr.append(entry)
 	_bay_save.rig_links = arr
 	var nb_out: Dictionary = {}
 	for eid in node_buffers:
@@ -1040,7 +1086,7 @@ func has_link(id_a: String, id_b: String) -> bool:
 			return true
 	return false
 
-func can_link(id_a: String, id_b: String, save, free_author := false) -> Dictionary:
+func can_link(id_a: String, id_b: String, save, free_author := false, use_heavy := false) -> Dictionary:
 	if id_a.is_empty() or id_b.is_empty() or id_a == id_b:
 		return {"ok": false, "reason": "Pick a second rigging endpoint"}
 	if not endpoints.has(id_a) or not endpoints.has(id_b):
@@ -1050,20 +1096,47 @@ func can_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 	var pa: Vector3 = endpoints[id_a]["anchor"]
 	var pb: Vector3 = endpoints[id_b]["anchor"]
 	var dist := pa.distance_to(pb)
-	var max_span := _max_span_for(id_a, id_b)
+	var max_span := _max_span_for(id_a, id_b, use_heavy)
 	if dist > max_span:
 		return {"ok": false, "reason": "Span too long (%.0f / %.0f m)" % [dist, max_span]}
-	if not free_author and (save == null or int(save.cable_spools) < 1):
-		return {"ok": false, "reason": "Need 1 Cable Spool (craft at Workbench [4])"}
+	var sag_chk := clampf(dist * 0.048, 0.45, 7.5)
+	var mid_chk := (pa + pb) * 0.5 - Vector3(0.0, sag_chk, 0.0)
+	var clr1 := NavBeacons.check_corridor_clearance(pa, mid_chk)
+	if not bool(clr1.get("ok", true)):
+		return clr1
+	var clr2 := NavBeacons.check_corridor_clearance(mid_chk, pb)
+	if not bool(clr2.get("ok", true)):
+		return clr2
+	if not free_author:
+		if use_heavy:
+			var rsite_h := BayEngineering.site_at_pos(endpoints[id_a]["pos"] as Vector3)
+			if rsite_h.is_empty():
+				rsite_h = BayEngineering.site_at_pos(endpoints[id_b]["pos"] as Vector3)
+			var avail_rc := int(BayEngineering.rack_items(save, rsite_h).get("reinforced_cable", 0)) if not rsite_h.is_empty() else (int(save.resources.get("reinforced_cable", 0)) if save != null else 0)
+			if avail_rc < 1:
+				return {"ok": false, "reason": "Need 1 Reinforced Cable locally (braid at Ropeworks Loft)"}
+		elif save == null or int(save.cable_spools) < 1:
+			return {"ok": false, "reason": "Need 1 Cable Spool (craft at Workbench [4])"}
 	return {"ok": true, "dist": dist, "reason": ""}
 
-func add_link(id_a: String, id_b: String, save, free_author := false) -> Dictionary:
+func add_link(id_a: String, id_b: String, save, free_author := false, use_heavy := false) -> Dictionary:
 	_bay_save = save
-	var chk := can_link(id_a, id_b, save, free_author)
+	var chk := can_link(id_a, id_b, save, free_author, use_heavy)
 	if not bool(chk["ok"]):
 		return chk
+	var heavy_site := ""
 	if not free_author and save != null:
-		save.cable_spools = maxi(0, int(save.cable_spools) - 1)
+		if use_heavy:
+			var rsite_h := BayEngineering.site_at_pos(endpoints[id_a]["pos"] as Vector3)
+			if rsite_h.is_empty():
+				rsite_h = BayEngineering.site_at_pos(endpoints[id_b]["pos"] as Vector3)
+			if not rsite_h.is_empty():
+				BayEngineering.debit_rack(save, rsite_h, {"reinforced_cable": 1})
+			else:
+				save.resources["reinforced_cable"] = maxi(0, int(save.resources.get("reinforced_cable", 0)) - 1)
+			heavy_site = rsite_h
+		else:
+			save.cable_spools = maxi(0, int(save.cable_spools) - 1)
 	var lid := "rig_%d" % _next_seq
 	_next_seq += 1
 	var link := {
@@ -1075,7 +1148,13 @@ func add_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 		"flow_forward": true,
 		"haul_res": "driftwood",
 		"carrying": "",
+		"heavy": use_heavy,
+		"heavy_paid_site": heavy_site,
+		"upgraded_from_spool": false,
+		"carrying_2": "",
+		"progress_2": 0.0,
 		"powered_token": false,
+		"powered_token_2": false,
 		"idle_reason": "",
 	}
 	links.append(link)
@@ -1083,6 +1162,118 @@ func add_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 	sync_to_save()
 	_rebuild_visuals()
 	return {"ok": true, "link": link}
+
+func _link_cargo_site(l: Dictionary) -> String:
+	var up_id := str(l["from_id"]) if bool(l.get("flow_forward", true)) else str(l["to_id"])
+	if endpoints.has(up_id):
+		return BayEngineering.site_at_pos(endpoints[up_id]["pos"] as Vector3)
+	return ""
+
+func link_refund_items_by_site(l: Dictionary, save) -> Dictionary:
+	var out: Dictionary = {}
+	if save == null:
+		return out
+	var csite := _link_cargo_site(l)
+	for ck in ["carrying", "carrying_2"]:
+		var carry_u := str(l.get(ck, ""))
+		if carry_u.is_empty():
+			continue
+		var rk_u := carry_u if (carry_u in ["fuel_drums", "fish_baskets"] or save.resources.has(carry_u)) else "driftwood"
+		if not out.has(csite):
+			out[csite] = {}
+		out[csite][rk_u] = int((out[csite] as Dictionary).get(rk_u, 0)) + 1
+	if bool(l.get("heavy", false)):
+		var hsite := str(l.get("heavy_paid_site", ""))
+		if not out.has(hsite):
+			out[hsite] = {}
+		out[hsite]["reinforced_cable"] = int((out[hsite] as Dictionary).get("reinforced_cable", 0)) + 1
+		if bool(l.get("upgraded_from_spool", false)):
+			out[hsite]["fittings"] = int((out[hsite] as Dictionary).get("fittings", 0)) + 1
+	return out
+
+func can_refund_link(l: Dictionary, save) -> Dictionary:
+	if save == null:
+		return {"ok": true, "reason": ""}
+	var by_site := link_refund_items_by_site(l, save)
+	for sid in by_site:
+		if not BayIndustry.can_credit_items(save, str(sid), by_site[sid] as Dictionary):
+			var sname := ("%s Staging Rack" % str(BayEngineering.site_by_id(str(sid)).get("short", str(sid)))) if not str(sid).is_empty() else "First Light stores"
+			return {"ok": false, "reason": "%s lacks space for cableway cargo/hardware refund — unload first." % sname}
+	return {"ok": true, "reason": ""}
+
+static func _site_for_eid_static(eid: String, builder) -> String:
+	if eid.begins_with("remote:"):
+		return eid.trim_prefix("remote:")
+	if builder != null and (eid.begins_with("piece:") or eid.begins_with("site:")):
+		var pid := eid.trim_prefix("piece:").trim_prefix("site:")
+		var rec: Dictionary = builder.find_piece(pid)
+		if not rec.is_empty():
+			return BayEngineering.site_at_pos(rec["pos"] as Vector3)
+	return ""
+
+static func pending_links_items_by_site(save, pid: String, builder = null) -> Dictionary:
+	var out: Dictionary = {}
+	if save == null:
+		return out
+	var target_p := "piece:" + pid
+	var target_s := "site:" + pid
+	for raw_l in save.rig_links:
+		if not (raw_l is Dictionary):
+			continue
+		var l: Dictionary = raw_l
+		var fid := str(l.get("from_id", ""))
+		var tid := str(l.get("to_id", ""))
+		if fid != target_p and tid != target_p and fid != target_s and tid != target_s:
+			continue
+		var csite := ""
+		if fid.begins_with("site:"):
+			csite = _site_for_eid_static(tid, builder)
+		elif tid.begins_with("site:"):
+			csite = _site_for_eid_static(fid, builder)
+		else:
+			csite = _site_for_eid_static(fid, builder)
+			if csite.is_empty():
+				csite = _site_for_eid_static(tid, builder)
+		for ck in ["carrying", "carrying_2"]:
+			var carry_u := str(l.get(ck, ""))
+			if carry_u.is_empty():
+				continue
+			var rk_u := carry_u if (carry_u in ["fuel_drums", "fish_baskets"] or save.resources.has(carry_u)) else "driftwood"
+			if not out.has(csite):
+				out[csite] = {}
+			out[csite][rk_u] = int((out[csite] as Dictionary).get(rk_u, 0)) + 1
+		if bool(l.get("heavy", false)):
+			var hsite := str(l.get("heavy_paid_site", ""))
+			if not out.has(hsite):
+				out[hsite] = {}
+			out[hsite]["reinforced_cable"] = int((out[hsite] as Dictionary).get("reinforced_cable", 0)) + 1
+			if bool(l.get("upgraded_from_spool", false)):
+				out[hsite]["fittings"] = int((out[hsite] as Dictionary).get("fittings", 0)) + 1
+	return out
+
+func _refund_removed_link_cargo(l: Dictionary, save, free_author: bool) -> void:
+	var csite := _link_cargo_site(l)
+	for slot_pair in [["carrying", "progress", "powered_token"], ["carrying_2", "progress_2", "powered_token_2"]]:
+		var carry_u := str(l.get(slot_pair[0], ""))
+		if carry_u.is_empty():
+			continue
+		if _link_is_powered(l) and bool(l.get(slot_pair[2], false)) and float(l.get(slot_pair[1], 0.0)) <= 0.001:
+			_refund_capstan_token(save)
+		if not free_author and save != null:
+			var rk_u := carry_u if (carry_u in ["fuel_drums", "fish_baskets"] or save.resources.has(carry_u)) else "driftwood"
+			if _credit_item_home_or_rack(rk_u, save, csite):
+				delivered_total += 1
+				delivered_counts[rk_u] = int(delivered_counts.get(rk_u, 0)) + 1
+			else:
+				discarded_total += 1
+		else:
+			discarded_total += 1
+	if not free_author and save != null and bool(l.get("heavy", false)):
+		var hsite := str(l.get("heavy_paid_site", ""))
+		_credit_item_home_or_rack("reinforced_cable", save, hsite)
+		if bool(l.get("upgraded_from_spool", false)):
+			_credit_item_home_or_rack("fittings", save, hsite)
+	BayFreight.prune_commissioned_link(save, str(l.get("id", "")))
 
 func unlink_nearest(world_pos: Vector3, reach: float, save, free_author := false) -> Dictionary:
 	var ep := nearest_endpoint(world_pos, reach)
@@ -1092,71 +1283,42 @@ func unlink_nearest(world_pos: Vector3, reach: float, save, free_author := false
 	for i in range(links.size() - 1, -1, -1):
 		var l: Dictionary = links[i]
 		if str(l["from_id"]) == eid or str(l["to_id"]) == eid:
+			if not free_author and save != null:
+				var chk_r := can_refund_link(l, save)
+				if not bool(chk_r.get("ok", true)):
+					return chk_r
 			var label := "%s <-> %s" % [
 				str(endpoints.get(str(l["from_id"]), {}).get("label", "?")),
 				str(endpoints.get(str(l["to_id"]), {}).get("label", "?")),
 			]
-			var carry_u := str(l.get("carrying", ""))
-			if not carry_u.is_empty():
-				if _link_is_powered(l) and bool(l.get("powered_token", false)) and float(l.get("progress", 0.0)) <= 0.001:
-					_refund_capstan_token(save)
-				if not free_author and save != null:
-					var rk_u := carry_u if (carry_u in ["fuel_drums", "fish_baskets"] or save.resources.has(carry_u)) else "driftwood"
-					var rsite_u := ""
-					for ep_u in [str(l["from_id"]), str(l["to_id"])]:
-						if endpoints.has(ep_u):
-							var rs_try := BayEngineering.site_at_pos(endpoints[ep_u]["pos"] as Vector3)
-							if not rs_try.is_empty():
-								rsite_u = rs_try
-								break
-					if _credit_item_home_or_rack(rk_u, save, rsite_u):
-						delivered_total += 1
-						delivered_counts[rk_u] = int(delivered_counts.get(rk_u, 0)) + 1
-					else:
-						discarded_total += 1
-				else:
-					discarded_total += 1
+			var was_heavy := bool(l.get("heavy", false))
+			var was_upg_spool := bool(l.get("upgraded_from_spool", false))
+			_refund_removed_link_cargo(l, save, free_author)
 			links.remove_at(i)
-			if not free_author and save != null:
+			if not free_author and save != null and (not was_heavy or was_upg_spool):
 				save.cable_spools = mini(999, int(save.cable_spools) + 1)
 			recompute_network()
 			sync_to_save()
 			_rebuild_visuals()
-			return {"ok": true, "label": label}
+			return {"ok": true, "label": label, "heavy": was_heavy, "upgraded_from_spool": was_upg_spool}
 	return {"ok": false, "reason": "No cable attached to %s" % str(ep["label"])}
 
 func remove_links_for_endpoint(eid: String, save, free_author := false) -> int:
 	if eid.is_empty():
 		return 0
 	var removed := 0
+	var spool_refunds := 0
 	for i in range(links.size() - 1, -1, -1):
 		var l: Dictionary = links[i]
 		if str(l["from_id"]) == eid or str(l["to_id"]) == eid:
-			var carry_r := str(l.get("carrying", ""))
-			if not carry_r.is_empty():
-				if _link_is_powered(l) and bool(l.get("powered_token", false)) and float(l.get("progress", 0.0)) <= 0.001:
-					_refund_capstan_token(save)
-				if not free_author and save != null:
-					var rk_r := carry_r if (carry_r in ["fuel_drums", "fish_baskets"] or save.resources.has(carry_r)) else "driftwood"
-					var rsite_r := ""
-					for ep_r in [str(l["from_id"]), str(l["to_id"])]:
-						if endpoints.has(ep_r):
-							var rs_try2 := BayEngineering.site_at_pos(endpoints[ep_r]["pos"] as Vector3)
-							if not rs_try2.is_empty():
-								rsite_r = rs_try2
-								break
-					if _credit_item_home_or_rack(rk_r, save, rsite_r):
-						delivered_total += 1
-						delivered_counts[rk_r] = int(delivered_counts.get(rk_r, 0)) + 1
-					else:
-						discarded_total += 1
-				else:
-					discarded_total += 1
+			_refund_removed_link_cargo(l, save, free_author)
+			if not bool(l.get("heavy", false)) or bool(l.get("upgraded_from_spool", false)):
+				spool_refunds += 1
 			links.remove_at(i)
 			removed += 1
 	if removed > 0:
-		if not free_author and save != null:
-			save.cable_spools = mini(999, int(save.cable_spools) + removed)
+		if not free_author and save != null and spool_refunds > 0:
+			save.cable_spools = mini(999, int(save.cable_spools) + spool_refunds)
 		recompute_network()
 		sync_to_save()
 		_rebuild_visuals()
@@ -1166,36 +1328,20 @@ func remove_links_for_piece(piece_id: String, save, free_author := false) -> int
 	var target_p := "piece:" + piece_id
 	var target_s := "site:" + piece_id
 	var removed := 0
+	var spool_refunds_p := 0
 	for i in range(links.size() - 1, -1, -1):
 		var l: Dictionary = links[i]
 		var fid := str(l["from_id"])
 		var tid := str(l["to_id"])
 		if fid == target_p or tid == target_p or fid == target_s or tid == target_s:
-			var carry_r := str(l.get("carrying", ""))
-			if not carry_r.is_empty():
-				if _link_is_powered(l) and bool(l.get("powered_token", false)) and float(l.get("progress", 0.0)) <= 0.001:
-					_refund_capstan_token(save)
-				if not free_author and save != null:
-					var rk_r := carry_r if (carry_r in ["fuel_drums", "fish_baskets"] or save.resources.has(carry_r)) else "driftwood"
-					var rsite_r := ""
-					for ep_r in [str(l["from_id"]), str(l["to_id"])]:
-						if endpoints.has(ep_r):
-							var rs_try2 := BayEngineering.site_at_pos(endpoints[ep_r]["pos"] as Vector3)
-							if not rs_try2.is_empty():
-								rsite_r = rs_try2
-								break
-					if _credit_item_home_or_rack(rk_r, save, rsite_r):
-						delivered_total += 1
-						delivered_counts[rk_r] = int(delivered_counts.get(rk_r, 0)) + 1
-					else:
-						discarded_total += 1
-				else:
-					discarded_total += 1
+			_refund_removed_link_cargo(l, save, free_author)
+			if not bool(l.get("heavy", false)) or bool(l.get("upgraded_from_spool", false)):
+				spool_refunds_p += 1
 			links.remove_at(i)
 			removed += 1
 	if removed > 0:
-		if not free_author and save != null:
-			save.cable_spools = mini(999, int(save.cable_spools) + removed)
+		if not free_author and save != null and spool_refunds_p > 0:
+			save.cable_spools = mini(999, int(save.cable_spools) + spool_refunds_p)
 		recompute_network()
 		sync_to_save()
 		_rebuild_visuals()
@@ -1205,17 +1351,19 @@ func _crane_has_swing_sink(cid: String) -> bool:
 	if not endpoints.has(cid):
 		return false
 	var cep: Dictionary = endpoints[cid]
-	if str(cep.get("kit_id", "")) != "crane_davit" or str(cep.get("role", "")) != "relay":
+	var ckid := str(cep.get("kit_id", ""))
+	if not _is_crane_kit(ckid) or str(cep.get("role", "")) != "relay":
 		return false
 	var cpos: Vector3 = cep["pos"]
+	var reach_c := _crane_reach_for(ckid)
 	for tid in endpoints:
 		if tid == cid:
 			continue
 		var tep: Dictionary = endpoints[tid]
 		var tr := str(tep.get("role", ""))
-		if tr == "site" or tr == "depot":
+		if tr == "site" or tr == "depot" or (ckid == "heavy_gantry_crane" and str(tep.get("kit_id", "")) == "funicular_station"):
 			var tp: Vector3 = tep["pos"]
-			if absf(tp.y - cpos.y) <= 5.5 and Vector2(tp.x - cpos.x, tp.z - cpos.z).length() <= CRANE_SWING_RADIUS_M:
+			if absf(tp.y - cpos.y) <= 6.5 and Vector2(tp.x - cpos.x, tp.z - cpos.z).length() <= reach_c:
 				return true
 	return false
 
@@ -1255,7 +1403,7 @@ func recompute_network() -> void:
 		if not adj.has(v): adj[v] = []
 		(adj[u] as Array).append(v)
 		(adj[v] as Array).append(u)
-		if not str(l.get("carrying", "")).is_empty():
+		if not str(l.get("carrying", "")).is_empty() or not str(l.get("carrying_2", "")).is_empty():
 			cargo_nodes[u] = true
 
 	var seen: Dictionary = {}
@@ -1269,6 +1417,7 @@ func recompute_network() -> void:
 		var sources: Array = []
 		var depots: Array = []
 		var stations: Array = []
+		var funiculars: Array = []
 		var qi := 0
 		while qi < q.size():
 			var cur: String = str(q[qi])
@@ -1280,6 +1429,8 @@ func recompute_network() -> void:
 				sources.append(cur)
 			elif role == "depot" or role == "site" or _crane_has_swing_sink(cur):
 				depots.append(cur)
+			elif str(ep.get("kit_id", "")) == "funicular_station" and _bay_save != null and not BayFreight.incline_for_piece(str(ep.get("piece_id", "")), _bay_save).is_empty():
+				funiculars.append(cur)
 			if BayIndustry.is_station_kit(str(ep.get("kit_id", ""))):
 				stations.append(cur)
 			for nb in adj.get(cur, []):
@@ -1290,6 +1441,30 @@ func recompute_network() -> void:
 		var eff_sources := sources.duplicate()
 		var eff_depots := depots.duplicate()
 		var station_chain := false
+		if not funiculars.is_empty():
+			if eff_sources.is_empty() and not eff_depots.is_empty():
+				for fn in funiculars:
+					eff_sources.append(fn)
+			elif eff_depots.is_empty() and not eff_sources.is_empty():
+				for fn in funiculars:
+					eff_depots.append(fn)
+			elif eff_sources.is_empty() and eff_depots.is_empty() and not stations.is_empty():
+				var vein_fed := false
+				for fn in funiculars:
+					var fpid := str(endpoints.get(str(fn), {}).get("piece_id", ""))
+					if BayFreight.incline_has_source_vein(fpid, _bay_save, _bay_builder, self):
+						vein_fed = true
+						break
+				if vein_fed:
+					for fn in funiculars:
+						eff_sources.append(fn)
+					for st_f in stations:
+						eff_depots.append(st_f)
+				else:
+					for st_f in stations:
+						eff_sources.append(st_f)
+					for fn in funiculars:
+						eff_depots.append(fn)
 		if not stations.is_empty():
 			if eff_sources.is_empty() and not eff_depots.is_empty():
 				for st_n in stations:
@@ -1410,6 +1585,9 @@ func _bfs_distances(seeds: Array, adj: Dictionary) -> Dictionary:
 				q.append(v)
 	return dist
 
+func rebuild_visuals() -> void:
+	_rebuild_visuals()
+
 func _rebuild_visuals() -> void:
 	if _visual_root == null:
 		return
@@ -1431,11 +1609,12 @@ func _rebuild_visuals() -> void:
 		root.name = "RigCable_" + str(l["id"])
 		_visual_root.add_child(root)
 
+		var is_heavy_l := bool(l.get("heavy", false))
 		var segs: Array[MeshInstance3D] = []
 		for _s in ROPE_SEGMENTS:
 			var sm := MeshInstance3D.new()
 			sm.mesh = _cyl_mesh
-			sm.material_override = _rope_mat
+			sm.material_override = _heavy_rope_mat if is_heavy_l else _rope_mat
 			root.add_child(sm)
 			segs.append(sm)
 
@@ -1477,12 +1656,30 @@ func _rebuild_visuals() -> void:
 		crate.visible = active_b
 		root.add_child(crate)
 
+		var crate2: Node3D = null
+		if is_heavy_l:
+			crate2 = Node3D.new()
+			crate2.name = "CableTrolleyMount2"
+			var t2_glb := KitVisuals.build_hero_prop("cable_trolley")
+			if t2_glb != null:
+				crate2.add_child(t2_glb)
+			else:
+				var c2_box := MeshInstance3D.new()
+				c2_box.mesh = _crate_mesh
+				c2_box.material_override = _brass_mat
+				c2_box.position = Vector3(0.0, -0.52, 0.0)
+				crate2.add_child(c2_box)
+			crate2.visible = false
+			root.add_child(crate2)
+
 		_link_nodes[str(l["id"])] = {
 			"root": root,
 			"segs": segs,
 			"pulleys": pulleys,
 			"lanterns": lanterns,
 			"crate": crate,
+			"crate_2": crate2,
+			"heavy": is_heavy_l,
 			"p0": p0,
 			"p1": p1,
 			"sag": sag,
@@ -1621,12 +1818,15 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			continue
 		var hp_r := float(cep.get("hp_ratio", 1.0))
 		var dmg_m := 0.5 if hp_r < 0.5 else 1.0
+		var ckid_s := str(cep.get("kit_id", ""))
+		var reach_c := _crane_reach_for(ckid_s)
+		var crane_spd_m := _crane_speed_for(ckid_s)
 		var staff_m := 1.0 + float(stationed_map.get(cid, 0.0))
 		var shelter_m := _endpoint_shelter_method(cid, builder)
 		var rain_m := 1.0 if (not raining or not shelter_m.is_empty()) else RAIN_EXPOSED_SPEED_MULT
 		var sl := str(cs.get("suspended_load", ""))
 
-		# Find best nearby site (prioritised!) or unlinked depot within slewing radius
+		# Find best nearby site (prioritised!), unlinked depot, or (for Heavy Gantry) funicular transfer station within reach!
 		var best_target := ""
 		var best_target_score := -1.0
 		var skip_depot := _has_active_outgoing_depot_link(cid)
@@ -1635,15 +1835,16 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 				continue
 			var tep: Dictionary = endpoints[tid]
 			var tr := str(tep.get("role", ""))
-			if tr != "site" and (tr != "depot" or skip_depot):
+			var is_gantry_funic := (ckid_s == "heavy_gantry_crane" and str(tep.get("kit_id", "")) == "funicular_station")
+			if tr != "site" and (tr != "depot" or skip_depot) and not is_gantry_funic:
 				continue
 			var tpos: Vector3 = tep["pos"]
-			if absf(tpos.y - cpos.y) > 5.5:
+			if absf(tpos.y - cpos.y) > 6.5:
 				continue
 			var d := Vector2(tpos.x - cpos.x, tpos.z - cpos.z).length()
-			if d > CRANE_SWING_RADIUS_M:
+			if d > reach_c:
 				continue
-			var sc := (200.0 if tr == "site" else 100.0) - d
+			var sc := (200.0 if tr == "site" else (100.0 if tr == "depot" else 70.0)) - d
 			if sc > best_target_score:
 				best_target_score = sc
 				best_target = tid
@@ -1658,7 +1859,7 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not own_buf.is_empty():
 				pick_src = cid
 			else:
-				var best_sd := CRANE_SWING_RADIUS_M
+				var best_sd := reach_c
 				for sid in endpoints:
 					if sid == cid or sid == best_target:
 						continue
@@ -1670,7 +1871,7 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 					if sbuf.is_empty():
 						continue
 					var sp: Vector3 = sep["pos"]
-					if absf(sp.y - cpos.y) > 5.5:
+					if absf(sp.y - cpos.y) > 6.5:
 						continue
 					var sd := Vector2(sp.x - cpos.x, sp.z - cpos.z).length()
 					if sd < best_sd:
@@ -1700,8 +1901,8 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 				var cap_m := float(c_pw.get("speed_mult", 1.0)) if (c_net_conn and c_net_running) else (1.0 if is_pw_c else HAND_CRANK_SPEED_MULT)
 				if not is_pw_c and not c_net_conn:
 					_last_hand_crank_cranes += 1
-				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m * cap_m))
-				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m * rain_m * cap_m) / CRANE_CYCLE_SECONDS
+				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m * cap_m * crane_spd_m))
+				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m * rain_m * cap_m * crane_spd_m) / CRANE_CYCLE_SECONDS
 				if next_sp >= 1.0:
 					var tep: Dictionary = endpoints[tid]
 					var tr := str(tep.get("role", ""))
@@ -1725,6 +1926,19 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 						else:
 							cs["swing_progress"] = 1.0
 							cs["status"] = "PAD FULL · HOOK HELD"
+							held_count += 1
+					elif tr == "relay":
+						var tbuf: Array = node_buffers.get(tid, [])
+						if tbuf.size() < NODE_BUFFER_CAP:
+							tbuf.append(sl)
+							node_buffers[tid] = tbuf
+							cs["suspended_load"] = ""
+							cs["swing_progress"] = 0.0
+							cs["powered_token"] = false
+							cs["status"] = "DELIVERED"
+						else:
+							cs["swing_progress"] = 1.0
+							cs["status"] = "BUFFER FULL · HOOK HELD"
 							held_count += 1
 				else:
 					cs["swing_progress"] = next_sp
@@ -1808,25 +2022,31 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				var eid := str(l[k])
 				if str(endpoints.get(eid, {}).get("role", "")) == "source":
 					connected_sources[eid] = true
-	# Sources within direct slewing crane reach of a crane that services a nearby site/depot also feed the crane!
+	# Sources within direct slewing crane reach of a crane that services a nearby site/depot/funicular also feed the crane!
 	for cid in crane_states:
 		if not endpoints.has(cid):
 			continue
-		var cpos: Vector3 = endpoints[cid]["pos"]
+		var cep_st: Dictionary = endpoints[cid]
+		var ckid_st := str(cep_st.get("kit_id", ""))
+		var reach_st := _crane_reach_for(ckid_st)
+		var dy_st := 6.5 if ckid_st == "heavy_gantry_crane" else 5.5
+		var cpos: Vector3 = cep_st["pos"]
 		var has_dst := false
 		for tid in endpoints:
 			if tid == cid: continue
-			var tr := str(endpoints[tid].get("role", ""))
-			if tr == "site" or (tr == "depot" and not _has_active_outgoing_depot_link(cid)):
-				var tpos_c: Vector3 = endpoints[tid]["pos"]
-				if absf(tpos_c.y - cpos.y) <= 5.5 and Vector2(tpos_c.x - cpos.x, tpos_c.z - cpos.z).length() <= CRANE_SWING_RADIUS_M:
+			var tep_st: Dictionary = endpoints[tid]
+			var tr := str(tep_st.get("role", ""))
+			var is_gf_st := (ckid_st == "heavy_gantry_crane" and str(tep_st.get("kit_id", "")) == "funicular_station")
+			if tr == "site" or (tr == "depot" and not _has_active_outgoing_depot_link(cid)) or is_gf_st:
+				var tpos_c: Vector3 = tep_st["pos"]
+				if absf(tpos_c.y - cpos.y) <= dy_st and Vector2(tpos_c.x - cpos.x, tpos_c.z - cpos.z).length() <= reach_st:
 					has_dst = true
 					break
 		if has_dst:
 			for sid in endpoints:
 				if str(endpoints[sid].get("role", "")) == "source":
 					var spos_c: Vector3 = endpoints[sid]["pos"]
-					if absf(spos_c.y - cpos.y) <= 5.5 and Vector2(spos_c.x - cpos.x, spos_c.z - cpos.z).length() <= CRANE_SWING_RADIUS_M:
+					if absf(spos_c.y - cpos.y) <= dy_st and Vector2(spos_c.x - cpos.x, spos_c.z - cpos.z).length() <= reach_st:
 						connected_sources[sid] = true
 
 	# 1. Connected Sources extract 1 real finite unit at a time into local buffers (ZERO duplicate yield!)
@@ -1851,6 +2071,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				buf.append(pulled)
 				produced_total += 1
 				node_buffers[sid] = buf
+				if str(sid).begins_with("remote:"):
+					remote_deposit_dirty = true
 			else:
 				t_s = cad
 		source_timers[sid] = t_s
@@ -2040,6 +2262,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				elif not dn_is_depot and dn_buf.size() >= dn_cap:
 					l["status"] = "PAD FULL" if dn_is_site else "BUFFER FULL"
 					buffer_full_count += 1
+				elif bool(l.get("heavy", false)) and not str(l.get("carrying_2", "")).is_empty():
+					l["status"] = "HAULING"
 				else:
 					l["status"] = "STARVED"
 					starved_count += 1
@@ -2083,13 +2307,16 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					exposed_rain_links += 1
 					if not is_dmg_slow:
 						l["status"] = "WET (68%)"
-				var eff_mult := maxf(0.25, speed_mult) * (1.0 + staff_bonus) * powered_boost * dmg_mult * rain_link_m
+				var is_heavy_l := bool(l.get("heavy", false))
+				var heavy_boost := BayFreight.HEAVY_LINK_SPEED_MULT if is_heavy_l else 1.0
+				var eff_mult := maxf(0.25, speed_mult) * (1.0 + staff_bonus) * powered_boost * dmg_mult * rain_link_m * heavy_boost
 				var span_s := span_seconds(l)
 				var next_p := float(l.get("progress", 0.0)) + (dt * eff_mult) / span_s
 				if next_p >= 1.0:
 					if dn_is_depot:
 						_deposit_at_depot(carry, dn_ep, save, clock)
 						BayEngineering.on_real_logistics_delivery(save, l, builder)
+						BayFreight.mark_link_commissioned(save, lid)
 						if raining and not link_shelter.is_empty():
 							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Depot"))})
 						l["carrying"] = ""
@@ -2099,6 +2326,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 						var s_res := _deliver_to_site_or_pad(carry, dn_id, dn_ep, save, clock, builder)
 						if bool(s_res.get("ok", false)):
 							BayEngineering.on_real_logistics_delivery(save, l, builder)
+							BayFreight.mark_link_commissioned(save, lid)
 							if raining and not link_shelter.is_empty():
 								rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Site"))})
 							l["carrying"] = ""
@@ -2112,6 +2340,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 						dn_buf.append(carry)
 						node_buffers[dn_id] = dn_buf
 						BayEngineering.on_real_logistics_delivery(save, l, builder)
+						BayFreight.mark_link_commissioned(save, lid)
 						if raining and not link_shelter.is_empty():
 							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Relay"))})
 						l["carrying"] = ""
@@ -2123,6 +2352,107 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 						buffer_full_count += 1
 				else:
 					l["progress"] = next_p
+			# Heavy Reinforced Cableway: 2nd staggered trolley runs independently (full rain/dry-hook/power/fallback parity!)
+			if bool(l.get("heavy", false)) and not quieted_eids.has(up_id) and not quieted_eids.has(dn_id) and not (net_pw_conn and net_pw_mode in ["jammed", "unpowered"]):
+				var carry2 := str(l.get("carrying_2", ""))
+				if carry2.is_empty() and not str(l.get("carrying", "")).is_empty() and float(l.get("progress", 0.0)) >= 0.45 and not up_buf.is_empty() and dn_can_accept:
+					var up_is_st_h := BayIndustry.is_station_kit(str(up_ep.get("kit_id", "")))
+					var up_ins_h: Dictionary = (_station_recipe_spec(up_id).get("inputs", {}) as Dictionary) if up_is_st_h else {}
+					var dn_is_st_h := BayIndustry.is_station_kit(str(dn_ep.get("kit_id", "")))
+					var dn_ins_h: Dictionary = (_station_recipe_spec(dn_id).get("inputs", {}) as Dictionary) if dn_is_st_h else {}
+					for bi2 in up_buf.size():
+						var cb2 := str(up_buf[bi2])
+						if up_is_st_h and up_ins_h.has(cb2):
+							continue
+						if dn_is_st_h and not dn_ins_h.has(cb2):
+							continue
+						carry2 = cb2
+						up_buf.remove_at(bi2)
+						l["carrying_2"] = carry2
+						l["progress_2"] = 0.0
+						l["powered_token_2"] = false if net_pw_conn else (_consume_capstan_token(save) if link_is_powered else false)
+						break
+				elif not carry2.is_empty():
+					var up_hp2: float = float(up_ep.get("hp_ratio", 1.0))
+					var dn_hp2: float = float(dn_ep.get("hp_ratio", 1.0))
+					var is_dmg2: bool = (up_hp2 < 0.5 or dn_hp2 < 0.5)
+					var dmg2: float = 0.5 if is_dmg2 else 1.0
+					var has_tok2 := bool(l.get("powered_token_2", false))
+					var pw2 := 1.0
+					if net_pw_conn:
+						pw2 = maxf(0.60, net_pw_spd * 1.20) if net_pw_mode == "powered" else (maxf(0.35, net_pw_spd) if net_pw_mode == "overload" else HAND_CRANK_SPEED_MULT)
+					elif link_is_powered:
+						if has_tok2:
+							pw2 = 1.35
+						else:
+							pw2 = HAND_CRANK_SPEED_MULT
+							if not hauling_now:
+								hand_crank_links += 1
+					var up_sh2 := _endpoint_shelter_method(up_id, builder)
+					var dn_sh2 := _endpoint_shelter_method(dn_id, builder)
+					var link_sh2 := "cliff_lift" if (up_sh2 == "cliff_lift" or dn_sh2 == "cliff_lift") else (dn_sh2 if not dn_sh2.is_empty() else up_sh2)
+					var rain2_m := 1.0
+					if raining and link_sh2.is_empty():
+						rain2_m = RAIN_EXPOSED_SPEED_MULT
+						if not hauling_now:
+							exposed_rain_links += 1
+					if not hauling_now:
+						if is_dmg2:
+							damaged_links += 1
+							l["status"] = "DAMAGED (50%)"
+						elif net_pw_conn and net_pw_mode in ["manual", "overload"]:
+							l["status"] = net_pw_status
+						elif not net_pw_conn and link_is_powered and not has_tok2:
+							l["status"] = "HAND CRANK (NO FUEL)"
+						elif raining and link_sh2.is_empty():
+							l["status"] = "WET (68%)"
+						else:
+							l["status"] = "HAULING"
+					var staff2 := maxf(float(stationed_map.get(up_id, 0.0)), float(stationed_map.get(dn_id, 0.0)))
+					var eff2 := maxf(0.25, speed_mult) * (1.0 + staff2) * pw2 * dmg2 * rain2_m * BayFreight.HEAVY_LINK_SPEED_MULT
+					var np2 := float(l.get("progress_2", 0.0)) + (dt * eff2) / span_seconds(l)
+					if np2 >= 1.0:
+						if dn_is_depot:
+							_deposit_at_depot(carry2, dn_ep, save, clock)
+							BayEngineering.on_real_logistics_delivery(save, l, builder)
+							BayFreight.mark_link_commissioned(save, lid)
+							if raining and not link_sh2.is_empty():
+								rain_transfer_events.append({"method": link_sh2, "mat": carry2, "label": str(dn_ep.get("label", "Depot"))})
+							l["carrying_2"] = ""
+							l["progress_2"] = 0.0
+							l["powered_token_2"] = false
+						elif dn_is_site:
+							var sr2 := _deliver_to_site_or_pad(carry2, dn_id, dn_ep, save, clock, builder)
+							if bool(sr2.get("ok", false)):
+								BayEngineering.on_real_logistics_delivery(save, l, builder)
+								BayFreight.mark_link_commissioned(save, lid)
+								if raining and not link_sh2.is_empty():
+									rain_transfer_events.append({"method": link_sh2, "mat": carry2, "label": str(dn_ep.get("label", "Site"))})
+								l["carrying_2"] = ""
+								l["progress_2"] = 0.0
+								l["powered_token_2"] = false
+							else:
+								l["progress_2"] = 0.99
+								if not hauling_now:
+									l["status"] = "PAD FULL"
+									buffer_full_count += 1
+						elif dn_buf.size() < dn_cap:
+							dn_buf.append(carry2)
+							node_buffers[dn_id] = dn_buf
+							BayEngineering.on_real_logistics_delivery(save, l, builder)
+							BayFreight.mark_link_commissioned(save, lid)
+							if raining and not link_sh2.is_empty():
+								rain_transfer_events.append({"method": link_sh2, "mat": carry2, "label": str(dn_ep.get("label", "Relay"))})
+							l["carrying_2"] = ""
+							l["progress_2"] = 0.0
+							l["powered_token_2"] = false
+						else:
+							l["progress_2"] = 0.99
+							if not hauling_now:
+								l["status"] = "BUFFER FULL"
+								buffer_full_count += 1
+					else:
+						l["progress_2"] = np2
 		else:
 			l["status"] = "IDLE"
 			idle_count += 1
@@ -2135,15 +2465,19 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			var p1: Vector3 = vn["p1"]
 			var sag: float = vn["sag"]
 			var segs: Array = vn["segs"]
+			var is_hvy_v := bool(vn.get("heavy", false))
 			for i in ROPE_SEGMENTS:
 				var t0 := float(i) / float(ROPE_SEGMENTS)
 				var t1 := float(i + 1) / float(ROPE_SEGMENTS)
 				_place_span(segs[i], _curve_point(p0, p1, sag, t0, clock), _curve_point(p0, p1, sag, t1, clock))
+				if is_hvy_v and (segs[i] as MeshInstance3D).visible:
+					var hs := (segs[i] as MeshInstance3D).scale
+					(segs[i] as MeshInstance3D).scale = Vector3(1.65, hs.y, 1.65)
 			for p in vn["pulleys"]:
 				var pm: MeshInstance3D = p
 				pm.look_at(p1 if p == vn["pulleys"][0] else p0, Vector3.UP)
-				if hauling_now:
-					pm.rotate_object_local(Vector3.RIGHT, clock * 3.4)
+				if hauling_now or not str(l.get("carrying_2", "")).is_empty():
+					pm.rotate_object_local(Vector3.RIGHT, clock * (4.6 if is_hvy_v else 3.4))
 			var is_dmg_link: bool = (str(l.get("status", "")) == "DAMAGED (50%)")
 			var is_quiet_link: bool = str(l.get("status", "")).begins_with("QUIETED")
 			var lcol_mat := _active_lamp_mat if (is_active and not is_dmg_link and not is_quiet_link) else _idle_lamp_mat
@@ -2158,6 +2492,16 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					u = 1.0 - u
 				crate.position = _curve_point(p0, p1, sag, u, clock)
 				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
+			var crate2 = vn.get("crate_2")
+			if crate2 is Node3D:
+				var has_c2 := not str(l.get("carrying_2", "")).is_empty()
+				(crate2 as Node3D).visible = has_c2
+				if has_c2:
+					var u2 := float(l.get("progress_2", 0.0))
+					if not bool(l.get("flow_forward", true)):
+						u2 = 1.0 - u2
+					(crate2 as Node3D).position = _curve_point(p0, p1, sag, u2, clock)
+					(crate2 as Node3D).rotation = Vector3(sin(clock * 2.2 + 1.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9 + 1.2) * 0.06)
 
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!
 	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity, quieted_eids, power_net)
@@ -2187,6 +2531,22 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	var live_sources := 0
 	for sid in connected_sources:
 		if source_remaining_units(str(sid), save) > 0:
+			live_sources += 1
+	# Also count active multi-modal feeders (funicular terminals & producing industrial stations) on live outgoing links!
+	var counted_feeders: Dictionary = {}
+	for l_f in links:
+		if not bool((l_f as Dictionary).get("active", false)):
+			continue
+		var up_f := str(l_f["from_id"]) if bool(l_f.get("flow_forward", true)) else str(l_f["to_id"])
+		if counted_feeders.has(up_f) or connected_sources.has(up_f):
+			continue
+		var fep: Dictionary = endpoints.get(up_f, {})
+		var fkid := str(fep.get("kit_id", ""))
+		if fkid == "funicular_station" and save != null and not BayFreight.incline_for_piece(str(fep.get("piece_id", "")), save).is_empty():
+			counted_feeders[up_f] = true
+			live_sources += 1
+		elif BayIndustry.is_station_kit(fkid) and not (node_buffers.get(up_f, []) as Array).is_empty():
+			counted_feeders[up_f] = true
 			live_sources += 1
 	var rate_pm := roundi(float(live_sources) * (60.0 / SOURCE_CADENCE_S) * maxf(0.25, speed_mult))
 	var pad_full_cranes := 0

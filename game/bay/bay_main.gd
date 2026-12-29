@@ -51,6 +51,7 @@ const BayCivic = preload("res://game/bay/bay_civic.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
+const BayFreight = preload("res://game/bay/bay_freight.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
@@ -81,6 +82,7 @@ const STEP_ASHORE_SPEED := 3.2
 const TRADE_DOCK_SPEED := 6.0
 const REGIONAL_CARGO_KG := 80.0
 const AUTOSAVE_SECONDS := 8.0
+const UI_KEY_HEAVY_UPGRADE := KEY_R | KEY_MASK_SHIFT
 
 var save := BaySave.new()
 var save_path := BaySave.DEFAULT_PATH
@@ -156,6 +158,8 @@ var power_net: BayPower
 var _power_summary := {}
 var industry: BayIndustry
 var _industry_summary := {}
+var freight: BayFreight
+var _freight_summary := {}
 var map_panel: BayMapPanel
 var visitor_open := false
 var hub_open := false
@@ -518,6 +522,10 @@ func _make_world() -> void:
 	industry.name = "BayIndustry"
 	add_child(industry)
 	industry.setup(npr)
+	freight = BayFreight.new()
+	freight.name = "BayFreight"
+	add_child(freight)
+	freight.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -901,6 +909,10 @@ func _start_session(args: PackedStringArray) -> void:
 	if industry != null:
 		industry.step(0.0, save, bay_builder, power_net, logistics)
 		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	if settings_panel != null:
@@ -2253,6 +2265,12 @@ func _hook_interacts_with_endpoint(workbench: Dictionary) -> bool:
 		return false
 	if sky_harbour != null and sky_harbour.near_ground_pad(pilot_walk.pos, bay_builder, 5.8, save) and BaySkyHarbour.pad_crate_count(save) > 0:
 		return false
+	if freight != null and not freight.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6).is_empty():
+		return false
+	if industry != null and not industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6).is_empty():
+		return false
+	if power_net != null and not power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6).is_empty():
+		return false
 	return true
 
 func _unload_skiff_cargo() -> int:
@@ -3290,6 +3308,10 @@ func _try_stake_active_piece() -> bool:
 	if industry != null:
 		industry.step(0.0, save, bay_builder, power_net, logistics)
 		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3473,6 +3495,10 @@ func _try_place_active_piece() -> bool:
 	if industry != null:
 		industry.step(0.0, save, bay_builder, power_net, logistics)
 		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	_refresh_socket_markers()
@@ -3501,8 +3527,10 @@ func _try_deconstruct_nearest() -> bool:
 	var pid_dec := str(rec["id"])
 	var was_staged := (str(rec.get("state", "complete")) == "staged")
 	var site_eid := "site:" + pid_dec
-	# Validate structural support BEFORE reclaiming any buffered/suspended cargo!
-	var chk_dec: Dictionary = bay_builder.can_deconstruct(pid_dec, save, town_author)
+	# Sync live logistics into save & validate structural support + combined rack capacity BEFORE any mutation!
+	if logistics != null:
+		logistics.sync_to_save()
+	var chk_dec: Dictionary = bay_builder.can_deconstruct(pid_dec, save, town_author, logistics)
 	if not bool(chk_dec.get("ok", false)):
 		audio_cues.sound("radio_click")
 		flash(str(chk_dec.get("reason", "Cannot deconstruct load-bearing structure.")))
@@ -3512,12 +3540,17 @@ func _try_deconstruct_nearest() -> bool:
 		logistics.reclaim_piece_cargo(pid_dec, save)
 		if was_last_mast:
 			logistics.reclaim_endpoint_cargo("mast_pad:first_light", save)
-	var res := bay_builder.deconstruct_piece(pid_dec, save, not town_author, town_author)
+	var pos_dec: Vector3 = rec["pos"]
+	if freight != null:
+		freight.on_piece_removed(pid_dec, save, bay_builder, logistics, pos_dec, not town_author)
+	var res := bay_builder.deconstruct_piece(pid_dec, save, not town_author, town_author, logistics)
 	if res.is_empty() or bool(res.get("blocked", false)):
 		if bool(res.get("blocked", false)):
 			audio_cues.sound("radio_click")
 			flash(str(res.get("reason", "Cannot deconstruct right now.")))
 		return false
+	if freight != null:
+		_freight_summary = freight.hud_summary(save)
 	if save != null and save.civic_state is Dictionary and str((save.civic_state as Dictionary).get("quieted_piece_id", "")) == pid_dec:
 		(save.civic_state as Dictionary)["quieted_piece_id"] = ""
 		(save.civic_state as Dictionary)["quieted_label"] = ""
@@ -3543,6 +3576,10 @@ func _try_deconstruct_nearest() -> bool:
 	if industry != null:
 		industry.step(0.0, save, bay_builder, power_net, logistics)
 		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3573,7 +3610,7 @@ func _try_claim_outpost_at(pos: Vector3, reach: float) -> bool:
 		return true
 	return false
 
-func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float) -> bool:
+func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float, shift_held := false) -> bool:
 	if logistics == null:
 		return false
 	var ep: Dictionary = logistics.nearest_endpoint(pos, reach, v_tol)
@@ -3587,16 +3624,53 @@ func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float) -> bool:
 		return false
 	var eid := str(ep["id"])
 	if rig_anchor_id.is_empty():
+		if mode == "foot" and (shift_held or Input.is_key_pressed(KEY_SHIFT)):
+			for l_up in logistics.links:
+				if (str(l_up["from_id"]) == eid or str(l_up["to_id"]) == eid) and not bool(l_up.get("heavy", false)):
+					var hres := BayFreight.upgrade_link_heavy(str(l_up["id"]), save, logistics, pos)
+					flash(str(hres.get("msg", hres.get("reason", ""))))
+					audio_cues.sound("mooring" if bool(hres.get("ok", false)) else "radio_click")
+					if bool(hres.get("ok", false)):
+						if engineering != null:
+							engineering.sync_from_save(save)
+						_save_now()
+					return bool(hres.get("ok", false))
 		rig_anchor_id = eid
 		if mode == "foot":
 			pilot_walk.set_tool_slot(1)
 		audio_cues.sound("radio_click")
-		flash("Anchored cable at %s — go to Pylon, Lift, Warehouse, or Workbench and press R/F." % str(ep["label"]))
+		flash("Anchored cable at %s — go to Pylon, Funicular, Lift, Warehouse, or Workbench and press R/F." % str(ep["label"]))
 		return true
 	if rig_anchor_id == eid:
 		rig_anchor_id = ""
 		audio_cues.sound("radio_click")
 		flash("Cancelled cable anchor at %s." % str(ep["label"]))
+		return false
+	# Sprint MA-4: Linking two Funicular Terminals lays a physical Inclined Rail Funicular!
+	var ep_from: Dictionary = logistics.endpoints.get(rig_anchor_id, {})
+	if freight != null and str(ep_from.get("kit_id", "")) == "funicular_station" and str(ep.get("kit_id", "")) == "funicular_station":
+		var pid_a := str(ep_from.get("piece_id", ""))
+		var pid_b := str(ep.get("piece_id", ""))
+		var inc_res := freight.add_incline(pid_a, pid_b, save, bay_builder, pos, town_author)
+		if bool(inc_res.get("ok", false)):
+			rig_anchor_id = ""
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
+			freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+			_freight_summary = freight.hud_summary(save)
+			if logistics != null:
+				logistics.recompute_network()
+				logistics.rebuild_visuals()
+				_logistics_summary = logistics.hud_summary()
+			if engineering != null:
+				engineering.sync_from_save(save)
+			audio_cues.sound("mooring")
+			flash(str(inc_res.get("msg", "Laid Funicular Rail Incline!")))
+			_save_now()
+			return true
+		flash(str(inc_res.get("reason", "Cannot lay funicular incline here.")))
+		audio_cues.sound("radio_click")
 		return false
 	var res: Dictionary = logistics.add_link(rig_anchor_id, eid, save, town_author)
 	if bool(res.get("ok", false)):
@@ -3669,10 +3743,10 @@ func _try_stamp_proven_blueprint(staged := false) -> bool:
 		return true
 	return false
 
-func _try_rig_interact() -> bool:
+func _try_rig_interact(shift_held := false) -> bool:
 	if pilot_walk.travel_state != "ground":
 		return false
-	return _try_rig_interact_at(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, 4.8)
+	return _try_rig_interact_at(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, 4.8, shift_held)
 
 func _try_rig_unlink() -> bool:
 	if logistics == null or pilot_walk.travel_state != "ground":
@@ -3680,10 +3754,16 @@ func _try_rig_unlink() -> bool:
 	var res: Dictionary = logistics.unlink_nearest(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, save, town_author)
 	if bool(res.get("ok", false)):
 		_logistics_summary = logistics.hud_summary()
+		if engineering != null:
+			engineering.sync_from_save(save)
 		audio_cues.sound("radio_click")
-		flash("Unlinked cableway %s (Cable Spool refunded)." % str(res.get("label", "")))
+		var ref_tag := "Heavy Reinforced Cable + Fittings + Spool refunded" if (bool(res.get("heavy", false)) and bool(res.get("upgraded_from_spool", false))) else ("Reinforced Cable refunded" if bool(res.get("heavy", false)) else "Cable Spool refunded")
+		flash("Unlinked cableway %s (%s)." % [str(res.get("label", "")), ref_tag])
 		_save_now()
 		return true
+	if not str(res.get("reason", "")).is_empty():
+		flash(str(res.get("reason", "")))
+		audio_cues.sound("radio_click")
 	return false
 
 func _nearest_cliff_lift(reach := 5.2) -> Dictionary:
@@ -3906,8 +3986,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			pilot_walk.set_tool_slot(2)
 		elif pressed.has(KEY_Q):
 			pilot_walk.cycle_tool(1)
-		elif pressed.has(KEY_R):
-			_try_rig_interact()
+		elif pressed.has(KEY_R) or pressed.has(UI_KEY_HEAVY_UPGRADE):
+			var keys_f: Dictionary = input.get("keys", {})
+			_try_rig_interact(pressed.has(UI_KEY_HEAVY_UPGRADE) or bool(keys_f.get(KEY_SHIFT, false)))
 			return
 		elif pressed.has(KEY_C) and industry != null and pilot_walk.travel_state == "ground":
 			var ind_c := industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6)
@@ -4093,11 +4174,22 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						flash(str(ret_cr.get("msg", "Retrieved crane load.")))
 						_save_now()
 						return
-			if (power_net != null or industry != null) and pilot_walk.travel_state == "ground":
+			if (power_net != null or industry != null or freight != null) and pilot_walk.travel_state == "ground":
 				var pw_pr := power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if power_net != null else {}
 				var ind_pr := industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if industry != null else {}
-				var pick_ind := (not ind_pr.is_empty()) and (pw_pr.is_empty() or float(ind_pr.get("score", 99.0)) < float(pw_pr.get("score", 99.0)))
-				if pick_ind:
+				var fr_pr := freight.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if freight != null else {}
+				var best_kind := ""
+				var best_sc := 99999.0
+				if not ind_pr.is_empty() and float(ind_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(ind_pr["score"])
+					best_kind = "ind"
+				if not fr_pr.is_empty() and float(fr_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(fr_pr["score"])
+					best_kind = "fr"
+				if not pw_pr.is_empty() and float(pw_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(pw_pr["score"])
+					best_kind = "pw"
+				if best_kind == "ind":
 					var ind_res := BayIndustry.interact_piece(save, bay_builder, str(ind_pr["pid"]))
 					industry.step(0.0, save, bay_builder, power_net, logistics)
 					_industry_summary = industry.hud_summary(save)
@@ -4111,7 +4203,19 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					if bool(ind_res.get("ok", false)):
 						_save_now()
 					return
-				elif not pw_pr.is_empty():
+				elif best_kind == "fr":
+					var fr_res := freight.interact_piece(str(fr_pr["pid"]), save, bay_builder, pilot_walk.pos)
+					freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+					_freight_summary = freight.hud_summary(save)
+					if engineering != null:
+						engineering.sync_from_save(save)
+					pilot_walk.swing_tool()
+					audio_cues.sound("mooring" if bool(fr_res.get("ok", false)) else "radio_click")
+					flash(str(fr_res.get("msg", fr_res.get("reason", ""))))
+					if bool(fr_res.get("ok", false)):
+						_save_now()
+					return
+				elif best_kind == "pw":
 					var pw_res := power_net.interact_piece(str(pw_pr["pid"]), save, bay_builder)
 					if not pw_res.is_empty():
 						power_net.step(0.0, clock, sky_clock, save, bay_builder)
@@ -4921,6 +5025,13 @@ func _step_world(dt: float) -> void:
 	if industry != null:
 		industry.step(dt, save, bay_builder, power_net, logistics)
 		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.step(dt, save, bay_builder, power_net, logistics, visitors)
+		if freight.deposit_drawn_dirty:
+			freight.deposit_drawn_dirty = false
+			if engineering != null:
+				engineering.sync_from_save(save)
+		_freight_summary = freight.hud_summary(save)
 	if logistics != null:
 		logistics.sync_endpoint_health(bay_builder)
 		var preview_end: Vector3 = pilot_walk.pos + Vector3(0.0, 1.35, 0.0)
@@ -4930,6 +5041,10 @@ func _step_world(dt: float) -> void:
 			preview_end = sim.pos
 		var quieted_eids: Dictionary = BayCivic.quieted_endpoint_ids(save)
 		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder, rain_now, quieted_eids, power_net)
+		if logistics.remote_deposit_dirty:
+			logistics.remote_deposit_dirty = false
+			if engineering != null:
+				engineering.sync_from_save(save)
 		var revents: Array = _logistics_summary.get("rain_events", [])
 		if not revents.is_empty() and visitors != null:
 			for rev in revents:
@@ -5420,7 +5535,7 @@ func _update_hud(dt: float) -> void:
 	var crew_warns: Array[String] = visitors.any_unreachable_warnings() if visitors != null else ([] as Array[String])
 	if visitors != null:
 		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
-	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary)
+	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary, _freight_summary)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
 	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
@@ -5570,11 +5685,22 @@ func _update_hud(dt: float) -> void:
 							primary = p_cr
 						else:
 							secondary.append(p_cr)
-				if (power_net != null or industry != null) and pilot_walk.travel_state == "ground":
+				if (power_net != null or industry != null or freight != null) and pilot_walk.travel_state == "ground":
 					var pw_h := power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if power_net != null else {}
 					var ind_h := industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if industry != null else {}
-					var ind_first := (not ind_h.is_empty()) and (pw_h.is_empty() or float(ind_h.get("score", 99.0)) < float(pw_h.get("score", 99.0)))
-					if ind_first:
+					var fr_h := freight.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if freight != null else {}
+					var h_kind := ""
+					var h_sc := 99999.0
+					if not ind_h.is_empty() and float(ind_h.get("score", 99.0)) < h_sc:
+						h_sc = float(ind_h["score"])
+						h_kind = "ind"
+					if not fr_h.is_empty() and float(fr_h.get("score", 99.0)) < h_sc:
+						h_sc = float(fr_h["score"])
+						h_kind = "fr"
+					if not pw_h.is_empty() and float(pw_h.get("score", 99.0)) < h_sc:
+						h_sc = float(pw_h["score"])
+						h_kind = "pw"
+					if h_kind == "ind":
 						var p_ind := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(ind_h["verb"])}
 						if primary.is_empty():
 							primary = p_ind
@@ -5583,7 +5709,13 @@ func _update_hud(dt: float) -> void:
 						var ind_rec := bay_builder.find_piece(str(ind_h["pid"]))
 						if not ind_rec.is_empty() and (BayIndustry.STATION_RECIPES.get(str(ind_rec["kit_id"]), []) as Array).size() > 1:
 							secondary.append({"key": KEY_C, "key_label": "C", "verb": "Next Recipe"})
-					elif not pw_h.is_empty():
+					elif h_kind == "fr":
+						var p_fr := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(fr_h["verb"])}
+						if primary.is_empty():
+							primary = p_fr
+						else:
+							secondary.append(p_fr)
+					elif h_kind == "pw":
 						var p_pw := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(pw_h["verb"])}
 						if primary.is_empty():
 							primary = p_pw
@@ -5615,6 +5747,12 @@ func _update_hud(dt: float) -> void:
 							primary = p_rig
 						else:
 							secondary.append(p_rig)
+						if rig_anchor_id.is_empty():
+							var ep_id_h := str(ep["id"])
+							for l_chk in logistics.links:
+								if (str(l_chk["from_id"]) == ep_id_h or str(l_chk["to_id"]) == ep_id_h) and not bool(l_chk.get("heavy", false)):
+									secondary.append({"key": UI_KEY_HEAVY_UPGRADE, "key_label": "Shift+R", "verb": "Upgrade Cableway to Heavy Freight (1 Rc, 1 Ft)"})
+									break
 				if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
 					var p_vis := {"key": KEY_T, "key_label": "T", "verb": "Open Visitor Trade & Crew Board"}
 					if primary.is_empty():

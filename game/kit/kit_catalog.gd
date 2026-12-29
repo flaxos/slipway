@@ -52,6 +52,13 @@ const MA3_INDUSTRY_IDS := [
 	"biofuel_still",
 ]
 
+## Mechanical Archipelago · Sprint MA-4 Freight Infrastructure pieces (appended at indices 45..47, zero hotkey shifts!)
+const MA4_FREIGHT_IDS := [
+	"rail_track_segment",
+	"funicular_station",
+	"heavy_gantry_crane",
+]
+
 static var _cache: Dictionary = {}
 
 static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array, socket_type := "structural") -> Array:
@@ -65,10 +72,11 @@ static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: A
 static func _specs() -> Array[Dictionary]:
 	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling", "foundation", "truss_beam", "cliff_bracket", "mechanical", "transfer_station"]
 	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret", "truss_beam", "mechanical", "transfer_station"]
-	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel", "industry_station"]
-	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station"]
-	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station"]
-	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node"]
+	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel", "industry_station", "rail_track", "funicular", "gantry_crane"]
+	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station", "funicular", "gantry_crane"]
+	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel", "industry_station", "funicular", "gantry_crane"]
+	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node", "funicular", "gantry_crane"]
+	var rail_links := ["rail_track", "funicular"]
 	return [
 		{
 			"id": "piling_post",
@@ -764,6 +772,63 @@ static func _specs() -> Array[Dictionary]:
 				{"id": "shaft_w", "offset": Vector3(-2.0, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
 				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.7), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
 				{"id": "cable_top", "offset": Vector3(0.0, 2.6, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		# ------------------------------------------------------------------
+		# Mechanical Archipelago · Sprint MA-4 Freight Infrastructure Kit
+		# Appended cleanly at indices 45..47 (preserving 0..44 hotkeys!)
+		# ------------------------------------------------------------------
+		{
+			"id": "rail_track_segment",
+			"display_name": "Inclined Rail Bed",
+			"category": "mechanical",
+			"summary": "4 m bolted timber sleepers, twin iron rails & brass cable roller; boosts incline speed & cuts rail wear.",
+			"cost": {"planks": 1, "scrap": 2},
+			"footprint": Vector3(1.95, 0.65, 4.0),
+			"walkable_half": Vector2(0.95, 2.0),
+			"walkable_top_y": 0.42,
+			"allows_cliff_mount": true,
+			"max_hp": 190,
+			"function_tags": ["rail_track", "mechanical", "walkway"],
+			"sockets": [
+				{"id": "rail_n", "offset": Vector3(0.0, 0.35, -2.0), "dir": Vector3(0.0, 0.0, -1.0), "accepts": rail_links, "socket_type": "rail"},
+				{"id": "rail_s", "offset": Vector3(0.0, 0.35, 2.0), "dir": Vector3(0.0, 0.0, 1.0), "accepts": rail_links, "socket_type": "rail"},
+			],
+		},
+		{
+			"id": "funicular_station",
+			"display_name": "Funicular Terminal",
+			"category": "mechanical",
+			"summary": "Powered incline rail hoist (28+ Tq). Link two terminals with [R] for ore carts; upgrade [F] w/ Fittings+Gears+Cable.",
+			"cost": {"planks": 3, "scrap": 2, "rope": 1},
+			"footprint": Vector3(4.3, 4.2, 4.1),
+			"walkable_half": Vector2(2.0, 1.9),
+			"walkable_top_y": 0.42,
+			"allows_cliff_mount": true,
+			"max_hp": 235,
+			"function_tags": ["funicular", "rig_node", "rig_mount", "winch", "mechanical", "transfer_station"],
+			"sockets": [
+				{"id": "rail_s", "offset": Vector3(0.0, 0.40, 2.05), "dir": Vector3(0.0, 0.0, 1.0), "accepts": rail_links, "socket_type": "rail"},
+				{"id": "shaft_w", "offset": Vector3(-2.15, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -2.05), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "cable_top", "offset": Vector3(0.0, 3.85, 0.92), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		{
+			"id": "heavy_gantry_crane",
+			"display_name": "Heavy Gantry Crane",
+			"category": "mechanical",
+			"summary": "Straddling portal transfer crane (30 Tq, 22 m reach, 1.45x speed). Bridges funiculars, cableways, quays & depots.",
+			"cost": {"planks": 3, "scrap": 3, "fittings": 1, "gears": 1},
+			"footprint": Vector3(5.2, 6.4, 3.4),
+			"walkable_half": Vector2(1.4, 1.4),
+			"walkable_top_y": 0.0,
+			"allows_cliff_mount": true,
+			"max_hp": 260,
+			"function_tags": ["gantry_crane", "crane", "rig_node", "rig_mount", "mechanical", "transfer_station"],
+			"sockets": [
+				{"id": "shaft_w", "offset": Vector3(-2.5, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "cable_top", "offset": Vector3(0.35, 5.56, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
 			],
 		},
 	]

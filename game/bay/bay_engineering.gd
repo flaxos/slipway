@@ -390,6 +390,12 @@ static func is_piece_commissioned(save, pid: String) -> bool:
 		return false
 	return pid in save.commissioned_pieces
 
+static func mark_commissioned(save, pid: String) -> void:
+	if save == null or pid.is_empty():
+		return
+	if not (pid in save.commissioned_pieces):
+		save.commissioned_pieces.append(pid)
+
 ## Captures a connected cluster of commissioned mechanical/structural pieces into a Reusable Proven Blueprint!
 static func capture_proven_blueprint(save, bay_builder, anchor_pid: String, bp_name := "") -> Dictionary:
 	if save == null or bay_builder == null:

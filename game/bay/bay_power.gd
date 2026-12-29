@@ -9,6 +9,7 @@ extends Node3D
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayFreight = preload("res://game/bay/bay_freight.gd")
 const Palette = preload("res://game/palette.gd")
 
 const VALID_GEAR_RATIOS := ["direct", "torque", "speed"]
@@ -54,6 +55,8 @@ const CONSUMER_LOADS := {
 	"ropeworks_loft": {"load": 30.0, "speed_class": "light"},
 	"machine_workshop": {"load": 55.0, "speed_class": "heavy"},
 	"biofuel_still": {"load": 30.0, "speed_class": "medium"},
+	"funicular_station": {"load": 28.0, "speed_class": "medium"},
+	"heavy_gantry_crane": {"load": 30.0, "speed_class": "medium"},
 }
 
 const TRANSMISSION_IDS := ["drive_axle", "pillow_bearing", "brass_gear_wheel", "drive_belt_span"]
@@ -452,7 +455,7 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.8
 				prio_bonus = 2.0
 			elif bool(st.get("connected", false)) and st_s in ["NO FUEL", "NO WATER", "CALM WIND", "FURLED (GUST)", "OVERLOAD", "HAND CRANK"]:
 				verb = "Disengage Hand-Crank Fallback" if st_s == "HAND CRANK" else ("Toggle Hand-Crank Fallback (%s)" % st_s)
-				if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still"]:
+				if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still", "funicular_station"]:
 					prio_bonus = -0.35
 		if not verb.is_empty():
 			var sc := d - prio_bonus
@@ -772,7 +775,7 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 		var total_eff_demand := 0.0
 		for cid in cons_ids:
 			var ckid := str((pieces[cid] as Dictionary)["kit_id"])
-			var bl := float((CONSUMER_LOADS[ckid] as Dictionary)["load"])
+			var bl := float((CONSUMER_LOADS[ckid] as Dictionary)["load"]) + BayFreight.extra_torque_load_for_piece(cid, save, builder)
 			if bool(ov_map.get(cid, false)):
 				continue
 			total_base_load += bl
@@ -893,7 +896,7 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 					"gear_ratio": str(gr_map.get(pid, "direct")) if kid == "brass_gear_wheel" else "",
 				}
 			elif CONSUMER_LOADS.has(kid):
-				var cload := float((CONSUMER_LOADS[kid] as Dictionary)["load"])
+				var cload := float((CONSUMER_LOADS[kid] as Dictionary)["load"]) + BayFreight.extra_torque_load_for_piece(pid, save, builder)
 				var c_st := "UNCONNECTED"
 				var c_spd := 1.0
 				if not has_source_or_fw:
@@ -1123,6 +1126,10 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 			g_off = Vector3(0.0, 2.15, 1.05)
 		"sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still":
 			g_off = Vector3(-1.46, 1.38, 1.32)
+		"funicular_station":
+			g_off = Vector3(-1.62, 1.48, 1.48)
+		"heavy_gantry_crane":
+			g_off = Vector3(-2.15, 2.05, 1.42)
 		"cliff_cargo_lift", "modular_transfer_station":
 			g_off = Vector3(0.0, 4.05, 0.0)
 		"brass_gear_wheel":
@@ -1134,8 +1141,8 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 	root.position = ppos + g_basis * g_off
 	add_child(root)
 
-	# Grounded brass mounting stanchion down to deck plinth on MA-3 stations (zero floating gauges!)
-	if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still"]:
+	# Grounded brass mounting stanchion down to deck plinth on MA-3/MA-4 stations (zero floating gauges!)
+	if kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still", "funicular_station"]:
 		var st_post := MeshInstance3D.new()
 		var spm := CylinderMesh.new()
 		spm.top_radius = 0.045

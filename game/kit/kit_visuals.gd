@@ -26,6 +26,7 @@ const HERO_GLB_IDS := [
 	"diesel_generator_engine", "flywheel_governor",
 	"sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop",
 	"biofuel_still",
+	"rail_track_segment", "funicular_station", "funicular_ore_cart", "heavy_gantry_crane",
 ]
 
 static var _atlas_tex: Texture2D

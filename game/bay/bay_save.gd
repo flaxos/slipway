@@ -138,6 +138,7 @@ var proven_blueprints: Array = []        # MA-1 reusable commissioned assembly b
 var commissioned_pieces: Array[String] = [] # MA-1 piece IDs commissioned via real cargo transfer
 var power_state: Dictionary = {}         # MA-2 unified mechanical power network state (boiler/diesel fuel, water, flywheels, gear ratios, overrides, jams)
 var industry_stations: Dictionary = {}   # MA-3 industrial manufacturing stations (recipe, input_buf, output_rack, progress, maintenance_wear, halted_reason)
+var freight_routes: Dictionary = {"inclines": [], "commissioned_links": []}  # MA-4 player-built funicular inclines & commissioned freight links
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -212,6 +213,7 @@ func record() -> Dictionary:
 			"commissioned_pieces": commissioned_pieces.duplicate(),
 			"power_state": power_state.duplicate(true),
 			"industry_stations": industry_stations.duplicate(true),
+			"freight_routes": freight_routes.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -801,7 +803,7 @@ func restore(data: Variant) -> bool:
 		if st_s == "complete":
 			complete_pids[str(pid_v)] = true
 			complete_kit_by_pid[str(pid_v)] = str(kid_v)
-		if st_s == "complete" and str(kid_v) == "crane_davit":
+		if st_s == "complete" and str(kid_v) in ["crane_davit", "heavy_gantry_crane"]:
 			complete_crane_eids["piece:" + str(pid_v)] = true
 		var p_out := {
 			"id": str(pid_v),
@@ -874,15 +876,57 @@ func restore(data: Variant) -> bool:
 				return false
 			if ld.has("powered_token") and typeof(ld["powered_token"]) != TYPE_BOOL:
 				return false
+			var heavy_v := false
+			if ld.has("heavy"):
+				if typeof(ld["heavy"]) != TYPE_BOOL:
+					return false
+				heavy_v = bool(ld["heavy"])
+			var hps_v := ""
+			if ld.has("heavy_paid_site"):
+				if not ld["heavy_paid_site"] is String:
+					return false
+				hps_v = str(ld["heavy_paid_site"])
+				if not hps_v.is_empty() and not (hps_v in BayEngineering.valid_site_ids()):
+					return false
+			var ufs_v := false
+			if ld.has("upgraded_from_spool"):
+				if typeof(ld["upgraded_from_spool"]) != TYPE_BOOL:
+					return false
+				ufs_v = bool(ld["upgraded_from_spool"])
+			var cargo2_v := ""
+			var prog2_v := 0.0
+			var ptok2_v := false
+			if ld.has("carrying_2"):
+				if not ld["carrying_2"] is String or (str(ld["carrying_2"]) != "" and not str(ld["carrying_2"]) in CARGO_ITEMS):
+					return false
+				cargo2_v = str(ld["carrying_2"])
+			if ld.has("progress_2"):
+				if not _is_num(ld["progress_2"]) or float(ld["progress_2"]) < 0.0 or float(ld["progress_2"]) > 1.0:
+					return false
+				prog2_v = float(ld["progress_2"])
+			if ld.has("powered_token_2"):
+				if typeof(ld["powered_token_2"]) != TYPE_BOOL:
+					return false
+				ptok2_v = bool(ld["powered_token_2"])
+			if not heavy_v and (not cargo2_v.is_empty() or not hps_v.is_empty() or ufs_v or ptok2_v):
+				return false
 			seen_lids[str(ld["id"])] = true
-			rl_val.append({
+			var rl_entry := {
 				"id": str(ld["id"]),
 				"from_id": str(ld["from_id"]),
 				"to_id": str(ld["to_id"]),
 				"progress": float(progress),
 				"carrying": cargo,
 				"powered_token": bool(ld.get("powered_token", false)) if not str(cargo).is_empty() else false,
-			})
+			}
+			if heavy_v:
+				rl_entry["heavy"] = true
+				rl_entry["heavy_paid_site"] = hps_v
+				rl_entry["upgraded_from_spool"] = ufs_v
+				rl_entry["carrying_2"] = cargo2_v
+				rl_entry["progress_2"] = prog2_v if not cargo2_v.is_empty() else 0.0
+				rl_entry["powered_token_2"] = ptok2_v if not cargo2_v.is_empty() else false
+			rl_val.append(rl_entry)
 	var nb_val: Dictionary = {}
 	if b.has("node_buffers"):
 		if not b["node_buffers"] is Dictionary:
@@ -2321,6 +2365,129 @@ func restore(data: Variant) -> bool:
 				"maintenance_wear": float(wear_v),
 				"halted_reason": str(hlt_v),
 			}
+	var froutes_val: Dictionary = {"inclines": [], "commissioned_links": []}
+	if b.has("freight_routes"):
+		var raw_fr: Variant = b["freight_routes"]
+		if not raw_fr is Dictionary:
+			return false
+		var frd: Dictionary = raw_fr
+		var inc_clean: Array = []
+		if frd.has("inclines"):
+			if not frd["inclines"] is Array:
+				return false
+			var seen_iids: Dictionary = {}
+			var seen_ipairs: Dictionary = {}
+			var valid_rsites := BayEngineering.valid_site_ids()
+			for raw_inc in (frd["inclines"] as Array):
+				if not raw_inc is Dictionary:
+					return false
+				var ind: Dictionary = raw_inc
+				var iid_v: Variant = ind.get("id", "")
+				var sp_v: Variant = ind.get("start_pid", "")
+				var ep_v: Variant = ind.get("end_pid", "")
+				if not iid_v is String or str(iid_v).is_empty() or seen_iids.has(str(iid_v)):
+					return false
+				if not sp_v is String or not ep_v is String or str(sp_v).is_empty() or str(ep_v).is_empty() or str(sp_v) == str(ep_v):
+					return false
+				var pair_k := ("%s|%s" % [str(sp_v), str(ep_v)]) if str(sp_v) < str(ep_v) else ("%s|%s" % [str(ep_v), str(sp_v)])
+				if seen_ipairs.has(pair_k):
+					return false
+				if str(complete_kit_by_pid.get(str(sp_v), "")) != "funicular_station" or str(complete_kit_by_pid.get(str(ep_v), "")) != "funicular_station":
+					return false
+				var gr_v: Variant = ind.get("grade", 0.0)
+				var ln_v: Variant = ind.get("length", 0.0)
+				var tr_v: Variant = ind.get("tier", 1)
+				var cm_v: Variant = ind.get("commissioned", false)
+				var wr_v: Variant = ind.get("wear", 0.0)
+				var dl_v: Variant = ind.get("deliveries", 0)
+				var pw_v: Variant = ind.get("power_pid", str(sp_v))
+				if not _is_num(gr_v) or float(gr_v) < 0.0 or float(gr_v) > 1.5:
+					return false
+				if not _is_num(ln_v) or float(ln_v) < 1.0 or float(ln_v) > 1000.0:
+					return false
+				if not _is_whole(tr_v) or int(tr_v) < 1 or int(tr_v) > 2:
+					return false
+				if typeof(cm_v) != TYPE_BOOL:
+					return false
+				if not _is_num(wr_v) or float(wr_v) < 0.0 or float(wr_v) > 1.0:
+					return false
+				if not _is_whole(dl_v) or int(dl_v) < 0 or int(dl_v) > 999999:
+					return false
+				if not pw_v is String or not (str(pw_v) in [str(sp_v), str(ep_v), ""]):
+					return false
+				var ps_v := ""
+				if ind.has("paid_site"):
+					if not ind["paid_site"] is String:
+						return false
+					ps_v = str(ind["paid_site"])
+					if not ps_v.is_empty() and not (ps_v in valid_rsites):
+						return false
+				var ups_v := ""
+				if ind.has("upgrade_paid_site"):
+					if not ind["upgrade_paid_site"] is String:
+						return false
+					ups_v = str(ind["upgrade_paid_site"])
+					if not ups_v.is_empty() and not (ups_v in valid_rsites):
+						return false
+				var fa_v := false
+				if ind.has("free_author"):
+					if typeof(ind["free_author"]) != TYPE_BOOL:
+						return false
+					fa_v = bool(ind["free_author"])
+				var carts_v: Variant = ind.get("carts", [])
+				if not carts_v is Array or (carts_v as Array).size() > int(tr_v):
+					return false
+				var carts_clean: Array = []
+				for raw_ct in (carts_v as Array):
+					if not raw_ct is Dictionary:
+						return false
+					var ctd: Dictionary = raw_ct
+					var cm_m: Variant = ctd.get("mat", "")
+					var cm_p: Variant = ctd.get("progress", 0.0)
+					var cm_d: Variant = ctd.get("dir", 1)
+					var cm_w: Variant = ctd.get("mass", 1.0)
+					if not cm_m is String or not (str(cm_m) in CARGO_ITEMS):
+						return false
+					if not _is_num(cm_p) or float(cm_p) < 0.0 or float(cm_p) > 1.0:
+						return false
+					if not _is_whole(cm_d) or not (int(cm_d) in [-1, 1]):
+						return false
+					if not _is_num(cm_w) or float(cm_w) < 0.1 or float(cm_w) > 10.0:
+						return false
+					carts_clean.append({
+						"mat": str(cm_m),
+						"progress": float(cm_p),
+						"dir": int(cm_d),
+						"mass": float(cm_w),
+					})
+				seen_iids[str(iid_v)] = true
+				seen_ipairs[pair_k] = true
+				var inc_entry := {
+					"id": str(iid_v),
+					"start_pid": str(sp_v),
+					"end_pid": str(ep_v),
+					"grade": float(gr_v),
+					"length": float(ln_v),
+					"tier": int(tr_v),
+					"commissioned": bool(cm_v),
+					"wear": float(wr_v),
+					"carts": carts_clean,
+					"power_pid": str(pw_v) if not str(pw_v).is_empty() else str(sp_v),
+					"deliveries": int(dl_v),
+					"paid_site": ps_v,
+					"upgrade_paid_site": ups_v,
+					"free_author": fa_v,
+				}
+				inc_clean.append(inc_entry)
+		var cl_clean: Array = []
+		if frd.has("commissioned_links"):
+			if not frd["commissioned_links"] is Array or (frd["commissioned_links"] as Array).size() > 512:
+				return false
+			for cl_raw in (frd["commissioned_links"] as Array):
+				if not cl_raw is String or str(cl_raw).is_empty() or (str(cl_raw) in cl_clean):
+					return false
+				cl_clean.append(str(cl_raw))
+		froutes_val = {"inclines": inc_clean, "commissioned_links": cl_clean}
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -2394,6 +2561,7 @@ func restore(data: Variant) -> bool:
 	commissioned_pieces = comm_val
 	power_state = pstate_val
 	industry_stations = istations_val
+	freight_routes = froutes_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 
