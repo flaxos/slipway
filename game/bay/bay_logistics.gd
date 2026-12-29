@@ -185,6 +185,9 @@ static func _anchor_height_for(kit_id: String) -> float:
 static func _role_for_tags(tags: Array) -> String:
 	if "workbench" in tags or "market_stall" in tags or "warehouse" in tags or "market" in tags or "fuel" in tags or "shelter" in tags:
 		return "depot"
+	# Pure power generators, flywheels & transmission shafts/belts/gearboxes are mechanical drive nodes, NEVER cableway endpoints!
+	if "power_source" in tags or "flywheel" in tags or "axle" in tags or "bearing" in tags or "gearbox" in tags or "belt" in tags:
+		return ""
 	if "rig_node" in tags or "rig_mount" in tags or "crane" in tags or "lift" in tags or "winch" in tags:
 		return "relay"
 	return ""
@@ -1476,7 +1479,7 @@ func has_sheltered_active_transfer(builder) -> bool:
 var _last_exposed_rain_cranes := 0
 var _last_hand_crank_cranes := 0
 
-func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder, rain_intensity := 0.0, quieted_eids := {}) -> int:
+func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder, rain_intensity := 0.0, quieted_eids := {}, power_net = null) -> int:
 	var held_count := 0
 	_last_exposed_rain_cranes = 0
 	_last_hand_crank_cranes = 0
@@ -1489,6 +1492,20 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 		var cs: Dictionary = crane_states[cid]
 		if quieted_eids.has(cid):
 			cs["status"] = "QUIETED · 2 MISSED SHIFTS"
+			if not str(cs.get("suspended_load", "")).is_empty():
+				held_count += 1
+			continue
+		var c_pid := str(cep.get("piece_id", ""))
+		var c_pw: Dictionary = power_net.query_machine_power(c_pid) if (power_net != null and not c_pid.is_empty()) else {"connected": false}
+		var c_net_conn := bool(c_pw.get("connected", false))
+		var c_net_running := bool(c_pw.get("powered", false)) or bool(c_pw.get("overloaded", false))
+		if c_net_conn and bool(c_pw.get("jammed", false)):
+			cs["status"] = "JAMMED · OVERLOAD"
+			if not str(cs.get("suspended_load", "")).is_empty():
+				held_count += 1
+			continue
+		if c_net_conn and not c_net_running and not bool(c_pw.get("manual_override", false)):
+			cs["status"] = str(c_pw.get("status", "NO POWER"))
 			if not str(cs.get("suspended_load", "")).is_empty():
 				held_count += 1
 			continue
@@ -1552,13 +1569,13 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not pick_src.is_empty():
 				var sbuf2: Array = node_buffers[pick_src]
 				var mat := str(sbuf2.pop_front())
-				var tok_c := _consume_capstan_token(save)
+				var tok_c := false if c_net_conn else _consume_capstan_token(save)
 				cs["suspended_load"] = mat
 				cs["source_eid"] = pick_src
 				cs["target_eid"] = best_target
 				cs["swing_progress"] = 0.0
 				cs["powered_token"] = tok_c
-				cs["status"] = "SWINGING" if tok_c else "HAND CRANK (NO FUEL)"
+				cs["status"] = ("POWERED SWING" if (c_net_conn and bool(c_pw.get("powered", false))) else ("OVERLOAD SWING" if (c_net_conn and bool(c_pw.get("overloaded", false))) else ("HAND CRANK (FALLBACK)" if c_net_conn else ("SWINGING" if tok_c else "HAND CRANK (NO FUEL)"))))
 			else:
 				cs["status"] = "IDLE"
 		else:
@@ -1569,9 +1586,9 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not tid.is_empty() and endpoints.has(tid):
 				var tp: Vector3 = endpoints[tid]["pos"]
 				var want_ang := atan2(tp.x - cpos.x, tp.z - cpos.z)
-				var is_pw_c := bool(cs.get("powered_token", false))
-				var cap_m := 1.0 if is_pw_c else HAND_CRANK_SPEED_MULT
-				if not is_pw_c:
+				var is_pw_c := true if (c_net_conn and c_net_running) else (false if (c_net_conn and bool(c_pw.get("manual_override", false))) else bool(cs.get("powered_token", false)))
+				var cap_m := float(c_pw.get("speed_mult", 1.0)) if (c_net_conn and c_net_running) else (1.0 if is_pw_c else HAND_CRANK_SPEED_MULT)
+				if not is_pw_c and not c_net_conn:
 					_last_hand_crank_cranes += 1
 				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m * cap_m))
 				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m * rain_m * cap_m) / CRANE_CYCLE_SECONDS
@@ -1601,7 +1618,11 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 							held_count += 1
 				else:
 					cs["swing_progress"] = next_sp
-					if not is_pw_c:
+					if c_net_conn and bool(c_pw.get("manual_override", false)):
+						cs["status"] = "HAND CRANK (FALLBACK)"
+					elif c_net_conn and bool(c_pw.get("overloaded", false)):
+						cs["status"] = "OVERLOAD SWING"
+					elif not is_pw_c:
 						cs["status"] = "HAND CRANK (NO FUEL)"
 					elif raining and shelter_m.is_empty():
 						_last_exposed_rain_cranes += 1
@@ -1642,7 +1663,7 @@ func _sync_crane_and_pad_visuals() -> void:
 			if mi != null and is_instance_valid(mi):
 				mi.visible = (i < buf_n)
 
-func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0, stationed_map := {}, bay_builder = null, rain_intensity := 0.0, quieted_eids := {}) -> Dictionary:
+func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos := Vector3.ZERO, speed_mult := 1.0, stationed_map := {}, bay_builder = null, rain_intensity := 0.0, quieted_eids := {}, power_net = null) -> Dictionary:
 	_bay_save = save
 	var builder = bay_builder if bay_builder != null else _bay_builder
 	rain_transfer_events.clear()
@@ -1751,8 +1772,61 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					dn_can_accept = true
 
 			var link_is_powered := _link_is_powered(l)
+			# Query live MA-2 mechanical power network on either consumer endpoint (strict worst-case precedence: JAMMED > UNPOWERED > MANUAL > OVERLOAD > POWERED)
+			var net_pw_conn := false
+			var net_pw_mode := ""
+			var net_pw_spd := 1.0
+			var net_pw_status := ""
+			if power_net != null:
+				var pw_prio := 0
+				for ep_chk in [up_ep, dn_ep]:
+					var epid := str((ep_chk as Dictionary).get("piece_id", ""))
+					if epid.is_empty():
+						continue
+					var pq: Dictionary = power_net.query_machine_power(epid)
+					if not bool(pq.get("connected", false)):
+						continue
+					net_pw_conn = true
+					var p_mode := "unpowered"
+					var p_rank := 4
+					var p_spd := 0.0
+					var p_st := str(pq.get("status", "NO POWER"))
+					if bool(pq.get("jammed", false)):
+						p_mode = "jammed"
+						p_rank = 5
+						p_st = "JAMMED · OVERLOAD"
+					elif bool(pq.get("manual_override", false)):
+						p_mode = "manual"
+						p_rank = 3
+						p_spd = HAND_CRANK_SPEED_MULT
+						p_st = "HAND CRANK (FALLBACK)"
+					elif bool(pq.get("overloaded", false)):
+						p_mode = "overload"
+						p_rank = 2
+						p_spd = float(pq.get("speed_mult", 0.42))
+						p_st = "OVERLOAD (42%)"
+					elif bool(pq.get("powered", false)):
+						p_mode = "powered"
+						p_rank = 1
+						p_spd = float(pq.get("speed_mult", 1.0))
+						p_st = "HAULING"
+					if p_rank > pw_prio:
+						pw_prio = p_rank
+						net_pw_mode = p_mode
+						net_pw_spd = p_spd
+						net_pw_status = p_st
+					elif p_rank == pw_prio and p_mode == "powered":
+						net_pw_spd = maxf(net_pw_spd, p_spd)
 			if quieted_eids.has(up_id) or quieted_eids.has(dn_id):
 				l["status"] = "QUIETED · 2 MISSED SHIFTS"
+				hauling_now = not carry.is_empty()
+			elif net_pw_conn and net_pw_mode == "jammed":
+				# Safe stop on mechanical overload jam — NEVER drops in-transit cargo!
+				l["status"] = "JAMMED · OVERLOAD"
+				hauling_now = not carry.is_empty()
+			elif net_pw_conn and net_pw_mode == "unpowered":
+				# Safe stop when connected mechanical power network loses fuel/water/wind — preserves loaded cargo!
+				l["status"] = net_pw_status if not net_pw_status.is_empty() else "NO POWER"
 				hauling_now = not carry.is_empty()
 			elif carry.is_empty():
 				if not up_buf.is_empty() and dn_can_accept:
@@ -1760,10 +1834,12 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					l["carrying"] = carry
 					l["haul_res"] = carry
 					l["progress"] = 0.0
-					var got_tok := _consume_capstan_token(save) if link_is_powered else false
+					var got_tok := false if net_pw_conn else (_consume_capstan_token(save) if link_is_powered else false)
 					l["powered_token"] = got_tok
 					hauling_now = true
-					if link_is_powered and not got_tok:
+					if net_pw_conn:
+						l["status"] = net_pw_status
+					elif link_is_powered and not got_tok:
 						hand_crank_links += 1
 						l["status"] = "HAND CRANK (NO FUEL)"
 					else:
@@ -1782,7 +1858,14 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				var dmg_mult: float = 0.5 if is_dmg_slow else 1.0
 				var has_pw_tok := bool(l.get("powered_token", false))
 				var powered_boost := 1.0
-				if link_is_powered:
+				if net_pw_conn:
+					if net_pw_mode == "powered":
+						powered_boost = maxf(0.60, net_pw_spd * 1.20)
+					elif net_pw_mode == "overload":
+						powered_boost = maxf(0.35, net_pw_spd)
+					elif net_pw_mode == "manual":
+						powered_boost = HAND_CRANK_SPEED_MULT
+				elif link_is_powered:
 					if has_pw_tok:
 						powered_boost = 1.35
 					else:
@@ -1791,7 +1874,9 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				if is_dmg_slow:
 					damaged_links += 1
 					l["status"] = "DAMAGED (50%)"
-				elif link_is_powered and not has_pw_tok:
+				elif net_pw_conn and net_pw_mode in ["manual", "overload"]:
+					l["status"] = net_pw_status
+				elif not net_pw_conn and link_is_powered and not has_pw_tok:
 					l["status"] = "HAND CRANK (NO FUEL)"
 				else:
 					l["status"] = "HAULING"
@@ -1882,7 +1967,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
 
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!
-	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity, quieted_eids)
+	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity, quieted_eids, power_net)
 	exposed_rain_links += _last_exposed_rain_cranes
 	hand_crank_links += _last_hand_crank_cranes
 	_sync_crane_and_pad_visuals()

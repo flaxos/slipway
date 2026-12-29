@@ -22,6 +22,8 @@ const HERO_GLB_IDS := [
 	"steel_truss_pylon", "drive_axle", "pillow_bearing", "brass_gear_wheel",
 	"overhead_pulley", "rope_drum_winch", "drive_belt_span", "stone_counterweight",
 	"modular_transfer_station",
+	"hand_crank_stand", "waterwheel_mill", "sail_windmill", "steam_boiler_engine",
+	"diesel_generator_engine", "flywheel_governor",
 ]
 
 static var _atlas_tex: Texture2D

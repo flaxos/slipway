@@ -10,6 +10,7 @@ const Flight = preload("res://game/flight.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayPower = preload("res://game/bay/bay_power.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -132,6 +133,7 @@ var civic_state: Dictionary = {}         # Sprint 09 evening crossing, timetable
 var staging_racks: Dictionary = {}       # MA-1 local remote-site flown/grappled material staging racks
 var proven_blueprints: Array = []        # MA-1 reusable commissioned assembly blueprints (always full material cost)
 var commissioned_pieces: Array[String] = [] # MA-1 piece IDs commissioned via real cargo transfer
+var power_state: Dictionary = {}         # MA-2 unified mechanical power network state (boiler/diesel fuel, water, flywheels, gear ratios, overrides, jams)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -204,6 +206,7 @@ func record() -> Dictionary:
 			"staging_racks": staging_racks.duplicate(true),
 			"proven_blueprints": proven_blueprints.duplicate(true),
 			"commissioned_pieces": commissioned_pieces.duplicate(),
+			"power_state": power_state.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -720,6 +723,7 @@ func restore(data: Variant) -> bool:
 	var pieces_val: Array = []
 	var seen_pids: Dictionary = {}
 	var complete_pids: Dictionary = {}
+	var complete_kit_by_pid: Dictionary = {}
 	var complete_crane_eids: Dictionary = {}
 	for raw_p in b["pieces"]:
 		if not raw_p is Dictionary:
@@ -770,6 +774,7 @@ func restore(data: Variant) -> bool:
 		seen_pids[str(pid_v)] = true
 		if st_s == "complete":
 			complete_pids[str(pid_v)] = true
+			complete_kit_by_pid[str(pid_v)] = str(kid_v)
 		if st_s == "complete" and str(kid_v) == "crane_davit":
 			complete_crane_eids["piece:" + str(pid_v)] = true
 		var p_out := {
@@ -2141,6 +2146,84 @@ func restore(data: Variant) -> bool:
 				return false
 			if not (str(raw_cp) in comm_val):
 				comm_val.append(str(raw_cp))
+	var pstate_val: Dictionary = {}
+	if b.has("power_state"):
+		if not b["power_state"] is Dictionary:
+			return false
+		var psd: Dictionary = b["power_state"] as Dictionary
+		if not psd.is_empty():
+			var bf_clean: Dictionary = {}
+			if psd.has("boiler_fuel"):
+				if not psd["boiler_fuel"] is Dictionary:
+					return false
+				for bpid in (psd["boiler_fuel"] as Dictionary):
+					var bv: Variant = (psd["boiler_fuel"] as Dictionary)[bpid]
+					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_whole(bv) or int(bv) < 0 or int(bv) > 64:
+						return false
+					bf_clean[str(bpid)] = int(bv)
+			var bw_clean: Dictionary = {}
+			if psd.has("boiler_water"):
+				if not psd["boiler_water"] is Dictionary:
+					return false
+				for bpid in (psd["boiler_water"] as Dictionary):
+					var wv: Variant = (psd["boiler_water"] as Dictionary)[bpid]
+					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_num(wv) or float(wv) < 0.0 or float(wv) > 1.0:
+						return false
+					bw_clean[str(bpid)] = float(wv)
+			var df_clean: Dictionary = {}
+			if psd.has("diesel_fuel"):
+				if not psd["diesel_fuel"] is Dictionary:
+					return false
+				for dpid in (psd["diesel_fuel"] as Dictionary):
+					var dv: Variant = (psd["diesel_fuel"] as Dictionary)[dpid]
+					if not dpid is String or str(complete_kit_by_pid.get(str(dpid), "")) != "diesel_generator_engine" or not _is_whole(dv) or int(dv) < 0 or int(dv) > 32:
+						return false
+					df_clean[str(dpid)] = int(dv)
+			var fw_clean: Dictionary = {}
+			if psd.has("flywheel_charge"):
+				if not psd["flywheel_charge"] is Dictionary:
+					return false
+				for fpid in (psd["flywheel_charge"] as Dictionary):
+					var fv: Variant = (psd["flywheel_charge"] as Dictionary)[fpid]
+					if not fpid is String or str(complete_kit_by_pid.get(str(fpid), "")) != "flywheel_governor" or not _is_num(fv) or float(fv) < 0.0 or float(fv) > 1.0:
+						return false
+					fw_clean[str(fpid)] = float(fv)
+			var ov_clean: Dictionary = {}
+			if psd.has("manual_override"):
+				if not psd["manual_override"] is Dictionary:
+					return false
+				for opid in (psd["manual_override"] as Dictionary):
+					var ovv: Variant = (psd["manual_override"] as Dictionary)[opid]
+					if not opid is String or not BayPower.CONSUMER_LOADS.has(str(complete_kit_by_pid.get(str(opid), ""))) or typeof(ovv) != TYPE_BOOL:
+						return false
+					if bool(ovv):
+						ov_clean[str(opid)] = true
+			var gr_clean: Dictionary = {}
+			if psd.has("gear_ratios"):
+				if not psd["gear_ratios"] is Dictionary:
+					return false
+				for gpid in (psd["gear_ratios"] as Dictionary):
+					var grv: Variant = (psd["gear_ratios"] as Dictionary)[gpid]
+					if not gpid is String or str(complete_kit_by_pid.get(str(gpid), "")) != "brass_gear_wheel" or not grv is String or not (str(grv) in BayPower.VALID_GEAR_RATIOS):
+						return false
+					gr_clean[str(gpid)] = str(grv)
+			var jam_clean: Array = []
+			if psd.has("jammed_ids"):
+				if not psd["jammed_ids"] is Array:
+					return false
+				for rj in (psd["jammed_ids"] as Array):
+					if not rj is String or str(rj).is_empty() or not BayPower.CONSUMER_LOADS.has(str(complete_kit_by_pid.get(str(rj), ""))) or (str(rj) in jam_clean):
+						return false
+					jam_clean.append(str(rj))
+			pstate_val = {
+				"boiler_fuel": bf_clean,
+				"boiler_water": bw_clean,
+				"diesel_fuel": df_clean,
+				"flywheel_charge": fw_clean,
+				"manual_override": ov_clean,
+				"gear_ratios": gr_clean,
+				"jammed_ids": jam_clean,
+			}
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -2212,6 +2295,7 @@ func restore(data: Variant) -> bool:
 	staging_racks = sracks_val
 	proven_blueprints = pbps_val
 	commissioned_pieces = comm_val
+	power_state = pstate_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

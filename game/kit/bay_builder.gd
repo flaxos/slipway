@@ -8,6 +8,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayPower = preload("res://game/bay/bay_power.gd")
 const Contact = preload("res://game/shore_contact.gd")
 
 const MAX_CANTILEVER_HOPS := 2
@@ -739,7 +740,11 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 			var rsite_d := BayEngineering.site_at_pos(target_rec["pos"] as Vector3)
 			if not rsite_d.is_empty():
 				var kp_d := KitCatalog.get_piece(target_kit)
-				var ref_map: Dictionary = (target_rec.get("delivered", {}) as Dictionary) if str(target_rec.get("state", "complete")) == "staged" else (kp_d.cost if kp_d != null else {})
+				var ref_map: Dictionary = ((target_rec.get("delivered", {}) as Dictionary) if str(target_rec.get("state", "complete")) == "staged" else (kp_d.cost if kp_d != null else {})).duplicate()
+				if target_kit == "steam_boiler_engine" and bay_save.power_state is Dictionary:
+					var bfuel_d: int = int(((bay_save.power_state as Dictionary).get("boiler_fuel", {}) as Dictionary).get(pid, 0))
+					if bfuel_d > 0:
+						ref_map["driftwood"] = int(ref_map.get("driftwood", 0)) + bfuel_d
 				if not BayEngineering.can_refund_to_rack(bay_save, rsite_d, ref_map):
 					return {"ok": false, "reason": "%s Staging Rack is too full for refund — free rack space first." % str(BayEngineering.site_by_id(rsite_d).get("short", rsite_d))}
 		if target_kit == "hangar_slip" and hangar_count <= 1:
@@ -1035,6 +1040,8 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 						bay_save.resources[k] = int(bay_save.resources.get(k, 0)) + int(piece.cost[k])
 		if bay_save != null and pid in bay_save.commissioned_pieces:
 			bay_save.commissioned_pieces.erase(pid)
+		if bay_save != null:
+			BayPower.on_piece_removed(bay_save, pid, str(rec["kit_id"]), rec["pos"] as Vector3)
 		var n: Node3D = rec.get("node")
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -1160,6 +1167,8 @@ func load_prefab_file(path: String, origin: Vector3, rot_yaw := 0.0, replace := 
 func import_prefab(data: Dictionary, origin: Vector3, rot_yaw := 0.0, replace := false, bay_save = null, stamp_manager = null) -> int:
 	if replace:
 		clear_all()
+		if bay_save != null:
+			bay_save.power_state = {}
 		if stamp_manager != null and stamp_manager.has_method("clear_all"):
 			stamp_manager.clear_all(bay_save)
 	if stamp_manager != null and data.has("stamps") and data["stamps"] is Array:

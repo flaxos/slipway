@@ -49,6 +49,7 @@ const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const BayCivic = preload("res://game/bay/bay_civic.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayPower = preload("res://game/bay/bay_power.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
@@ -150,6 +151,8 @@ var sky_harbour_panel: SkyHarbourPanel
 var timetable_panel: TimetablePanel
 var civic: BayCivic
 var engineering: BayEngineering
+var power_net: BayPower
+var _power_summary := {}
 var map_panel: BayMapPanel
 var visitor_open := false
 var hub_open := false
@@ -504,6 +507,10 @@ func _make_world() -> void:
 	engineering.name = "BayEngineering"
 	add_child(engineering)
 	engineering.setup(npr)
+	power_net = BayPower.new()
+	power_net.name = "BayPower"
+	add_child(power_net)
+	power_net.setup(npr)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -881,6 +888,9 @@ func _start_session(args: PackedStringArray) -> void:
 			visitors.rebuild_nav_graph(bay, bay_builder)
 	if engineering != null:
 		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	if settings_panel != null:
@@ -3222,6 +3232,9 @@ func _try_stake_active_piece() -> bool:
 			bay.sync_society_visuals(save, bay_builder, npr)
 	if engineering != null:
 		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3277,6 +3290,9 @@ func _interact_staged_site(site: Dictionary) -> bool:
 					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
 			pilot_walk.swing_tool()
 			audio_cues.sound("mooring")
 			flash(str(a_res.get("msg", "Assembled %s!" % sname)))
@@ -3393,6 +3409,9 @@ func _try_place_active_piece() -> bool:
 			visitors.rebuild_nav_graph(bay, bay_builder)
 	if engineering != null:
 		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	_refresh_socket_markers()
@@ -3457,6 +3476,9 @@ func _try_deconstruct_nearest() -> bool:
 			bay.sync_society_visuals(save, bay_builder, npr)
 	if engineering != null:
 		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3571,6 +3593,9 @@ func _try_stamp_proven_blueprint(staged := false) -> bool:
 			visitors.rebuild_nav_graph(bay, bay_builder)
 		if engineering != null:
 			engineering.sync_from_save(save)
+		if power_net != null:
+			power_net.step(0.0, clock, sky_clock, save, bay_builder)
+			_power_summary = power_net.hud_summary()
 		_refresh_socket_markers()
 		_update_build_ghost()
 		_save_now()
@@ -3984,6 +4009,21 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						audio_cues.sound("mooring")
 						flash(str(ret_cr.get("msg", "Retrieved crane load.")))
 						_save_now()
+						return
+			if power_net != null and pilot_walk.travel_state == "ground":
+				var pw_pr := power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6)
+				if not pw_pr.is_empty():
+					var pw_res := power_net.interact_piece(str(pw_pr["pid"]), save, bay_builder)
+					if not pw_res.is_empty():
+						power_net.step(0.0, clock, sky_clock, save, bay_builder)
+						_power_summary = power_net.hud_summary()
+						if engineering != null:
+							engineering.sync_from_save(save)
+						pilot_walk.swing_tool()
+						audio_cues.sound("mooring" if bool(pw_res.get("ok", false)) else "radio_click")
+						flash(str(pw_res.get("msg", pw_res.get("reason", ""))))
+						if bool(pw_res.get("ok", false)):
+							_save_now()
 						return
 			if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
 				_set_visitor_open(true)
@@ -4745,6 +4785,9 @@ func _step_world(dt: float) -> void:
 					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
 			_save_now()
 	if civic != null:
 		var c_sh_msg := BayCivic.sync_shift_rollover(save, bay_builder, clock)
@@ -4767,6 +4810,9 @@ func _step_world(dt: float) -> void:
 			visitors.rebuild_nav_graph(bay, bay_builder)
 		if timetable_open and timetable_panel != null:
 			timetable_panel.sync_from(save, civic, bay_builder, visitors, clock, sky_clock)
+	if power_net != null:
+		power_net.step(dt, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
 	if logistics != null:
 		logistics.sync_endpoint_health(bay_builder)
 		var preview_end: Vector3 = pilot_walk.pos + Vector3(0.0, 1.35, 0.0)
@@ -4775,7 +4821,7 @@ func _step_world(dt: float) -> void:
 		elif mode == "craft":
 			preview_end = sim.pos
 		var quieted_eids: Dictionary = BayCivic.quieted_endpoint_ids(save)
-		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder, rain_now, quieted_eids)
+		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder, rain_now, quieted_eids, power_net)
 		var revents: Array = _logistics_summary.get("rain_events", [])
 		if not revents.is_empty() and visitors != null:
 			for rev in revents:
@@ -5266,7 +5312,7 @@ func _update_hud(dt: float) -> void:
 	var crew_warns: Array[String] = visitors.any_unreachable_warnings() if visitors != null else ([] as Array[String])
 	if visitors != null:
 		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
-	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns)
+	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
 	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
@@ -5416,6 +5462,14 @@ func _update_hud(dt: float) -> void:
 							primary = p_cr
 						else:
 							secondary.append(p_cr)
+				if power_net != null and pilot_walk.travel_state == "ground":
+					var pw_h := power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6)
+					if not pw_h.is_empty():
+						var p_pw := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(pw_h["verb"])}
+						if primary.is_empty():
+							primary = p_pw
+						else:
+							secondary.append(p_pw)
 				var crate := _nearest_crate()
 				if not crate.is_empty():
 					var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}

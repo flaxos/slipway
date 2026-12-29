@@ -33,6 +33,16 @@ const MA1_ENGINEERING_IDS := [
 	"modular_transfer_station",
 ]
 
+## Mechanical Archipelago · Sprint MA-2 Power Network pieces (appended at indices 34..39, zero hotkey shifts!)
+const MA2_POWER_IDS := [
+	"hand_crank_stand",
+	"waterwheel_mill",
+	"sail_windmill",
+	"steam_boiler_engine",
+	"diesel_generator_engine",
+	"flywheel_governor",
+]
+
 static var _cache: Dictionary = {}
 
 static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array, socket_type := "structural") -> Array:
@@ -46,9 +56,9 @@ static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: A
 static func _specs() -> Array[Dictionary]:
 	var deck_links := ["dock", "walkway", "bridge", "rig_mount", "building", "fuel", "turret", "piling", "foundation", "truss_beam", "cliff_bracket", "mechanical", "transfer_station"]
 	var upper_links := ["dock", "walkway", "bridge", "building", "rig_mount", "turret", "truss_beam", "mechanical", "transfer_station"]
-	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station"]
-	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source"]
-	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source"]
+	var top_mount_links := ["rig_mount", "crane", "workbench", "fuel", "building", "turret", "tavern", "market", "warehouse", "mast", "mechanical", "anchor_block", "truss_pylon", "rope_drum", "pulley", "counterweight", "transfer_station", "power_source", "flywheel"]
+	var shaft_links := ["axle", "bearing", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel"]
+	var belt_links := ["belt", "gearbox", "rope_drum", "transfer_station", "power_source", "flywheel"]
 	var cable_links := ["anchor_block", "truss_pylon", "pulley", "rope_drum", "counterweight", "transfer_station", "rig_node"]
 	return [
 		{
@@ -554,6 +564,111 @@ static func _specs() -> Array[Dictionary]:
 				{"id": "shaft_w", "offset": Vector3(-2.6, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
 				{"id": "belt_e", "offset": Vector3(2.6, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
 				{"id": "cable_top", "offset": Vector3(0.0, 3.35, 0.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": cable_links, "socket_type": "cable"},
+			],
+		},
+		# --- Mechanical Archipelago · Sprint MA-2 Power Network Pieces (appended after MA-1!) ---
+		{
+			"id": "hand_crank_stand",
+			"display_name": "Hand Crank Stand",
+			"category": "mechanical",
+			"summary": "Manual geared crank pedestal (25 Tq · light). Zero fuel required — always-ready starter & jam recovery backup.",
+			"cost": {"planks": 1, "scrap": 1},
+			"footprint": Vector3(1.8, 1.6, 1.8),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 130,
+			"function_tags": ["power_source", "hand_crank", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_n", "offset": Vector3(0.0, 0.95, -0.9), "dir": Vector3(0.0, 0.0, -1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 0.9), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(0.9, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+			],
+		},
+		{
+			"id": "waterwheel_mill",
+			"display_name": "Overshot Waterwheel",
+			"category": "mechanical",
+			"summary": "3.4 m timber & copper flume waterwheel (72 Tq · medium). Requires shoreline water or waterfall stream access.",
+			"cost": {"planks": 2, "scrap": 2, "rope": 1},
+			"footprint": Vector3(3.2, 3.9, 3.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 185,
+			"function_tags": ["power_source", "waterwheel", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_e", "offset": Vector3(1.6, 0.95, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_w", "offset": Vector3(-1.6, 0.95, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_n", "offset": Vector3(0.0, 1.15, -1.7), "dir": Vector3(0.0, 0.0, -1.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "water_s", "offset": Vector3(0.0, 0.6, 1.7), "dir": Vector3(0.0, 0.0, 1.0), "accepts": ["waterwheel", "steam_boiler", "power_source"], "socket_type": "water_intake"},
+			],
+		},
+		{
+			"id": "sail_windmill",
+			"display_name": "Coastal Sail Windmill",
+			"category": "mechanical",
+			"summary": "7.8 m jib-sail tower (up to 92 Tq · medium). Driven by live weather & cliff ridge breeze; furls safely in severe squalls.",
+			"cost": {"planks": 3, "rope": 2, "scrap": 1},
+			"footprint": Vector3(3.6, 8.2, 3.6),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 175,
+			"function_tags": ["power_source", "windmill", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 1.8), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(1.8, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+			],
+		},
+		{
+			"id": "steam_boiler_engine",
+			"display_name": "Steam Boiler Engine",
+			"category": "mechanical",
+			"summary": "Riveted copper-iron steam plant (135 Tq · heavy). Requires BOTH water and solid timber/coal fuel [F].",
+			"cost": {"planks": 2, "scrap": 4},
+			"footprint": Vector3(3.0, 4.5, 3.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 220,
+			"function_tags": ["power_source", "steam_boiler", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_n", "offset": Vector3(0.0, 0.95, -1.7), "dir": Vector3(0.0, 0.0, -1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 1.7), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(1.5, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "steam_w", "offset": Vector3(-1.5, 1.4, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["steam_boiler", "power_source", "mechanical"], "socket_type": "steam_pipe"},
+			],
+		},
+		{
+			"id": "diesel_generator_engine",
+			"display_name": "Marine Diesel Engine",
+			"category": "mechanical",
+			"summary": "Twin-cylinder heavy-oil diesel (185 Tq · heavy). Consumes finite Fuel Drums [F] for high-torque industrial drives.",
+			"cost": {"scrap": 3, "fittings": 1, "brass": 1},
+			"footprint": Vector3(2.6, 3.3, 3.2),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 230,
+			"function_tags": ["power_source", "diesel_engine", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_n", "offset": Vector3(0.0, 0.95, -1.6), "dir": Vector3(0.0, 0.0, -1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 1.6), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(1.3, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+			],
+		},
+		{
+			"id": "flywheel_governor",
+			"display_name": "Inertial Flywheel",
+			"category": "mechanical",
+			"summary": "2.6 m heavy cast-iron flywheel & brass governor. Stores surplus torque & buffers 60 Tq through wind lulls or fuel swaps.",
+			"cost": {"planks": 2, "scrap": 3},
+			"footprint": Vector3(2.6, 2.8, 2.4),
+			"walkable_half": Vector2.ZERO,
+			"allows_cliff_mount": true,
+			"max_hp": 210,
+			"function_tags": ["flywheel", "mechanical", "rig_mount"],
+			"sockets": [
+				{"id": "shaft_n", "offset": Vector3(0.0, 0.95, -1.2), "dir": Vector3(0.0, 0.0, -1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "shaft_s", "offset": Vector3(0.0, 0.95, 1.2), "dir": Vector3(0.0, 0.0, 1.0), "accepts": shaft_links, "socket_type": "shaft"},
+				{"id": "belt_e", "offset": Vector3(1.3, 1.15, 0.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
+				{"id": "belt_w", "offset": Vector3(-1.3, 1.15, 0.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": belt_links, "socket_type": "belt"},
 			],
 		},
 	]

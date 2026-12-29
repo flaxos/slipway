@@ -58,7 +58,8 @@ Always use an isolated user-data folder so your real bay save is never touched:
              sprint04_cloth_from_wall_test sprint05_caldera_breathes_test \
              sprint06_shared_crossing_and_phase2_review_test shore_traversal_and_clipping_test \
              sprint07_two_wakes_test sprint08_workshop_over_bay_phase3_review_test \
-             sprint09_last_ferry_week_test ma1_engineering_construction_test; do
+             sprint09_last_ferry_week_test ma1_engineering_construction_test \
+             ma2_mechanical_power_test; do
       XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):
