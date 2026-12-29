@@ -11,6 +11,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayFreight = preload("res://game/bay/bay_freight.gd")
 const Palette = preload("res://game/palette.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 const VALID_GEAR_RATIOS := ["direct", "torque", "speed"]
 const GEAR_RATIO_SPECS := {
@@ -64,10 +65,9 @@ const TRANSMISSION_IDS := ["drive_axle", "pillow_bearing", "brass_gear_wheel", "
 const BUFFER_IDS := ["flywheel_governor"]
 
 ## Known high-elevation waterfall / stream sites that supply fresh running water above sea level
-const STREAM_WATER_SITES := [
-	Vector3(96.0, 14.0, -356.0),     ## Wren's Grotto cliff waterfall stream
-	Vector3(1062.0, 24.0, -296.0),   ## Kiln outer geothermal runoff
-]
+## High-head waterfall & geothermal runoff sites derived from BayArchipelagoGrowth single source of truth!
+static func _stream_water_sites() -> Array[Vector3]:
+	return BayArchipelagoGrowth.high_head_stream_sites()
 
 ## Live solved state per placed piece ID:
 ## pid -> {role, net_id, status, available_torque, load, demand, efficiency, speed_mult, speed_class, rot_dir, rpm, connected, jammed, manual_override, reason, power_kind}
@@ -109,39 +109,52 @@ static func ensure_save_state(save) -> Dictionary:
 static func is_power_piece(kit_id: String) -> bool:
 	return SOURCE_SPECS.has(kit_id) or CONSUMER_LOADS.has(kit_id) or (kit_id in TRANSMISSION_IDS) or (kit_id in BUFFER_IDS)
 
-## Returns true when `pos` has physical access to running water (bay shoreline/wharf water, lagoon, raft, or stream/waterfall).
-static func has_water_access(pos: Vector3) -> bool:
-	# Low coastal shoreline / wharf / lagoon / floating raft water edge (y <= 3.15 m above sea level)
+## Classifies topography water availability & torque multiplier at `pos`:
+## - High-head Waterfall / Geothermal Streams (+25% torque = 90 Tq)
+## - Coastal / Lagoon / Floating Barge Shoreline (1.0x torque = 72 Tq)
+## - Dry Cliff / Dry Interior Sand (0.0x — refused!)
+static func water_site_profile(pos: Vector3) -> Dictionary:
+	for spv in _stream_water_sites():
+		if pos.distance_to(spv) <= 18.0:
+			var is_kiln: bool = spv.x > 500.0
+			return {
+				"ok": true,
+				"kind": "geothermal_runoff" if is_kiln else "waterfall_stream",
+				"torque_mult": 1.25,
+				"label": "GEOTHERMAL STREAM (+25% Tq)" if is_kiln else "WATERFALL STREAM (+25% Tq)",
+			}
 	if pos.y <= 3.15:
 		var loc := pos - FirstLightBay.CENTER
 		if loc.length() <= 220.0:
-			# Inside First Light Bay, require shoreline / shallow cove water (reject dry interior beach sand z > 57.5!)
 			var bh := FirstLightBay.beach_height_at(loc.x, loc.z)
-			return bh <= 0.35 or loc.z <= 57.5
-		return true
-	# Elevated freshwater waterfall / geothermal stream benches
-	for sp in STREAM_WATER_SITES:
-		if pos.distance_to(sp) <= 18.0:
-			return true
-	return false
+			if bh <= 0.35 or loc.z <= 57.5:
+				return {"ok": true, "kind": "tidal_bay", "torque_mult": 1.0, "label": "TIDAL SHORELINE (1.0x)"}
+			return {"ok": false, "kind": "dry_sand", "torque_mult": 0.0, "label": "DRY BEACH — NO WATER"}
+		return {"ok": true, "kind": "tidal_bay", "torque_mult": 1.0, "label": "TIDAL SHORELINE (1.0x)"}
+	return {"ok": false, "kind": "dry_cliff", "torque_mult": 0.0, "label": "DRY CLIFF — NO WATER"}
+
+## Returns true when `pos` has physical access to running water (bay shoreline/wharf water, lagoon, raft, or stream/waterfall).
+static func has_water_access(pos: Vector3) -> bool:
+	return bool(water_site_profile(pos)["ok"])
 
 ## Evaluates live windmill normalized output [0.0..1.15] & status from SkyClock wind at the 6.45 m sail hub, elevation, mist & squalls.
 static func evaluate_windmill(pos: Vector3, sky_clock, clock: float) -> Dictionary:
-	if sky_clock == null:
-		return {"factor": 0.65, "status": "POWERED", "reason": ""}
 	var hub_pos := pos + Vector3(0.0, 6.45, 0.0)
+	var ridge_bonus := smoothstep(6.0, 24.0, hub_pos.y) * 0.25
+	var topo_tag := ("EXPOSED RIDGE (+%d%%)" % roundi(ridge_bonus * 100.0)) if ridge_bonus >= 0.12 else "SHELTERED COVE"
+	if sky_clock == null:
+		return {"factor": 0.65 + ridge_bonus * 0.5, "status": "POWERED", "reason": "", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
 	var sq: float = float(sky_clock.squall_at(clock))
 	if sq > 0.60:
-		return {"factor": 0.0, "status": "FURLED (GUST)", "reason": "High squall gusts — sails safely furled"}
+		return {"factor": 0.0, "status": "FURLED (GUST)", "reason": "High squall gusts — sails safely furled", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
 	var wv: Vector3 = sky_clock.wind_at(Vector3(pos.x, maxf(18.0, hub_pos.y), pos.z), clock) + sky_clock.squall_wind_at(hub_pos, clock)
 	var wind_mag := wv.length()
 	var mist: float = float(sky_clock.mist_at(clock))
-	var ridge_bonus := smoothstep(6.0, 24.0, hub_pos.y) * 0.25
 	var base_breeze := maxf(0.0, 0.28 - mist * 0.50) + ridge_bonus * (1.0 - mist * 0.85)
 	var eff := clampf(wind_mag * 0.65 + base_breeze, 0.0, 1.15)
 	if eff < 0.14:
-		return {"factor": 0.0, "status": "CALM WIND", "reason": "Dead calm mist — add Flywheel or Hand Crank"}
-	return {"factor": eff, "status": "POWERED", "reason": ""}
+		return {"factor": 0.0, "status": "CALM WIND", "reason": "Dead calm mist — add Flywheel or Hand Crank", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
+	return {"factor": eff, "status": "POWERED", "reason": "", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
 
 ## Computes exact unburned boiler fuel refund map (separates whole Coal Coke vs Driftwood so 1 coke NEVER transmutes into 2 driftwood!).
 static func boiler_refund_map(save, pid: String) -> Dictionary:
@@ -631,13 +644,15 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 					out_tq = float(spec["torque"])
 					st_lbl = "POWERED"
 				"waterwheel":
-					if has_water_access(spos):
-						out_tq = float(spec["torque"])
+					var wp := water_site_profile(spos)
+					if bool(wp["ok"]):
+						out_tq = float(spec["torque"]) * float(wp["torque_mult"])
 						st_lbl = "POWERED"
+						st_rsn = str(wp["label"])
 					else:
 						out_tq = 0.0
 						st_lbl = "NO WATER"
-						st_rsn = "Build beside shoreline water or stream/waterfall"
+						st_rsn = "No running water — build on shoreline or beside Wren's Waterfall / Kiln Geothermal Flume"
 				"windmill":
 					var wm := evaluate_windmill(spos, sky_clock, clock)
 					var wf := float(wm["factor"])

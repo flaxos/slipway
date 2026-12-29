@@ -38,6 +38,7 @@ var endpoints: Dictionary = {}  ## endpoint_id -> {id, role, kit_id, label, pos,
 var node_buffers: Dictionary = {}    ## eid -> Array[String] of discrete buffered crates
 var source_timers: Dictionary = {}   ## eid -> float extraction timer
 var crane_states: Dictionary = {}    ## crane_eid -> {angle, suspended_load, source_eid, target_eid, swing_progress, status}
+var hauling_link_ids: Dictionary = {}  ## lid -> bool (exact ground-truth actively moving cableway links for spatial audio!)
 var produced_total := 0
 var deposited_manual_total := 0
 var discarded_total := 0
@@ -2151,10 +2152,12 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				produced_total += 1
 
 	# 2. Each active cableway pulls 1 discrete crate upstream & delivers downstream (distance-aware + per-station staffing!)
+	hauling_link_ids.clear()
 	for l in links:
 		var lid := str(l["id"])
 		var is_active := bool(l.get("active", false))
 		var hauling_now := false
+		var moving_now := false
 		if is_active:
 			active_count += 1
 			var up_id := str(l["from_id"] if bool(l.get("flow_forward", true)) else l["to_id"])
@@ -2257,6 +2260,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					var got_tok := false if net_pw_conn else (_consume_capstan_token(save) if link_is_powered else false)
 					l["powered_token"] = got_tok
 					hauling_now = true
+					moving_now = true
 					if net_pw_conn:
 						l["status"] = net_pw_status
 					elif link_is_powered and not got_tok:
@@ -2327,6 +2331,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 						l["carrying"] = ""
 						l["progress"] = 0.0
 						l["powered_token"] = false
+						moving_now = true
 					elif dn_is_site:
 						var s_res := _deliver_to_site_or_pad(carry, dn_id, dn_ep, save, clock, builder)
 						if bool(s_res.get("ok", false)):
@@ -2337,6 +2342,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 							l["carrying"] = ""
 							l["progress"] = 0.0
 							l["powered_token"] = false
+							moving_now = true
 						else:
 							l["progress"] = 0.99
 							l["status"] = "PAD FULL"
@@ -2351,12 +2357,14 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 						l["carrying"] = ""
 						l["progress"] = 0.0
 						l["powered_token"] = false
+						moving_now = true
 					else:
 						l["progress"] = 0.99
 						l["status"] = "BUFFER FULL"
 						buffer_full_count += 1
 				else:
 					l["progress"] = next_p
+					moving_now = true
 			# Heavy Reinforced Cableway: 2nd staggered trolley runs independently (full rain/dry-hook/power/fallback parity!)
 			if bool(l.get("heavy", false)) and not quieted_eids.has(up_id) and not quieted_eids.has(dn_id) and not (net_pw_conn and net_pw_mode in ["jammed", "unpowered"]):
 				var carry2 := str(l.get("carrying_2", ""))
@@ -2376,6 +2384,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 						l["carrying_2"] = carry2
 						l["progress_2"] = 0.0
 						l["powered_token_2"] = false if net_pw_conn else (_consume_capstan_token(save) if link_is_powered else false)
+						moving_now = true
 						break
 				elif not carry2.is_empty():
 					var up_hp2: float = float(up_ep.get("hp_ratio", 1.0))
@@ -2426,6 +2435,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 							l["carrying_2"] = ""
 							l["progress_2"] = 0.0
 							l["powered_token_2"] = false
+							moving_now = true
 						elif dn_is_site:
 							var sr2 := _deliver_to_site_or_pad(carry2, dn_id, dn_ep, save, clock, builder)
 							if bool(sr2.get("ok", false)):
@@ -2436,6 +2446,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 								l["carrying_2"] = ""
 								l["progress_2"] = 0.0
 								l["powered_token_2"] = false
+								moving_now = true
 							else:
 								l["progress_2"] = 0.99
 								if not hauling_now:
@@ -2451,6 +2462,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 							l["carrying_2"] = ""
 							l["progress_2"] = 0.0
 							l["powered_token_2"] = false
+							moving_now = true
 						else:
 							l["progress_2"] = 0.99
 							if not hauling_now:
@@ -2458,6 +2470,9 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 								buffer_full_count += 1
 					else:
 						l["progress_2"] = np2
+						moving_now = true
+			if moving_now:
+				hauling_link_ids[lid] = true
 		else:
 			l["status"] = "IDLE"
 			idle_count += 1
@@ -2481,7 +2496,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			for p in vn["pulleys"]:
 				var pm: MeshInstance3D = p
 				pm.look_at(p1 if p == vn["pulleys"][0] else p0, Vector3.UP)
-				if hauling_now or not str(l.get("carrying_2", "")).is_empty():
+				if moving_now:
 					pm.rotate_object_local(Vector3.RIGHT, clock * (4.6 if is_hvy_v else 3.4))
 			var is_dmg_link: bool = (str(l.get("status", "")) == "DAMAGED (50%)")
 			var is_quiet_link: bool = str(l.get("status", "")).begins_with("QUIETED")

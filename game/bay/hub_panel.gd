@@ -9,6 +9,7 @@ signal close_requested()
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 var _title_lbl: Label
 var _sub_lbl: Label
@@ -81,7 +82,7 @@ func _ready() -> void:
 	btn_box.add_theme_constant_override("separation", 4)
 	scroller.add_child(btn_box)
 
-	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote", "repair_frame", "kiln_divert", "kiln_fuel", "raft_spare", "raft_tender_vote", "raft_biofuel", "sell_industrial"]:
+	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote", "repair_frame", "kiln_divert", "kiln_fuel", "raft_spare", "raft_tender_vote", "raft_biofuel", "sell_industrial", "urgent_dispatch"]:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.focus_mode = Control.FOCUS_NONE
@@ -134,7 +135,10 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		tmp.free()
 	var high_d: bool = bool(pay_info.get("high_demand", false))
 	var hd_tag := "  ·  ★ HIGH DEMAND" if high_d else ""
-	_title_lbl.text = "%s  ·  %s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), hd_tag]
+	var d_lvl := int(pay_info.get("district_level", BayArchipelagoGrowth.district_level(save, hid)))
+	var b_mult := float(pay_info.get("budget_mult", BayArchipelagoGrowth.budget_multiplier(save, hid)))
+	var lv_tag := "  ·  LV %d (%.0f%%)" % [d_lvl, b_mult * 100.0] if d_lvl > 0 else ""
+	_title_lbl.text = "%s  ·  %s%s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), lv_tag, hd_tag]
 
 	var orders := int(pay_info.get("open_orders", 0))
 	var budget := int(pay_info.get("budget", 0))
@@ -454,14 +458,32 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 			si_btn.text = "[I] Industrial Buyer: Bring %s aboard to sell" % ", ".join(d_names)
 			si_btn.add_theme_stylebox_override("normal", _plate_off)
 
-	if _status_lbl != null and _status_lbl.text.begins_with("Physical custody active:"):
-		if is_kiln:
-			_status_lbl.text = "Keys [1-8, I]: Ore · Parts · Charter · Recruit · Lock · Pump · Bitumen-Shale Retort · Fuel Drums · Industrial."
-		elif is_wrens:
-			_status_lbl.text = "Keys [1-6, I]: Silk · Plank Sale · Hangar · Recruit · Paired Lock · Loom Service · Industrial."
-		elif is_raft:
-			_status_lbl.text = "Keys [1-0, P, I]: Rig · Delivery · Plans · Recruit · Lock · Ferry · Pontoon · Kitchen · Spare · Tender · Biofuel · Industrial."
-		elif is_orlov or is_bellwater:
-			_status_lbl.text = "Keys [1-6, I]: Cargo Load · Delivery Sale · Blueprint · Recruit · Lock Quote · Tanker Fuel · Industrial."
+	var ud_btn: Button = _btns["urgent_dispatch"]
+	var udisp := BayArchipelagoGrowth.active_urgent_dispatch(save, maxf(0.0, clock))
+	var show_ud := not udisp.is_empty() and str(udisp.get("hub_id", "")) == hid
+	ud_btn.visible = show_ud
+	if show_ud:
+		var ud_done := bool(udisp.get("done", false))
+		var ud_req: Dictionary = udisp.get("inputs", {}) as Dictionary
+		var ud_air_ok := (not bool(udisp.get("requires_aircraft", false))) or vehicle == "craft"
+		var ud_ready := (not ud_done) and (not vehicle.is_empty()) and ud_air_ok and _has_aboard(aboard, ud_req)
+		if ud_done:
+			ud_btn.text = "[U] URGENT AIR DISPATCH FULFILLED ✓ (Next island dispatch on shift rollover)"
+		elif not ud_air_ok and vehicle == "skiff":
+			ud_btn.text = "[U] %s -> +%d scrip (Seaplane/Airship required across %.0fm sea)" % [str(udisp["label"]), int(udisp["scrip"]), float(udisp["distance_m"])]
 		else:
-			_status_lbl.text = "Keys [1-5, I]: Cargo Load · Delivery Sale · Blueprint · Crew Recruit · Quote Lock · Industrial."
+			ud_btn.text = "[U] %s -> +%d scrip (+3t District Growth)" % [str(udisp["label"]), int(udisp["scrip"])]
+		ud_btn.add_theme_stylebox_override("normal", _plate_ok if ud_ready else _plate_off)
+
+	if _status_lbl != null and _status_lbl.text.begins_with("Physical custody active:"):
+		var u_suf := " · [U] Urgent Air Dispatch." if show_ud else "."
+		if is_kiln:
+			_status_lbl.text = "Keys [1-8, I%s]: Ore · Parts · Charter · Recruit · Lock · Pump · Retort · Fuel · Industrial%s" % [", U" if show_ud else "", u_suf]
+		elif is_wrens:
+			_status_lbl.text = "Keys [1-6, I%s]: Silk · Plank Sale · Hangar · Recruit · Paired Lock · Loom Service · Industrial%s" % [", U" if show_ud else "", u_suf]
+		elif is_raft:
+			_status_lbl.text = "Keys [1-0, P, I%s]: Rig · Delivery · Plans · Recruit · Lock · Ferry · Pontoon · Kitchen · Spare · Tender · Biofuel · Industrial%s" % [", U" if show_ud else "", u_suf]
+		elif is_orlov or is_bellwater:
+			_status_lbl.text = "Keys [1-6, I%s]: Cargo Load · Delivery Sale · Blueprint · Recruit · Lock Quote · Tanker Fuel · Industrial%s" % [", U" if show_ud else "", u_suf]
+		else:
+			_status_lbl.text = "Keys [1-5, I%s]: Cargo Load · Delivery Sale · Blueprint · Crew Recruit · Quote Lock · Industrial%s" % [", U" if show_ud else "", u_suf]

@@ -13,6 +13,7 @@ extends Node3D
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const Palette = preload("res://game/palette.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
 const Region = preload("res://game/region.gd")
@@ -1251,6 +1252,11 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 					save.scrip += pay
 					save.trade_income += pay
 					save.record_receipt("sky_harbour", bname, items, pay, clock, op_id)
+					var g_dist := "orlov" if bid == "orlov_factor" else ("kiln" if bid == "kiln_syndicate" else "bellwater")
+					var g_tons := 0
+					for _bk in items:
+						g_tons += int(items[_bk])
+					BayArchipelagoGrowth.record_freight(save, g_dist, maxi(2, g_tons))
 					st["charters_completed"] = int(st.get("charters_completed", 0)) + 1
 					charters_completed = int(st["charters_completed"])
 					if (st["bulk_buyers"] as Dictionary).has(bid):

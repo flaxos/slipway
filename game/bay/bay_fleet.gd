@@ -10,6 +10,7 @@ const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
 const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const Palette = preload("res://game/palette.gd")
 
@@ -1308,6 +1309,10 @@ func _execute_hub_exchange(rt: Dictionary, save, hubs, clock: float) -> void:
 	rt["return_cargo"] = ret_c
 	rt["reserved_scrip"] = res_sc
 	rt["settled_hub"] = true
+	if sold_gross > 0 or not ret_c.is_empty():
+		var g_hid := "kiln" if hid == "crown_express" else hid
+		BayArchipelagoGrowth.record_freight(save, g_hid, 2)
+		BayArchipelagoGrowth.record_freight(save, "first_light", 1)
 	if not leg_op.is_empty():
 		save.record_completed_op(hub_op, {"ok": true, "gross": sold_gross, "return_cargo": ret_c.duplicate()})
 	event_log.append({"clock": snappedf(clock, 0.01), "event": "hub_accepted", "craft_id": cid, "hub_id": hid, "return_cargo": ret_c.duplicate(), "gross": sold_gross, "op_id": hub_op})

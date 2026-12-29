@@ -15,6 +15,7 @@ const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 const MIN_SPAN_M := 14.0
 const MAX_SPAN_M := 360.0
@@ -1133,6 +1134,7 @@ func _disembark_cabin(ln: Dictionary, cab: Dictionary, docked_a: bool, ra: Dicti
 			save.scrip = int(save.scrip) + COMMUTER_FARE_SCRIP
 			save.trade_income = int(save.trade_income) + COMMUTER_FARE_SCRIP
 			save.record_receipt("first_light", "Skycar Commuter Fare", {"commuter_fare": 1}, COMMUTER_FARE_SCRIP, clock)
+			BayArchipelagoGrowth.record_commute(save, BayArchipelagoGrowth.district_for_pos(dpos), 1)
 	pax.clear()
 	cab["dwell"] = 0.0
 

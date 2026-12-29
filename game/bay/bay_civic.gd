@@ -16,6 +16,7 @@ extends Node3D
 
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -949,6 +950,8 @@ func _settle_evening_crossing_arrival(save, bay_builder, clock: float) -> void:
 		save.scrip += pay
 		save.trade_income += pay
 		save.record_receipt("far_lantern", "Far Lantern Ferry Collective", {"commuter_fare": 1}, pay, clock, oid)
+	BayArchipelagoGrowth.record_commute(save, "far_lantern", 1)
+	BayArchipelagoGrowth.record_commute(save, "first_light", 1)
 	var rots := int(cs["evening_rotations"])
 	var pnm := _resident_name(save, pilot_id)
 	var msg := ""

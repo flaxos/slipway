@@ -17,6 +17,7 @@ const SkyClock = preload("res://game/sky_clock.gd")
 const Palette = preload("res://game/palette.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const LivingWorld = preload("res://game/living_world.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 const HUB_DOCK_RADIUS := 68.0
 const BOOM_PERIOD_S := 180.0
@@ -427,7 +428,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 				hs["timber_lots"] = mini(cap, int(hs.get("timber_lots", 0)) + per_shift * shifts)
 				hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - shifts)
 				hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + shifts)
-				hs["budget"] = mini(260, int(hs.get("budget", 0)) + 80 * shifts)
+				var g_m_j := BayArchipelagoGrowth.budget_multiplier(save, "jacks")
+				hs["budget"] = mini(roundi(260.0 * g_m_j), int(hs.get("budget", 0)) + roundi(80.0 * g_m_j) * shifts)
 			elif str(hid) == "wrens":
 				for _si in shifts:
 					hs["shifts_since_repair"] = int(hs.get("shifts_since_repair", 0)) + 1
@@ -439,7 +441,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 					hs["silk_lots"] = mini(4, int(hs.get("silk_lots", 0)) + per_shift)
 					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - 1)
 					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
-					hs["budget"] = mini(260, int(hs.get("budget", 0)) + 80)
+					var g_m_w := BayArchipelagoGrowth.budget_multiplier(save, "wrens")
+					hs["budget"] = mini(roundi(260.0 * g_m_w), int(hs.get("budget", 0)) + roundi(80.0 * g_m_w))
 			elif str(hid) == "kiln":
 				for _ki in shifts:
 					var rep_k := bool(hs.get("pump_repaired", false))
@@ -453,7 +456,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 					hs["ore_bins"] = mini(ore_cap, int(hs.get("ore_bins", 0)) + net_ore)
 					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - 1)
 					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
-					hs["budget"] = mini(300, int(hs.get("budget", 0)) + 90)
+					var g_m_k := BayArchipelagoGrowth.budget_multiplier(save, "kiln")
+					hs["budget"] = mini(roundi(300.0 * g_m_k), int(hs.get("budget", 0)) + roundi(90.0 * g_m_k))
 			elif str(hid) == "orlov":
 				for _oi in shifts:
 					# Market workers consume silk on scheduled awning upkeep (never double-counted!)
@@ -461,7 +465,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 					hs["specialty_lots"] = mini(3, int(hs.get("specialty_lots", 0)) + 1)
 					hs["tanker_drums"] = mini(TANKER_DRUMS_PER_SHIFT, int(hs.get("tanker_drums", 0)) + TANKER_DRUMS_PER_SHIFT)
 					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
-					hs["budget"] = mini(320, int(hs.get("budget", 0)) + 100)
+					var g_m_o := BayArchipelagoGrowth.budget_multiplier(save, "orlov")
+					hs["budget"] = mini(roundi(320.0 * g_m_o), int(hs.get("budget", 0)) + roundi(100.0 * g_m_o))
 			elif str(hid) == "far_lantern":
 				var rc_fl: Dictionary = save.reef_circuit
 				var rc_delayed := bool(rc_fl.get("missed_delivery", false))
@@ -482,7 +487,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - (2 if ferry_on else 1))
 					hs["biofuel_drums_left"] = FAR_LANTERN_BIOFUEL_CAP
 					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
-					hs["budget"] = mini(260, int(hs.get("budget", 0)) + 85)
+					var g_m_f := BayArchipelagoGrowth.budget_multiplier(save, "far_lantern")
+					hs["budget"] = mini(roundi(260.0 * g_m_f), int(hs.get("budget", 0)) + roundi(85.0 * g_m_f))
 				save.reef_circuit = rc_fl
 			elif str(hid) == "bellwater":
 				for _bi in shifts:
@@ -490,7 +496,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 					hs["tanker_drums"] = mini(TANKER_DRUMS_PER_SHIFT, int(hs.get("tanker_drums", 0)) + TANKER_DRUMS_PER_SHIFT)
 					hs["stock_pos"] = maxi(1, int(hs.get("stock_pos", 2)) - 1)
 					hs["open_orders"] = mini(3, int(hs.get("open_orders", 0)) + 1)
-					hs["budget"] = mini(300, int(hs.get("budget", 0)) + 95)
+					var g_m_b := BayArchipelagoGrowth.budget_multiplier(save, "bellwater")
+					hs["budget"] = mini(roundi(300.0 * g_m_b), int(hs.get("budget", 0)) + roundi(95.0 * g_m_b))
 			elif str(hid) == "blackwater":
 				for _bwi in shifts:
 					hs["salvage_lots"] = mini(3, int(hs.get("salvage_lots", 0)) + 1)
@@ -1228,6 +1235,10 @@ func do_specialty(hub_id: String, save, vehicle: String, clock := -1.0, op_id :=
 	elif hub_id == "blackwater":
 		hs["salvage_lots"] = maxi(0, int(hs.get("salvage_lots", 1)) - 1)
 		hs["visits"] = int(hs.get("visits", 0)) + 1
+	var sp_tons := 0
+	for _gk in give:
+		sp_tons += int(give[_gk])
+	BayArchipelagoGrowth.record_freight(save, hub_id, maxi(1, sp_tons))
 	var sample_note := " (Finite first sample claimed — future lots cost 2 Planks aboard.)" if used_free_sample else (" (-%d scrip; %d/4 ore left in bins.)" % [KILN_ORE_LOT_PRICE, int(hs.get("ore_bins", 0))] if hub_id == "kiln" else "")
 	var res := {
 		"ok": true,
@@ -1299,6 +1310,7 @@ func repair_wrens_frame(save, vehicle: String, clock := -1.0, op_id := "") -> Di
 		save.scrip += pay
 		save.trade_income += pay
 		receipt_id = str(save.record_receipt("wrens", "Wren's Grotto", {"fittings": 1}, pay, eff_clock, op_id))
+	BayArchipelagoGrowth.record_freight(save, "wrens", 2)
 	on_wrens_work(save, "frame_repair", eff_clock)
 	var pay_txt := " (+%d scrip parts fee)" % pay if pay > 0 else " (parts credited)"
 	var res := {
@@ -1476,6 +1488,7 @@ func install_kiln_local_pump(save, vehicle: String, clock := -1.0, op_id := "") 
 		save.scrip += pay
 		save.trade_income += pay
 		receipt_id = str(save.record_receipt("kiln", "Kiln Bay Furnace Slip", {"fittings": 2, "brass": 1}, pay, eff_clock, op_id))
+	BayArchipelagoGrowth.record_freight(save, "kiln", 3)
 	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
 	hf["kiln_method"] = "local_casting"
 	save.person_memory["harbour_facts"] = hf
@@ -1575,6 +1588,7 @@ func deliver_kiln_towed_casting(save, vehicle := "craft", clock := -1.0, op_id :
 		save.scrip += pay
 		save.trade_income += pay
 		receipt_id = str(save.record_receipt("kiln", "Kiln Bay Furnace Slip", {"brass": 1}, pay, eff_clock, op_id))
+	BayArchipelagoGrowth.record_freight(save, "kiln", 3)
 	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
 	hf["kiln_method"] = "towed_casting"
 	save.person_memory["harbour_facts"] = hf
@@ -1665,6 +1679,7 @@ func load_kiln_fuel_drums(save, vehicle: String, qty := 2, clock := -1.0, op_id 
 		"items": aboard,
 	}
 	save.sync_regional_mirror()
+	BayArchipelagoGrowth.record_freight(save, "kiln", take)
 	var res := {
 		"ok": true,
 		"drums": take,
@@ -1819,6 +1834,7 @@ func build_far_lantern_second_pontoon(save, vehicle: String, site_pos: Vector3 =
 		save.scrip += pay
 		save.trade_income += pay
 		receipt_id = str(save.record_receipt("far_lantern", "Far Lantern Collective Raft", req, pay, eff_clock, op_id))
+	BayArchipelagoGrowth.record_freight(save, "far_lantern", 3)
 	var hf: Dictionary = save.person_memory.get("harbour_facts", {})
 	hf["raft_method"] = "second_pontoon"
 	save.person_memory["harbour_facts"] = hf
@@ -1897,6 +1913,7 @@ func deliver_far_lantern_fish(save, vehicle: String, clock := -1.0, op_id := "")
 	save.scrip += pay
 	save.trade_income += pay
 	var receipt_id := str(save.record_receipt("far_lantern", "Far Lantern Collective Raft", {"fish_baskets": 1}, pay, eff_clock, op_id))
+	BayArchipelagoGrowth.record_freight(save, "far_lantern", 1)
 	var res := {
 		"ok": true,
 		"payout": pay,
@@ -2005,6 +2022,7 @@ func load_atoll_fish(save, vehicle: String, qty := 2, clock := -1.0, op_id := ""
 		"items": aboard,
 	}
 	save.sync_regional_mirror()
+	BayArchipelagoGrowth.record_freight(save, "atoll", take)
 	var mode_note := " (Relief Skiff recovery — 0 scrip! Unload at First Light to restore reef service.)" if relief_run else " (-%d scrip; %d baskets left on racks.)" % [cost, int(rc["atoll_baskets"])]
 	var res := {
 		"ok": true,
@@ -2071,6 +2089,7 @@ func press_raft_biofuel(save, vehicle: String, batches := 1, clock := -1.0, op_i
 	save.sync_regional_mirror()
 	hs["biofuel_drums_left"] = maxi(0, cap_left - drums_out)
 	hs["visits"] = int(hs.get("visits", 0)) + 1
+	BayArchipelagoGrowth.record_freight(save, "far_lantern", drums_out)
 	var res := {
 		"ok": true,
 		"fish_used": fish_used,
@@ -2129,6 +2148,7 @@ func load_tanker_fuel_drums(save, hub_id: String, vehicle: String, qty := 2, clo
 		"items": aboard,
 	}
 	save.sync_regional_mirror()
+	BayArchipelagoGrowth.record_freight(save, hub_id, take)
 	var res := {
 		"ok": true,
 		"drums": take,
@@ -2220,6 +2240,7 @@ func sell_industrial_goods(save, hub_id: String, mat_id: String, qty: int, vehic
 	hs["deliveries"] = int(hs.get("deliveries", 0)) + 1
 	hs["visits"] = int(hs.get("visits", 0)) + 1
 	var receipt_id: String = str(save.record_receipt(hub_id, str(h["name"]), {mat_id: qty}, total_pay, eff_clock, op_id))
+	BayArchipelagoGrowth.record_freight(save, hub_id, qty)
 	var res := {
 		"ok": true,
 		"payout": total_pay,
@@ -2262,6 +2283,8 @@ func trade_payout(hub_id: String, clock := -1.0, save = null, use_fixed_base := 
 		"target": tgt,
 		"open_orders": open_ord,
 		"budget": int(hs.get("budget", 0)),
+		"district_level": BayArchipelagoGrowth.district_level(save, hub_id),
+		"budget_mult": BayArchipelagoGrowth.budget_multiplier(save, hub_id),
 		"locked": locked,
 		"expires_in": maxf(0.0, float(lq.get("expires_at", 0.0)) - maxf(0.0, clock)) if locked else 0.0,
 	}
@@ -2390,6 +2413,10 @@ func do_trade(hub_id: String, save, clock := -1.0, vehicle := "", op_id := "", u
 		hs["awnings_built"] = mini(4, int(hs.get("awnings_built", 0)) + 1)
 		advance_reef_circuit(save, eff_clock)
 	var receipt_id: String = str(save.record_receipt(hub_id, str(h["name"]), ins, earn, eff_clock, op_id))
+	var tot_ins := 0
+	for _ik in ins:
+		tot_ins += int(ins[_ik])
+	BayArchipelagoGrowth.record_freight(save, hub_id, maxi(1, tot_ins))
 	var suffix := " · Orlov market awning raised (%d/4)!" % int(hs["awnings_built"]) if hub_id == "orlov" else ""
 	if repaired_now:
 		suffix += " · Jack's timber washer repaired! Moving carriage online (2 timber lots/shift)."

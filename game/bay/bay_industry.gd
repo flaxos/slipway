@@ -134,6 +134,7 @@ const ROTOR_BY_STATION := {
 
 var _station_visuals: Dictionary = {}  ## pid -> {root, crates, lamp_mat, label}
 var _power_restored_hint: Dictionary = {}  ## pid -> bool (live network can resume full power if Hand-Crank Fallback disengaged)
+var running_pids: Dictionary = {}  ## pid -> bool (exact ground-truth running state this step for spatial audio!)
 var _npr = null
 var total_batches_completed := 0
 var total_items_produced := 0
@@ -612,6 +613,7 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.6
 
 ## Per-tick manufacturing solver + BayLogistics buffer intake + 6-slot 3D output rack & spinning Rotor_* sync!
 func step(dt: float, save, builder, power_net, logistics = null) -> void:
+	running_pids.clear()
 	if save == null or builder == null:
 		return
 	prune_stale_ids(save, builder)
@@ -706,6 +708,7 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 			else:
 				st["progress"] = prog
 
+		running_pids[pid] = running
 		# 3. Animate physical Rotor_* sub-mesh ONLY while actively running & sync 6-slot 3D Output Rack visuals!
 		var root_n: Node3D = p.get("node") as Node3D
 		if root_n != null and is_instance_valid(root_n):

@@ -759,7 +759,7 @@ func update_raid_hud(summary: Dictionary) -> void:
 	else:
 		raid_badge.visible = false
 
-func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}, freight_summary: Dictionary = {}, skycar_summary: Dictionary = {}) -> void:
+func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}, freight_summary: Dictionary = {}, skycar_summary: Dictionary = {}, growth_summary: Dictionary = {}) -> void:
 	if logistics_badge == null:
 		return
 	var total := int(summary.get("total", 0))
@@ -776,7 +776,8 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	var fr_hlt := int(freight_summary.get("halted", 0))
 	var sc_lines := int(skycar_summary.get("lines", 0))
 	var sc_open := int(skycar_summary.get("open", 0))
-	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty() and fr_inc <= 0 and sc_lines <= 0:
+	var gr_cnt := int(growth_summary.get("grown_districts", 0))
+	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty() and fr_inc <= 0 and sc_lines <= 0 and gr_cnt <= 0:
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -859,6 +860,14 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 			logistics_badge.text = (logistics_badge.text + "\n" + sc_ok) if not logistics_badge.text.is_empty() else sc_ok
 			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0:
 				logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	var sc_has_warn := sc_lines > 0 and sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty()
+	if gr_cnt > 0:
+		var gr_line := "ARCHIPELAGO  ·  %d/7 grown (max Lv %d · %d stalls)" % [
+			gr_cnt, int(growth_summary.get("max_level", 0)), int(growth_summary.get("total_stalls", 0)),
+		]
+		logistics_badge.text = (logistics_badge.text + "\n" + gr_line) if not logistics_badge.text.is_empty() else gr_line
+		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0 and not sc_has_warn:
+			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship

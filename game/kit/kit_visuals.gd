@@ -540,6 +540,7 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)
 	var peach_canvas := _mat("k_peach_canvas", Color("#e8be90"), 0.82, 0.0, 0.0, -1)
 	var cabin_glass := _glass_mat("k_cabin_glass", Color("#7fd2e0", 0.28))
+	var flume_water := _mat("k_flume_water", Color("#3cd6d0"), 0.16, 0.08, 0.42, -1)
 	return _build_hero_glb(glb_id, {
 		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "RopeHemp": rope, "Iron": iron,
 		"SootIron": soot_iron, "Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
@@ -549,7 +550,7 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 		"BannerRed": sail, "GlowVermilion": glow_red,
 		"BasaltStone": stone, "MortarStone": stone_lt,
 		"LeatherBelt": leather_belt, "MintTrim": mint_trim, "PeachCanvas": peach_canvas,
-		"CabinGlass": cabin_glass,
+		"CabinGlass": cabin_glass, "FlumeWater": flume_water,
 	})
 
 static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:
@@ -557,6 +558,9 @@ static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:
 	if tmpl == null and not _hero_templates.has(kit_id):
 		var path := KIT_GLB_DIR + kit_id + ".glb"
 		var abs_p := ProjectSettings.globalize_path(path)
+		if not FileAccess.file_exists(abs_p):
+			path = "res://game/assets/props/" + kit_id + ".glb"
+			abs_p = ProjectSettings.globalize_path(path)
 		if FileAccess.file_exists(abs_p):
 			var doc := GLTFDocument.new()
 			var st := GLTFState.new()

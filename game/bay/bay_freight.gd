@@ -8,6 +8,7 @@ const Palette = preload("res://game/palette.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 
@@ -882,6 +883,7 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 				if delivered_ok:
 					inc["deliveries"] = int(inc.get("deliveries", 0)) + 1
 					total_incline_deliveries += 1
+					BayArchipelagoGrowth.record_freight(save, BayArchipelagoGrowth.district_for_pos(dst_pos), 1)
 					if not bool(inc.get("commissioned", false)):
 						inc["commissioned"] = true
 						BayEngineering.mark_commissioned(save, sp)

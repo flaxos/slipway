@@ -53,6 +53,7 @@ const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const BayFreight = preload("res://game/bay/bay_freight.gd")
 const BaySkycars = preload("res://game/bay/bay_skycars.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
@@ -164,6 +165,8 @@ var freight: BayFreight
 var _freight_summary := {}
 var skycars: BaySkycars
 var _skycar_summary := {}
+var archipelago_growth: BayArchipelagoGrowth
+var _growth_summary := {}
 var map_panel: BayMapPanel
 var visitor_open := false
 var hub_open := false
@@ -534,6 +537,10 @@ func _make_world() -> void:
 	skycars.name = "BaySkycars"
 	add_child(skycars)
 	skycars.setup(npr)
+	archipelago_growth = BayArchipelagoGrowth.new()
+	archipelago_growth.name = "BayArchipelagoGrowth"
+	add_child(archipelago_growth)
+	archipelago_growth.setup(npr, allow_vol)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -928,6 +935,9 @@ func _start_session(args: PackedStringArray) -> void:
 		if visitors != null and not (save.skycar_lines as Array).is_empty():
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
 			visitors.sync_residents(save, bay_builder, skycars)
+	if archipelago_growth != null:
+		archipelago_growth.sync_from_save(save)
+		_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	if settings_panel != null:
@@ -1795,6 +1805,8 @@ func _on_hub_action(action_kind: String) -> void:
 			res = hubs.barter_far_lantern_tender_spare(save, veh, clock, op_id)
 		"raft_tender_vote":
 			res = hubs.set_far_lantern_priority(save, "tender", clock, op_id)
+		"urgent_dispatch":
+			res = BayArchipelagoGrowth.fulfill_urgent_dispatch(active_hub_id, veh, save, clock)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		if bool(res.get("pump_started", false)):
@@ -1812,6 +1824,9 @@ func _on_hub_action(action_kind: String) -> void:
 		if skiff != null:
 			skiff.sync_visual(clock, 0.0, sky_clock.golden_at(clock))
 		hubs.sync_hub_visuals(save, clock, 0.0)
+		if archipelago_growth != null:
+			archipelago_growth.sync_from_save(save)
+			_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 		flash(msg)
 		if visitors != null:
 			visitors.sync_residents(save, bay_builder)
@@ -2495,6 +2510,8 @@ func step_input(dt: float, input: Dictionary) -> void:
 			_on_hub_action("raft_biofuel")
 		if pressed.has(KEY_I):
 			_on_hub_action("sell_industrial")
+		if pressed.has(KEY_U):
+			_on_hub_action("urgent_dispatch")
 		return
 	if hangar_open:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_G) or pressed.has(KEY_F):
@@ -4594,6 +4611,29 @@ func _try_deliver_kiln_casting(veh: String, v_pos: Vector3, v_speed: float) -> b
 func _try_load_atoll_fish(veh: String) -> bool:
 	if hubs == null or save == null:
 		return false
+	# Sprint MA-6: If an Urgent Aerial Dispatch targets Coral Atoll and player docked a loaded Seaplane ("craft"), fulfill it first!
+	# (Never block a Harbour Skiff from loading reef fish at Atoll.)
+	if veh == "craft":
+		var udisp := BayArchipelagoGrowth.active_urgent_dispatch(save, clock)
+		if not udisp.is_empty() and bool(udisp.get("active", false)) and str(udisp.get("hub_id", "")) == "atoll":
+			var ureq: Dictionary = udisp.get("inputs", {}) as Dictionary
+			var ab: Dictionary = save.vehicle_items(veh)
+			var has_u := true
+			for uk in ureq:
+				if int(ab.get(uk, 0)) < int(ureq[uk]):
+					has_u = false
+					break
+			if has_u:
+				var ures := BayArchipelagoGrowth.fulfill_urgent_dispatch("atoll", veh, save, clock)
+				if bool(ures.get("ok", false)):
+					audio_cues.sound("mooring")
+					_sync_vessel_cargo_visuals()
+					if archipelago_growth != null:
+						archipelago_growth.sync_from_save(save)
+						_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
+					flash(str(ures.get("msg", "Delivered Urgent Atoll Dispatch!")))
+					_save_now()
+					return true
 	var op_id := "op_atoll_fish_%d" % save.next_lot_id
 	save.next_lot_id += 1
 	var res: Dictionary = hubs.load_atoll_fish(save, veh, 2, clock, op_id)
@@ -4632,6 +4672,9 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			var ct_bf := _try_kiln_casting_grapple_or_release("skiff", skiff.pos, absf(skiff.speed), true)
 			if bool(ct_bf.get("ok", false)):
 				return
+		if save.has_vehicle_cargo("skiff") and _regional_unload_ready():
+			_unload_regional("skiff")
+			return
 		if save.has_vehicle_cargo("skiff"):
 			var rem_sb := BayEngineering.nearest_site(skiff.pos, BayEngineering.DROP_INTERACT_REACH_M)
 			if not rem_sb.is_empty():
@@ -4644,9 +4687,6 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					_sync_vessel_cargo_visuals()
 					_save_now()
 				return
-		if save.has_vehicle_cargo("skiff") and _regional_unload_ready():
-			_unload_regional("skiff")
-			return
 		if skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
 			_unload_skiff_cargo()
 			return
@@ -4890,6 +4930,9 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			var kt_cf := _try_kiln_casting_grapple_or_release("craft", sim.pos, sim.speed, sim.wet)
 			if bool(kt_cf.get("ok", false)):
 				return
+		if save.has_vehicle_cargo("craft") and _regional_unload_ready():
+			_unload_regional("craft")
+			return
 		if save.has_vehicle_cargo("craft"):
 			var rem_sc := BayEngineering.nearest_site(sim.pos, BayEngineering.DROP_INTERACT_REACH_M)
 			if not rem_sc.is_empty() and (sim.wet or sim.pos.y <= float((rem_sc["pos"] as Vector3).y) + 30.0):
@@ -4902,9 +4945,6 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					_sync_vessel_cargo_visuals()
 					_save_now()
 				return
-		if save.has_vehicle_cargo("craft") and _regional_unload_ready():
-			_unload_regional("craft")
-			return
 		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
 			_unload_craft_cargo()
 			return
@@ -5164,6 +5204,9 @@ func _step_world(dt: float) -> void:
 					break
 	if bay_ambience != null:
 		bay_ambience.step(dt, clock, bay, skiff, rain_now, focus_pos())
+	if archipelago_growth != null:
+		archipelago_growth.step(dt, clock, sky_clock, save)
+		_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 	if fleet != null:
 		var prev_del := fleet.deliveries_total
 		var prev_msg := fleet.last_delivery_msg
@@ -5421,6 +5464,8 @@ func _update_conditions(force: bool) -> void:
 		living_world.sync_atmosphere(day, gold, twi)
 	if nav_beacons != null:
 		nav_beacons.sync_atmosphere(day, gold, twi)
+	if archipelago_growth != null:
+		archipelago_growth.sync_atmosphere(day, gold, twi)
 	if hub_views.has("BentProp"):
 		var bpv := hub_views["BentProp"] as Node3D
 		if bpv != null and bpv.has_method("sync_atmosphere"):
@@ -5508,6 +5553,8 @@ func _sync_world_views(dt: float) -> void:
 	var zep_p: Vector3 = bay_ambience.dirigible_pos if bay_ambience != null and focus_pos().distance_to(FirstLightBay.CENTER) < 350.0 else Slipway.zeppelin_pos(clock)
 	var salv_on: bool = logistics != null and not logistics.links.is_empty()
 	audio_cues.sync_spatial_harbour(zep_p, w_int, salv_on, w_int > 0.1, Blackwater.dreadnought_pos(clock))
+	if bay_ambience != null:
+		bay_ambience.sync_mechanical_audio(audio_cues, bay_builder, power_net, industry, logistics, freight, skycars, archipelago_growth, sky_clock, clock, fp, save)
 
 func _first_harbour_hint() -> String:
 	if pilot_walk.travel_state != "ground":
@@ -5639,7 +5686,7 @@ func _update_hud(dt: float) -> void:
 	var crew_warns: Array[String] = visitors.any_unreachable_warnings() if visitors != null else ([] as Array[String])
 	if visitors != null:
 		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
-	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary, _freight_summary, _skycar_summary)
+	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary, _freight_summary, _skycar_summary, _growth_summary)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
 	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
@@ -5961,7 +6008,19 @@ func _update_hud(dt: float) -> void:
 								secondary.append(p_raft)
 					elif AtollReef.is_at_atoll(pilot_walk.pos):
 						if AtollReef.near_fish_rack(pilot_walk.pos, 11.0):
-							var p_atoll := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Load Fresh Reef Fish Baskets onto Vessel"}
+							var at_f_verb := "Load Fresh Reef Fish Baskets onto Vessel"
+							if _regional_vehicle() == "craft":
+								var at_f_ud := BayArchipelagoGrowth.active_urgent_dispatch(save, clock)
+								if not at_f_ud.is_empty() and bool(at_f_ud.get("active", false)) and str(at_f_ud.get("hub_id", "")) == "atoll":
+									var at_f_ab: Dictionary = save.vehicle_items("craft")
+									var at_f_ok := true
+									for fuk in (at_f_ud.get("inputs", {}) as Dictionary):
+										if int(at_f_ab.get(fuk, 0)) < int((at_f_ud["inputs"] as Dictionary)[fuk]):
+											at_f_ok = false
+											break
+									if at_f_ok:
+										at_f_verb = "Deliver Urgent Atoll Dispatch (+%d scrip · +3t Growth)" % int(at_f_ud["scrip"])
+							var p_atoll := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": at_f_verb}
 							if primary.is_empty():
 								primary = p_atoll
 							else:
@@ -6086,7 +6145,18 @@ func _update_hud(dt: float) -> void:
 	elif wreck_field != null and craft_slung_crates.size() < active_craft_sling_cap() and sim.pos.y <= 32.0 and not wreck_field.nearest_crate(sim.pos, 46.0).is_empty():
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brass Wreck Pod (%d/%d)" % [craft_slung_crates.size(), active_craft_sling_cap()]}
 	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and AtollReef.is_atoll_dock(sim.pos):
-		primary = {"key": KEY_F, "key_label": "F", "verb": "Load Fresh Reef Fish Baskets at Coral Atoll"}
+		var at_ud := BayArchipelagoGrowth.active_urgent_dispatch(save, clock)
+		var at_verb := "Load Fresh Reef Fish Baskets at Coral Atoll"
+		if not at_ud.is_empty() and bool(at_ud.get("active", false)) and str(at_ud.get("hub_id", "")) == "atoll":
+			var at_ab: Dictionary = save.vehicle_items("craft")
+			var at_ok := true
+			for auk in (at_ud.get("inputs", {}) as Dictionary):
+				if int(at_ab.get(auk, 0)) < int((at_ud["inputs"] as Dictionary)[auk]):
+					at_ok = false
+					break
+			if at_ok:
+				at_verb = "Deliver Urgent Atoll Dispatch (+%d scrip · +3t Growth)" % int(at_ud["scrip"])
+		primary = {"key": KEY_F, "key_label": "F", "verb": at_verb}
 	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}

@@ -13,6 +13,7 @@ const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const BaySkycars = preload("res://game/bay/bay_skycars.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -141,6 +142,7 @@ var power_state: Dictionary = {}         # MA-2 unified mechanical power network
 var industry_stations: Dictionary = {}   # MA-3 industrial manufacturing stations (recipe, input_buf, output_rack, progress, maintenance_wear, halted_reason)
 var freight_routes: Dictionary = {"inclines": [], "commissioned_links": []}  # MA-4 player-built funicular inclines & commissioned freight links
 var skycar_lines: Array = []             # MA-5 earned aerial passenger skycars & commuter lines
+var archipelago_growth: Dictionary = BayArchipelagoGrowth.empty_growth_state()  # MA-6 regional district growth (levels 0..3, stalls, freight, commutes)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -217,6 +219,7 @@ func record() -> Dictionary:
 			"industry_stations": industry_stations.duplicate(true),
 			"freight_routes": freight_routes.duplicate(true),
 			"skycar_lines": skycar_lines.duplicate(true),
+			"archipelago_growth": archipelago_growth.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -500,6 +503,73 @@ func restore(data: Variant) -> bool:
 				"items": leg_items,
 			}
 			next_lot_val += 1
+	# MA-6 · Validate archipelago_growth BEFORE hub_states so earned district growth cleanly scales max_hub_budget!
+	var sh_idx_pre := 0
+	if b.has("shift_index"):
+		if not _is_whole(b["shift_index"]) or int(b["shift_index"]) < 0 or int(b["shift_index"]) > 99999:
+			return false
+		sh_idx_pre = int(b["shift_index"])
+	var agrowth_val: Dictionary = BayArchipelagoGrowth.empty_growth_state()
+	if b.has("archipelago_growth"):
+		var raw_ag: Variant = b["archipelago_growth"]
+		if not raw_ag is Dictionary:
+			return false
+		var agd: Dictionary = raw_ag
+		var raw_dists: Variant = agd.get("districts", null)
+		if not raw_dists is Dictionary:
+			return false
+		var clean_dists: Dictionary = (agrowth_val["districts"] as Dictionary)
+		for dk in (raw_dists as Dictionary):
+			if not dk is String or not (str(dk) in BayArchipelagoGrowth.VALID_DISTRICTS):
+				return false
+			var dv: Variant = (raw_dists as Dictionary)[dk]
+			if not dv is Dictionary:
+				return false
+			var drec: Dictionary = dv
+			var lv_v: Variant = drec.get("level", 0)
+			var sh_v: Variant = drec.get("served_shifts", 0)
+			var fr_v: Variant = drec.get("freight_tons", 0)
+			var cm_v: Variant = drec.get("commutes", 0)
+			var st_v: Variant = drec.get("stalls_open", 0)
+			var lss_v: Variant = drec.get("last_served_shift", -1)
+			if not _is_whole(lv_v) or int(lv_v) < 0 or int(lv_v) > 3:
+				return false
+			if not _is_whole(sh_v) or int(sh_v) < 0 or int(sh_v) > 99999:
+				return false
+			if not _is_whole(fr_v) or int(fr_v) < 0 or int(fr_v) > 999999:
+				return false
+			if not _is_whole(cm_v) or int(cm_v) < 0 or int(cm_v) > 999999:
+				return false
+			if not _is_whole(st_v) or int(st_v) < 0 or int(st_v) > 3:
+				return false
+			if not _is_whole(lss_v) or int(lss_v) < -1 or int(lss_v) > 99999:
+				return false
+			if int(st_v) != int(lv_v):
+				return false
+			# Strict cross-counter & shift_index invariants (blocks Shift-0 Lv-3 budget forgery & impossible counters!)
+			if int(sh_v) == 0:
+				if int(fr_v) != 0 or int(cm_v) != 0 or int(lss_v) != -1:
+					return false
+			else:
+				if int(lss_v) < 0 or int(lss_v) > sh_idx_pre:
+					return false
+				if int(sh_v) > sh_idx_pre + 1 or int(sh_v) > int(lss_v) + 1:
+					return false
+				if int(fr_v) + int(cm_v) < int(sh_v):
+					return false
+			var crecord := {
+				"level": int(lv_v),
+				"served_shifts": int(sh_v),
+				"freight_tons": int(fr_v),
+				"commutes": int(cm_v),
+				"stalls_open": int(st_v),
+				"last_served_shift": int(lss_v),
+			}
+			if int(lv_v) != BayArchipelagoGrowth.compute_level(crecord):
+				return false
+			clean_dists[str(dk)] = crecord
+		agrowth_val = {"districts": clean_dists}
+
 	var hstates_val: Dictionary = {}
 	if b.has("hub_states"):
 		var raw_hs: Variant = b["hub_states"]
@@ -567,7 +637,10 @@ func restore(data: Variant) -> bool:
 					return false
 			if hd.has("open_orders") and int(hd["open_orders"]) > 3:
 				return false
-			var max_hub_budget := 320 if str(hid_k) == "orlov" else (300 if str(hid_k) in ["kiln", "bellwater"] else (280 if str(hid_k) == "blackwater" else 260))
+			var base_max_budget := 320 if str(hid_k) == "orlov" else (300 if str(hid_k) in ["kiln", "bellwater"] else (280 if str(hid_k) == "blackwater" else 260))
+			var g_did := BayArchipelagoGrowth.district_for_hub(str(hid_k))
+			var g_lvl := int(((agrowth_val["districts"] as Dictionary).get(g_did, {}) as Dictionary).get("level", 0)) if not g_did.is_empty() else 0
+			var max_hub_budget := roundi(float(base_max_budget) * float(BayArchipelagoGrowth.BUDGET_MULTS[clampi(g_lvl, 0, 3)]))
 			if hd.has("budget") and int(hd["budget"]) > max_hub_budget:
 				return false
 			if hd.has("weavers_active") and int(hd["weavers_active"]) > 2:
@@ -695,7 +768,7 @@ func restore(data: Variant) -> bool:
 				return false
 			seen_rc[str(rop)] = true
 			var rhid: Variant = rrd.get("hub_id", "")
-			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
+			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour", "atoll"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
 				return false
 			var rbuy: Variant = rrd.get("buyer", "")
 			if not rbuy is String or str(rbuy).is_empty():
@@ -2767,6 +2840,7 @@ func restore(data: Variant) -> bool:
 	industry_stations = istations_val
 	freight_routes = froutes_val
 	skycar_lines = slines_val
+	archipelago_growth = agrowth_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 
