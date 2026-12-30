@@ -579,14 +579,28 @@ func berth_info(berth_id: String, bay_builder = null, save = null) -> Dictionary
 			var sets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
 			if sets.has(cid):
 				lvl = clampi(int((sets[cid] as Dictionary).get("level", 0)), 0, 3)
+		var sea_dir := Vector3(0.0, 0.0, -1.0)
+		if not fspec.is_empty():
+			var d_p: Vector3 = fspec.get("dock_pos", mp) as Vector3
+			var c_p: Vector3 = fspec.get("crown_pos", d_p + Vector3(0.0, 24.0, 60.0)) as Vector3
+			var raw_s := Vector3(d_p.x - c_p.x, 0.0, d_p.z - c_p.z)
+			if raw_s.length_squared() > 0.25:
+				sea_dir = raw_s.normalized()
+		# Moor CSS Sovereign Dawn TANGENT (parallel to coastline) 76 m seaward over open ocean
+		# so zero part of its 310 m hull/tail fins can ever cross inland or clip Frontier cliffs!
+		# Right-hand tangent: forward = side_dir -> carrier.right() == +sea_dir (port deck faces the mast).
+		var side_dir := Vector3(sea_dir.z, 0.0, -sea_dir.x)
+		var fr_yaw := atan2(side_dir.x, -side_dir.z)
 		return {
 			"id": berth_id,
 			"name": "%s Frontier Sky-Mast (Lv %d)" % [str(fspec.get("short", cid)), lvl],
 			"chapter_method": "frontier_mast",
 			"fixed_mast_pos": mp,
-			"dock_offset": Vector3(0.0, 26.0, -96.0),
-			"dock_yaw": 0.0,
-			"barge_offset": Vector3(-36.0, -mp.y + 0.18, -28.0),
+			"dock_offset": sea_dir * 76.0 + Vector3(0.0, 32.0, 0.0),
+			"dock_yaw": fr_yaw,
+			"sea_dir": sea_dir,
+			"side_dir": side_dir,
+			"barge_offset": sea_dir * 38.0 + side_dir * 26.0 + Vector3(0.0, -mp.y + 0.18, 0.0),
 			"is_frontier": true,
 			"chunk_id": cid,
 			"site_id": BayEngineering.frontier_site_id(cid),
@@ -797,17 +811,18 @@ func sync_from_save(save, carrier, bay_builder, fortress = null) -> void:
 		approach_t = float(st.get("approach_t", 1.0 if dock_state == "docked" else 0.0))
 		carrier.external_control = true
 		var dst := target_dock_pos(bay_builder, save)
+		var dyaw := float(berth_info(active_berth_id(save), bay_builder, save).get("dock_yaw", 0.0))
 		if dock_state == "docked":
 			carrier.pos = dst
-			carrier.yaw = 0.0
+			carrier.yaw = dyaw
 			carrier.speed = 0.0
 			save.sky_harbour_docked = true
 		else:
-			_approach_from = dst + Vector3(0.0, 90.0, -140.0)
-			_approach_yaw = 0.0
+			_approach_from = dst + Vector3(sin(dyaw), 0.0, -cos(dyaw)) * 140.0 + Vector3(0.0, 90.0, 0.0)
+			_approach_yaw = dyaw
 			var s := approach_t * approach_t * (3.0 - 2.0 * approach_t)
 			carrier.pos = _approach_from.lerp(dst, s)
-			carrier.yaw = 0.0
+			carrier.yaw = dyaw
 			carrier.speed = 0.0
 		_update_bridge(carrier, bay_builder, save)
 	else:
@@ -1238,14 +1253,26 @@ func _update_bridge(carrier, bay_builder, save = null) -> void:
 		_bridge_root.visible = false
 		return
 	_bridge_root.visible = true
-	var mast_deck := mast_pos(bay_builder, save) + Vector3(0.0, 48.0, -3.5)
-	var carrier_stern: Vector3 = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, Leviathan.DECK_HALF_LEN - 2.0))
-	_place_span(_gangway_mesh, mast_deck, carrier_stern)
-	_place_cyl_span(_hawser_mesh, mast_deck + Vector3(0.0, 1.2, 0.0), carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y - 1.5, Leviathan.DECK_HALF_LEN + 2.0)))
+	var bid_br := active_berth_id(save) if save != null else "first_light"
+	var mast_deck: Vector3
+	var carrier_anchor: Vector3
+	var hawser_anchor: Vector3
+	if is_frontier_berth(bid_br):
+		var bsp_br: Dictionary = berth_info(bid_br, bay_builder, save)
+		var sdir_br: Vector3 = bsp_br.get("sea_dir", Vector3(0.0, 0.0, -1.0)) as Vector3
+		mast_deck = mast_pos(bay_builder, save) + Vector3(0.0, 48.0, 0.0) + sdir_br * 3.5
+		carrier_anchor = carrier.local_to_world(Vector3(-Leviathan.DECK_HALF_WID, Leviathan.DECK_OFFSET_Y, 0.0))
+		hawser_anchor = carrier.local_to_world(Vector3(-Leviathan.DECK_HALF_WID - 1.5, Leviathan.DECK_OFFSET_Y - 1.5, 4.0))
+	else:
+		mast_deck = mast_pos(bay_builder, save) + Vector3(0.0, 48.0, -3.5)
+		carrier_anchor = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, Leviathan.DECK_HALF_LEN - 2.0))
+		hawser_anchor = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y - 1.5, Leviathan.DECK_HALF_LEN + 2.0))
+	_place_span(_gangway_mesh, mast_deck, carrier_anchor)
+	_place_cyl_span(_hawser_mesh, mast_deck + Vector3(0.0, 1.2, 0.0), hawser_anchor)
 	if _lamp_a != null:
 		_lamp_a.position = mast_deck + Vector3(0.0, 1.1, 0.0)
 	if _lamp_b != null:
-		_lamp_b.position = carrier_stern + Vector3(0.0, 1.2, 0.0)
+		_lamp_b.position = carrier_anchor + Vector3(0.0, 1.2, 0.0)
 
 func _sync_pad_lift_barge_visuals(save, carrier, bay_builder, clock: float) -> void:
 	if save == null:
@@ -1304,18 +1331,20 @@ func _sync_pad_lift_barge_visuals(save, carrier, bay_builder, clock: float) -> v
 			var b_mp: Vector3 = first_light_mast_pos(bay_builder) if b_bid == "first_light" else (bspec["fixed_mast_pos"] as Vector3)
 			var base_barge := b_mp + (bspec["barge_offset"] as Vector3)
 			base_barge.y = 0.18 + sin(clock * 1.4) * 0.10
+			var b_sea: Vector3 = (bspec.get("sea_dir", Vector3(0.0, 0.0, -1.0)) as Vector3) if is_frontier_berth(b_bid) else Vector3(0.0, 0.0, -1.0)
+			var b_yaw := atan2(-b_sea.x, -b_sea.z) if is_frontier_berth(b_bid) else 0.0
 			if bool(ac.get("active", false)):
 				var ast := str(ac.get("stage", "loading"))
 				var apr := clampf(float(ac.get("progress", 0.0)), 0.0, 1.0)
 				if ast == "in_transit":
-					_barge_root.position = base_barge + Vector3(0.0, 0.0, -apr * 72.0)
-					_barge_root.rotation.y = 0.0
+					_barge_root.position = base_barge + b_sea * (apr * 72.0)
+					_barge_root.rotation.y = b_yaw
 				elif ast == "handoff":
-					_barge_root.position = base_barge + Vector3(0.0, 0.0, -72.0)
-					_barge_root.rotation.y = 0.25
+					_barge_root.position = base_barge + b_sea * 72.0
+					_barge_root.rotation.y = b_yaw + 0.25
 				else:
 					_barge_root.position = base_barge
-					_barge_root.rotation.y = 0.0
+					_barge_root.rotation.y = b_yaw
 				if _barge_label != null:
 					var w_tag := " [WIND HOLD]" if bool(ac.get("wind_held", false)) else ""
 					_barge_label.text = "%s\n%s %d%%%s" % [str(ac.get("buyer_name", "Bulk Buyer")), ast.to_upper(), roundi(apr * 100.0), w_tag]
@@ -1365,9 +1394,10 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 			st["approach_t"] = approach_t
 			var s := approach_t * approach_t * (3.0 - 2.0 * approach_t)
 			var dst := target_dock_pos(bay_builder, save)
+			var dyaw_a := float(berth_info(active_berth_id(save), bay_builder, save).get("dock_yaw", 0.0))
 			carrier.external_control = true
 			carrier.pos = _approach_from.lerp(dst, s)
-			carrier.yaw = wrapf(_approach_yaw + wrapf(0.0 - _approach_yaw, -PI, PI) * s, -PI, PI)
+			carrier.yaw = wrapf(_approach_yaw + wrapf(dyaw_a - _approach_yaw, -PI, PI) * s, -PI, PI)
 			carrier.speed = 0.0
 			if approach_t >= 1.0:
 				dock_state = "docked"
@@ -1377,9 +1407,10 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 				last_event_msg = "CSS Sovereign Dawn moored fast at %s! [K] Workshop, Bulk Buyers & Deck Boarding." % cur_bname
 	elif dock_state == "docked" and carrier != null:
 		var dst := target_dock_pos(bay_builder, save)
+		var dyaw_d := float(berth_info(active_berth_id(save), bay_builder, save).get("dock_yaw", 0.0))
 		carrier.external_control = true
 		carrier.pos = dst + Vector3(0.0, sin(clock * 0.9) * 0.14, 0.0)
-		carrier.yaw = 0.0
+		carrier.yaw = dyaw_d
 		_update_bridge(carrier, bay_builder, save)
 
 	# 2. Onboard Sky-Workshop finite processing -> lift_out_queue + pending_spools
@@ -1533,20 +1564,35 @@ func sync_frontier_visual_visibility(frontier_node, save, bay_builder) -> void:
 	var is_chunk_loaded := func(fcid_q: String) -> bool:
 		for k in active_c:
 			var ent: Variant = active_c[k]
-			if ent is Dictionary and str((ent as Dictionary).get("id", "")) == fcid_q:
-				return true
+			if ent is Dictionary:
+				var ed: Dictionary = ent as Dictionary
+				var eid := str(ed.get("id", ""))
+				if eid.is_empty() and ed.get("spec") is Dictionary:
+					eid = str((ed["spec"] as Dictionary).get("id", ""))
+				if eid == fcid_q:
+					return true
 		return false
 	var st := ensure_state(save)
 	var bid_now := active_berth_id(save)
-	if is_frontier_berth(bid_now) and not is_chunk_loaded.call(frontier_chunk_from_berth(bid_now)):
-		if _pad_root != null:
-			_pad_root.visible = false
-		if _lift_car_root != null:
-			_lift_car_root.visible = false
-		if _barge_root != null:
-			_barge_root.visible = false
-		if _bridge_root != null:
-			_bridge_root.visible = false
+	if is_frontier_berth(bid_now):
+		var loaded_now := bool(is_chunk_loaded.call(frontier_chunk_from_berth(bid_now)))
+		if not loaded_now:
+			if _pad_root != null:
+				_pad_root.visible = false
+			if _lift_car_root != null:
+				_lift_car_root.visible = false
+			if _barge_root != null:
+				_barge_root.visible = false
+			if _bridge_root != null:
+				_bridge_root.visible = false
+		else:
+			var hm := has_mast(bay_builder)
+			if _pad_root != null:
+				_pad_root.visible = hm
+			if _barge_root != null:
+				_barge_root.visible = hm
+			if _bridge_root != null:
+				_bridge_root.visible = hm and dock_state == "docked"
 	var ac: Dictionary = st.get("active_contract", {}) as Dictionary
 	if bool(ac.get("active", false)):
 		var ac_bid := str(ac.get("berth_id", ""))
