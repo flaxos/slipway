@@ -12,6 +12,8 @@ const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayFreight = preload("res://game/bay/bay_freight.gd")
 const Palette = preload("res://game/palette.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const Biomes = preload("res://game/biomes.gd")
 
 const VALID_GEAR_RATIOS := ["direct", "torque", "speed"]
 const GEAR_RATIO_SPECS := {
@@ -114,6 +116,14 @@ static func is_power_piece(kit_id: String) -> bool:
 ## - Coastal / Lagoon / Floating Barge Shoreline (1.0x torque = 72 Tq)
 ## - Dry Cliff / Dry Interior Sand (0.0x — refused!)
 static func water_site_profile(pos: Vector3) -> Dictionary:
+	for gpv in BayEngineering.frontier_geothermal_sites():
+		if pos.distance_to(gpv) <= 18.0:
+			return {
+				"ok": true,
+				"kind": "frontier_geothermal",
+				"torque_mult": 1.25,
+				"label": "FRONTIER GEOTHERMAL VENT (+25% Tq)",
+			}
 	for spv in _stream_water_sites():
 		if pos.distance_to(spv) <= 18.0:
 			var is_kiln: bool = spv.x > 500.0
@@ -140,17 +150,19 @@ static func has_water_access(pos: Vector3) -> bool:
 ## Evaluates live windmill normalized output [0.0..1.15] & status from SkyClock wind at the 6.45 m sail hub, elevation, mist & squalls.
 static func evaluate_windmill(pos: Vector3, sky_clock, clock: float) -> Dictionary:
 	var hub_pos := pos + Vector3(0.0, 6.45, 0.0)
-	var ridge_bonus := smoothstep(6.0, 24.0, hub_pos.y) * 0.25
-	var topo_tag := ("EXPOSED RIDGE (+%d%%)" % roundi(ridge_bonus * 100.0)) if ridge_bonus >= 0.12 else "SHELTERED COVE"
+	var ck_w := ProcgenFrontier.chunk_coord(pos)
+	var is_citadel_frontier := ProcgenFrontier.is_frontier_chunk(ck_w.x, ck_w.y) and Biomes.dominant_id(pos) == Biomes.CITADEL and pos.y >= 18.0
+	var ridge_bonus := 0.25 if is_citadel_frontier else smoothstep(6.0, 24.0, hub_pos.y) * 0.25
+	var topo_tag := "FRONTIER GALE RIDGE (+25%)" if is_citadel_frontier else (("EXPOSED RIDGE (+%d%%)" % roundi(ridge_bonus * 100.0)) if ridge_bonus >= 0.12 else "SHELTERED COVE")
 	if sky_clock == null:
-		return {"factor": 0.65 + ridge_bonus * 0.5, "status": "POWERED", "reason": "", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
+		return {"factor": 0.72 + ridge_bonus * 0.5 if is_citadel_frontier else 0.65 + ridge_bonus * 0.5, "status": "POWERED", "reason": "", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
 	var sq: float = float(sky_clock.squall_at(clock))
 	if sq > 0.60:
 		return {"factor": 0.0, "status": "FURLED (GUST)", "reason": "High squall gusts — sails safely furled", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
 	var wv: Vector3 = sky_clock.wind_at(Vector3(pos.x, maxf(18.0, hub_pos.y), pos.z), clock) + sky_clock.squall_wind_at(hub_pos, clock)
 	var wind_mag := wv.length()
 	var mist: float = float(sky_clock.mist_at(clock))
-	var base_breeze := maxf(0.0, 0.28 - mist * 0.50) + ridge_bonus * (1.0 - mist * 0.85)
+	var base_breeze := maxf(0.0, 0.28 - mist * 0.50) + ridge_bonus * (1.0 - mist * 0.85) + (0.08 * (1.0 - mist * 0.70) if is_citadel_frontier else 0.0)
 	var eff := clampf(wind_mag * 0.65 + base_breeze, 0.0, 1.15)
 	if eff < 0.14:
 		return {"factor": 0.0, "status": "CALM WIND", "reason": "Dead calm mist — add Flywheel or Hand Crank", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
@@ -180,6 +192,7 @@ static func boiler_refund_map(save, pid: String) -> Dictionary:
 static func on_piece_removed(save, pid: String, kit_id := "", pos := Vector3.ZERO) -> void:
 	if save == null or not (save.power_state is Dictionary) or (save.power_state as Dictionary).is_empty():
 		return
+	BayEngineering.sync_frontier_sites(save)
 	var ps := ensure_save_state(save)
 	var bf: Dictionary = ps["boiler_fuel"]
 	var bc: Dictionary = ps["boiler_coke"]
@@ -263,6 +276,7 @@ func interact_piece(pid: String, save, builder) -> Dictionary:
 	var kid := str(rec["kit_id"])
 	var ps := ensure_save_state(save)
 	var ppos: Vector3 = rec["pos"]
+	BayEngineering.sync_frontier_sites(save)
 	var rsite := BayEngineering.site_at_pos(ppos)
 
 	# 1. Steam Boiler: top up water bucket if low & dry, or stoke solid fuel (Coal Coke preferred -> 2x burn, else Driftwood)
@@ -503,6 +517,7 @@ func query_machine_power(piece_id: String) -> Dictionary:
 func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 	if save == null or builder == null:
 		return
+	BayEngineering.sync_frontier_sites(save)
 	var ps := ensure_save_state(save)
 	prune_stale_ids(save, builder)
 
@@ -1018,6 +1033,9 @@ func _animate_rotors_and_gauges(dt: float, pieces: Dictionary, save) -> void:
 		if show_gauge:
 			var g := _ensure_gauge(pid, rec)
 			if not g.is_empty():
+				var g_root: Node3D = g.get("root") as Node3D
+				if g_root != null and is_instance_valid(g_root):
+					g_root.visible = root_n.visible
 				var ratio := 0.0
 				if SOURCE_SPECS.has(kid):
 					var max_tq := maxf(1.0, float((SOURCE_SPECS[kid] as Dictionary)["torque"]))
@@ -1062,6 +1080,26 @@ func _animate_rotors_and_gauges(dt: float, pieces: Dictionary, save) -> void:
 			_gauge_visuals.erase(pid)
 
 	_cleanup_stale_gauges(pieces)
+
+## FM-1: Keeps diegetic 3D power gauges strictly in visibility lockstep with evicted/streamed Frontier pieces!
+func sync_gauge_visibility(builder) -> Dictionary:
+	var vis_by_pid: Dictionary = {}
+	if builder != null:
+		for p in builder.placed:
+			var nd: Node3D = p.get("node") as Node3D
+			vis_by_pid[str(p["id"])] = (nd != null and is_instance_valid(nd) and nd.visible)
+	var total_g := 0
+	var vis_g := 0
+	for pid in _gauge_visuals:
+		var g: Dictionary = _gauge_visuals[pid]
+		var gr: Node3D = g.get("root") as Node3D
+		if gr != null and is_instance_valid(gr):
+			var want_v := bool(vis_by_pid.get(str(pid), true))
+			gr.visible = want_v
+			total_g += 1
+			if want_v:
+				vis_g += 1
+	return {"total_gauges": total_g, "visible_gauges": vis_g}
 
 static func _find_child_by_name(node: Node, target: String) -> Node3D:
 	if node == null:

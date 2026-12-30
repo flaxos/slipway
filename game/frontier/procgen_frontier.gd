@@ -22,6 +22,7 @@ const CURATED_PREFAB_PATHS := [
 
 static var _prefab_cache: Array[Dictionary] = []
 static var _prefab_cache_loaded := false
+static var _spec_cache: Dictionary = {}  ## chunk_id -> deterministic spec copy
 
 static func load_authored_prefabs() -> Array[Dictionary]:
 	if _prefab_cache_loaded:
@@ -130,6 +131,72 @@ static func is_frontier_chunk(cx: int, cz: int) -> bool:
 	if Vector2(c.x + 4350.0, c.z + 1850.0).length() < 780.0:
 		return false
 	return true
+
+static func parse_chunk_id(chunk_id: String) -> Dictionary:
+	if not chunk_id.begins_with("chunk_"):
+		return {"ok": false}
+	var parts := chunk_id.split("_")
+	if parts.size() != 3:
+		return {"ok": false}
+	if not parts[1].is_valid_int() or not parts[2].is_valid_int():
+		return {"ok": false}
+	var cx := int(parts[1])
+	var cz := int(parts[2])
+	if chunk_id != "chunk_%d_%d" % [cx, cz]:
+		return {"ok": false}
+	if absf(float(cx) * CHUNK_SIZE) > 11500.0 or absf(float(cz) * CHUNK_SIZE) > 11500.0:
+		return {"ok": false}
+	if not is_frontier_chunk(cx, cz):
+		return {"ok": false}
+	return {"ok": true, "cx": cx, "cz": cz, "coord": Vector2i(cx, cz)}
+
+static func describe_chunk_id(chunk_id: String) -> Dictionary:
+	if _spec_cache.has(chunk_id):
+		return _spec_cache[chunk_id] as Dictionary
+	var p := parse_chunk_id(chunk_id)
+	if not bool(p.get("ok", false)):
+		return {}
+	var sp := describe_chunk(int(p["cx"]), int(p["cz"]))
+	if not sp.is_empty():
+		if _spec_cache.size() >= 128:
+			_spec_cache.clear()
+		_spec_cache[chunk_id] = sp
+	return sp
+
+## Returns the walkable/buildable upper Crown Plateau geometry for a deterministic Frontier chunk spec.
+## Matches actual rendered geometry (plateau & carved_mesa render unrotated yaw=0; sea_arch rotates by -yaw).
+static func crown_surface(spec: Dictionary) -> Dictionary:
+	if spec.is_empty():
+		return {}
+	var isle_p: Vector3 = spec.get("island_pos", Vector3.ZERO)
+	var main_h: float = float(spec.get("island_height", 32.0))
+	var st_arr: Array = spec.get("stamps", [])
+	if not st_arr.is_empty() and st_arr[0] is Dictionary:
+		var st0: Dictionary = st_arr[0]
+		var kind := str(st0.get("kind", "plateau"))
+		var yaw := float(st0.get("yaw", 0.0))
+		if kind == "sea_arch":
+			var spn := float(st0.get("span", 42.0))
+			var leg_d := clampf(spn * 0.38, 10.0, 18.0)
+			var cy := float(st0.get("height", main_h * 0.65)) + 9.5
+			return {"pos": Vector3(isle_p.x, cy, isle_p.z), "half": Vector2(spn * 0.45, leg_d * 0.38), "crown_y": cy, "yaw": yaw, "kind": kind, "shape": "box"}
+		var hv: Vector2 = st0.get("half", Vector2(36.0, 34.0))
+		var scale_f := 0.48 if kind == "carved_mesa" else 0.62
+		var cy_m := float(st0.get("height", main_h))
+		return {"pos": Vector3(isle_p.x, cy_m, isle_p.z), "half": hv * scale_f, "crown_y": cy_m, "yaw": 0.0, "kind": kind, "shape": "ellipse"}
+	return {"pos": Vector3(isle_p.x, main_h, isle_p.z), "half": Vector2(22.0, 20.0), "crown_y": main_h, "yaw": 0.0, "kind": "plateau", "shape": "ellipse"}
+
+## Returns the coastal geothermal hot-spring vent position for Caldera Frontier chunks (Vector3.ZERO for non-Caldera chunks).
+static func frontier_geothermal_pos(spec: Dictionary) -> Vector3:
+	if spec.is_empty() or str(spec.get("biome_id", "")) != Biomes.CALDERA:
+		return Vector3.ZERO
+	var dock_p: Vector3 = spec["dock_pos"]
+	var isle_p: Vector3 = spec["island_pos"]
+	var out_dir := Vector3(dock_p.x - isle_p.x, 0.0, dock_p.z - isle_p.z).normalized()
+	if out_dir.length_squared() < 0.01:
+		out_dir = Vector3.FORWARD
+	var side := Vector3(-out_dir.z, 0.0, out_dir.x)
+	return Vector3(dock_p.x, 1.05, dock_p.z) + side * 12.5 - out_dir * 2.0
 
 static func _chunk_seed(cx: int, cz: int, salt := 0) -> int:
 	var h: int = (WORLD_SEED ^ (cx * 73856093) ^ (cz * 19349663) ^ (salt * 83492791)) & 0x7fffffff
@@ -306,6 +373,27 @@ func _load_chunk(key: Vector2i) -> void:
 	sand.position = (spec["dock_pos"] as Vector3) * Vector3(1, 0, 1) + Vector3(0, -1.35, 0)
 	_tag_chunk_lod(sand, 1900.0)
 	root.add_child(sand)
+
+	# FM-1: Solid walkable/buildable colliders matching rendered dock shoal, Caldera geothermal bench & Crown Plateau!
+	var dock_p: Vector3 = spec["dock_pos"]
+	var dock_col := BoxShape3D.new()
+	dock_col.size = Vector3(26.0, 1.4, 26.0)
+	Contact.solid(root, dock_col, Vector3(dock_p.x, dock_p.y - 0.70, dock_p.z))
+	var crown := crown_surface(spec)
+	if not crown.is_empty() and str(crown.get("kind", "")) != "sea_arch":
+		var cpos: Vector3 = crown["pos"]
+		var chalf: Vector2 = crown["half"]
+		var ccol := BoxShape3D.new()
+		# Inscribed box inside unrotated plateau/carved_mesa ellipse stays strictly within solid rock!
+		ccol.size = Vector3(chalf.x * 1.42, 1.6, chalf.y * 1.42)
+		var cbody := Contact.solid(root, ccol, Vector3(cpos.x, cpos.y - 0.80, cpos.z))
+		if cbody != null:
+			cbody.rotation.y = -float(crown.get("yaw", 0.0))
+	var gpos := frontier_geothermal_pos(spec)
+	if gpos != Vector3.ZERO:
+		var gcol := BoxShape3D.new()
+		gcol.size = Vector3(14.0, 1.4, 14.0)
+		Contact.solid(root, gcol, Vector3(gpos.x, gpos.y - 0.70, gpos.z))
 
 	var kit_arr: Array = spec["kits"]
 	for krec in kit_arr:

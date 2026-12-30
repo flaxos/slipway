@@ -15,6 +15,7 @@ const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 const BayLogistics = preload("res://game/bay/bay_logistics.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const Contact = preload("res://game/shore_contact.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 
 const MAX_CANTILEVER_HOPS := 2
 const MAX_TRUSS_CANTILEVER_HOPS := 3
@@ -524,6 +525,8 @@ func connection_type_between(a: Dictionary, b: Dictionary, tol := 0.55) -> Strin
 
 ## Checks whether `pos` lies inside First Light Bay OR any claimed Outpost / claimed Frontier Island.
 func is_in_buildable_zone(pos: Vector3, bay_save = null) -> bool:
+	if bay_save != null:
+		BayEngineering.sync_frontier_sites(bay_save)
 	if not BayEngineering.site_at_pos(pos).is_empty():
 		return true
 	if pos.distance_to(FirstLightBay.CENTER) <= 280.0:
@@ -536,6 +539,9 @@ func is_in_buildable_zone(pos: Vector3, bay_save = null) -> bool:
 					return true
 	if bay_save != null and _frontier_content != null and _frontier_content.get("_pois") is Dictionary:
 		for cid in _frontier_content._pois:
+			# Real Frontier chunks route strictly through BayEngineering.site_at_pos (closing Y-band home-warehouse backdoor!)
+			if bool(ProcgenFrontier.parse_chunk_id(str(cid)).get("ok", false)):
+				continue
 			if str(cid) in bay_save.frontier_claims:
 				var p: Dictionary = _frontier_content._pois[cid]
 				if p.has("pos"):
@@ -546,6 +552,8 @@ func is_in_buildable_zone(pos: Vector3, bay_save = null) -> bool:
 
 ## Returns solid natural ground / plateau / wharf / outpost-pad / remote-site elevation near `pos`, or -1000 if open water/air.
 func ground_support_y(pos: Vector3, bay_save = null) -> float:
+	if bay_save != null:
+		BayEngineering.sync_frontier_sites(bay_save)
 	var best := FirstLightBay.walkable_floor_near(pos, pos.y, false)
 	if best < 0.35:
 		best = -1000.0
@@ -582,6 +590,13 @@ func _dist_to_shore_anchor(pos: Vector3, bay_save = null) -> float:
 		for s in _bay_outposts.SITES:
 			var sp: Vector3 = s["pos"]
 			best = minf(best, Vector2(pos.x - sp.x, pos.z - sp.z).length())
+	for fs in BayEngineering.all_sites():
+		if bool(fs.get("is_frontier", false)):
+			var dp: Vector3 = fs["dock_pos"]
+			best = minf(best, Vector2(pos.x - dp.x, pos.z - dp.z).length())
+			var gp: Vector3 = fs.get("geothermal_pos", Vector3.ZERO)
+			if gp != Vector3.ZERO:
+				best = minf(best, Vector2(pos.x - gp.x, pos.z - gp.z).length())
 	if bay_save != null and _frontier_content != null and _frontier_content.get("_pois") is Dictionary:
 		for cid in _frontier_content._pois:
 			if str(cid) in bay_save.frontier_claims:
@@ -590,6 +605,25 @@ func _dist_to_shore_anchor(pos: Vector3, bay_save = null) -> float:
 					var fp: Vector3 = p["pos"]
 					best = minf(best, Vector2(pos.x - fp.x, pos.z - fp.z).length())
 	return best
+
+## FM-1: Hides/shows placed Frontier pieces (r >= 4000 m) in strict sync with ProcgenFrontier.active_chunks
+## so evicted Frontier chunks leave zero stray floating meshes and zero inner-Bay GPU overhead.
+func sync_frontier_piece_visibility(frontier_node) -> Dictionary:
+	var total_fp := 0
+	var vis_fp := 0
+	for p in placed:
+		var pp: Vector3 = p["pos"]
+		if Vector2(pp.x, pp.z).length() < 4000.0:
+			continue
+		total_fp += 1
+		var ckey: Vector2i = ProcgenFrontier.chunk_coord(pp)
+		var want_vis: bool = frontier_node != null and (frontier_node.active_chunks is Dictionary) and bool((frontier_node.active_chunks as Dictionary).has(ckey))
+		var nd: Node3D = p.get("node") as Node3D
+		if nd != null and is_instance_valid(nd):
+			nd.visible = want_vis
+		if want_vis:
+			vis_fp += 1
+	return {"frontier_pieces": total_fp, "visible_frontier_pieces": vis_fp}
 
 static func _is_deck_or_span(piece: Resource) -> bool:
 	return piece.has_tag("dock") or piece.has_tag("walkway") or piece.has_tag("bridge") or piece.has_tag("stairs") or piece.has_tag("piling") or piece.has_tag("foundation") or piece.has_tag("truss_beam") or piece.has_tag("cliff_bracket")
@@ -742,6 +776,8 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false, logisti
 				target_kit = k_id
 				target_rec = p_chk
 		if not target_rec.is_empty():
+			if bay_save != null:
+				BayEngineering.sync_frontier_sites(bay_save)
 			var rsite_d := BayEngineering.site_at_pos(target_rec["pos"] as Vector3)
 			var refunds_by_site: Dictionary = {}
 			var add_refund := func(site_k: String, items: Dictionary):
@@ -868,6 +904,8 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 	if not town_author:
 		if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
 			return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
+		if bay_save != null:
+			BayEngineering.sync_frontier_sites(bay_save)
 		var rsite := BayEngineering.site_at_pos(pos)
 		if not rsite.is_empty():
 			# Remote engineering sites strictly require physical flown/staged materials in the local Staging Rack (ZERO home teleport!)
@@ -1055,6 +1093,8 @@ func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false,
 	if not bool(chk["ok"]):
 		return {}
 	if not town_author and bay_save != null:
+		if bay_save != null:
+			BayEngineering.sync_frontier_sites(bay_save)
 		var rsite := BayEngineering.site_at_pos(pos)
 		if not rsite.is_empty():
 			if not BayEngineering.debit_rack(bay_save, rsite, piece.cost):
@@ -1090,6 +1130,7 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 		var rec: Dictionary = placed[i]
 		var piece := KitCatalog.get_piece(str(rec["kit_id"]))
 		if refund and piece != null and bay_save != null:
+			BayEngineering.sync_frontier_sites(bay_save)
 			var rsite := BayEngineering.site_at_pos(rec["pos"] as Vector3)
 			if str(rec.get("state", "complete")) == "staged":
 				var deliv: Dictionary = rec.get("delivered", {})

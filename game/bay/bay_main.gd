@@ -887,6 +887,7 @@ func _start_session(args: PackedStringArray) -> void:
 	bay.sync_tide_rack_visuals(save.tide_rack_stock)
 	if terrain_stamps != null:
 		terrain_stamps.load_from_save(save)
+	BayEngineering.sync_frontier_sites(save)
 	if bay_builder != null:
 		bay_builder.restore_from_save(save.pieces, save)
 	if outposts != null:
@@ -916,6 +917,7 @@ func _start_session(args: PackedStringArray) -> void:
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
+	BayEngineering.sync_frontier_sites(save)
 	if engineering != null:
 		engineering.sync_from_save(save)
 	if power_net != null:
@@ -940,6 +942,10 @@ func _start_session(args: PackedStringArray) -> void:
 		_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
+	if frontier != null and bay_builder != null:
+		bay_builder.sync_frontier_piece_visibility(frontier)
+		if power_net != null:
+			power_net.sync_gauge_visibility(bay_builder)
 	if settings_panel != null:
 		settings_panel.sync_peaceful(save.peaceful_harbour)
 	pilot_walk.set_tool_slot(save.tool_slot)
@@ -1217,8 +1223,10 @@ func near_craft() -> bool:
 		if not oh_c.is_empty() and Vector2(pilot_walk.pos.x - (oh_c["pos"] as Vector3).x, pilot_walk.pos.z - (oh_c["pos"] as Vector3).z).length() <= 26.0:
 			return true
 		var rem_c := BayEngineering.step_ashore_spot(sim.pos, 46.0)
-		if not rem_c.is_empty() and not BayEngineering.site_at_pos(pilot_walk.pos).is_empty() and str(rem_c.get("site_id", "")) == BayEngineering.site_at_pos(pilot_walk.pos):
-			return true
+		if not rem_c.is_empty():
+			var rc_p: Vector3 = rem_c["pos"]
+			if Vector2(pilot_walk.pos.x - rc_p.x, pilot_walk.pos.z - rc_p.z).length() <= 26.0 and absf(pilot_walk.pos.y - rc_p.y) <= 4.5:
+				return true
 	return false
 
 func near_skiff() -> bool:
@@ -1235,8 +1243,10 @@ func near_skiff() -> bool:
 	if _on_atoll_pier() and not AtollReef.step_ashore_spot(skiff.pos, 54.0).is_empty():
 		return true
 	var rem_sk := BayEngineering.step_ashore_spot(skiff.pos, 46.0)
-	if not rem_sk.is_empty() and not BayEngineering.site_at_pos(pilot_walk.pos).is_empty() and str(rem_sk.get("site_id", "")) == BayEngineering.site_at_pos(pilot_walk.pos):
-		return true
+	if not rem_sk.is_empty():
+		var rs_p: Vector3 = rem_sk["pos"]
+		if Vector2(pilot_walk.pos.x - rs_p.x, pilot_walk.pos.z - rs_p.z).length() <= 26.0 and absf(pilot_walk.pos.y - rs_p.y) <= 4.5:
+			return true
 	var oh_s := _other_hub_step_ashore(skiff.pos)
 	if not oh_s.is_empty() and Vector2(pilot_walk.pos.x - (oh_s["pos"] as Vector3).x, pilot_walk.pos.z - (oh_s["pos"] as Vector3).z).length() <= 26.0:
 		return true
@@ -3334,6 +3344,7 @@ func _try_stake_active_piece() -> bool:
 		visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
+	BayEngineering.sync_frontier_sites(save)
 	if engineering != null:
 		engineering.sync_from_save(save)
 	if power_net != null:
@@ -3350,6 +3361,8 @@ func _try_stake_active_piece() -> bool:
 		skycars.ensure_visuals(save, bay_builder)
 		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
 		_skycar_summary = skycars.hud_summary(save)
+	if frontier_content != null:
+		frontier_content.sync_from_save(save)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3379,6 +3392,8 @@ func _interact_staged_site(site: Dictionary) -> bool:
 			logistics.remove_links_for_piece(pid, save, false)
 		if engineering != null:
 			engineering.sync_from_save(save)
+		if frontier_content != null:
+			frontier_content.sync_from_save(save)
 		if rig_anchor_id == site_eid:
 			rig_anchor_id = ""
 		var a_res: Dictionary = bay_builder.assemble_site(pid, save, 1.0)
@@ -3429,6 +3444,8 @@ func _interact_staged_site(site: Dictionary) -> bool:
 				BayEngineering.deposit_crate_to_rack(save, rsite_s, taken_full, 1)
 				if engineering != null:
 					engineering.sync_from_save(save)
+				if frontier_content != null:
+					frontier_content.sync_from_save(save)
 			else:
 				save.resources[taken_full] = mini(99999, int(save.resources.get(taken_full, 0)) + 1)
 			logistics.sync_stockpiles(save)
@@ -3445,6 +3462,8 @@ func _interact_staged_site(site: Dictionary) -> bool:
 				var d_res_r: Dictionary = bay_builder.deliver_to_site(pid, str(nk), save, 1)
 				if engineering != null:
 					engineering.sync_from_save(save)
+				if frontier_content != null:
+					frontier_content.sync_from_save(save)
 				if logistics != null:
 					logistics.sync_stockpiles(save)
 				pilot_walk.swing_tool()
@@ -3474,6 +3493,8 @@ func _interact_staged_site(site: Dictionary) -> bool:
 				BayEngineering.deposit_crate_to_rack(save, rsite_s, taken, 1)
 				if engineering != null:
 					engineering.sync_from_save(save)
+				if frontier_content != null:
+					frontier_content.sync_from_save(save)
 			else:
 				save.resources[taken] = mini(99999, int(save.resources.get(taken, 0)) + 1)
 			logistics.sync_stockpiles(save)
@@ -3525,6 +3546,7 @@ func _try_place_active_piece() -> bool:
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
+	BayEngineering.sync_frontier_sites(save)
 	if engineering != null:
 		engineering.sync_from_save(save)
 	if power_net != null:
@@ -3543,6 +3565,10 @@ func _try_place_active_piece() -> bool:
 		_skycar_summary = skycars.hud_summary(save)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
+	if frontier != null and bay_builder != null:
+		bay_builder.sync_frontier_piece_visibility(frontier)
+		if power_net != null:
+			power_net.sync_gauge_visibility(bay_builder)
 	_refresh_socket_markers()
 	_update_build_ghost()
 	audio_cues.sound("mooring")
@@ -3614,6 +3640,7 @@ func _try_deconstruct_nearest() -> bool:
 		visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
+	BayEngineering.sync_frontier_sites(save)
 	if engineering != null:
 		engineering.sync_from_save(save)
 	if power_net != null:
@@ -3630,6 +3657,8 @@ func _try_deconstruct_nearest() -> bool:
 		skycars.ensure_visuals(save, bay_builder)
 		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
 		_skycar_summary = skycars.hud_summary(save)
+	if frontier_content != null:
+		frontier_content.sync_from_save(save)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3806,6 +3835,12 @@ func _try_stamp_proven_blueprint(staged := false) -> bool:
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if engineering != null:
 			engineering.sync_from_save(save)
+		if frontier_content != null:
+			frontier_content.sync_from_save(save)
+		if frontier != null and bay_builder != null:
+			bay_builder.sync_frontier_piece_visibility(frontier)
+			if power_net != null:
+				power_net.sync_gauge_visibility(bay_builder)
 		if power_net != null:
 			power_net.step(0.0, clock, sky_clock, save, bay_builder)
 			_power_summary = power_net.hud_summary()
@@ -3831,6 +3866,8 @@ func _try_rig_unlink() -> bool:
 		_logistics_summary = logistics.hud_summary()
 		if engineering != null:
 			engineering.sync_from_save(save)
+		if frontier_content != null:
+			frontier_content.sync_from_save(save)
 		audio_cues.sound("radio_click")
 		var ref_tag := "Heavy Reinforced Cable + Fittings + Spool refunded" if (bool(res.get("heavy", false)) and bool(res.get("upgraded_from_spool", false))) else ("Reinforced Cable refunded" if bool(res.get("heavy", false)) else "Cable Spool refunded")
 		flash("Unlinked cableway %s (%s)." % [str(res.get("label", "")), ref_tag])
@@ -4161,6 +4198,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						pilot_walk.drop_carry()
 						if engineering != null:
 							engineering.sync_from_save(save)
+						if frontier_content != null:
+							frontier_content.sync_from_save(save)
 						audio_cues.sound("mooring")
 						flash(str(rk_res["msg"]))
 						_save_now()
@@ -4261,6 +4300,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					if bool(ret_cr.get("ok", false)):
 						if engineering != null:
 							engineering.sync_from_save(save)
+						if frontier_content != null:
+							frontier_content.sync_from_save(save)
 						pilot_walk.swing_tool()
 						audio_cues.sound("mooring")
 						flash(str(ret_cr.get("msg", "Retrieved crane load.")))
@@ -4306,6 +4347,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					_industry_summary = industry.hud_summary(save)
 					if engineering != null:
 						engineering.sync_from_save(save)
+					if frontier_content != null:
+						frontier_content.sync_from_save(save)
 					if logistics != null:
 						logistics.sync_stockpiles(save)
 					pilot_walk.swing_tool()
@@ -4320,6 +4363,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					_freight_summary = freight.hud_summary(save)
 					if engineering != null:
 						engineering.sync_from_save(save)
+					if frontier_content != null:
+						frontier_content.sync_from_save(save)
 					pilot_walk.swing_tool()
 					audio_cues.sound("mooring" if bool(fr_res.get("ok", false)) else "radio_click")
 					flash(str(fr_res.get("msg", fr_res.get("reason", ""))))
@@ -4336,6 +4381,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 							_industry_summary = industry.hud_summary(save)
 						if engineering != null:
 							engineering.sync_from_save(save)
+						if frontier_content != null:
+							frontier_content.sync_from_save(save)
 						pilot_walk.swing_tool()
 						audio_cues.sound("mooring" if bool(pw_res.get("ok", false)) else "radio_click")
 						flash(str(pw_res.get("msg", pw_res.get("reason", ""))))
@@ -4361,6 +4408,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						if not dep_mat.is_empty():
 							BayEngineering.deposit_crate_to_rack(save, rsid_f, dep_mat, 1)
 							engineering.sync_from_save(save)
+							if frontier_content != null:
+								frontier_content.sync_from_save(save)
 							pilot_walk.swing_tool()
 							audio_cues.sound("mooring")
 							flash("Mined +1 %s into %s Rack (%d left)." % [dep_mat.capitalize(), str(rem_f["short"]), BayEngineering.deposit_charges_left(save, rsid_f)])
@@ -4684,6 +4733,8 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				if bool(st_b.get("ok", false)):
 					if engineering != null:
 						engineering.sync_from_save(save)
+					if frontier_content != null:
+						frontier_content.sync_from_save(save)
 					_sync_vessel_cargo_visuals()
 					_save_now()
 				return
@@ -4935,13 +4986,16 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			return
 		if save.has_vehicle_cargo("craft"):
 			var rem_sc := BayEngineering.nearest_site(sim.pos, BayEngineering.DROP_INTERACT_REACH_M)
-			if not rem_sc.is_empty() and (sim.wet or sim.pos.y <= float((rem_sc["pos"] as Vector3).y) + 30.0):
+			var rem_top_y := maxf(float((rem_sc["pos"] as Vector3).y), float((rem_sc.get("crown_pos", rem_sc["pos"]) as Vector3).y)) if not rem_sc.is_empty() else 0.0
+			if not rem_sc.is_empty() and (sim.wet or sim.pos.y <= rem_top_y + 30.0):
 				var st_c := BayEngineering.unload_vehicle_to_rack(save, str(rem_sc["id"]), "craft")
 				flash(str(st_c.get("msg", st_c.get("reason", ""))))
 				audio_cues.sound("mooring" if bool(st_c.get("ok", false)) else "radio_click")
 				if bool(st_c.get("ok", false)):
 					if engineering != null:
 						engineering.sync_from_save(save)
+					if frontier_content != null:
+						frontier_content.sync_from_save(save)
 					_sync_vessel_cargo_visuals()
 					_save_now()
 				return
@@ -5487,7 +5541,13 @@ func _sync_world_views(dt: float) -> void:
 	sea_sky.tick_gulls(clock)
 	grand_regions.tick(clock, dt)
 	if frontier != null:
-		frontier.update_streaming(fp)
+		var f_stat: Dictionary = frontier.update_streaming(fp)
+		if int(f_stat.get("loaded_now", 0)) > 0 and frontier_content != null:
+			frontier_content.sync_from_save(save)
+		if bay_builder != null:
+			bay_builder.sync_frontier_piece_visibility(frontier)
+			if power_net != null:
+				power_net.sync_gauge_visibility(bay_builder)
 	if outposts != null:
 		outposts.tick(dt)
 	living_world.tick(clock, carrier, dt)
@@ -6115,6 +6175,8 @@ func _update_hud(dt: float) -> void:
 				spot = RaftLayout.step_ashore_spot(skiff.pos, 36.0)
 			if spot.is_empty():
 				spot = AtollReef.step_ashore_spot(skiff.pos, 54.0)
+			if spot.is_empty():
+				spot = BayEngineering.step_ashore_spot(skiff.pos, 46.0)
 			if spot.is_empty():
 				spot = _other_hub_step_ashore(skiff.pos)
 			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:

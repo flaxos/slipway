@@ -9,13 +9,19 @@ const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const Palette = preload("res://game/palette.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const Biomes = preload("res://game/biomes.gd")
 
 const RACK_CAP := 32
 const REMOTE_BUILD_RADIUS_M := 46.0
+const FRONTIER_SITE_RADIUS_M := 145.0
 const DROP_INTERACT_REACH_M := 48.0   ## On-foot / boat / airborne grapple-drop staging reach
 const FOOT_RACK_REACH_M := 8.5
 const MAX_BLUEPRINTS := 12
 const MAX_BP_PIECES := 12
+
+## FM-1: Dynamically registered claimed Frontier Island engineering sites ("frontier:chunk_<cx>_<cz>" -> spec)
+static var _dynamic_sites: Dictionary = {}
 
 const REMOTE_SITES := [
 	{
@@ -79,16 +85,133 @@ func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
 	_build_remote_sites()
 
+static func frontier_site_id(chunk_id: String) -> String:
+	return "frontier:" + chunk_id
+
+static func is_frontier_site_id(site_id: String) -> bool:
+	return site_id.begins_with("frontier:")
+
+static func chunk_id_from_site(site_id: String) -> String:
+	return site_id.trim_prefix("frontier:") if site_id.begins_with("frontier:") else ""
+
+static func build_frontier_site_spec(chunk_id: String) -> Dictionary:
+	var p := ProcgenFrontier.parse_chunk_id(chunk_id)
+	if not bool(p.get("ok", false)):
+		return {}
+	var spec := ProcgenFrontier.describe_chunk_id(chunk_id)
+	if spec.is_empty():
+		return {}
+	var cx := int(p["cx"])
+	var cz := int(p["cz"])
+	var bid := str(spec["biome_id"])
+	var dock_p: Vector3 = spec["dock_pos"]
+	var crown := ProcgenFrontier.crown_surface(spec)
+	var crown_p: Vector3 = crown.get("pos", (spec["island_pos"] as Vector3) + Vector3(0.0, float(spec.get("island_height", 32.0)), 0.0))
+	var crown_half: Vector2 = crown.get("half", Vector2(22.0, 20.0))
+	var crown_yaw := float(crown.get("yaw", 0.0))
+	var crown_shape := str(crown.get("shape", "ellipse"))
+	var out_dir := Vector3(dock_p.x - crown_p.x, 0.0, dock_p.z - crown_p.z).normalized()
+	if out_dir.length_squared() < 0.01:
+		out_dir = Vector3.FORWARD
+	var side := Vector3(-out_dir.z, 0.0, out_dir.x)
+	var rack_off := -side * 7.5 + out_dir * 2.5
+	rack_off.y = 0.0
+	var ashore_pos := Vector3(dock_p.x, dock_p.y, dock_p.z) + out_dir * 4.4 - side * 2.8
+	var dep_world := crown_p + side * 4.5
+	var dep_off := dep_world - dock_p
+	var b_title := "Sunbreak"
+	var dep_lbl := "Sunbreak Crown Cedar & Hemp Grove"
+	var dep_yield := {"driftwood": 2, "hemp_fibre": 1}
+	match bid:
+		Biomes.CALDERA:
+			b_title = "Caldera"
+			dep_lbl = "Caldera Frontier Volcanic Ore Vein"
+			dep_yield = {"volcanic_ore": 2, "scrap": 1}
+		Biomes.CITADEL:
+			b_title = "Citadel"
+			dep_lbl = "Citadel High-Crown Iron & Timber Seam"
+			dep_yield = {"scrap": 2, "driftwood": 1}
+		Biomes.PIRATE_REEF:
+			b_title = "Reef"
+			dep_lbl = "Reef Crown Brass & Hemp Seam"
+			dep_yield = {"brass": 1, "hemp_fibre": 2}
+	return {
+		"id": frontier_site_id(chunk_id),
+		"chunk_id": chunk_id,
+		"is_frontier": true,
+		"biome_id": bid,
+		"name": "%s Frontier Hold (%d,%d)" % [b_title, cx, cz],
+		"short": "FR %d,%d" % [cx, cz],
+		"pos": dock_p,
+		"dock_pos": dock_p,
+		"ashore_pos": ashore_pos,
+		"crown_pos": crown_p,
+		"crown_half": crown_half,
+		"crown_yaw": crown_yaw,
+		"crown_shape": crown_shape,
+		"pad_half": Vector2(13.5, 13.5),
+		"rack_offset": rack_off,
+		"deposit_offset": dep_off,
+		"geothermal_pos": ProcgenFrontier.frontier_geothermal_pos(spec),
+		"deposit_label": dep_lbl,
+		"deposit_yield": dep_yield,
+		"deposit_charges": 14,
+		"biome_color": spec.get("crown_color", Color("#7c8762")),
+	}
+
+static func sync_frontier_sites(save) -> void:
+	_dynamic_sites.clear()
+	if save == null or not (save.frontier_claims is Array):
+		return
+	for raw_cid in save.frontier_claims:
+		var cid := str(raw_cid)
+		var fspec := build_frontier_site_spec(cid)
+		if not fspec.is_empty():
+			_dynamic_sites[str(fspec["id"])] = fspec
+
+static func all_sites() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for s in REMOTE_SITES:
+		out.append(s)
+	for sid in _dynamic_sites:
+		out.append(_dynamic_sites[sid] as Dictionary)
+	return out
+
+static func frontier_geothermal_sites() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for sid in _dynamic_sites:
+		var s: Dictionary = _dynamic_sites[sid]
+		var gp: Vector3 = s.get("geothermal_pos", Vector3.ZERO)
+		if gp != Vector3.ZERO:
+			out.append(gp)
+	return out
+
+static func is_valid_site_id_for_claims(site_id: String, claims: Array) -> bool:
+	for s in REMOTE_SITES:
+		if str(s["id"]) == site_id:
+			return true
+	if is_frontier_site_id(site_id):
+		var cid := chunk_id_from_site(site_id)
+		if cid in claims and bool(ProcgenFrontier.parse_chunk_id(cid).get("ok", false)):
+			return true
+	return false
+
 static func site_by_id(site_id: String) -> Dictionary:
 	for s in REMOTE_SITES:
 		if str(s["id"]) == site_id:
 			return s
+	if _dynamic_sites.has(site_id):
+		return _dynamic_sites[site_id] as Dictionary
+	if is_frontier_site_id(site_id):
+		return build_frontier_site_spec(chunk_id_from_site(site_id))
 	return {}
 
 static func valid_site_ids() -> Array[String]:
 	var out: Array[String] = []
 	for s in REMOTE_SITES:
 		out.append(str(s["id"]))
+	for sid in _dynamic_sites:
+		out.append(str(sid))
 	return out
 
 static func site_at_pos(pos: Vector3) -> String:
@@ -96,6 +219,14 @@ static func site_at_pos(pos: Vector3) -> String:
 		var sp: Vector3 = s["pos"]
 		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= REMOTE_BUILD_RADIUS_M and absf(pos.y - sp.y) <= 10.5:
 			return str(s["id"])
+	for sid in _dynamic_sites:
+		var fs: Dictionary = _dynamic_sites[sid]
+		var dp: Vector3 = fs["dock_pos"]
+		var cp: Vector3 = fs["crown_pos"]
+		var d_dock := Vector2(pos.x - dp.x, pos.z - dp.z).length()
+		var d_crown := Vector2(pos.x - cp.x, pos.z - cp.z).length()
+		if minf(d_dock, d_crown) <= FRONTIER_SITE_RADIUS_M and pos.y >= -1.5 and pos.y <= cp.y + 42.0:
+			return str(sid)
 	return ""
 
 static func nearest_site(pos: Vector3, max_dist := DROP_INTERACT_REACH_M) -> Dictionary:
@@ -107,6 +238,14 @@ static func nearest_site(pos: Vector3, max_dist := DROP_INTERACT_REACH_M) -> Dic
 		if d < best_d:
 			best_d = d
 			best = s
+	for sid in _dynamic_sites:
+		var fs: Dictionary = _dynamic_sites[sid]
+		var dp: Vector3 = fs["dock_pos"]
+		var cp: Vector3 = fs["crown_pos"]
+		var d := minf(Vector2(pos.x - dp.x, pos.z - dp.z).length(), Vector2(pos.x - cp.x, pos.z - cp.z).length())
+		if d < best_d:
+			best_d = d
+			best = fs
 	return best
 
 static func walkable_floor_near(pos: Vector3, ref_y: float) -> float:
@@ -117,6 +256,29 @@ static func walkable_floor_near(pos: Vector3, ref_y: float) -> float:
 		if absf(pos.x - sp.x) <= half.x + 1.2 and absf(pos.z - sp.z) <= half.y + 1.2:
 			if absf(ref_y - sp.y) <= 3.5:
 				best = maxf(best, sp.y)
+	for sid in _dynamic_sites:
+		var fs: Dictionary = _dynamic_sites[sid]
+		var dp: Vector3 = fs["dock_pos"]
+		var ph: Vector2 = fs["pad_half"]
+		var ddx := (pos.x - dp.x) / maxf(1.0, ph.x)
+		var ddz := (pos.z - dp.z) / maxf(1.0, ph.y)
+		if ddx * ddx + ddz * ddz <= 1.0 and absf(ref_y - dp.y) <= 4.5:
+			best = maxf(best, dp.y)
+		var gp: Vector3 = fs.get("geothermal_pos", Vector3.ZERO)
+		if gp != Vector3.ZERO and Vector2(pos.x - gp.x, pos.z - gp.z).length() <= 10.5 and absf(ref_y - gp.y) <= 4.5:
+			best = maxf(best, gp.y)
+		var cp: Vector3 = fs["crown_pos"]
+		var ch: Vector2 = fs["crown_half"]
+		var inv_b := Basis(Vector3.UP, float(fs.get("crown_yaw", 0.0)))
+		var loc_c := inv_b * Vector3(pos.x - cp.x, 0.0, pos.z - cp.z)
+		if absf(ref_y - cp.y) <= 4.8:
+			if str(fs.get("crown_shape", "ellipse")) == "ellipse":
+				var ex := loc_c.x / maxf(1.0, ch.x)
+				var ez := loc_c.z / maxf(1.0, ch.y)
+				if ex * ex + ez * ez <= 1.0:
+					best = maxf(best, cp.y)
+			elif absf(loc_c.x) <= ch.x and absf(loc_c.z) <= ch.y:
+				best = maxf(best, cp.y)
 	return best
 
 static func step_ashore_spot(vessel_pos: Vector3, reach := 46.0) -> Dictionary:
@@ -128,6 +290,14 @@ static func step_ashore_spot(vessel_pos: Vector3, reach := 46.0) -> Dictionary:
 		if d < best_d:
 			best_d = d
 			best = {"pos": Vector3(sp.x, sp.y, sp.z), "name": str(s["name"]), "site_id": str(s["id"]), "distance": d}
+	for sid in _dynamic_sites:
+		var fs: Dictionary = _dynamic_sites[sid]
+		var dp: Vector3 = fs["dock_pos"]
+		var ap: Vector3 = fs.get("ashore_pos", dp)
+		var d := Vector2(vessel_pos.x - dp.x, vessel_pos.z - dp.z).length()
+		if d < best_d:
+			best_d = d
+			best = {"pos": Vector3(ap.x, ap.y, ap.z), "name": str(fs["name"]), "site_id": str(sid), "distance": d}
 	return best
 
 static func rack_world_pos(site_id: String) -> Vector3:
@@ -183,6 +353,12 @@ static func deposit_charges_left(save, site_id: String) -> int:
 	if s.is_empty():
 		return 0
 	var max_c := int(s.get("deposit_charges", 10))
+	if is_frontier_site_id(site_id) and save != null and save.frontier_state is Dictionary:
+		var fset: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+		var cid := chunk_id_from_site(site_id)
+		if fset.has(cid) and fset[cid] is Dictionary:
+			var lvl := clampi(int((fset[cid] as Dictionary).get("level", 0)), 0, 3)
+			max_c = mini(24, 14 + lvl * 3)
 	if save == null or not (save.staging_racks is Dictionary) or not save.staging_racks.has(site_id):
 		return max_c
 	var spent := int((save.staging_racks[site_id] as Dictionary).get("deposit_spent", 0))
@@ -206,6 +382,11 @@ static func consume_one_deposit_unit(save, site_id: String) -> String:
 		return ""
 	var mat := units[spent % units.size()]
 	rk["deposit_spent"] = spent + 1
+	if is_frontier_site_id(site_id) and save.frontier_state is Dictionary:
+		var fset: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+		var cid := chunk_id_from_site(site_id)
+		if fset.has(cid) and fset[cid] is Dictionary:
+			(fset[cid] as Dictionary)["vein_charges"] = deposit_charges_left(save, site_id)
 	return mat
 
 static func consume_deposit_charge(save, site_id: String) -> Dictionary:
@@ -502,6 +683,7 @@ static func stamp_blueprint(save, bay_builder, bp_id: String, origin_pos: Vector
 	if bp_pieces.is_empty():
 		return {"ok": false, "reason": "Blueprint has no pieces."}
 	# Recompute authoritative bill directly from KitCatalog (never trust unverified discount!)
+	sync_frontier_sites(save)
 	var bill := compute_blueprint_cost(bp_pieces)
 	var rsite := site_at_pos(origin_pos)
 	var pool: Dictionary = rack_items(save, rsite) if not rsite.is_empty() else save.resources
