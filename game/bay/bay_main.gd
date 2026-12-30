@@ -57,6 +57,7 @@ const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
@@ -184,6 +185,7 @@ var map_open := false
 var compass_pin_custom := false
 var compass_pin_name := ""
 var compass_pin_pos := Vector3.ZERO
+var lanternmouth := LanternmouthController.new()
 var active_hub_id := ""
 var wrens_grotto = null
 var kiln_bay = null
@@ -2627,9 +2629,22 @@ func step_input(dt: float, input: Dictionary) -> void:
 		_set_map_open(not map_open)
 		return
 	if pressed.has(KEY_N) and hubs != null:
-		compass_pin_custom = false
-		var ct: Dictionary = hubs.cycle_compass_target()
-		flash("Compass Beacon -> %s" % str(ct["name"]))
+		if compass_pin_custom and compass_pin_name == "Lanternmouth Bay":
+			compass_pin_custom = false
+			hubs.compass_idx = 0
+			var ct_home: Dictionary = hubs.active_compass_target()
+			flash("Compass Beacon -> %s" % str(ct_home["name"]))
+		else:
+			var prev_idx: int = hubs.compass_idx
+			compass_pin_custom = false
+			var ct: Dictionary = hubs.cycle_compass_target()
+			if prev_idx > 0 and hubs.compass_idx == 0 and LanternmouthController.is_discovered(save):
+				compass_pin_custom = true
+				compass_pin_name = "Lanternmouth Bay"
+				compass_pin_pos = LanternmouthTerrain.local_to_world(LanternmouthTerrain.NARROWS_HARBOUR_LOCAL)
+				flash("Compass Beacon -> Lanternmouth Bay")
+			else:
+				flash("Compass Beacon -> %s" % str(ct["name"]))
 		audio_cues.sound("radio_click")
 	if pressed.has(KEY_U) and raids != null and raids.state != "calm":
 		var tres: Dictionary = raids.negotiate_tribute(save)
@@ -4479,6 +4494,18 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if outposts != null and pilot_walk.travel_state == "ground" and not outposts.nearest_unclaimed(pilot_walk.pos, 10.5).is_empty():
 				_try_claim_outpost_at(pilot_walk.pos, 10.5)
 				return
+			if lanternmouth != null and pilot_walk.travel_state == "ground":
+				var lm_f := lanternmouth.interact_f(pilot_walk.pos, "foot", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
+				if not lm_f.is_empty():
+					pilot_walk.swing_tool()
+					flash(str(lm_f.get("msg", lm_f.get("reason", ""))))
+					audio_cues.sound("mooring" if bool(lm_f.get("ok", false)) else "radio_click")
+					if lm_f.get("radio") is Dictionary and not (lm_f["radio"] as Dictionary).is_empty():
+						var rlm: Dictionary = lm_f["radio"]
+						show_radio(str(rlm["line"]), str(rlm.get("speaker", "mara")), str(rlm.get("loc", "LANTERNMOUTH BAY")))
+					if bool(lm_f.get("ok", false)):
+						_save_now()
+					return
 			if engineering != null and pilot_walk.travel_state == "ground":
 				var rem_f := BayEngineering.nearest_site(pilot_walk.pos, BayEngineering.REMOTE_BUILD_RADIUS_M)
 				if not rem_f.is_empty():
@@ -4844,6 +4871,17 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				if bool(fres_b.get("ok", false)):
 					_save_now()
 				return
+		if lanternmouth != null:
+			var lm_b := lanternmouth.interact_f(skiff.pos, "boat", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
+			if not lm_b.is_empty():
+				flash(str(lm_b.get("msg", lm_b.get("reason", ""))))
+				if lm_b.has("radio") and not (lm_b["radio"] as Dictionary).is_empty():
+					var rmb: Dictionary = lm_b["radio"]
+					show_radio(str(rmb.get("line", "")), str(rmb.get("speaker", "mara")), str(rmb.get("loc", "LANTERNMOUTH BAY")))
+				audio_cues.sound("mooring" if bool(lm_b.get("ok", false)) else "radio_click")
+				if bool(lm_b.get("ok", false)):
+					_save_now()
+				return
 		if wreck_field != null and skiff.cargo_count < 4:
 			var wc: Dictionary = wreck_field.nearest_crate(skiff.pos, 16.0)
 			if not wc.is_empty():
@@ -5104,6 +5142,17 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			var nhc: Dictionary = hubs.nearest_hub(sim.pos)
 			if not nhc.is_empty():
 				_set_hub_open(true, nhc)
+				return
+		if pressed.has(KEY_F) and lanternmouth != null and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0):
+			var lm_c := lanternmouth.interact_f(sim.pos, "craft", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
+			if not lm_c.is_empty():
+				flash(str(lm_c.get("msg", lm_c.get("reason", ""))))
+				audio_cues.sound("mooring" if bool(lm_c.get("ok", false)) else "radio_click")
+				if lm_c.get("radio") is Dictionary and not (lm_c["radio"] as Dictionary).is_empty():
+					var rlm_c: Dictionary = lm_c["radio"]
+					show_radio(str(rlm_c["line"]), str(rlm_c.get("speaker", "mara")), str(rlm_c.get("loc", "LANTERNMOUTH BAY")))
+				if bool(lm_c.get("ok", false)):
+					_save_now()
 				return
 		if pressed.has(KEY_F) and frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty() and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0):
 			var fres_c := frontier_content.interact_f(sim.pos, 64.0, save, town_author)
@@ -5680,6 +5729,16 @@ func _sync_world_views(dt: float) -> void:
 		var lm_sq: float = sky_clock.squall_at(clock)
 		var lm_fog: Color = (_current_biome.get("fog_color", Color("#8ecce0")) as Color).lerp(Color("#c4846c"), lm_gold * 0.65)
 		frontier.sync_atmosphere(lm_day, lm_gold, lm_twi, lm_sq, lm_fog, dt)
+		if lanternmouth != null and save != null:
+			var lm_step := lanternmouth.step(dt, clock, fp, mode, save, frontier.get_lanternmouth_node())
+			for lm_ev in (lm_step.get("events", []) as Array):
+				flash(str(lm_ev))
+				audio_cues.sound("mooring")
+			if lm_step.get("radio") is Dictionary and not (lm_step["radio"] as Dictionary).is_empty():
+				var lmr: Dictionary = lm_step["radio"]
+				show_radio(str(lmr["line"]), str(lmr.get("speaker", "mara")), str(lmr.get("loc", "LANTERNMOUTH BAY")))
+			if bool(lm_step.get("save_dirty", false)):
+				_save_now()
 		_sync_frontier_visibility()
 	if outposts != null:
 		outposts.tick(dt)
@@ -5826,8 +5885,15 @@ func _update_hud(dt: float) -> void:
 	var regional_cargo := NeighbourHubs.vehicle_manifest_label(save, _regional_vehicle()) if mode in ["boat", "craft"] else ""
 	if not regional_cargo.is_empty():
 		cargo_kg += REGIONAL_CARGO_KG
-	cockpit_hud.update_header(mode_lbl, save.scrip, cargo_kg, sky_clock.report_at(clock), flash_time > 0.0,
-		str(_current_biome.get("name", "Sunbreak Shoals")), str(_current_biome.get("danger", "SAFE HAVEN")), bool(_current_biome.get("safe", true)))
+	var hdr_region := str(_current_biome.get("name", "Sunbreak Shoals"))
+	var hdr_danger := str(_current_biome.get("danger", "SAFE HAVEN"))
+	var hdr_safe := bool(_current_biome.get("safe", true))
+	var lm_hdr := LanternmouthController.hud_region_header(fp, save)
+	if bool(lm_hdr.get("active", false)):
+		hdr_region = str(lm_hdr["title"])
+		hdr_danger = str(lm_hdr["subtitle"])
+		hdr_safe = bool(lm_hdr["safe"])
+	cockpit_hud.update_header(mode_lbl, save.scrip, cargo_kg, sky_clock.report_at(clock), flash_time > 0.0, hdr_region, hdr_danger, hdr_safe)
 	var heading: float = carrier.yaw if mode == "carrier" else (sim.yaw if mode == "craft" else (skiff.yaw if mode == "boat" and skiff != null else pilot_walk.yaw))
 	var ct := _active_compass_target()
 	var c_pos: Vector3 = ct["pos"]
@@ -6096,6 +6162,14 @@ func _update_hud(dt: float) -> void:
 						primary = p_crate
 					else:
 						secondary.append(p_crate)
+				if lanternmouth != null and pilot_walk.travel_state == "ground":
+					var lm_pf := lanternmouth.nearest_interactable(pilot_walk.pos, "foot", save)
+					if not lm_pf.is_empty():
+						var p_lmf := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(lm_pf["verb"])}
+						if primary.is_empty():
+							primary = p_lmf
+						else:
+							secondary.insert(0, p_lmf)
 				if logistics != null and pilot_walk.travel_state == "ground":
 					var ep := logistics.nearest_endpoint(pilot_walk.pos)
 					if not ep.is_empty():
@@ -6302,6 +6376,9 @@ func _update_hud(dt: float) -> void:
 			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Load Relief Reef Fish Baskets (0 scrip · Restore Crossing)" if r_delay else "Buy Fresh Reef Fish Baskets (4 scrip/ea)"}
 		elif not dock.is_empty() and absf(skiff.speed) <= TRADE_DOCK_SPEED:
 			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Trade at %s" % dock["name"]}
+		elif lanternmouth != null and skiff != null and not lanternmouth.nearest_interactable(skiff.pos, "boat", save).is_empty():
+			var lm_pb := lanternmouth.nearest_interactable(skiff.pos, "boat", save)
+			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(lm_pb["verb"])}
 		elif wreck_field != null and skiff != null and skiff.cargo_count < 4 and not wreck_field.nearest_crate(skiff.pos, 16.0).is_empty():
 			primary = {"key": KEY_F, "key_label": "F", "verb": "Haul Brass Wreck Crate onto Skiff"}
 		elif boat_near_craft():
@@ -6321,6 +6398,8 @@ func _update_hud(dt: float) -> void:
 				spot = AtollReef.step_ashore_spot(skiff.pos, 54.0)
 			if spot.is_empty():
 				spot = BayEngineering.step_ashore_spot(skiff.pos, 46.0)
+			if spot.is_empty():
+				spot = LanternmouthTerrain.step_ashore_spot(skiff.pos, 52.0)
 			if spot.is_empty():
 				spot = _other_hub_step_ashore(skiff.pos)
 			if not spot.is_empty() or _jacks_step_point(skiff.pos).length() > 0.0:
@@ -6366,6 +6445,9 @@ func _update_hud(dt: float) -> void:
 	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}
+	elif lanternmouth != null and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0) and not lanternmouth.nearest_interactable(sim.pos, "craft", save).is_empty():
+		var lm_pc := lanternmouth.nearest_interactable(sim.pos, "craft", save)
+		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(lm_pc["verb"])}
 	elif frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty():
 		var f_poi := frontier_content.nearest_interactable(sim.pos, 64.0)
 		var f_lbl := "Salvage Rare Wreck" if str(f_poi["kind"]) == "wreck" else "Claim Frontier Island (3 Pl, 2 Ft, 2 Br)"
@@ -6388,6 +6470,8 @@ func _update_hud(dt: float) -> void:
 			ashore_verb = "Step ashore at Far Lantern Wide Berth"
 		elif not AtollReef.step_ashore_spot(sim.pos, 54.0).is_empty():
 			ashore_verb = "Step ashore at Coral Atoll Fish Pier"
+		elif not LanternmouthTerrain.step_ashore_spot(sim.pos, 52.0).is_empty():
+			ashore_verb = "Step ashore at %s" % str(LanternmouthTerrain.step_ashore_spot(sim.pos, 52.0)["name"])
 		primary = {"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": ashore_verb}
 	elif hubs != null and sim.wet and sim.speed > TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_fast := hubs.nearest_hub(sim.pos)

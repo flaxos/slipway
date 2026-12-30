@@ -234,7 +234,7 @@ def build_watchfire_beacon():
     add_box(body, "DoorFrame", (1.28, 2.15, 0.62), (0.0, 2.08, 2.12), SANDSTONE_DK, bevel=0.025)
     add_box(body, "DoorTimber", (0.94, 1.92, 0.24), (0.0, 2.02, 2.34), TIMBER_DK, bevel=0.015)
     add_box(body, "DoorLintel", (1.46, 0.26, 0.72), (0.0, 3.22, 2.14), SANDSTONE_LT, bevel=0.02)
-    add_box(body, "OilStoreShed", (1.45, 1.48, 1.25), (2.42, 1.62, 0.25), TIMBER, rot=(0.0, 0.22, 0.0), bevel=0.02)
+    add_box(body, "OilStoreShed", (1.45, 2.95, 1.25), (2.42, 0.88, 0.25), TIMBER, rot=(0.0, 0.22, 0.0), bevel=0.02)
     add_box(body, "OilStoreRoof", (1.72, 0.14, 1.52), (2.48, 2.42, 0.25), VERDIGRIS, rot=(0.0, 0.22, -0.22), bevel=0.015)
     # Rooted sandstone ruins nestled solidly onto the plinth apron (extends -0.85 m so never floats on slopes)
     add_box(body, "RuinedBlockA", (0.76, 1.15, 0.58), (-2.15, -0.08, 1.05), SANDSTONE, rot=(0.06, 0.65, 0.04), bevel=0.025)

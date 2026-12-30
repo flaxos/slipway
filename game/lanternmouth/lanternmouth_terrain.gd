@@ -16,6 +16,7 @@ const Archipelago = preload("res://game/terrain/archipelago.gd")
 const ShoreContact = preload("res://game/shore_contact.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const Palette = preload("res://game/palette.gd")
+const LIGHTHOUSE_BEAM_SHADER := preload("res://game/shaders/lighthouse_beam.gdshader")
 
 const CHUNK_COORD := Vector2i(-6, 1)
 const CHUNK_ID := "chunk_-6_1"
@@ -179,10 +180,12 @@ static func zone_id_at(world_pos: Vector3) -> String:
 	if not is_in_bounds(world_pos, 140.0):
 		return ""
 	var lp := world_pos - WORLD_CENTER
-	if Vector2(lp.x - WATCHFIRE_HEAD_LOCAL.x, lp.z - WATCHFIRE_HEAD_LOCAL.z).length() <= 105.0:
+	if Vector2(lp.x - WATCHFIRE_HEAD_LOCAL.x, lp.z - WATCHFIRE_HEAD_LOCAL.z).length() <= 62.0:
 		return "watchfire_head"
-	if Vector2(lp.x - REDSTONE_POINT_LOCAL.x, lp.z - REDSTONE_POINT_LOCAL.z).length() <= 105.0:
+	if Vector2(lp.x - REDSTONE_POINT_LOCAL.x, lp.z - REDSTONE_POINT_LOCAL.z).length() <= 72.0:
 		return "redstone_point"
+	if Vector2(lp.x - NARROWS_HARBOUR_LOCAL.x, lp.z - NARROWS_HARBOUR_LOCAL.z).length() <= 115.0 and lp.y < 85.0:
+		return "lantern_narrows"
 	if Vector2(lp.x - NORTH_BEACH_LOCAL.x, lp.z - NORTH_BEACH_LOCAL.z).length() <= 125.0 and lp.y < 14.0:
 		return "galewatch_strand"
 	if Vector2(lp.x - WEST_BEACH_LOCAL.x, lp.z - WEST_BEACH_LOCAL.z).length() <= 135.0 and lp.y < 14.0:
@@ -193,8 +196,6 @@ static func zone_id_at(world_pos: Vector3) -> String:
 		return "north_cliffs"
 	if lp.x < -30.0 and lp.z >= -200.0 and lp.z <= 215.0:
 		return "west_quarry"
-	if Vector2(lp.x - NARROWS_HARBOUR_LOCAL.x, lp.z - NARROWS_HARBOUR_LOCAL.z).length() <= 145.0 and lp.y < 12.0:
-		return "lantern_narrows"
 	return "inner_bay"
 
 static func surface_name(world_pos: Vector3) -> String:
@@ -462,28 +463,34 @@ func _build_wild_landmarks() -> void:
 		b_cyl.radius = 2.45
 		b_cyl.height = 10.4
 		ShoreContact.solid(_beacon_node, b_cyl, Vector3(0.0, 5.2, 0.0))
-		# Optional sweeping warm lighthouse cone + OmniLight (off in wild state, activated in LB-2!)
+		# Twin 180-deg sweeping volumetric lighthouse beams (shared lighthouse_beam.gdshader: blend_add + depth_draw_never!)
+		var beam_len := 155.0
+		var tilt_rad := deg_to_rad(8.0)
+		var dir_a := Vector3(0.0, -sin(tilt_rad), -cos(tilt_rad))
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.56
+		cone.bottom_radius = 10.5
+		cone.height = beam_len
+		cone.radial_segments = 16
+		cone.rings = 1
+		cone.cap_top = false
+		cone.cap_bottom = false
+		var bm := ShaderMaterial.new()
+		bm.shader = LIGHTHOUSE_BEAM_SHADER
+		bm.set_shader_parameter("beam_color", Color("#ffd97d"))
+		bm.set_shader_parameter("cone_length", beam_len)
+		bm.set_shader_parameter("intensity", 0.72)
+		bm.set_shader_parameter("mist_drift", 0.45)
+
 		_beacon_beam = MeshInstance3D.new()
 		_beacon_beam.name = "WatchfireBeamCone"
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.45
-		cone.bottom_radius = 12.5
-		cone.height = 135.0
-		cone.radial_segments = 14
 		_beacon_beam.mesh = cone
-		var bm := StandardMaterial3D.new()
-		bm.albedo_color = Color(1.0, 0.86, 0.50, 0.22)
-		bm.emission_enabled = true
-		bm.emission = Palette.AMBER_GLOW
-		bm.emission_energy_multiplier = 2.1
-		bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		bm.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_beacon_beam.material_override = bm
-		_beacon_beam.rotation.x = PI * 0.5
-		_beacon_beam.position = Vector3(0.0, 0.0, 68.0)
+		_beacon_beam.position = dir_a * (0.85 + beam_len * 0.5)
+		_beacon_beam.rotation.x = PI * 0.5 - tilt_rad
 		_beacon_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_beacon_beam.visible = false
+
 		# Dedicated Fresnel core glow mesh toggled on relight (never mutates shared Forward+ _toon_cache!)
 		_beacon_lens_glow = MeshInstance3D.new()
 		_beacon_lens_glow.name = "WatchfireLensGlow"
@@ -502,11 +509,25 @@ func _build_wild_landmarks() -> void:
 		_beacon_lens_glow.material_override = lm
 		_beacon_lens_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_beacon_lens_glow.visible = false
+
+		var beam_opp_holder := Node3D.new()
+		beam_opp_holder.name = "WatchfireBeamOppHolder"
+		beam_opp_holder.rotation.y = PI
+		var opp_beam := MeshInstance3D.new()
+		opp_beam.name = "WatchfireBeamConeOpp"
+		opp_beam.mesh = cone
+		opp_beam.material_override = bm
+		opp_beam.position = dir_a * (0.85 + beam_len * 0.5)
+		opp_beam.rotation.x = PI * 0.5 - tilt_rad
+		opp_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam_opp_holder.add_child(opp_beam)
+		_beacon_lens_glow.add_child(beam_opp_holder)
+
 		if _beacon_rotor != null:
 			_beacon_rotor.add_child(_beacon_beam)
 			_beacon_rotor.add_child(_beacon_lens_glow)
 		else:
-			_beacon_beam.position = Vector3(0.0, 8.1, 68.0)
+			_beacon_beam.position = Vector3(0.0, 8.1, 0.0) + dir_a * (0.85 + beam_len * 0.5)
 			_beacon_lens_glow.position = Vector3(0.0, 8.1, 0.0)
 			_beacon_node.add_child(_beacon_beam)
 			_beacon_node.add_child(_beacon_lens_glow)
@@ -585,7 +606,7 @@ func set_beacon_lit(lit: bool) -> void:
 	if _beacon_lens_glow != null:
 		_beacon_lens_glow.visible = lit
 
-func sync_atmosphere(day: float, gold: float, _twi: float, squall: float, haze_col: Color, dt := 0.0) -> void:
+func sync_atmosphere(day: float, gold: float, twi: float, squall: float, haze_col: Color, dt := 0.0) -> void:
 	if _cliff_mat != null:
 		_cliff_mat.set_shader_parameter("daylight_factor", day)
 		_cliff_mat.set_shader_parameter("golden_factor", gold)
@@ -594,8 +615,9 @@ func sync_atmosphere(day: float, gold: float, _twi: float, squall: float, haze_c
 	if _beacon_lit and _beacon_rotor != null and dt > 0.0:
 		_beacon_rotor.rotation.y = wrapf(_beacon_rotor.rotation.y + dt * 0.72, -PI, PI)
 	if _beacon_light != null and _beacon_lit:
-		_beacon_light.light_energy = lerpf(4.8, 2.2, day) + gold * 1.4
+		_beacon_light.light_energy = lerpf(4.8, 2.2, day) + gold * 1.4 + twi * 0.8
 	if _beacon_beam != null and _beacon_lit:
-		var bm := _beacon_beam.material_override as StandardMaterial3D
+		var bm := _beacon_beam.material_override as ShaderMaterial
 		if bm != null:
-			bm.albedo_color.a = lerpf(0.30, 0.12, day) + gold * 0.08
+			var beam_int := clampf(lerpf(0.86, 0.24, day) + gold * 0.16 + twi * 0.18 + squall * 0.14, 0.20, 1.15)
+			bm.set_shader_parameter("intensity", beam_int)

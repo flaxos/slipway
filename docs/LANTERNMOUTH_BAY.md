@@ -38,9 +38,10 @@ All Lanternmouth Bay state lives in a strictly validated, **optional additive** 
 | Field | Type | Default | Validation & Conservation Invariants |
 |---|---|---|---|
 | `discovered` | `bool` | `false` | Persistent fog-of-discovery flag; flips `true` on entering Lanternmouth survey radius (`<= 485 m`, `y < 240 m`), survives cold reload. |
-| `charted_clock` | `float` | `0.0` | Finite `>= 0.0`; `0.0` when `not discovered`. |
-| `beacon_lit` | `bool` | `false` | Watchfire Head entrance beacon relit (`false` if `not discovered`). |
+| `charted_clock` | `float` | `0.0` | Finite `>= 0.0` and `<= clock + 0.1`; `0.0` when `not discovered`. |
+| `beacon_lit` | `bool` | `false` | Watchfire Head entrance beacon relit (`false` if `not discovered`, strictly paired with `relight_watchfire` job). |
 | `surveyed_anchors` | `Array[String]` | `[]` | Unique whitelisted subset of `["inner_bay", "north_cliffs", "west_quarry", "south_beaches"]`; must be empty if `not discovered`. |
+| `beaches_charted` | `Array[String]` | `[]` | Unique whitelisted subset of `["galewatch_strand", "saltcreek_strand", "cedarstrand_cove"]`; must be empty if `not discovered` and complete before `chart_three_beaches`. |
 | `salvage_claimed` | `Array[String]` | `[]` | Unique whitelisted subset of `["narrows_buoy", "galewatch_wreck", "saltcreek_crate", "cedarstrand_timber"]`; prevents duplicate salvage. |
 | `early_jobs_done` | `Array[String]` | `[]` | Unique whitelisted subset of `["survey_headlands", "relight_watchfire", "chart_three_beaches"]`; prevents duplicate job payouts (`trade_receipts` reconciled under whitelisted `hub_id = "lanternmouth"`). |
 | `zones` | `Dictionary` | 4 zone entries | Keys strictly `["inner_bay", "north_cliffs", "west_quarry", "south_beaches"]`, each `{commissioned: bool, exports: int (0..99999), stage: int (0..3)}`. |

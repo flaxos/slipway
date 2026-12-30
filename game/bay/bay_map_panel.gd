@@ -17,6 +17,8 @@ const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
 const WORLD_SPAN := 6000.0  ## Half-extent in metres shown on chart (-6000..+6000, matching 4,480 m Storm Wall)
 const STORM_WALL_M := 4480.0
@@ -109,8 +111,15 @@ class _ChartCanvas extends Control:
 			elif sid in claimed_outposts:
 				draw_line(home_px, opx, Color("#e8b04c", 0.55), 1.4)
 
-		# Frontier POIs & Claimed Frontier Holds (Lv 0..3, [MAST], [BLOCKADED], [RAID!]) beyond Storm Wall
+		var lm_px := _world_to_px(LanternmouthTerrain.WORLD_CENTER)
+		if not rect.grow(-18.0).has_point(lm_px):
+			lm_px = Vector2(clampf(lm_px.x, 28.0, size.x - 28.0), clampf(lm_px.y, 32.0, size.y - 26.0))
+		var lm_disc := bool(data.get("lm_discovered", false))
+
+		# Frontier POIs & Claimed Frontier Holds (drawn BEFORE Lanternmouth Bay so handcrafted emblem sits cleanly on top)
 		for fp in data.get("frontier_pois", []):
+			if str(fp.get("id", "")) == LanternmouthTerrain.CHUNK_ID:
+				continue
 			var fpos: Vector3 = fp["pos"]
 			var fpx := _world_to_px(fpos)
 			if not rect.grow(-8.0).has_point(fpx):
@@ -134,9 +143,59 @@ class _ChartCanvas extends Control:
 				draw_arc(fpx, 6.5, 0.0, TAU, 14, Color(fcol, 0.7), 1.2)
 			var flbl := str(fp.get("label", kind.capitalize()))
 			_hit_points.append({"px": fpx, "label": flbl, "pos": fpos})
-			if font != null:
+			var near_lm := fpx.distance_to(lm_px) < 42.0
+			if font != null and (is_hold or not near_lm):
 				var lx := fpx.x + 10.0 if fpx.x < size.x * 0.62 else fpx.x - float(flbl.length()) * 5.2 - 10.0
 				draw_string(font, Vector2(clampf(lx, 6.0, size.x - 10.0), fpx.y + 3.0), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
+
+		# Lanternmouth Bay (Western Frontier Harbour, chunk_-6_1): Fog-of-Discovery -> Charted Harbour Emblem!
+		if not lm_disc:
+			# Dashed fog-of-discovery cloud west of the Storm Wall
+			var fog_segs := 16
+			for fsi in fog_segs:
+				if fsi % 2 == 0:
+					var fa0 := TAU * float(fsi) / float(fog_segs)
+					var fa1 := TAU * float(fsi + 1) / float(fog_segs)
+					draw_line(lm_px + Vector2(cos(fa0), sin(fa0)) * 16.0, lm_px + Vector2(cos(fa1), sin(fa1)) * 16.0, Color("#88a8b4", 0.55), 1.4)
+			draw_circle(lm_px, 14.0, Color("#1f3442", 0.45))
+			if font != null:
+				draw_string(font, lm_px + Vector2(-4, 4), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#9bc4d0", 0.85))
+				draw_string(font, lm_px + Vector2(18, 3), "UNCHARTED HEADLANDS", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#8cb4c2", 0.72))
+		else:
+			var lm_lit := bool(data.get("lm_beacon_lit", false))
+			var lm_claimed := bool(data.get("lm_claimed", false))
+			var lm_beaches: Array = data.get("lm_beaches", [])
+			var lm_col := Color("#ffe27a") if lm_claimed else Color("#5ce8c8")
+			# Mini horseshoe sandstone headland silhouette opening east toward First Light Bay
+			var head_pts := PackedVector2Array([
+				lm_px + Vector2(9, -7), lm_px + Vector2(-3, -11), lm_px + Vector2(-12, -5),
+				lm_px + Vector2(-12, 6), lm_px + Vector2(-3, 11), lm_px + Vector2(9, 7),
+				lm_px + Vector2(4, 4), lm_px + Vector2(-4, 5), lm_px + Vector2(-6, 0),
+				lm_px + Vector2(-4, -5), lm_px + Vector2(4, -4),
+			])
+			draw_colored_polygon(head_pts, Color("#b87d48", 0.92))
+			draw_polyline(PackedVector2Array([head_pts[0], head_pts[1], head_pts[2], head_pts[3], head_pts[4], head_pts[5]]), lm_col, 1.6)
+			draw_circle(lm_px + Vector2(1, 0), 3.6, Color("#2cb89c"))
+			# Watchfire Head beacon star (amber glow when relit!)
+			var wf_px := lm_px + Vector2(8.5, -6.5)
+			draw_circle(wf_px, 3.0 if lm_lit else 2.2, Palette.AMBER_GLOW if lm_lit else Color("#7a8c94"))
+			if lm_lit:
+				draw_arc(wf_px, 6.2, 0.0, TAU, 12, Color("#ffd166", 0.88), 1.4)
+			# Mini beach chart pips (North, West, South)
+			var b_offs := {
+				"galewatch_strand": Vector2(-3.0, -10.5),
+				"saltcreek_strand": Vector2(-11.5, -2.0),
+				"cedarstrand_cove": Vector2(-3.0, 10.5),
+			}
+			for bk in b_offs:
+				var b_done := str(bk) in lm_beaches
+				draw_circle(lm_px + (b_offs[bk] as Vector2), 2.1, Palette.AMBER_GLOW if b_done else Color("#5e808a"))
+			var lm_pin_pos := LanternmouthTerrain.local_to_world(LanternmouthTerrain.NARROWS_HARBOUR_LOCAL)
+			var lm_sub := "★ CLAIMED HARBOUR" if lm_claimed else ("[BEACON LIT]" if lm_lit else "[BEACON DARK]")
+			_hit_points.append({"px": lm_px, "label": "Lanternmouth Bay", "pos": lm_pin_pos})
+			if font != null:
+				draw_string(font, lm_px + Vector2(14, -1), "LANTERNMOUTH BAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, lm_col)
+				draw_string(font, lm_px + Vector2(14, 10), lm_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Palette.AMBER_GLOW if (lm_claimed or lm_lit) else Color("#8ab0bc"))
 
 		# 7 Commercial Neighbour Hubs (retired 180s Port Boom -> live stock-curve HIGH DEMAND signals!)
 		var high_demand_map: Dictionary = data.get("high_demand_hubs", {})
@@ -429,7 +488,9 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 				badges += " [RAID!]"
 			elif block_f:
 				badges += " [BLOCKADED]"
-			var hold_lbl := "%s Lv%d%s" % [str(fspec.get("short", fcid)), lvl_f, badges]
+			var is_lm_hold := (fcid == LanternmouthTerrain.CHUNK_ID)
+			var hold_short := "Lanternmouth Bay" if is_lm_hold else str(fspec.get("short", fcid))
+			var hold_lbl := "%s Lv%d%s" % [hold_short, lvl_f, badges]
 			var entry := {
 				"id": fcid,
 				"kind": "outpost",
@@ -446,9 +507,12 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 			frontier_hold_lines.append(hold_lbl)
 			if priority_hold.is_empty() or under_r or (block_f and not bool(priority_hold.get("under_raid", false))):
 				priority_hold = entry
+	var lm_st := LanternmouthController.ensure_state(save)
+	var lm_disc := bool(lm_st.get("discovered", false))
+	var lm_claimed: bool = LanternmouthTerrain.CHUNK_ID in save.frontier_claims
 	if frontier_content != null and frontier_content.get("_pois") is Dictionary:
 		for cid in frontier_content._pois:
-			if seen_fids.has(str(cid)):
+			if seen_fids.has(str(cid)) or str(cid) == LanternmouthTerrain.CHUNK_ID:
 				continue
 			var p: Dictionary = frontier_content._pois[cid]
 			if p.has("pos"):
@@ -509,6 +573,10 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		"ai_pilots": ai_pos,
 		"raiders": raider_pos,
 		"frontier_pois": fpois,
+		"lm_discovered": lm_disc,
+		"lm_beacon_lit": bool(lm_st.get("beacon_lit", false)),
+		"lm_beaches": (lm_st.get("beaches_charted", []) as Array).duplicate(),
+		"lm_claimed": lm_claimed,
 	}
 	if fortress != null and bool(fortress.boss_alive) and not save.peaceful_harbour:
 		_canvas.data["ironhook_pos"] = fortress.boss_pos
@@ -539,7 +607,8 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 			target_outpost = s
 		op_lines.append("%s [%s]" % [str(s["name"]).get_slice(" ", 0) + " " + str(s["name"]).get_slice(" ", 1), st])
 	var fr_hold_note := ("\nFrontier Holds (%d): %s" % [frontier_hold_lines.size(), " · ".join(frontier_hold_lines)]) if not frontier_hold_lines.is_empty() else ""
-	_outpost_summary_lbl.text = "Outposts (%d/4): %s%s" % [save.claimed_outposts.size(), " · ".join(op_lines), fr_hold_note]
+	var lm_line := "\n" + LanternmouthController.map_summary_line(save)
+	_outpost_summary_lbl.text = "Outposts (%d/4): %s%s%s" % [save.claimed_outposts.size(), " · ".join(op_lines), fr_hold_note, lm_line]
 
 	var fr_open: bool = (save.civic_state is Dictionary) and bool((save.civic_state as Dictionary).get("frontier_unlocked", false))
 	var frontier_pin_lbl := "Storm Wall Frontier (OPEN ✓)" if fr_open else "Storm Wall Frontier (LOCKED · [J] Ambition)"
@@ -547,6 +616,9 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 	if not priority_hold.is_empty():
 		frontier_pin_lbl = str(priority_hold["label"])
 		frontier_pin_pos = priority_hold["pos"] as Vector3
+	elif lm_disc:
+		frontier_pin_lbl = "Lanternmouth Bay"
+		frontier_pin_pos = LanternmouthTerrain.local_to_world(LanternmouthTerrain.NARROWS_HARBOUR_LOCAL)
 	elif not fpois.is_empty():
 		frontier_pin_lbl = str(fpois[0]["label"]) + ("" if fr_open else " [LOCKED]")
 		frontier_pin_pos = fpois[0]["pos"] as Vector3
