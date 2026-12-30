@@ -62,7 +62,7 @@ Always use an isolated user-data folder so your real bay save is never touched:
              ma2_mechanical_power_test ma3_industrial_economy_test ma4_freight_infrastructure_test \
              ma5_passenger_skycars_test ma6_connected_archipelago_test \
              ma7_mechanical_archipelago_campaign_test fm1_frontier_staging_power_test \
-             fm2_frontier_industry_skycars_test; do
+             fm2_frontier_industry_skycars_test fm3_frontier_growth_airship_raids_test; do
       XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

@@ -941,7 +941,7 @@ func _start_session(args: PackedStringArray) -> void:
 		archipelago_growth.sync_from_save(save)
 		_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 	if frontier_content != null:
-		frontier_content.sync_from_save(save)
+		frontier_content.sync_from_save(save, bay_builder)
 	_sync_frontier_visibility()
 	if settings_panel != null:
 		settings_panel.sync_peaceful(save.peaceful_harbour)
@@ -2133,21 +2133,26 @@ func _on_sky_harbour_action(action_id: String) -> void:
 			elif BaySkyHarbour.pad_crate_count(save) > 0:
 				res = sky_harbour.collect_pad_crate(save)
 			else:
+				var cur_b_h: String = sky_harbour.active_berth_id(save)
+				var pool_h: Dictionary = save.resources
+				if BaySkyHarbour.is_frontier_berth(cur_b_h):
+					BayEngineering.sync_frontier_sites(save)
+					pool_h = BayEngineering.rack_items(save, BayEngineering.frontier_site_id(BaySkyHarbour.frontier_chunk_from_berth(cur_b_h)))
 				var load_r := ""
 				for cand_r in BaySkyHarbour.HOISTABLE_MATS:
-					if int(save.resources.get(cand_r, 0)) >= 1:
+					if int(pool_h.get(cand_r, 0)) >= 1:
 						load_r = str(cand_r)
 						break
 				if not load_r.is_empty():
 					res = sky_harbour.load_onboard_store(load_r, 1, save, bay_builder)
 				else:
-					res = {"ok": false, "reason": "No yard stock available to hoist into Onboard Sky-Workshop stores"}
+					res = {"ok": false, "reason": "No local stock available to hoist into Onboard Sky-Workshop stores"}
 		"board_carrier":
 			if pilot_walk.surface_kind == "carrier" and sky_harbour.dock_state == "docked":
 				var cur_bid: String = sky_harbour.active_berth_id(save)
 				var base_p := Vector3.ZERO
 				var fy := -1000.0
-				var dest_label := "Airship Mooring Mast"
+				var dest_label := str(sky_harbour.berth_info(cur_bid, bay_builder, save).get("name", "Airship Mooring Mast"))
 				if cur_bid == "kiln_crown":
 					base_p = Vector3(1242.0, KilnLayout.CROWN_Y, -536.0)
 					fy = _walk_floor_query(base_p, KilnLayout.CROWN_Y, true)
@@ -2157,6 +2162,13 @@ func _on_sky_harbour_action(action_id: String) -> void:
 					base_p = omp + Vector3(0.0, 0.0, 4.0)
 					fy = _walk_floor_query(base_p, omp.y, true)
 					dest_label = "Port Orlov Crown Mast"
+				elif BaySkyHarbour.is_frontier_berth(cur_bid):
+					var fmp: Vector3 = sky_harbour.mast_pos(bay_builder, save)
+					base_p = fmp + Vector3(0.0, 0.0, 3.8)
+					fy = _walk_floor_query(base_p, fmp.y, true)
+					if fy < 0.40:
+						base_p = fmp
+						fy = fmp.y
 				else:
 					var mp: Vector3 = sky_harbour.mast_pos(bay_builder, save)
 					base_p = mp + Vector3(0.0, 0.0, 3.8)
@@ -2184,7 +2196,7 @@ func _on_sky_harbour_action(action_id: String) -> void:
 					return
 			elif sky_harbour.dock_state == "docked":
 				if not sky_harbour.near_active_berth_mast(pilot_walk.pos, bay_builder, 26.0, save):
-					var b_nm := str(BaySkyHarbour.BERTHS.get(sky_harbour.active_berth_id(save), BaySkyHarbour.BERTHS["first_light"])["name"])
+					var b_nm := str(sky_harbour.berth_info(sky_harbour.active_berth_id(save), bay_builder, save).get("name", "Airship Mast"))
 					res = {"ok": false, "reason": "CSS Sovereign Dawn is moored at %s — shift berth [8] to your mast or fly out to her deck!" % b_nm}
 				else:
 					var deck_p: Vector3 = carrier.local_to_world(Vector3(0.0, Leviathan.DECK_OFFSET_Y, 72.0))
@@ -2202,6 +2214,8 @@ func _on_sky_harbour_action(action_id: String) -> void:
 		flash(msg)
 		if logistics != null:
 			logistics.sync_stockpiles(save)
+		if frontier_content != null:
+			frontier_content.sync_from_save(save, bay_builder)
 		if sky_harbour_panel != null:
 			sky_harbour_panel.set_status(msg)
 			var on_car2 := pilot_walk != null and pilot_walk.surface_kind == "carrier"
@@ -2594,6 +2608,8 @@ func step_input(dt: float, input: Dictionary) -> void:
 		flash(str(tres.get("msg", tres.get("reason", ""))))
 		audio_cues.sound("mooring" if bool(tres.get("ok", false)) else "radio_click")
 		if bool(tres.get("ok", false)):
+			if frontier_content != null:
+				frontier_content.sync_from_save(save, bay_builder)
 			_save_now()
 		return
 	clock += dt
@@ -3359,7 +3375,9 @@ func _try_stake_active_piece() -> bool:
 		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
 		_skycar_summary = skycars.hud_summary(save)
 	if frontier_content != null:
-		frontier_content.sync_from_save(save)
+		frontier_content.sync_from_save(save, bay_builder)
+	if sky_harbour != null:
+		sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3419,6 +3437,8 @@ func _interact_staged_site(site: Dictionary) -> bool:
 					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
+			if frontier_content != null:
+				frontier_content.sync_from_save(save, bay_builder)
 			if power_net != null:
 				power_net.step(0.0, clock, sky_clock, save, bay_builder)
 				_power_summary = power_net.hud_summary()
@@ -3563,7 +3583,7 @@ func _try_place_active_piece() -> bool:
 		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
 		_skycar_summary = skycars.hud_summary(save)
 	if frontier_content != null:
-		frontier_content.sync_from_save(save)
+		frontier_content.sync_from_save(save, bay_builder)
 	_sync_frontier_visibility()
 	_refresh_socket_markers()
 	_update_build_ghost()
@@ -3599,7 +3619,13 @@ func _try_deconstruct_nearest() -> bool:
 		audio_cues.sound("radio_click")
 		flash(str(chk_dec.get("reason", "Cannot deconstruct load-bearing structure.")))
 		return false
-	var was_last_mast := str(rec.get("kit_id", "")) == "airship_mast" and bay_builder.count_with_tag("airship_mast") <= 1
+	var pos_rec_d: Vector3 = rec["pos"] as Vector3
+	var inner_mast_cnt := 0
+	for pm_d in bay_builder.pieces_with_tag("airship_mast"):
+		var pp_d: Vector3 = pm_d["pos"] as Vector3
+		if Vector2(pp_d.x, pp_d.z).length() < 4000.0:
+			inner_mast_cnt += 1
+	var was_last_mast := str(rec.get("kit_id", "")) == "airship_mast" and Vector2(pos_rec_d.x, pos_rec_d.z).length() < 4000.0 and inner_mast_cnt <= 1
 	if logistics != null and not town_author:
 		logistics.reclaim_piece_cargo(pid_dec, save)
 		if was_last_mast:
@@ -3654,7 +3680,9 @@ func _try_deconstruct_nearest() -> bool:
 		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
 		_skycar_summary = skycars.hud_summary(save)
 	if frontier_content != null:
-		frontier_content.sync_from_save(save)
+		frontier_content.sync_from_save(save, bay_builder)
+	if sky_harbour != null:
+		sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -4221,17 +4249,29 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if not wb.is_empty() and pilot_walk.travel_state == "ground":
 				_set_workbench_open(true)
 				return
-			if pilot_walk.tool_slot == 0 and pilot_walk.travel_state == "ground" and raids != null and raids.damaged_count(bay_builder) > 0:
+			if pilot_walk.tool_slot == 0 and pilot_walk.travel_state == "ground" and raids != null:
 				var near_dmg: Dictionary = bay_builder.nearest_placed(pilot_walk.pos, 5.2) if bay_builder != null else {}
+				var can_rep_here := false
 				if not near_dmg.is_empty():
 					var kp_d := KitCatalog.get_piece(str(near_dmg["kit_id"]))
 					if kp_d != null and int(near_dmg.get("hp", kp_d.max_hp)) < kp_d.max_hp:
-						var rep: Dictionary = raids.repair_with_t1(save, bay_builder)
-						flash(str(rep.get("msg", rep.get("reason", ""))))
-						audio_cues.sound("mooring" if bool(rep.get("ok", false)) else "radio_click")
-						if bool(rep.get("ok", false)):
-							_save_now()
-						return
+						can_rep_here = true
+				if not can_rep_here and save != null and Vector2(pilot_walk.pos.x, pilot_walk.pos.z).length() >= 4000.0:
+					BayEngineering.sync_frontier_sites(save)
+					var fsid_r := BayEngineering.site_at_pos(pilot_walk.pos)
+					if BayEngineering.is_frontier_site_id(fsid_r):
+						var frec_r := FrontierContent.ensure_settlement(save, BayEngineering.chunk_id_from_site(fsid_r))
+						if bool(frec_r.get("raid_blockaded", false)):
+							can_rep_here = true
+				if can_rep_here:
+					var rep: Dictionary = raids.repair_with_t1(save, bay_builder, pilot_walk.pos)
+					flash(str(rep.get("msg", rep.get("reason", ""))))
+					audio_cues.sound("mooring" if bool(rep.get("ok", false)) else "radio_click")
+					if bool(rep.get("ok", false)):
+						if frontier_content != null:
+							frontier_content.sync_from_save(save, bay_builder)
+						_save_now()
+					return
 			var foot_load_veh := _loaded_foot_vehicle()
 			if not foot_load_veh.is_empty():
 				_unload_regional(foot_load_veh)
@@ -4247,6 +4287,8 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						flash(str(pres["msg"]))
 						if logistics != null:
 							logistics.sync_stockpiles(save)
+						if frontier_content != null:
+							frontier_content.sync_from_save(save, bay_builder)
 						_save_now()
 						return
 				if sky_harbour.near_mast(pilot_walk.pos, bay_builder, 9.0, save) or (pilot_walk.surface_kind == "carrier" and (sky_harbour.dock_state == "docked" or carrier.near_deck_workshop(pilot_walk.pos, 9.5))):
@@ -5124,10 +5166,14 @@ func _step_world(dt: float) -> void:
 		if not sky_harbour.last_event_msg.is_empty():
 			flash(sky_harbour.last_event_msg)
 			audio_cues.sound("mooring")
+			if frontier_content != null:
+				frontier_content.sync_from_save(save, bay_builder)
 			_save_now()
 		if sky_harbour.pad_changed_flag:
 			if logistics != null:
 				logistics.sync_stockpiles(save)
+			if frontier_content != null:
+				frontier_content.sync_from_save(save, bay_builder)
 			_save_now()
 		if sky_harbour_open and sky_harbour_panel != null:
 			var on_car_w := pilot_walk != null and pilot_walk.surface_kind == "carrier"
@@ -5202,6 +5248,8 @@ func _step_world(dt: float) -> void:
 					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
+			if frontier_content != null:
+				frontier_content.sync_from_save(save, bay_builder)
 			if power_net != null:
 				power_net.step(0.0, clock, sky_clock, save, bay_builder)
 				_power_summary = power_net.hud_summary()
@@ -5335,9 +5383,12 @@ func _step_world(dt: float) -> void:
 		)
 	if raids != null:
 		var prev_rst := raids.state
+		var prev_rhit := raids.total_raids_hit
 		raids.step(dt, clock, save, bay_builder, focus_pos())
-		if raids.state != prev_rst and not raids.last_event_msg.is_empty():
+		if (raids.state != prev_rst or raids.total_raids_hit != prev_rhit) and not raids.last_event_msg.is_empty():
 			flash(raids.last_event_msg)
+			if frontier_content != null:
+				frontier_content.sync_from_save(save, bay_builder)
 			if raids.state == "warning" or raids.state == "raid":
 				audio_cues.sound("radio_click")
 	if frontier_content != null:
@@ -5582,6 +5633,8 @@ func _sync_frontier_visibility() -> void:
 		visitors.sync_pioneer_visibility(frontier)
 	if bay_ambience != null:
 		bay_ambience.sync_frontier_fx_visibility(frontier)
+	if sky_harbour != null:
+		sky_harbour.sync_frontier_visual_visibility(frontier, save, bay_builder)
 
 func _sync_world_views(dt: float) -> void:
 	var fp := focus_pos()
@@ -5873,16 +5926,27 @@ func _update_hud(dt: float) -> void:
 						primary = p_wb
 					else:
 						secondary.append(p_wb)
-				elif pilot_walk.tool_slot == 0 and pilot_walk.travel_state == "ground" and raids != null and raids.damaged_count(bay_builder) > 0 and bay_builder != null:
+				elif pilot_walk.tool_slot == 0 and pilot_walk.travel_state == "ground" and raids != null and bay_builder != null:
 					var near_dmg_h: Dictionary = bay_builder.nearest_placed(pilot_walk.pos, 5.2)
+					var rep_verb_h := ""
 					if not near_dmg_h.is_empty():
 						var kp_dh := KitCatalog.get_piece(str(near_dmg_h["kit_id"]))
 						if kp_dh != null and int(near_dmg_h.get("hp", kp_dh.max_hp)) < kp_dh.max_hp:
-							var p_rep := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Repair %s (1 Driftwood, 1 Scrap)" % str(kp_dh.display_name)}
-							if primary.is_empty():
-								primary = p_rep
-							else:
-								secondary.append(p_rep)
+							var on_fr_r := Vector2(pilot_walk.pos.x, pilot_walk.pos.z).length() >= 4000.0
+							rep_verb_h = "Repair %s%s (1 Driftwood, 1 Scrap%s)" % [str(kp_dh.display_name), " & Clear Blockade" if on_fr_r else "", " local" if on_fr_r else ""]
+					if rep_verb_h.is_empty() and save != null and Vector2(pilot_walk.pos.x, pilot_walk.pos.z).length() >= 4000.0:
+						BayEngineering.sync_frontier_sites(save)
+						var fsid_h := BayEngineering.site_at_pos(pilot_walk.pos)
+						if BayEngineering.is_frontier_site_id(fsid_h):
+							var frec_h := FrontierContent.ensure_settlement(save, BayEngineering.chunk_id_from_site(fsid_h))
+							if bool(frec_h.get("raid_blockaded", false)):
+								rep_verb_h = "Clear Frontier Corsair Blockade (1 Driftwood, 1 Scrap local)"
+					if not rep_verb_h.is_empty():
+						var p_rep := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": rep_verb_h}
+						if primary.is_empty():
+							primary = p_rep
+						else:
+							secondary.append(p_rep)
 				var salv := _nearest_salvage_node()
 				if not salv.is_empty():
 					var p_salv := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Salvage %s" % str(salv["label"])}

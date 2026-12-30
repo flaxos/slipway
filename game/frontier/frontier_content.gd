@@ -19,6 +19,107 @@ const FRONTIER_CONVOY_INTERVAL := 12.0
 const BASE_SHIFT_CONVOY_STOCK := 6
 const MAX_SHIFT_CONVOY_STOCK := 24
 const FRONTIER_LEVEL_NAMES := ["Frontier Camp", "Working Landing", "Industrial Hold", "Frontier Sky-Port"]
+const FRONTIER_TRADE_MULTS := [1.00, 1.25, 1.50, 1.75]
+const FRONTIER_PIECE_MATCH_RADIUS := 135.0
+const FRONTIER_HAVEN_SCAN_CHUNKS := 2
+
+static func level_name(level: int) -> String:
+	return str(FRONTIER_LEVEL_NAMES[clampi(level, 0, FRONTIER_LEVEL_NAMES.size() - 1)])
+
+static func frontier_trade_multiplier(level: int) -> float:
+	return float(FRONTIER_TRADE_MULTS[clampi(level, 0, FRONTIER_TRADE_MULTS.size() - 1)])
+
+static func piece_matches_frontier_chunk(pos: Vector3, chunk_id: String) -> bool:
+	if chunk_id.is_empty():
+		return false
+	var spec := ProcgenFrontier.describe_chunk_id(chunk_id)
+	if spec.is_empty():
+		return false
+	var dp: Vector3 = spec["dock_pos"]
+	if Vector2(pos.x - dp.x, pos.z - dp.z).length() <= FRONTIER_PIECE_MATCH_RADIUS:
+		return true
+	var cp: Vector3 = ProcgenFrontier.crown_surface(spec).get("pos", spec["island_pos"] as Vector3)
+	return Vector2(pos.x - cp.x, pos.z - cp.z).length() <= FRONTIER_PIECE_MATCH_RADIUS
+
+static func has_complete_frontier_mast(chunk_id: String, bay_builder) -> bool:
+	if bay_builder == null or chunk_id.is_empty():
+		return false
+	for p in bay_builder.pieces_with_tag("airship_mast"):
+		if str(p.get("state", "complete")) == "complete" and piece_matches_frontier_chunk(p["pos"] as Vector3, chunk_id):
+			return true
+	return false
+
+static func count_frontier_pieces(chunk_id: String, bay_builder) -> int:
+	if bay_builder == null or chunk_id.is_empty():
+		return 0
+	var n := 0
+	for p in bay_builder.placed:
+		if str(p.get("state", "complete")) == "complete" and piece_matches_frontier_chunk(p["pos"] as Vector3, chunk_id):
+			n += 1
+	return n
+
+static func reconcile_frontier_masts(save, bay_builder) -> void:
+	if save == null or bay_builder == null or not (save.frontier_claims is Array):
+		return
+	for raw_cid in save.frontier_claims:
+		var cid := str(raw_cid)
+		if not bool(ProcgenFrontier.parse_chunk_id(cid).get("ok", false)):
+			continue
+		var rec := ensure_settlement(save, cid)
+		if not rec.is_empty():
+			rec["mast_built"] = has_complete_frontier_mast(cid, bay_builder)
+
+## FM-3: Deterministic scan for uncleared Corsair Pirate Havens within Chebyshev <= 2 chunks of a claimed Frontier Hold.
+static func nearby_uncleared_havens(chunk_id: String, save) -> Array[String]:
+	var out: Array[String] = []
+	var parsed := ProcgenFrontier.parse_chunk_id(chunk_id)
+	if not bool(parsed.get("ok", false)):
+		return out
+	var cx := int(parsed["cx"])
+	var cz := int(parsed["cz"])
+	var cleared: Array = save.frontier_havens_cleared if (save != null and save.frontier_havens_cleared is Array) else []
+	for dz in range(-FRONTIER_HAVEN_SCAN_CHUNKS, FRONTIER_HAVEN_SCAN_CHUNKS + 1):
+		for dx in range(-FRONTIER_HAVEN_SCAN_CHUNKS, FRONTIER_HAVEN_SCAN_CHUNKS + 1):
+			if dx == 0 and dz == 0:
+				continue
+			var nx := cx + dx
+			var nz := cz + dz
+			if not ProcgenFrontier.is_frontier_chunk(nx, nz):
+				continue
+			var nspec := ProcgenFrontier.describe_chunk(nx, nz)
+			if str(nspec.get("poi", "")) == "haven":
+				var hid := str(nspec["id"])
+				if not (hid in cleared):
+					out.append(hid)
+	return out
+
+static func hud_summary(save) -> Dictionary:
+	var count := 0
+	var max_lvl := 0
+	var masts := 0
+	var blockaded := 0
+	var charters := 0
+	if save != null and save.frontier_state is Dictionary:
+		var fs: Dictionary = save.frontier_state as Dictionary
+		charters = int(fs.get("frontier_charters_completed", 0))
+		var sets: Dictionary = fs.get("settlements", {}) as Dictionary
+		for cid in sets:
+			if not (str(cid) in save.frontier_claims):
+				continue
+			var rec: Dictionary = sets[cid] as Dictionary
+			count += 1
+			max_lvl = maxi(max_lvl, int(rec.get("level", 0)))
+			if bool(rec.get("mast_built", false)):
+				masts += 1
+			if bool(rec.get("raid_blockaded", false)):
+				blockaded += 1
+	return {
+		"count": count,
+		"max_level": max_lvl,
+		"masts": masts,
+		"blockaded": blockaded,
+		"charters": charters,
+	}
 
 static func empty_frontier_state() -> Dictionary:
 	return {
@@ -549,6 +650,85 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		if shelter_glb != null:
 			shelter_holder.add_child(shelter_glb)
 
+		# FM-3: Level-Gated Frontier Settlement Growth Props (Lv 1 Trade Kiosk -> Lv 2 Skyline Chimney + Stall -> Lv 3 Flak Bastion + Festoons!)
+		var lv1_root := Node3D.new()
+		lv1_root.name = "FrontierGrowthLv1"
+		lv1_root.visible = false
+		poi_node.add_child(lv1_root)
+		var kiosk_glb := KitVisuals.build_hero_prop("fm_frontier_trade_kiosk")
+		if kiosk_glb != null:
+			kiosk_glb.name = "FrontierTradeKioskGLB"
+			kiosk_glb.position = side_loc * 2.8 - out_dir * 3.8
+			kiosk_glb.rotation.y = atan2(out_dir.x, out_dir.z)
+			lv1_root.add_child(kiosk_glb)
+		var lv1_lamp := OmniLight3D.new()
+		lv1_lamp.light_color = Palette.AMBER_GLOW
+		lv1_lamp.light_energy = 2.6
+		lv1_lamp.omni_range = 18.0
+		lv1_lamp.position = side_loc * 2.8 - out_dir * 2.4 + Vector3(0.0, 3.2, 0.0)
+		lv1_root.add_child(lv1_lamp)
+
+		var lv2_root := Node3D.new()
+		lv2_root.name = "FrontierGrowthLv2"
+		lv2_root.visible = false
+		poi_node.add_child(lv2_root)
+		var chimney_rotor: Node3D = null
+		var chimney_glb := KitVisuals.build_hero_prop("ma6_skyline_chimney")
+		if chimney_glb != null:
+			chimney_glb.name = "FrontierSkylineChimneyGLB"
+			chimney_glb.position = -side_loc * 6.8 - out_dir * 5.8
+			chimney_glb.rotation.y = atan2(out_dir.x, out_dir.z)
+			lv2_root.add_child(chimney_glb)
+			chimney_rotor = _find_rotor_recursive(chimney_glb, "Rotor_Turbine")
+		var stall_glb := KitVisuals.build_hero_prop("ma6_terraced_stall")
+		if stall_glb != null:
+			stall_glb.name = "FrontierMarketStallGLB"
+			stall_glb.position = -side_loc * 2.4 - out_dir * 5.4
+			stall_glb.rotation.y = atan2(out_dir.x, out_dir.z)
+			lv2_root.add_child(stall_glb)
+
+		var lv3_root := Node3D.new()
+		lv3_root.name = "FrontierGrowthLv3"
+		lv3_root.visible = false
+		poi_node.add_child(lv3_root)
+		var searchlight_rotor: Node3D = null
+		var bastion_glb := KitVisuals.build_hero_prop("fm_frontier_flak_bastion")
+		if bastion_glb != null:
+			bastion_glb.name = "FrontierFlakBastionGLB"
+			bastion_glb.position = side_loc * 9.8 - out_dir * 1.4
+			bastion_glb.rotation.y = atan2(out_dir.x, out_dir.z)
+			lv3_root.add_child(bastion_glb)
+			searchlight_rotor = _find_rotor_recursive(bastion_glb, "Rotor_Searchlight")
+		var fest_glow_m := _emissive(Palette.AMBER_GLOW, 2.5)
+		var fest_bm := BoxMesh.new()
+		fest_bm.size = Vector3(0.32, 0.36, 0.32)
+		for fi in 5:
+			var ft := float(fi) / 4.0
+			var flp := (-side_loc * 6.0).lerp(side_loc * 8.0, ft) - out_dir * 2.8 + Vector3(0.0, 4.9 - sin(ft * PI) * 0.75, 0.0)
+			var fl_mi := MeshInstance3D.new()
+			fl_mi.mesh = fest_bm
+			fl_mi.material_override = fest_glow_m
+			fl_mi.position = flp
+			lv3_root.add_child(fl_mi)
+		var lv3_lamp := OmniLight3D.new()
+		lv3_lamp.light_color = Color("#ffcf68")
+		lv3_lamp.light_energy = 3.2
+		lv3_lamp.omni_range = 24.0
+		lv3_lamp.position = side_loc * 9.8 - out_dir * 1.4 + Vector3(0.0, 4.1, 0.0)
+		lv3_root.add_child(lv3_lamp)
+
+		var hold_lbl := Label3D.new()
+		hold_lbl.name = "FrontierHoldSign"
+		hold_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		hold_lbl.font_size = 22
+		hold_lbl.pixel_size = 0.0085
+		hold_lbl.modulate = Color("#ffd98a")
+		hold_lbl.outline_modulate = Color("#161412")
+		hold_lbl.outline_size = 8
+		hold_lbl.position = Vector3(0.0, 7.65, 0.0)
+		hold_lbl.visible = claimed
+		poi_node.add_child(hold_lbl)
+
 		# FM-1 Caldera Biome Geothermal Vent Flume GLB (+25% = 90 Tq Waterwheel boost!)
 		var geo_rotor: Node3D = null
 		var geo_pos: Vector3 = fspec.get("geothermal_pos", Vector3.ZERO) if not fspec.is_empty() else Vector3.ZERO
@@ -591,13 +771,19 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		meta["hopper_rotor"] = hopper_rotor
 		meta["shelter_holder"] = shelter_holder
 		meta["geo_rotor"] = geo_rotor
+		meta["lv1_root"] = lv1_root
+		meta["lv2_root"] = lv2_root
+		meta["lv3_root"] = lv3_root
+		meta["chimney_rotor"] = chimney_rotor
+		meta["searchlight_rotor"] = searchlight_rotor
+		meta["hold_label"] = hold_lbl
 		# Hydrate live crate stacks & labels immediately on chunk stream/re-entry!
 		_refresh_outpost_visuals(meta, _save)
 
 	_pois[cid] = meta
 	return meta
 
-func sync_from_save(save) -> void:
+func sync_from_save(save, bay_builder = null) -> void:
 	_save = save
 	BayEngineering.sync_frontier_sites(save)
 	if save != null:
@@ -605,6 +791,8 @@ func sync_from_save(save) -> void:
 			var fcid := str(raw_cid)
 			if bool(ProcgenFrontier.parse_chunk_id(fcid).get("ok", false)):
 				ensure_settlement(save, fcid)
+		if bay_builder != null:
+			reconcile_frontier_masts(save, bay_builder)
 	for cid in _pois.keys():
 		var m: Dictionary = _pois[cid]
 		var nd: Variant = m.get("node")
@@ -651,6 +839,33 @@ func _refresh_outpost_visuals(m: Dictionary, save) -> void:
 		(m["dep_holder"] as Node3D).visible = claimed
 	if m.get("shelter_holder") != null and is_instance_valid(m["shelter_holder"]):
 		(m["shelter_holder"] as Node3D).visible = claimed
+	var lvl_now := 0
+	var blockaded := false
+	var mast_ok := false
+	var convoy_stk := 0
+	if claimed and save != null:
+		var rec_s := ensure_settlement(save, cid)
+		lvl_now = clampi(int(rec_s.get("level", compute_settlement_level(rec_s))), 0, 3)
+		blockaded = bool(rec_s.get("raid_blockaded", false))
+		mast_ok = bool(rec_s.get("mast_built", false))
+		convoy_stk = int(rec_s.get("convoy_stock", 0))
+	if m.get("lv1_root") != null and is_instance_valid(m["lv1_root"]):
+		(m["lv1_root"] as Node3D).visible = claimed and lvl_now >= 1
+	if m.get("lv2_root") != null and is_instance_valid(m["lv2_root"]):
+		(m["lv2_root"] as Node3D).visible = claimed and lvl_now >= 2
+	if m.get("lv3_root") != null and is_instance_valid(m["lv3_root"]):
+		(m["lv3_root"] as Node3D).visible = claimed and lvl_now >= 3
+	var hlbl: Variant = m.get("hold_label")
+	if hlbl != null and is_instance_valid(hlbl):
+		var hl3 := hlbl as Label3D
+		hl3.visible = claimed
+		if claimed and save != null:
+			var trade_pct := roundi(frontier_trade_multiplier(lvl_now) * 100.0)
+			var status_bit := " · ⚠ RAID BLOCKADED — REPAIR [F]" if blockaded else (" · ★ SKY-MAST BERTH" if mast_ok else "")
+			hl3.text = "%s · Lv %d %s (%d%% Trade)\nConvoy %d%s" % [
+				str(m.get("short", cid)), lvl_now, level_name(lvl_now), trade_pct, convoy_stk, status_bit,
+			]
+			hl3.modulate = Color("#ff7862") if blockaded else (Color("#ffe27a") if lvl_now >= 3 else Color("#9cf5d8"))
 	if claimed and save != null:
 		var fsid := str(m.get("site_id", BayEngineering.frontier_site_id(cid)))
 		var items := BayEngineering.rack_items(save, fsid)
@@ -807,6 +1022,12 @@ func step(dt: float, clock: float, focus_pos: Vector3, save) -> void:
 			var hr: Variant = m.get("hopper_rotor")
 			if hr != null and is_instance_valid(hr) and bool(m.get("claimed", false)):
 				(hr as Node3D).rotation.x += dt * 2.1
+			var cr: Variant = m.get("chimney_rotor")
+			if cr != null and is_instance_valid(cr) and m.get("lv2_root") != null and is_instance_valid(m["lv2_root"]) and (m["lv2_root"] as Node3D).visible:
+				(cr as Node3D).rotation.y += dt * 3.4
+			var sr: Variant = m.get("searchlight_rotor")
+			if sr != null and is_instance_valid(sr) and m.get("lv3_root") != null and is_instance_valid(m["lv3_root"]) and (m["lv3_root"] as Node3D).visible:
+				(sr as Node3D).rotation.y += dt * 1.15
 
 	if save != null and not save.frontier_claims.is_empty():
 		_convoy_timer += dt

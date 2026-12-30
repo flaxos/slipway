@@ -16,6 +16,7 @@ const BayLogistics = preload("res://game/bay/bay_logistics.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 
 const MAX_CANTILEVER_HOPS := 2
 const MAX_TRUSS_CANTILEVER_HOPS := 3
@@ -104,6 +105,7 @@ func sync_to_save(bay_save) -> void:
 			entry["assembly_progress"] = snappedf(float(p.get("assembly_progress", 0.0)), 0.001)
 		arr.append(entry)
 	bay_save.pieces = arr
+	FrontierContent.reconcile_frontier_masts(bay_save, self)
 
 func _build_staged_node(kit_id: String, delivered: Dictionary, assembly_progress: float) -> Node3D:
 	var root := Node3D.new()
@@ -848,14 +850,38 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false, logisti
 			for r_raw in bay_save.supply_routes:
 				if r_raw is Dictionary and not (str((r_raw as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
 					return {"ok": false, "reason": "Cannot remove Hangar while %s is out on an active AI flight!" % str((r_raw as Dictionary).get("craft_id", "aircraft")).capitalize()}
-		if target_kit == "airship_mast" and mast_count <= 1 and bay_save.sky_harbour_state is Dictionary and not (bay_save.sky_harbour_state as Dictionary).is_empty():
+		if target_kit == "airship_mast" and str(target_rec.get("state", "complete")) == "complete" and bay_save.sky_harbour_state is Dictionary and not (bay_save.sky_harbour_state as Dictionary).is_empty():
 			var shs: Dictionary = bay_save.sky_harbour_state
-			if str(shs.get("dock_state", "patrol")) != "patrol" or bool(bay_save.sky_harbour_docked):
-				return {"ok": false, "reason": "Cast off CSS Sovereign Dawn [K -> 1] before dismantling the Airship Mooring Mast!"}
-			if not (shs.get("pad_crates", []) as Array).is_empty() or not (shs.get("lift_out_queue", []) as Array).is_empty() or bool((shs.get("lift_in_transit", {}) as Dictionary).get("active", false)) or bool((shs.get("workshop_job", {}) as Dictionary).get("active", false)) or int(shs.get("pending_spools", 0)) > 0:
-				return {"ok": false, "reason": "Finish Onboard Sky-Workshop & clear Mast Ground Pad/Lift crates before dismantling the Airship Mooring Mast!"}
-			if bool((shs.get("active_contract", {}) as Dictionary).get("active", false)):
-				return {"ok": false, "reason": "Finish active Bulk Buyer contract before dismantling the Airship Mooring Mast!"}
+			var tpos_m: Vector3 = target_rec.get("pos", Vector3.ZERO) as Vector3
+			var t_is_fr := Vector2(tpos_m.x, tpos_m.z).length() >= 4000.0
+			var cur_sh_bid := str(shs.get("berth_id", "first_light"))
+			var ac_sh: Dictionary = shs.get("active_contract", {}) as Dictionary
+			var ac_active := bool(ac_sh.get("active", false))
+			var ac_bid := str(ac_sh.get("berth_id", ""))
+			var complete_masts := 0
+			var same_site_masts := 0
+			var target_fcid := ""
+			if t_is_fr:
+				var fsid_m := BayEngineering.site_at_pos(tpos_m)
+				target_fcid = BayEngineering.chunk_id_from_site(fsid_m)
+			for pm_c in placed:
+				if str(pm_c.get("kit_id", "")) == "airship_mast" and str(pm_c.get("state", "complete")) == "complete":
+					complete_masts += 1
+					var pm_p: Vector3 = pm_c["pos"] as Vector3
+					if t_is_fr:
+						if not target_fcid.is_empty() and FrontierContent.piece_matches_frontier_chunk(pm_p, target_fcid):
+							same_site_masts += 1
+					elif Vector2(pm_p.x, pm_p.z).length() < 4000.0:
+						same_site_masts += 1
+			var fr_berth_key := ("frontier:" + target_fcid) if not target_fcid.is_empty() else ""
+			var guards_active_berth := (complete_masts <= 1) or (not t_is_fr and same_site_masts <= 1 and cur_sh_bid == "first_light") or (t_is_fr and same_site_masts <= 1 and (cur_sh_bid == fr_berth_key or (ac_active and ac_bid == fr_berth_key)))
+			if guards_active_berth:
+				if str(shs.get("dock_state", "patrol")) != "patrol" or bool(bay_save.sky_harbour_docked):
+					return {"ok": false, "reason": "Cast off CSS Sovereign Dawn [K -> 1] before dismantling the Airship Mooring Mast!"}
+				if not (shs.get("pad_crates", []) as Array).is_empty() or not (shs.get("lift_out_queue", []) as Array).is_empty() or bool((shs.get("lift_in_transit", {}) as Dictionary).get("active", false)) or bool((shs.get("workshop_job", {}) as Dictionary).get("active", false)) or int(shs.get("pending_spools", 0)) > 0:
+					return {"ok": false, "reason": "Finish Onboard Sky-Workshop & clear Mast Ground Pad/Lift crates before dismantling the Airship Mooring Mast!"}
+				if ac_active:
+					return {"ok": false, "reason": "Finish active Bulk Buyer contract before dismantling the Airship Mooring Mast!"}
 	var before := recompute_support(bay_save)
 	var after := recompute_support(bay_save, pid)
 	for p in placed:
@@ -1231,6 +1257,9 @@ func pieces_with_tag(tag: String, include_staged := false) -> Array[Dictionary]:
 func repair_all(bay_save = null) -> int:
 	var repaired := 0
 	for p in placed:
+		var ppos: Vector3 = p.get("pos", Vector3.ZERO) as Vector3
+		if Vector2(ppos.x, ppos.z).length() >= 4000.0:
+			continue
 		var kp := KitCatalog.get_piece(str(p["kit_id"]))
 		if kp == null:
 			continue

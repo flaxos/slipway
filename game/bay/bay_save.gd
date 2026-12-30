@@ -42,7 +42,7 @@ const PLACE_RAFT_METHODS := ["", "ferry", "tender", "second_pontoon"]
 const TWO_WAKES_STATES := ["unseen", "active", "complete"]
 const TWO_WAKES_METHODS := ["", "water_lane", "crown_strip"]
 const WORKSHOP_BAY_STATES := ["unseen", "active", "complete"]
-const WORKSHOP_BAY_METHODS := ["", "first_light_mast", "kiln_crown_mast", "orlov_berth"]
+const WORKSHOP_BAY_METHODS := ["", "first_light_mast", "kiln_crown_mast", "orlov_berth", "frontier_mast"]
 const LAST_FERRY_STATES := ["unseen", "active", "declined", "complete"]
 const LAST_FERRY_METHODS := ["", "evening_berth", "lee_interchange"]
 const CIVIC_PLOT_IDS := ["west_promenade", "south_terrace"]
@@ -230,6 +230,28 @@ func record() -> Dictionary:
 
 static func _is_num(v: Variant) -> bool:
 	return typeof(v) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(v))
+
+static func _has_complete_frontier_mast_in_pieces(cid: String, pieces_val: Array) -> bool:
+	if cid.is_empty():
+		return false
+	for p_m in pieces_val:
+		if p_m is Dictionary and str((p_m as Dictionary).get("kit_id", "")) == "airship_mast" and str((p_m as Dictionary).get("state", "complete")) == "complete":
+			var pos_m: Variant = _vec3((p_m as Dictionary).get("pos"))
+			if pos_m != null and FrontierContent.piece_matches_frontier_chunk(pos_m as Vector3, cid):
+				return true
+	return false
+
+static func _is_valid_sky_berth(berth_id: String, fc_val: Array, pieces_val: Array) -> bool:
+	if berth_id in SKY_BERTHS:
+		return true
+	if berth_id.begins_with("frontier:"):
+		var fcid := berth_id.trim_prefix("frontier:")
+		if not (fcid in fc_val):
+			return false
+		if not bool(ProcgenFrontier.parse_chunk_id(fcid).get("ok", false)):
+			return false
+		return _has_complete_frontier_mast_in_pieces(fcid, pieces_val)
+	return false
 
 static func _is_whole(v: Variant) -> bool:
 	return _is_num(v) and float(v) == floorf(float(v))
@@ -1761,7 +1783,7 @@ func restore(data: Variant) -> bool:
 		var shsd: Dictionary = raw_shs
 		if not shsd.is_empty():
 			var sh_berth: Variant = shsd.get("berth_id", "first_light")
-			if not sh_berth is String or not str(sh_berth) in SKY_BERTHS:
+			if not sh_berth is String or not _is_valid_sky_berth(str(sh_berth), fc_val, pieces_val):
 				return false
 			var sh_dock: Variant = shsd.get("dock_state", "patrol")
 			if not sh_dock is String or not str(sh_dock) in SKY_DOCK_STATES:
@@ -1935,7 +1957,7 @@ func restore(data: Variant) -> bool:
 				if not ac_op is String:
 					return false
 				var ac_br: Variant = acd.get("berth_id", "first_light")
-				if not ac_br is String or not str(ac_br) in SKY_BERTHS:
+				if not ac_br is String or not _is_valid_sky_berth(str(ac_br), fc_val, pieces_val):
 					return false
 				if bool(acd.get("active", false)) and (str(ac_bid).is_empty() or ac_items.is_empty() or int(acd.get("gross", 0)) <= 0 or str(ac_st) == "idle"):
 					return false
@@ -2844,6 +2866,9 @@ func restore(data: Variant) -> bool:
 						return false
 					if typeof(sd.get("raid_blockaded", false)) != TYPE_BOOL or typeof(sd.get("mast_built", false)) != TYPE_BOOL:
 						return false
+					var has_fm := _has_complete_frontier_mast_in_pieces(str(cid_k), pieces_val)
+					if bool(sd.get("mast_built", false)) != has_fm:
+						return false
 					var clean_s := {
 						"biome_id": str(bid_v),
 						"dock_pos": [(dp_v as Vector3).x, (dp_v as Vector3).y, (dp_v as Vector3).z],
@@ -2913,6 +2938,9 @@ func restore(data: Variant) -> bool:
 					pcrew_clean.append(str(raw_pc))
 			var fch_v: Variant = fsd.get("frontier_charters_completed", 0)
 			if not _is_whole(fch_v) or int(fch_v) < 0 or int(fch_v) > 99999:
+				return false
+			var total_sh_charters := int(sh_state_val.get("charters_completed", 0))
+			if int(fch_v) > 0 and (fc_val.is_empty() or int(fch_v) > total_sh_charters):
 				return false
 			fstate_val = {
 				"settlements": sets_clean,

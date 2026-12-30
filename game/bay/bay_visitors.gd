@@ -2105,7 +2105,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	var r_rec: Dictionary = save.residents[idx] if (save != null and idx < save.residents.size()) else {}
 	var is_short := bool(r_rec.get("short_shift", false)) or bool(cn.get("bed_blocked", false))
 	var spd_scale := 0.65 if is_short else 1.0
-	var raid_alarm := (raids != null and str(raids.state) in ["warning", "raid"])
+	var raid_alarm := (raids != null and str(raids.state) in ["warning", "raid"] and str(raids.target_frontier_cid).is_empty())
 
 	var on_frontier := Vector2(pos.x, pos.z).length() >= 4000.0
 	var pcrew_list: Array = (save.frontier_state as Dictionary).get("pioneer_crew", []) if (save != null and save.frontier_state is Dictionary) else []
@@ -2422,6 +2422,9 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		var ready_site := {}
 		if bay_builder != null:
 			for p in bay_builder.placed:
+				var pp_m: Vector3 = p.get("pos", Vector3.ZERO) as Vector3
+				if Vector2(pp_m.x, pp_m.z).length() >= 4000.0:
+					continue
 				if str(p.get("state", "complete")) == "staged":
 					if ready_site.is_empty() and bay_builder.site_materials_ready(p):
 						ready_site = p
@@ -2611,9 +2614,15 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 
 	# 4) TURRET & LOOKOUT GUNNER: Sprints along A* to Flak Turret on Corsair raid alarm; warns if turret disconnected!
 	elif job == "gunner":
-		var alarm: bool = (raids != null and str(raids.state) in ["warning", "raid"])
+		var alarm: bool = (raids != null and str(raids.state) in ["warning", "raid"] and str(raids.target_frontier_cid).is_empty())
 		var tq := _nearest_reachable_piece(pos, bay_builder, ["turret", "lookout"])
-		var has_turret: bool = bay_builder != null and not bay_builder.pieces_with_tag("turret").is_empty()
+		var has_turret := false
+		if bay_builder != null:
+			for tr_i in bay_builder.pieces_with_tag("turret"):
+				var tr_p: Vector3 = tr_i["pos"] as Vector3
+				if Vector2(tr_p.x, tr_p.z).length() < 4000.0:
+					has_turret = true
+					break
 		var tur_only := _nearest_reachable_piece(pos, bay_builder, ["turret"]) if has_turret else {}
 		if has_turret and (tur_only["rec"] as Dictionary).is_empty():
 			cn["unreachable_msg"] = "No walkway to %s" % _piece_display_name(tur_only["any"])

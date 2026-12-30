@@ -15,6 +15,8 @@ const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const AtollReef = preload("res://game/world/atoll_reef.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 
 const WORLD_SPAN := 6000.0  ## Half-extent in metres shown on chart (-6000..+6000, matching 4,480 m Storm Wall)
 const STORM_WALL_M := 4480.0
@@ -107,20 +109,34 @@ class _ChartCanvas extends Control:
 			elif sid in claimed_outposts:
 				draw_line(home_px, opx, Color("#e8b04c", 0.55), 1.4)
 
-		# Frontier POIs beyond Storm Wall
+		# Frontier POIs & Claimed Frontier Holds (Lv 0..3, [MAST], [BLOCKADED], [RAID!]) beyond Storm Wall
 		for fp in data.get("frontier_pois", []):
 			var fpos: Vector3 = fp["pos"]
 			var fpx := _world_to_px(fpos)
 			if not rect.grow(-8.0).has_point(fpx):
 				fpx = Vector2(clampf(fpx.x, 14.0, size.x - 14.0), clampf(fpx.y, 24.0, size.y - 20.0))
 			var kind := str(fp.get("kind", "wreck"))
+			var is_hold := bool(fp.get("claimed_hold", false))
+			var is_block := bool(fp.get("raid_blockaded", false))
+			var is_raid := bool(fp.get("under_raid", false))
+			var has_mast_b := bool(fp.get("mast_built", false))
 			var fcol := Color("#54f0c8") if kind == "wreck" else (Color("#e05844") if kind == "haven" else Color("#d8c274"))
-			draw_circle(fpx, 4.5, fcol)
-			draw_arc(fpx, 6.5, 0.0, TAU, 14, Color(fcol, 0.7), 1.2)
+			if is_hold:
+				fcol = Color("#ff5b47") if (is_raid or is_block) else (Color("#ffe27a") if has_mast_b else Color("#5ce8c8"))
+				draw_rect(Rect2(fpx - Vector2(5, 5), Vector2(10, 10)), fcol, true)
+				draw_rect(Rect2(fpx - Vector2(5, 5), Vector2(10, 10)), Palette.INK, false, 1.2)
+				if is_raid or is_block:
+					draw_arc(fpx, 11.0, 0.0, TAU, 16, Color("#ff624c", 0.92), 1.8)
+				elif has_mast_b:
+					draw_arc(fpx, 9.5, 0.0, TAU, 16, Color("#ffe394", 0.90), 1.6)
+			else:
+				draw_circle(fpx, 4.5, fcol)
+				draw_arc(fpx, 6.5, 0.0, TAU, 14, Color(fcol, 0.7), 1.2)
 			var flbl := str(fp.get("label", kind.capitalize()))
 			_hit_points.append({"px": fpx, "label": flbl, "pos": fpos})
 			if font != null:
-				draw_string(font, fpx + Vector2(8, 3), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
+				var lx := fpx.x + 10.0 if fpx.x < size.x * 0.62 else fpx.x - float(flbl.length()) * 5.2 - 10.0
+				draw_string(font, Vector2(clampf(lx, 6.0, size.x - 10.0), fpx.y + 3.0), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
 
 		# 7 Commercial Neighbour Hubs (retired 180s Port Boom -> live stock-curve HIGH DEMAND signals!)
 		var high_demand_map: Dictionary = data.get("high_demand_hubs", {})
@@ -179,6 +195,8 @@ class _ChartCanvas extends Control:
 		if data.has("carrier_pos"):
 			var cpos: Vector3 = data["carrier_pos"]
 			var cpx := _world_to_px(cpos)
+			if not rect.grow(-12.0).has_point(cpx):
+				cpx = Vector2(clampf(cpx.x, 16.0, size.x - 16.0), clampf(cpx.y, 26.0, size.y - 22.0))
 			var cyaw := float(data.get("carrier_yaw", 0.0))
 			var dir := Vector2(sin(cyaw), -cos(cyaw))
 			var side := Vector2(-dir.y, dir.x)
@@ -193,7 +211,8 @@ class _ChartCanvas extends Control:
 			var clbl := "CSS Sovereign Dawn (%s)" % ("DOCKED" if str(data.get("dock_state", "patrol")) == "docked" else "AIRBORNE")
 			_hit_points.append({"px": cpx, "label": "CSS Sovereign Dawn", "pos": cpos})
 			if font != null:
-				draw_string(font, cpx + Vector2(10, -4), clbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#dce6f0"))
+				var clx := cpx.x + 10.0 if cpx.x < size.x * 0.62 else cpx.x - 155.0
+				draw_string(font, Vector2(clampf(clx, 6.0, size.x - 10.0), cpx.y - 4.0), clbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#dce6f0"))
 
 		# AI Supply Pilots (Sprint 07: wake line + callsign + live stage!)
 		for ap_raw in data.get("ai_pilots", []):
@@ -213,6 +232,8 @@ class _ChartCanvas extends Control:
 		# Corsair Scout / Raid threat pulse
 		for rp in data.get("raiders", []):
 			var rpx := _world_to_px(rp as Vector3)
+			if not rect.grow(-10.0).has_point(rpx):
+				rpx = Vector2(clampf(rpx.x, 14.0, size.x - 14.0), clampf(rpx.y, 24.0, size.y - 20.0))
 			var tri := PackedVector2Array([rpx + Vector2(0, -6), rpx + Vector2(5.5, 4.5), rpx + Vector2(-5.5, 4.5)])
 			draw_colored_polygon(tri, Color("#ef4b3a"))
 			draw_arc(rpx, 9.5, 0.0, TAU, 16, Color("#ff6e54", 0.85), 1.4)
@@ -385,8 +406,50 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 					rigged_map[eid] = true
 
 	var fpois: Array[Dictionary] = []
+	var seen_fids: Dictionary = {}
+	var raid_fcid: String = str(raids.target_frontier_cid) if (raids != null and str(raids.state) in ["warning", "raid"]) else ""
+	var frontier_hold_lines: Array[String] = []
+	var priority_hold := {}
+	if save.frontier_claims is Array:
+		var fsets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) if save.frontier_state is Dictionary else {}
+		for raw_fcid in save.frontier_claims:
+			var fcid := str(raw_fcid)
+			var fspec := BayEngineering.build_frontier_site_spec(fcid)
+			if fspec.is_empty():
+				continue
+			var rec_f: Dictionary = fsets.get(fcid, {}) as Dictionary
+			var lvl_f := clampi(int(rec_f.get("level", 0)), 0, 3)
+			var mast_f := bool(rec_f.get("mast_built", false))
+			var block_f := bool(rec_f.get("raid_blockaded", false))
+			var under_r := (raid_fcid == fcid)
+			var badges := ""
+			if mast_f:
+				badges += " [MAST]"
+			if under_r:
+				badges += " [RAID!]"
+			elif block_f:
+				badges += " [BLOCKADED]"
+			var hold_lbl := "%s Lv%d%s" % [str(fspec.get("short", fcid)), lvl_f, badges]
+			var entry := {
+				"id": fcid,
+				"kind": "outpost",
+				"claimed_hold": true,
+				"level": lvl_f,
+				"mast_built": mast_f,
+				"raid_blockaded": block_f,
+				"under_raid": under_r,
+				"label": hold_lbl,
+				"pos": fspec["dock_pos"] as Vector3,
+			}
+			fpois.append(entry)
+			seen_fids[fcid] = true
+			frontier_hold_lines.append(hold_lbl)
+			if priority_hold.is_empty() or under_r or (block_f and not bool(priority_hold.get("under_raid", false))):
+				priority_hold = entry
 	if frontier_content != null and frontier_content.get("_pois") is Dictionary:
 		for cid in frontier_content._pois:
+			if seen_fids.has(str(cid)):
+				continue
 			var p: Dictionary = frontier_content._pois[cid]
 			if p.has("pos"):
 				var kind := str(p.get("kind", "wreck"))
@@ -475,12 +538,16 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		if st == "OPEN" and target_outpost == BayOutposts.SITES[0] and str(BayOutposts.SITES[0]["id"]) in save.claimed_outposts:
 			target_outpost = s
 		op_lines.append("%s [%s]" % [str(s["name"]).get_slice(" ", 0) + " " + str(s["name"]).get_slice(" ", 1), st])
-	_outpost_summary_lbl.text = "Outposts (%d/4): %s" % [save.claimed_outposts.size(), " · ".join(op_lines)]
+	var fr_hold_note := ("\nFrontier Holds (%d): %s" % [frontier_hold_lines.size(), " · ".join(frontier_hold_lines)]) if not frontier_hold_lines.is_empty() else ""
+	_outpost_summary_lbl.text = "Outposts (%d/4): %s%s" % [save.claimed_outposts.size(), " · ".join(op_lines), fr_hold_note]
 
 	var fr_open: bool = (save.civic_state is Dictionary) and bool((save.civic_state as Dictionary).get("frontier_unlocked", false))
 	var frontier_pin_lbl := "Storm Wall Frontier (OPEN ✓)" if fr_open else "Storm Wall Frontier (LOCKED · [J] Ambition)"
 	var frontier_pin_pos := Vector3(0.0, 24.0, -4850.0)
-	if not fpois.is_empty():
+	if not priority_hold.is_empty():
+		frontier_pin_lbl = str(priority_hold["label"])
+		frontier_pin_pos = priority_hold["pos"] as Vector3
+	elif not fpois.is_empty():
 		frontier_pin_lbl = str(fpois[0]["label"]) + ("" if fr_open else " [LOCKED]")
 		frontier_pin_pos = fpois[0]["pos"] as Vector3
 

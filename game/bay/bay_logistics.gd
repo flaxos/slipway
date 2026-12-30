@@ -344,11 +344,13 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null, 
 	if _bay_builder != null and _bay_builder.count_with_tag("airship_mast") >= 1:
 		var pad_p := Vector3.ZERO
 		if _sky_harbour != null:
-			pad_p = _sky_harbour.ground_pad_pos(_bay_builder)
+			pad_p = _sky_harbour.first_light_pad_pos(_bay_builder)
 		else:
-			var masts: Array = _bay_builder.pieces_with_tag("airship_mast")
-			if not masts.is_empty():
-				pad_p = (masts[0]["pos"] as Vector3) + Vector3(-4.4, 0.0, 4.9)
+			for mp_r in _bay_builder.pieces_with_tag("airship_mast"):
+				var mp_v: Vector3 = mp_r["pos"] as Vector3
+				if Vector2(mp_v.x, mp_v.z).length() < 4000.0:
+					pad_p = mp_v + Vector3(-4.4, 0.0, 4.9)
+					break
 		if pad_p != Vector3.ZERO:
 			endpoints["mast_pad:first_light"] = {
 				"id": "mast_pad:first_light",
@@ -400,6 +402,8 @@ func consume_one_source_unit(sid: String, save) -> String:
 			_bay_node.sync_tide_rack_visuals(save.tide_rack_stock)
 		return mat
 	if bool(ep.get("is_mast_pad", false)) or sid == "mast_pad:first_light":
+		if BaySkyHarbour.is_frontier_berth(str(BaySkyHarbour.ensure_state(save).get("berth_id", "first_light"))):
+			return ""
 		return BaySkyHarbour.pop_pad_crate(save)
 	if sid.begins_with("outpost:"):
 		var osid := sid.trim_prefix("outpost:")
@@ -439,6 +443,8 @@ func source_remaining_units(sid: String, save) -> int:
 	if bool(ep.get("is_tide_rack", false)) or sid == "node:" + FirstLightBay.TIDE_RACK_ID:
 		return save.tide_rack_stock.size()
 	if bool(ep.get("is_mast_pad", false)) or sid == "mast_pad:first_light":
+		if BaySkyHarbour.is_frontier_berth(str(BaySkyHarbour.ensure_state(save).get("berth_id", "first_light"))):
+			return 0
 		return BaySkyHarbour.pad_crate_count(save)
 	if sid.begins_with("outpost:"):
 		return BayOutposts.remaining_units(sid.trim_prefix("outpost:"), save)
@@ -2659,7 +2665,7 @@ func _deposit_at_depot(res_id: String, depot_ep: Dictionary, save, clock: float)
 		last_delivery_clock = clock
 		return
 	var rname := res_id if save.resources.has(res_id) else "driftwood"
-	# Sprint 08 · Outpost/yard cableways feeding Airship Mooring Mast load directly into moored Sovereign Dawn's onboard Sky-Workshop stores!
+	# Sprint 08 · Outpost/yard cableways feeding First Light Airship Mooring Mast load directly into moored Sovereign Dawn's onboard Sky-Workshop stores!
 	if str(depot_ep.get("kit_id", "")) == "airship_mast" and _sky_harbour != null and _sky_harbour.dock_state == "docked" and _sky_harbour.active_berth_id(save) == "first_light":
 		BaySkyHarbour.receive_onboard_supply(rname, 1, save)
 		delivered_total += 1
