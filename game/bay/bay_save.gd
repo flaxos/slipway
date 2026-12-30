@@ -27,7 +27,7 @@ const BASE_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fitti
 const MA3_RESOURCES := ["hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
 const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets"]
-const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets", "commuter_fare", "survey_chart", "beacon_service"]
+const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets", "commuter_fare", "survey_chart", "beacon_service", "charter_shipment"]
 const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
@@ -2609,10 +2609,15 @@ func restore(data: Variant) -> bool:
 			active_flight_pilots[ev_op_chk] = true
 		var skycar_fare_rcpt_sum := 0
 		for rc_sc in receipts_val:
-			if rc_sc is Dictionary and str((rc_sc as Dictionary).get("hub_id", "")) == "first_light":
+			if rc_sc is Dictionary and (str((rc_sc as Dictionary).get("hub_id", "")) in ["first_light", "lanternmouth"]):
 				var rci: Dictionary = (rc_sc as Dictionary).get("items", {}) as Dictionary
 				if rci.has("commuter_fare"):
 					skycar_fare_rcpt_sum += int((rc_sc as Dictionary).get("gross", 0))
+		var piece_pos_by_pid: Dictionary = {}
+		for pv_raw in pieces_val:
+			if pv_raw is Dictionary and (pv_raw as Dictionary).get("pos") is Array and ((pv_raw as Dictionary)["pos"] as Array).size() == 3:
+				var pva: Array = (pv_raw as Dictionary)["pos"] as Array
+				piece_pos_by_pid[str((pv_raw as Dictionary).get("id", ""))] = Vector3(float(pva[0]), float(pva[1]), float(pva[2]))
 		var active_maint_crew: Dictionary = {}
 		for hk_chk in hs_hull_val:
 			var hsd_chk: Dictionary = hs_hull_val[hk_chk] as Dictionary
@@ -2686,7 +2691,19 @@ func restore(data: Variant) -> bool:
 				return false
 			if not _is_whole(trips_v) or int(trips_v) < 0 or int(trips_v) > 9999999:
 				return false
-			if int(fares_v) != int(trips_v) * BaySkycars.COMMUTER_FARE_SCRIP:
+			var ps_sc := ""
+			if sld.has("paid_site"):
+				if not sld["paid_site"] is String:
+					return false
+				ps_sc = str(sld["paid_site"])
+				if not ps_sc.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ps_sc, fc_val):
+					return false
+			var min_fares := int(trips_v) * BaySkycars.COMMUTER_FARE_SCRIP
+			var lm_stations_ok := false
+			if ps_sc == BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID) and piece_pos_by_pid.has(str(sta_v)) and piece_pos_by_pid.has(str(stb_v)):
+				lm_stations_ok = LanternmouthTerrain.is_in_bounds(piece_pos_by_pid[str(sta_v)] as Vector3, 40.0) and LanternmouthTerrain.is_in_bounds(piece_pos_by_pid[str(stb_v)] as Vector3, 40.0)
+			var max_fares := int(trips_v) * (BaySkycars.COMMUTER_FARE_SCRIP + 1) if lm_stations_ok else min_fares
+			if int(fares_v) < min_fares or int(fares_v) > max_fares:
 				return false
 			if not bool(comm_sc):
 				if bool(srv_open) or not op_s.is_empty() or int(fares_v) > 0 or int(trips_v) > 0:
@@ -2697,13 +2714,6 @@ func restore(data: Variant) -> bool:
 			if op_s.is_empty() and bool(srv_open):
 				return false
 			total_sl_fares += int(fares_v)
-			var ps_sc := ""
-			if sld.has("paid_site"):
-				if not sld["paid_site"] is String:
-					return false
-				ps_sc = str(sld["paid_site"])
-				if not ps_sc.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ps_sc, fc_val):
-					return false
 			var fa_sc := false
 			if sld.has("free_author"):
 				if typeof(sld["free_author"]) != TYPE_BOOL:

@@ -174,6 +174,18 @@ func rebuild(bay_node, bay_builder, save = null) -> void:
 						Vector2(-14.4, -343.8), Vector2(-14.4, -345.6),
 					],
 				],
+				[
+					"Lantern Basin Tavern Spur",
+					[
+						Vector2(88.2, -124.2), Vector2(91.0, -128.0), Vector2(94.0, -134.0), Vector2(94.0, -138.0), Vector2(96.0, -144.0), Vector2(98.0, -144.0),
+					],
+				],
+				[
+					"Escarpment Skycar Spur",
+					[
+						Vector2(-43.2, -90.0), Vector2(-34.0, -90.0), Vector2(-26.0, -90.0), Vector2(-22.0, -88.0),
+					],
+				],
 			]
 			for ct in contour_trails:
 				var tlbl := str(ct[0])

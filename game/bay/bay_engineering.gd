@@ -20,6 +20,7 @@ const DROP_INTERACT_REACH_M := 48.0   ## On-foot / boat / airborne grapple-drop 
 const FOOT_RACK_REACH_M := 8.5
 const MAX_BLUEPRINTS := 12
 const MAX_BP_PIECES := 12
+const VEHICLE_CARGO_CAP := 8
 
 ## FM-1: Dynamically registered claimed Frontier Island engineering sites ("frontier:chunk_<cx>_<cz>" -> spec)
 static var _dynamic_sites: Dictionary = {}
@@ -538,6 +539,92 @@ static func deposit_crate_to_rack(save, site_id: String, res_id: String, amount 
 	return {
 		"ok": true,
 		"msg": "Stacked +%d %s onto %s Staging Rack (%d/%d)." % [amount, res_id.capitalize(), str(s["short"]), cur + amount, cap],
+	}
+
+## Helper: returns actual world position of "craft" or "skiff" from save state (Vector3.ZERO if unavailable).
+static func _vehicle_world_pos(save, vehicle: String) -> Vector3:
+	if save == null:
+		return Vector3.ZERO
+	if vehicle == "craft" and save.craft is Dictionary:
+		var cp: Variant = (save.craft as Dictionary).get("pos", null)
+		if cp is Vector3:
+			return cp as Vector3
+		if cp is Array and (cp as Array).size() == 3:
+			return Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
+	elif vehicle == "skiff" and save.skiff is Dictionary and not (save.skiff as Dictionary).is_empty():
+		var sd: Dictionary = save.skiff as Dictionary
+		return Vector3(float(sd.get("x", 0.0)), 0.5, float(sd.get("z", 0.0)))
+	return Vector3.ZERO
+
+static func is_vehicle_at_site(save, vehicle: String, site_id: String) -> bool:
+	var vp := _vehicle_world_pos(save, vehicle)
+	if vp == Vector3.ZERO:
+		return false
+	if site_id == frontier_site_id(LanternmouthTerrain.CHUNK_ID):
+		return LanternmouthTerrain.is_in_bounds(vp, 140.0)
+	var s := site_by_id(site_id)
+	if s.is_empty():
+		return false
+	var sp: Vector3 = s.get("dock_pos", s.get("pos", Vector3.ZERO)) as Vector3
+	return Vector2(vp.x - sp.x, vp.z - sp.z).length() <= 210.0
+
+## LB-4: Loads finite goods FROM a remote/Frontier Staging Rack ONTO a docked vessel ("craft" or "skiff") for Archipelago export!
+static func load_rack_to_vehicle(save, site_id: String, vehicle: String, res_id: String, amount := 1) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {"ok": false, "reason": "Unknown remote site."}
+	if is_frontier_site_id(site_id) and not is_valid_site_id_for_claims(site_id, save.frontier_claims):
+		return {"ok": false, "reason": "Claim this Frontier outpost before loading from its Staging Rack."}
+	if not (vehicle in ["craft", "skiff"]):
+		return {"ok": false, "reason": "Select seaplane or Harbour Skiff to load cargo."}
+	if vehicle == "skiff" and save.skiff.is_empty():
+		return {"ok": false, "reason": "Harbour Skiff unavailable."}
+	if not is_vehicle_at_site(save, vehicle, site_id):
+		return {"ok": false, "reason": "%s is not docked at %s — sail or fly it here before loading!" % [vehicle.capitalize(), str(s["short"])]}
+	if not (res_id in save.RESOURCES) or amount <= 0:
+		return {"ok": false, "reason": "Invalid material."}
+	var rk := ensure_rack(save, site_id)
+	var r_items: Dictionary = rk["items"]
+	var have := int(r_items.get(res_id, 0))
+	if have < amount:
+		return {"ok": false, "reason": "%s Staging Rack only holds %d %s." % [str(s["short"]), have, res_id.capitalize().replace("_", " ")]}
+	var cur_items: Dictionary = save.vehicle_items(vehicle).duplicate()
+	var used := 0
+	for k in cur_items:
+		used += int(cur_items[k])
+	if used + amount > VEHICLE_CARGO_CAP:
+		return {"ok": false, "reason": "%s cargo hold full (%d/%d)." % [vehicle.capitalize(), used, VEHICLE_CARGO_CAP]}
+	var cur_inb: String = save.vehicle_inbound_hub(vehicle)
+	var orig := "lanternmouth" if site_id == frontier_site_id(LanternmouthTerrain.CHUNK_ID) else "first_light"
+	if not cur_inb.is_empty() and cur_inb != orig:
+		return {"ok": false, "reason": "Unload existing %s regional cargo aboard %s before loading from %s." % [cur_inb.capitalize(), vehicle, str(s["short"])]}
+	if not debit_rack(save, site_id, {res_id: amount}):
+		return {"ok": false, "reason": "Could not debit %s Staging Rack." % str(s["short"])}
+	cur_items[res_id] = int(cur_items.get(res_id, 0)) + amount
+	var ent: Dictionary = (save.vehicle_cargo.get(vehicle, {}) as Dictionary).duplicate(true)
+	if ent.is_empty():
+		ent = {
+			"lot_id": save.alloc_lot_id(),
+			"origin": orig,
+			"items": cur_items,
+			"inbound_hub": "",
+			"inbound_items": {},
+			"mark": "%s -> Export" % str(s["short"]),
+		}
+	else:
+		ent["items"] = cur_items
+		if str(ent.get("origin", "")).is_empty():
+			ent["origin"] = orig
+		if str(ent.get("lot_id", "")).is_empty():
+			ent["lot_id"] = save.alloc_lot_id()
+		if str(ent.get("mark", "")).is_empty():
+			ent["mark"] = "%s -> Export" % str(s["short"])
+	save.vehicle_cargo[vehicle] = ent
+	save.sync_regional_mirror()
+	return {
+		"ok": true,
+		"loaded": {res_id: amount},
+		"msg": "Loaded %d %s from %s Staging Rack aboard %s (%d/%d)." % [amount, res_id.capitalize().replace("_", " "), str(s["short"]), vehicle.capitalize(), used + amount, VEHICLE_CARGO_CAP],
 	}
 
 ## Debits piece cost strictly from a remote site's local Staging Rack (NEVER home warehouse!).

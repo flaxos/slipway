@@ -58,6 +58,7 @@ const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
+const LanternmouthDeskPanel = preload("res://game/lanternmouth/lanternmouth_desk_panel.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
@@ -156,6 +157,7 @@ var hub_panel: HubPanel
 var cargo_load_panel: CargoLoadPanel
 var hangar_panel: HangarPanel
 var sky_harbour_panel: SkyHarbourPanel
+var lanternmouth_desk_panel: LanternmouthDeskPanel
 var timetable_panel: TimetablePanel
 var civic: BayCivic
 var engineering: BayEngineering
@@ -178,6 +180,7 @@ var hangar_open := false
 var hangar_policy_standing := true
 var hangar_min_home_stock := 2
 var sky_harbour_open := false
+var lanternmouth_desk_open := false
 var timetable_open := false
 var last_return_brief := ""
 var _away_from_home := false
@@ -819,6 +822,10 @@ func _make_hud() -> void:
 	layer.add_child(sky_harbour_panel)
 	sky_harbour_panel.action_chosen.connect(_on_sky_harbour_action)
 	sky_harbour_panel.close_requested.connect(func() -> void: _set_sky_harbour_open(false))
+	lanternmouth_desk_panel = LanternmouthDeskPanel.new()
+	layer.add_child(lanternmouth_desk_panel)
+	lanternmouth_desk_panel.action_chosen.connect(_on_lanternmouth_desk_action)
+	lanternmouth_desk_panel.close_requested.connect(func() -> void: _set_lanternmouth_desk_open(false))
 	timetable_panel = TimetablePanel.new()
 	layer.add_child(timetable_panel)
 	timetable_panel.action_chosen.connect(_on_timetable_action)
@@ -2039,6 +2046,78 @@ func _set_sky_harbour_open(opened: bool) -> void:
 			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, on_car, clock, near_act)
 	audio_cues.sound("radio_click")
 
+func _sync_live_vessels_to_save() -> void:
+	if save == null:
+		return
+	if sim != null:
+		save.craft = sim.snapshot()
+	if skiff != null:
+		save.skiff = skiff.snapshot()
+
+func _near_lanternmouth_harbour_desk(pos: Vector3, reach := 5.2) -> bool:
+	if lanternmouth == null or save == null:
+		return false
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return false
+	var dp := LanternmouthController.harbour_desk_world_pos()
+	return Vector2(pos.x - dp.x, pos.z - dp.z).length() <= reach and absf(pos.y - dp.y) <= 3.8
+
+func _set_lanternmouth_desk_open(opened: bool) -> void:
+	_reset_build_pointer_state()
+	var can_open := save != null and (LanternmouthTerrain.CHUNK_ID in save.frontier_claims)
+	lanternmouth_desk_open = opened and can_open
+	if lanternmouth_desk_panel != null:
+		lanternmouth_desk_panel.visible = lanternmouth_desk_open
+		if lanternmouth_desk_open:
+			_sync_live_vessels_to_save()
+			lanternmouth_desk_panel.reset_status()
+			lanternmouth_desk_panel.sync_from(save)
+	cockpit_hud.set_board_open(lanternmouth_desk_open)
+	audio_cues.sound("radio_click")
+
+func _on_lanternmouth_desk_action(action_id: String) -> void:
+	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return
+	_sync_live_vessels_to_save()
+	var res := {}
+	if action_id.begins_with("charter:"):
+		var cpath := action_id.trim_prefix("charter:")
+		res = LanternmouthController.choose_harbour_charter(save, cpath, clock)
+	elif action_id.begins_with("trade:"):
+		var oid := action_id.trim_prefix("trade:")
+		res = LanternmouthController.execute_trade_order(save, oid, clock)
+	elif action_id.begins_with("load:"):
+		var vk := action_id.trim_prefix("load:")
+		var mat := LanternmouthDeskPanel.next_loadable_rack_mat(save)
+		if mat.is_empty():
+			res = {"ok": false, "reason": "Lanternmouth Staging Rack has no crates available to load."}
+		else:
+			var fsid := BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID)
+			res = BayEngineering.load_rack_to_vehicle(save, fsid, vk, mat, 1)
+	if bool(res.get("ok", false)):
+		audio_cues.sound("mooring")
+		var msg := str(res.get("msg", "Done"))
+		flash(msg)
+		if res.get("radio") is Dictionary and not (res["radio"] as Dictionary).is_empty():
+			var rmd: Dictionary = res["radio"]
+			show_radio(str(rmd["line"]), str(rmd.get("speaker", "mara")), str(rmd.get("loc", "LANTERNMOUTH BAY")))
+		if frontier_content != null:
+			frontier_content.sync_from_save(save, bay_builder)
+		_sync_vessel_cargo_visuals()
+		if skiff != null:
+			skiff.sync_visual(clock, 0.0, sky_clock.golden_at(clock))
+		if lanternmouth_desk_panel != null:
+			lanternmouth_desk_panel.set_status(msg)
+			lanternmouth_desk_panel.sync_from(save)
+		_save_now()
+	else:
+		var reason := str(res.get("reason", "Unavailable"))
+		if lanternmouth_desk_panel != null:
+			lanternmouth_desk_panel.set_status(reason)
+		flash(reason)
+		audio_cues.sound("radio_click")
+	_update_hud(0.0)
+
 func _set_timetable_open(opened: bool) -> void:
 	_reset_build_pointer_state()
 	timetable_open = opened
@@ -2412,6 +2491,7 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_2] = Input.is_physical_key_pressed(control_settings.key_for("tool_2"))
 	keys[KEY_3] = Input.is_physical_key_pressed(control_settings.key_for("tool_3"))
 	keys[KEY_Q] = Input.is_physical_key_pressed(control_settings.key_for("tool_next"))
+	keys[KEY_W] = Input.is_physical_key_pressed(KEY_W)
 	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
 	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
 	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
@@ -2603,6 +2683,31 @@ func step_input(dt: float, input: Dictionary) -> void:
 			_on_sky_harbour_action("pad_or_load")
 		elif pressed.has(KEY_C):
 			_on_sky_harbour_action("cancel_charter")
+		return
+	if lanternmouth_desk_open:
+		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_F):
+			_set_lanternmouth_desk_open(false)
+			return
+		if pressed.has(KEY_Q):
+			_on_lanternmouth_desk_action("charter:quarry_foundry")
+		elif pressed.has(KEY_W):
+			_on_lanternmouth_desk_action("charter:timber_fishery")
+		var lm_map := [
+			"trade:export_quarry_ore",
+			"trade:export_ingot_metal",
+			"trade:export_timber_planks",
+			"trade:export_fish_catch",
+			"trade:export_harbour_hardware",
+			"trade:import_coal_coke",
+			"trade:import_caldera_silk",
+			"trade:import_fuel_drums",
+			"load:craft",
+		]
+		for i in lm_map.size():
+			if pressed.has(KEY_1 + i):
+				_on_lanternmouth_desk_action(lm_map[i])
+		if pressed.has(KEY_0):
+			_on_lanternmouth_desk_action("load:skiff")
 		return
 	if timetable_open:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_J):
@@ -2834,7 +2939,7 @@ func _harvest_tide_rack() -> void:
 	_save_now()
 
 func _any_modal_open() -> bool:
-	return settings_open or map_open or workbench_open or visitor_open or hub_open or cargo_load_open or hangar_open or sky_harbour_open or timetable_open
+	return settings_open or map_open or workbench_open or visitor_open or hub_open or cargo_load_open or hangar_open or sky_harbour_open or lanternmouth_desk_open or timetable_open
 
 func _reset_build_pointer_state() -> void:
 	_build_orbiting = false
@@ -4382,7 +4487,7 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 							frontier_content.sync_from_save(save, bay_builder)
 						_save_now()
 						return
-				if sky_harbour.near_mast(pilot_walk.pos, bay_builder, 9.0, save) or (pilot_walk.surface_kind == "carrier" and (sky_harbour.dock_state == "docked" or carrier.near_deck_workshop(pilot_walk.pos, 9.5))):
+				if not _near_lanternmouth_harbour_desk(pilot_walk.pos, 5.2) and (sky_harbour.near_mast(pilot_walk.pos, bay_builder, 9.0, save) or (pilot_walk.surface_kind == "carrier" and (sky_harbour.dock_state == "docked" or carrier.near_deck_workshop(pilot_walk.pos, 9.5)))):
 					_set_sky_harbour_open(true)
 					return
 			if civic != null and pilot_walk.travel_state == "ground" and not civic.near_civic_board(pilot_walk.pos, save).is_empty():
@@ -4557,8 +4662,12 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						_save_now()
 					return
 			if lanternmouth != null and pilot_walk.travel_state == "ground":
+				_sync_live_vessels_to_save()
 				var lm_f := lanternmouth.interact_f(pilot_walk.pos, "foot", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
 				if not lm_f.is_empty():
+					if str(lm_f.get("kind", "")) == "open_harbour_desk":
+						_set_lanternmouth_desk_open(true)
+						return
 					pilot_walk.swing_tool()
 					flash(str(lm_f.get("msg", lm_f.get("reason", ""))))
 					audio_cues.sound("mooring" if bool(lm_f.get("ok", false)) else "radio_click")
@@ -4566,6 +4675,9 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 						var rlm: Dictionary = lm_f["radio"]
 						show_radio(str(rlm["line"]), str(rlm.get("speaker", "mara")), str(rlm.get("loc", "LANTERNMOUTH BAY")))
 					if bool(lm_f.get("ok", false)):
+						if frontier_content != null:
+							frontier_content.sync_from_save(save, bay_builder)
+						_sync_vessel_cargo_visuals()
 						_save_now()
 					return
 			if engineering != null and pilot_walk.travel_state == "ground":
@@ -4939,14 +5051,21 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 					_save_now()
 				return
 		if lanternmouth != null:
+			_sync_live_vessels_to_save()
 			var lm_b := lanternmouth.interact_f(skiff.pos, "boat", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
 			if not lm_b.is_empty():
+				if str(lm_b.get("kind", "")) == "open_harbour_desk":
+					_set_lanternmouth_desk_open(true)
+					return
 				flash(str(lm_b.get("msg", lm_b.get("reason", ""))))
 				if lm_b.has("radio") and not (lm_b["radio"] as Dictionary).is_empty():
 					var rmb: Dictionary = lm_b["radio"]
 					show_radio(str(rmb.get("line", "")), str(rmb.get("speaker", "mara")), str(rmb.get("loc", "LANTERNMOUTH BAY")))
 				audio_cues.sound("mooring" if bool(lm_b.get("ok", false)) else "radio_click")
 				if bool(lm_b.get("ok", false)):
+					if frontier_content != null:
+						frontier_content.sync_from_save(save, bay_builder)
+					_sync_vessel_cargo_visuals()
 					_save_now()
 				return
 		if wreck_field != null and skiff.cargo_count < 4:
@@ -5211,14 +5330,21 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				_set_hub_open(true, nhc)
 				return
 		if pressed.has(KEY_F) and lanternmouth != null and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0):
+			_sync_live_vessels_to_save()
 			var lm_c := lanternmouth.interact_f(sim.pos, "craft", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
 			if not lm_c.is_empty():
+				if str(lm_c.get("kind", "")) == "open_harbour_desk":
+					_set_lanternmouth_desk_open(true)
+					return
 				flash(str(lm_c.get("msg", lm_c.get("reason", ""))))
 				audio_cues.sound("mooring" if bool(lm_c.get("ok", false)) else "radio_click")
 				if lm_c.get("radio") is Dictionary and not (lm_c["radio"] as Dictionary).is_empty():
 					var rlm_c: Dictionary = lm_c["radio"]
 					show_radio(str(rlm_c["line"]), str(rlm_c.get("speaker", "mara")), str(rlm_c.get("loc", "LANTERNMOUTH BAY")))
 				if bool(lm_c.get("ok", false)):
+					if frontier_content != null:
+						frontier_content.sync_from_save(save, bay_builder)
+					_sync_vessel_cargo_visuals()
 					_save_now()
 				return
 		if pressed.has(KEY_F) and frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty() and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0):
@@ -5357,7 +5483,7 @@ func _step_world(dt: float) -> void:
 	if visitors != null:
 		var was_docked := visitors.visitor_state == "docked"
 		var prev_sh_v := int(save.shift_index)
-		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics, forecast_now, skycars)
+		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics, forecast_now, skycars, industry)
 		if int(save.shift_index) != prev_sh_v and frontier_content != null:
 			frontier_content.sync_from_save(save)
 		stationed_map = visitors.stationed_endpoints(save)
@@ -6309,9 +6435,10 @@ func _update_hud(dt: float) -> void:
 					else:
 						secondary.append(p_pad)
 				if sky_harbour != null and (sky_harbour.near_mast(pilot_walk.pos, bay_builder, 9.0, save) or (pilot_walk.surface_kind == "carrier" and (sky_harbour.dock_state == "docked" or carrier.near_deck_workshop(pilot_walk.pos, 9.5)))):
+					var near_lm_desk_h := _near_lanternmouth_harbour_desk(pilot_walk.pos, 5.2)
 					var sky_v := "Onboard Sky-Workshop [K]" if pilot_walk.surface_kind == "carrier" else "Sky Harbour Mast [K]"
-					var p_sky := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": sky_v}
-					if primary.is_empty():
+					var p_sky := {"key": KEY_K if near_lm_desk_h else KEY_F, "key_label": "K" if near_lm_desk_h else ControlSettings.key_label(control_settings.key_for("interact")), "verb": sky_v}
+					if primary.is_empty() and not near_lm_desk_h:
 						primary = p_sky
 					else:
 						secondary.append(p_sky)

@@ -5,15 +5,94 @@ extends RefCounted
 
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const Palette = preload("res://game/palette.gd")
+const OceanSwell = preload("res://game/ocean_swell.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const FISH_BASKET_CAP := 64
+const FUEL_DRUM_CAP := 999
 
 const ZONE_IDS := ["inner_bay", "north_cliffs", "west_quarry", "south_beaches"]
 const BEACH_IDS := ["galewatch_strand", "saltcreek_strand", "cedarstrand_cove"]
 const SALVAGE_IDS := ["narrows_buoy", "galewatch_wreck", "saltcreek_crate", "cedarstrand_timber"]
-const EARLY_JOB_IDS := ["survey_headlands", "relight_watchfire", "chart_three_beaches"]
+const EARLY_JOB_IDS := ["survey_headlands", "relight_watchfire", "chart_three_beaches", "charter_first_shipment"]
 const CHARTER_PATHS := ["undecided", "quarry_foundry", "timber_fishery"]
 const PROP_QUARRY_DERRICK := "res://game/assets/props/lb_sandstone_quarry_derrick.glb"
 const PROP_SHIPYARD_SLIP := "res://game/assets/props/lb_harbour_shipyard_slip.glb"
+const GLB_CHART_BOARD := "res://game/assets/kit/fleet_dispatch_chart_board.glb"
+const GLB_SUPPLY_SKIFF := "res://game/assets/kit/fishing_skiff.glb"
+const GLB_FISH_BOAT := "res://game/assets/kit/fish_seller_skiff.glb"
+const GLB_TRADER_MOTH := "res://game/assets/aircraft/moth.glb"
+const GLB_TERRACED_STALL := "res://game/assets/props/ma6_terraced_stall.glb"
+const GLB_TAVERN_HALL := "res://game/assets/kit/tavern_hall.glb"
+const GLB_LANTERN_ARCH := "res://game/assets/kit/festival_lantern_arch.glb"
+const GLB_FREIGHT_BARGE := "res://game/assets/kit/bulk_buyer_barge.glb"
+const GLB_FOUNDRY := "res://game/assets/kit/foundry_furnace.glb"
+const GLB_ORE_HOPPER := "res://game/assets/props/fm_frontier_ore_hopper.glb"
+const GLB_CHIMNEY := "res://game/assets/props/ma6_skyline_chimney.glb"
+const GLB_WAREHOUSE := "res://game/assets/kit/warehouse_depot.glb"
+const GLB_CANOE_RACK := "res://game/assets/kit/atoll_reef_canoe_rack.glb"
+const GLB_DRYING_FRAME := "res://game/assets/kit/wrens_silk_drying_frame.glb"
+const GLB_SAWMILL := "res://game/assets/kit/sawmill_station.glb"
+
+const HARBOUR_DESK_LOCAL := Vector3(84.2, 0.98, -122.4)
+const HARBOUR_TAVERN_LOCAL := Vector3(98.0, 3.88, -144.0)
+const CHARTER_QUAY_LOCAL := Vector3(78.6, 2.92, -139.6)
+const CHARTER_QUARRY_ANNEX_LOCAL := Vector3(44.0, 1.89, -123.5)
+const CHARTER_TIMBER_ANNEX_LOCAL := Vector3(117.0, 2.23, -84.0)
+const CHARTER_FIRST_SHIPMENT_PAY := 42
+
+const TRADE_ORDER_IDS := [
+	"export_quarry_ore",
+	"export_ingot_metal",
+	"export_timber_planks",
+	"export_fish_catch",
+	"export_harbour_hardware",
+	"import_coal_coke",
+	"import_caldera_silk",
+	"import_fuel_drums",
+]
+
+const TRADE_ORDERS := {
+	"export_quarry_ore": {
+		"kind": "export", "item": "volcanic_ore", "qty": 2, "base_scrip": 38, "limit": 3,
+		"zone": "west_quarry", "quarry_export": true, "charter_boost": "quarry_foundry",
+		"buyer": "Kiln Bay Quarry Syndicate", "label": "Export 2 Ore",
+	},
+	"export_ingot_metal": {
+		"kind": "export", "item": "ingot_metal", "qty": 2, "base_scrip": 52, "limit": 3,
+		"zone": "west_quarry", "quarry_export": true, "charter_boost": "quarry_foundry",
+		"buyer": "Port Orlov Admiralty", "label": "Export 2 Ingots",
+	},
+	"export_timber_planks": {
+		"kind": "export", "item": "planks", "qty": 2, "base_scrip": 32, "limit": 3,
+		"zone": "south_beaches", "quarry_export": false, "charter_boost": "timber_fishery",
+		"buyer": "Barnacle Jack's Timber Slip", "label": "Export 2 Planks",
+	},
+	"export_fish_catch": {
+		"kind": "export", "item": "fish_baskets", "qty": 2, "base_scrip": 34, "limit": 3,
+		"zone": "south_beaches", "quarry_export": false, "charter_boost": "timber_fishery",
+		"buyer": "Far Lantern Common Kitchen", "label": "Export 2 Fish",
+	},
+	"export_harbour_hardware": {
+		"kind": "export", "item": "fittings", "qty": 2, "base_scrip": 46, "limit": 3,
+		"zone": "inner_bay", "quarry_export": false, "charter_boost": "quarry_foundry",
+		"buyer": "Bellwater Basin Shipwrights", "label": "Export 2 Fittings",
+	},
+	"import_coal_coke": {
+		"kind": "import", "item": "coal_coke", "qty": 2, "base_scrip": 14, "limit": 4,
+		"zone": "inner_bay", "quarry_export": false, "charter_boost": "quarry_foundry",
+		"buyer": "Kiln Collier Tender", "label": "Import 2 Coal Coke",
+	},
+	"import_caldera_silk": {
+		"kind": "import", "item": "caldera_silk", "qty": 2, "base_scrip": 18, "limit": 3,
+		"zone": "inner_bay", "quarry_export": false, "charter_boost": "timber_fishery",
+		"buyer": "Wren's Loom Packet", "label": "Import 2 Silk",
+	},
+	"import_fuel_drums": {
+		"kind": "import", "item": "fuel_drums", "qty": 2, "base_scrip": 12, "limit": 4,
+		"zone": "inner_bay", "quarry_export": false, "charter_boost": "",
+		"buyer": "Orlov Coastal Tanker", "label": "Import 2 Fuel Drums",
+	},
+}
 
 const ZONE_ANCHORS := [
 	{
@@ -123,6 +202,14 @@ var _shipyard_slip: Node3D = null
 var _shipyard_rotor: Node3D = null
 var _south_dep_root: Node3D = null
 var _buoy_light_mat: StandardMaterial3D = null
+var _harbour_desk_root: Node3D = null
+var _harbour_desk_label: Label3D = null
+var _stage1_root: Node3D = null
+var _stage2_root: Node3D = null
+var _stage3_root: Node3D = null
+var _charter_quarry_root: Node3D = null
+var _charter_timber_root: Node3D = null
+var _moored_craft: Array[Dictionary] = []  ## [{node, base_pos, base_yaw, phase}]
 var _away_from_lm := false
 
 # ------------------------------------------------------------------------------------------------
@@ -142,9 +229,11 @@ static func empty_state() -> Dictionary:
 		"early_jobs_done": [],
 		"zones": zones,
 		"harbour_charter_path": "undecided",
+		"charter_chosen_visit": 0,
 		"visits_completed": 0,
 		"quarry_stock_exported": 0,
 		"zone_deposits_spent": {"timber": 0, "fish": 0},
+		"shift_trade_counts": {},
 	}
 
 static func ensure_state(save) -> Dictionary:
@@ -170,6 +259,8 @@ static func ensure_state(save) -> Dictionary:
 			zdict[zid] = {"commissioned": false, "exports": 0, "stage": 0}
 	if not st.has("harbour_charter_path"):
 		st["harbour_charter_path"] = "undecided"
+	if not st.has("charter_chosen_visit"):
+		st["charter_chosen_visit"] = 0
 	if not st.has("visits_completed"):
 		st["visits_completed"] = 0
 	if not st.has("quarry_stock_exported"):
@@ -180,6 +271,8 @@ static func ensure_state(save) -> Dictionary:
 	for dk in ["timber", "fish"]:
 		if not zds.has(dk):
 			zds[dk] = 0
+	if not (st.get("shift_trade_counts") is Dictionary):
+		st["shift_trade_counts"] = {}
 	return st
 
 static func _is_whole(v: Variant) -> bool:
@@ -210,7 +303,8 @@ static func validate_state(raw: Variant, max_clock := -1.0, is_claimed := true) 
 	var allowed_keys := [
 		"discovered", "charted_clock", "beacon_lit", "surveyed_anchors", "beaches_charted",
 		"salvage_claimed", "early_jobs_done", "zones", "harbour_charter_path",
-		"visits_completed", "quarry_stock_exported", "zone_deposits_spent",
+		"charter_chosen_visit", "visits_completed", "quarry_stock_exported",
+		"zone_deposits_spent", "shift_trade_counts",
 	]
 	for k in d:
 		if not (k is String) or not (str(k) in allowed_keys):
@@ -283,17 +377,28 @@ static func validate_state(raw: Variant, max_clock := -1.0, is_claimed := true) 
 	var hcp: Variant = d.get("harbour_charter_path", "undecided")
 	if not (hcp is String) or not (str(hcp) in CHARTER_PATHS):
 		return {"ok": false}
-	if not disc and str(hcp) != "undecided":
+	if (not disc or not is_claimed) and str(hcp) != "undecided":
+		return {"ok": false}
+	if ("charter_first_shipment" in ej_l) and (not is_claimed or str(hcp) == "undecided"):
 		return {"ok": false}
 	if not _is_whole(d.get("visits_completed", 0)) or int(d.get("visits_completed", 0)) < 0 or int(d.get("visits_completed", 0)) > 99999:
 		return {"ok": false}
 	var visits := int(d.get("visits_completed", 0))
 	if not disc and visits > 0:
 		return {"ok": false}
+	var ccv := 0
+	if d.has("charter_chosen_visit"):
+		if not _is_whole(d["charter_chosen_visit"]) or int(d["charter_chosen_visit"]) < 0 or int(d["charter_chosen_visit"]) > 99999:
+			return {"ok": false}
+		ccv = int(d["charter_chosen_visit"])
+		if str(hcp) == "undecided" and ccv > 0:
+			return {"ok": false}
+		if str(hcp) != "undecided" and ccv > visits:
+			return {"ok": false}
 	if not _is_whole(d.get("quarry_stock_exported", 0)) or int(d.get("quarry_stock_exported", 0)) < 0 or int(d.get("quarry_stock_exported", 0)) > 99999:
 		return {"ok": false}
 	var qexp := int(d.get("quarry_stock_exported", 0))
-	if not disc and qexp > 0:
+	if (not disc or not is_claimed) and qexp > 0:
 		return {"ok": false}
 	var clean_zds := {"timber": 0, "fish": 0}
 	if d.has("zone_deposits_spent"):
@@ -309,6 +414,21 @@ static func validate_state(raw: Variant, max_clock := -1.0, is_claimed := true) 
 			if (not disc or not is_claimed) and int(zv2) > 0:
 				return {"ok": false}
 			clean_zds[str(zdk)] = int(zv2)
+	var clean_stc := {}
+	if d.has("shift_trade_counts"):
+		var raw_stc: Variant = d["shift_trade_counts"]
+		if not (raw_stc is Dictionary):
+			return {"ok": false}
+		for tk in (raw_stc as Dictionary):
+			if not (tk is String) or not (str(tk) in TRADE_ORDER_IDS):
+				return {"ok": false}
+			var tv: Variant = (raw_stc as Dictionary)[tk]
+			if not _is_whole(tv) or int(tv) < 0 or int(tv) > 12:
+				return {"ok": false}
+			if (not disc or not is_claimed) and int(tv) > 0:
+				return {"ok": false}
+			if int(tv) > 0:
+				clean_stc[str(tk)] = int(tv)
 
 	return {
 		"ok": true,
@@ -322,9 +442,11 @@ static func validate_state(raw: Variant, max_clock := -1.0, is_claimed := true) 
 			"early_jobs_done": ej_l,
 			"zones": clean_z,
 			"harbour_charter_path": str(hcp),
+			"charter_chosen_visit": ccv,
 			"visits_completed": visits,
 			"quarry_stock_exported": qexp,
 			"zone_deposits_spent": clean_zds,
+			"shift_trade_counts": clean_stc,
 		},
 	}
 
@@ -365,7 +487,8 @@ static func zone_deposit_charges_left(save, dep_id: String) -> int:
 	var st := ensure_state(save)
 	var zds: Dictionary = st["zone_deposits_spent"] as Dictionary
 	var spent := int(zds.get(str(spec["key"]), 0))
-	return maxi(0, int(spec["charges"]) - spent)
+	var bonus := 2 if (is_charter_realized(save) and active_charter_path(save) == "timber_fishery") else 0
+	return maxi(0, mini(16, int(spec["charges"]) + bonus) - spent)
 
 static func consume_zone_deposit_unit(save, dep_id: String) -> String:
 	if save == null or not SOUTH_DEPOSITS.has(dep_id):
@@ -398,6 +521,366 @@ static func restock_shift_deposits(save) -> void:
 	var zds: Dictionary = st["zone_deposits_spent"] as Dictionary
 	zds["timber"] = 0
 	zds["fish"] = 0
+	st["shift_trade_counts"] = {}
+
+# ------------------------------------------------------------------------------------------------
+# LB-4 · Harbour Settlement Stages, Return-Voyage Charter Path & Linked Archipelago Trade Desk
+# ------------------------------------------------------------------------------------------------
+static func harbour_desk_world_pos() -> Vector3:
+	var wp := LanternmouthTerrain.local_to_world(HARBOUR_DESK_LOCAL)
+	return Vector3(wp.x, LanternmouthTerrain.raw_floor_at(wp), wp.z)
+
+static func active_charter_path(save) -> String:
+	if save == null or not (save.lanternmouth_state is Dictionary):
+		return "undecided"
+	return str((save.lanternmouth_state as Dictionary).get("harbour_charter_path", "undecided"))
+
+static func is_charter_realized(save) -> bool:
+	if save == null or not (save.lanternmouth_state is Dictionary):
+		return false
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return false
+	var st: Dictionary = save.lanternmouth_state as Dictionary
+	var cp := str(st.get("harbour_charter_path", "undecided"))
+	if cp == "undecided":
+		return false
+	return int(st.get("visits_completed", 0)) > int(st.get("charter_chosen_visit", 0))
+
+static func is_raid_blockaded(save) -> bool:
+	if save == null or not (save.frontier_state is Dictionary):
+		return false
+	var sets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+	if not sets.has(LanternmouthTerrain.CHUNK_ID):
+		return false
+	return bool((sets[LanternmouthTerrain.CHUNK_ID] as Dictionary).get("raid_blockaded", false))
+
+static func _lm_settlement_level(save) -> int:
+	if save == null or not (save.frontier_state is Dictionary):
+		return 0
+	var sets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+	if not sets.has(LanternmouthTerrain.CHUNK_ID):
+		return 0
+	return clampi(int((sets[LanternmouthTerrain.CHUNK_ID] as Dictionary).get("level", 0)), 0, 3)
+
+static func _lm_frontier_trade_mult(save) -> float:
+	var mults := [1.00, 1.25, 1.50, 1.75]
+	return float(mults[clampi(_lm_settlement_level(save), 0, 3)])
+
+static func _record_lm_frontier_freight(save, tons := 1) -> void:
+	if save == null or tons <= 0 or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return
+	if not (save.frontier_state is Dictionary):
+		return
+	var sets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+	if not sets.has(LanternmouthTerrain.CHUNK_ID) or not (sets[LanternmouthTerrain.CHUNK_ID] is Dictionary):
+		return
+	var rec: Dictionary = sets[LanternmouthTerrain.CHUNK_ID] as Dictionary
+	var cur_sh := maxi(0, int(save.shift_index))
+	var last_sh := int(rec.get("last_served_shift", -1))
+	if last_sh < cur_sh:
+		rec["last_served_shift"] = cur_sh
+		rec["served_shifts"] = mini(cur_sh + 1, int(rec.get("served_shifts", 0)) + 1)
+	rec["freight_tons"] = mini(99999, int(rec.get("freight_tons", 0)) + tons)
+	var served := int(rec.get("served_shifts", 0))
+	var ft := int(rec.get("freight_tons", 0))
+	var cm := int(rec.get("commutes", 0))
+	var lvl := 0
+	if served >= 3 and ft >= 16 and cm >= 6:
+		lvl = 3
+	elif served >= 2 and ft >= 8:
+		lvl = 2
+	elif served >= 1 and ft >= 3:
+		lvl = 1
+	rec["level"] = lvl
+	BayEngineering.sync_frontier_sites(save)
+	rec["vein_charges"] = BayEngineering.deposit_charges_left(save, BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID))
+
+static func harbour_stage(save) -> int:
+	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return 0
+	var st := ensure_state(save)
+	var zdict: Dictionary = st["zones"] as Dictionary
+	var comm_n := 0
+	var total_exp := 0
+	for zid in ZONE_IDS:
+		var zr: Dictionary = zdict.get(zid, {}) as Dictionary
+		if bool(zr.get("commissioned", false)):
+			comm_n += 1
+		total_exp += int(zr.get("exports", 0))
+	var f_rec: Dictionary = {}
+	if save.frontier_state is Dictionary:
+		var sets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+		if sets.has(LanternmouthTerrain.CHUNK_ID):
+			f_rec = sets[LanternmouthTerrain.CHUNK_ID] as Dictionary
+	var ft := int(f_rec.get("freight_tons", 0))
+	var cm := int(f_rec.get("commutes", 0))
+	var sh := int(f_rec.get("served_shifts", 0))
+	var visits := int(st.get("visits_completed", 0))
+	if comm_n >= 3 and (ft >= 14 or total_exp >= 10) and sh >= 2 and (cm >= 3 or is_charter_realized(save) or visits >= 1):
+		return 3
+	if comm_n >= 2 and (ft >= 6 or total_exp >= 4) and sh >= 1:
+		return 2
+	if comm_n >= 1 and (ft >= 1 or total_exp >= 1 or sh >= 1):
+		return 1
+	return 0
+
+static func reconcile_harbour_stage(save) -> bool:
+	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return false
+	var st := ensure_state(save)
+	var zdict: Dictionary = st["zones"] as Dictionary
+	var hstg := harbour_stage(save)
+	var dirty := false
+	for zid in ZONE_IDS:
+		var zr: Dictionary = zdict[zid] as Dictionary
+		var target_s := hstg if bool(zr.get("commissioned", false)) else mini(1, hstg)
+		if bool(zr.get("commissioned", false)):
+			target_s = maxi(1, hstg)
+		elif hstg == 0:
+			target_s = 0
+		if int(zr.get("stage", 0)) != target_s:
+			zr["stage"] = target_s
+			dirty = true
+	return dirty
+
+static func choose_harbour_charter(save, path_id: String, clock := 150.0) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save context."}
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return {"ok": false, "reason": "Claim Lanternmouth Bay before signing a Harbour Charter."}
+	if not (path_id in ["quarry_foundry", "timber_fishery"]):
+		return {"ok": false, "reason": "Unknown Harbour Charter path."}
+	var st := ensure_state(save)
+	st["harbour_charter_path"] = path_id
+	st["charter_chosen_visit"] = int(st.get("visits_completed", 0))
+	var title := "Ochre Ironworks & Quarry Charter" if path_id == "quarry_foundry" else "Cedarstrand Maritime & Fishery Guild Charter"
+	var perk := "+30% Ore/Ingot exports, +1 quarry lot/shift, -25% Coal Coke imports & Western Smelter Annex" if path_id == "quarry_foundry" else "+30% Plank/Fish exports, +2 Cedarstrand/Fishery charges, -25% Silk imports, +1s Skycar fare & Eastern Boatwright Quay"
+	return {
+		"ok": true,
+		"path_id": path_id,
+		"msg": "Signed %s! Depart across the Archipelago (> 1.8 km) and return to see Lantern Basin transformed (%s)." % [title, perk],
+		"radio": {
+			"speaker": "ada" if path_id == "quarry_foundry" else "jack",
+			"loc": "LANTERN BASIN · CHARTER DESK",
+			"line": "%s signed! Fly your cargo out across the Archipelago — when you sail back through The Lantern Narrows, you won't recognize the quay." % title,
+		},
+	}
+
+static func trade_order_limit(save, order_id: String) -> int:
+	if not TRADE_ORDERS.has(order_id):
+		return 0
+	var sp: Dictionary = TRADE_ORDERS[order_id] as Dictionary
+	var lim := int(sp.get("limit", 3))
+	if is_charter_realized(save):
+		var cp := active_charter_path(save)
+		if cp == "quarry_foundry" and bool(sp.get("quarry_export", false)):
+			lim += 1
+		elif cp == "timber_fishery" and order_id in ["export_timber_planks", "export_fish_catch"]:
+			lim += 1
+	return mini(12, lim)
+
+static func trade_order_remaining(save, order_id: String) -> int:
+	if save == null or not TRADE_ORDERS.has(order_id):
+		return 0
+	var st := ensure_state(save)
+	var stc: Dictionary = st.get("shift_trade_counts", {}) as Dictionary
+	return maxi(0, trade_order_limit(save, order_id) - int(stc.get(order_id, 0)))
+
+static func trade_order_price(save, order_id: String) -> int:
+	if not TRADE_ORDERS.has(order_id):
+		return 0
+	var sp: Dictionary = TRADE_ORDERS[order_id] as Dictionary
+	var base := float(int(sp["base_scrip"]))
+	var kind := str(sp["kind"])
+	var realized := is_charter_realized(save)
+	var cp := active_charter_path(save)
+	if kind == "export":
+		base *= _lm_frontier_trade_mult(save)
+		if realized and not str(sp.get("charter_boost", "")).is_empty() and str(sp["charter_boost"]) == cp:
+			base *= (1.20 if order_id == "export_harbour_hardware" else 1.30)
+		return maxi(1, roundi(base))
+	# Import pricing (charter discount on matching strategic shortage!)
+	if realized and not str(sp.get("charter_boost", "")).is_empty() and str(sp["charter_boost"]) == cp:
+		base *= 0.75
+	return maxi(1, roundi(base))
+
+static func _available_local_stock(save, item_id: String) -> int:
+	if save == null:
+		return 0
+	if item_id == "fish_baskets":
+		return int(save.fish_baskets)
+	if item_id == "fuel_drums":
+		return int(save.fuel_drums)
+	BayEngineering.sync_frontier_sites(save)
+	var fsid := BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID)
+	var have := int(BayEngineering.rack_items(save, fsid).get(item_id, 0))
+	for vk in ["craft", "skiff"]:
+		if BayEngineering.is_vehicle_at_site(save, vk, fsid):
+			have += int(save.vehicle_items(vk).get(item_id, 0))
+	return have
+
+static func _debit_local_export(save, item_id: String, qty: int) -> bool:
+	if _available_local_stock(save, item_id) < qty:
+		return false
+	if item_id == "fish_baskets":
+		save.fish_baskets = maxi(0, int(save.fish_baskets) - qty)
+		return true
+	if item_id == "fuel_drums":
+		save.fuel_drums = maxi(0, int(save.fuel_drums) - qty)
+		return true
+	BayEngineering.sync_frontier_sites(save)
+	var fsid := BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID)
+	var rem := qty
+	var rk_have := int(BayEngineering.rack_items(save, fsid).get(item_id, 0))
+	var take_rk := mini(rem, rk_have)
+	if take_rk > 0:
+		if not BayEngineering.debit_rack(save, fsid, {item_id: take_rk}):
+			return false
+		rem -= take_rk
+	for vk in ["craft", "skiff"]:
+		if rem <= 0:
+			break
+		if not BayEngineering.is_vehicle_at_site(save, vk, fsid):
+			continue
+		var v_items: Dictionary = save.vehicle_items(vk)
+		var vh := int(v_items.get(item_id, 0))
+		if vh <= 0:
+			continue
+		var take_v := mini(rem, vh)
+		var ent: Dictionary = (save.vehicle_cargo[vk] as Dictionary).duplicate(true)
+		var items_d: Dictionary = (ent["items"] as Dictionary).duplicate()
+		var left_v := vh - take_v
+		if left_v <= 0:
+			items_d.erase(item_id)
+		else:
+			items_d[item_id] = left_v
+		if items_d.is_empty():
+			save.vehicle_cargo.erase(vk)
+		else:
+			ent["items"] = items_d
+			if ent.get("inbound_items") is Dictionary:
+				var ii: Dictionary = (ent["inbound_items"] as Dictionary).duplicate()
+				if ii.has(item_id):
+					var ki := mini(int(ii[item_id]), left_v)
+					if ki <= 0:
+						ii.erase(item_id)
+					else:
+						ii[item_id] = ki
+				ent["inbound_items"] = ii
+				if ii.is_empty():
+					ent["inbound_hub"] = ""
+			save.vehicle_cargo[vk] = ent
+		save.sync_regional_mirror()
+		rem -= take_v
+	return rem == 0
+
+static func _maybe_settle_charter_job(save, clock: float) -> String:
+	var st := ensure_state(save)
+	if not is_charter_realized(save):
+		return ""
+	var jobs: Array = st["early_jobs_done"]
+	if "charter_first_shipment" in jobs:
+		return ""
+	jobs.append("charter_first_shipment")
+	_award_survey_payout(save, "lb_job_charter_first_shipment", "Lanternmouth Harbour Charter Commission", {"charter_shipment": 1}, CHARTER_FIRST_SHIPMENT_PAY, clock)
+	return " · Charter Commission bonus +%ds!" % CHARTER_FIRST_SHIPMENT_PAY
+
+static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dictionary:
+	if save == null or not TRADE_ORDERS.has(order_id):
+		return {"ok": false, "reason": "Unknown Lanternmouth trade order."}
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return {"ok": false, "reason": "Claim Lanternmouth Bay before trading at the Harbour Desk."}
+	if is_raid_blockaded(save):
+		return {"ok": false, "reason": "Lanternmouth Harbour blockaded by Corsairs — mend with Tier-1 kit or clear raiders first!"}
+	var rem_lim := trade_order_remaining(save, order_id)
+	if rem_lim <= 0:
+		return {"ok": false, "reason": "Shift quota filled for %s — wait for next shift rollover." % str((TRADE_ORDERS[order_id] as Dictionary)["label"])}
+	var sp: Dictionary = TRADE_ORDERS[order_id] as Dictionary
+	var kind := str(sp["kind"])
+	var item := str(sp["item"])
+	var qty := int(sp["qty"])
+	var price := trade_order_price(save, order_id)
+	var st := ensure_state(save)
+	var stc: Dictionary = st["shift_trade_counts"] as Dictionary
+	BayEngineering.sync_frontier_sites(save)
+	var fsid := BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID)
+
+	if kind == "export":
+		if not _debit_local_export(save, item, qty):
+			return {"ok": false, "reason": "Need %d %s in Lanternmouth Staging Rack / docked craft (have %d)." % [qty, item.capitalize().replace("_", " "), _available_local_stock(save, item)]}
+		var op_id := "lm_export:%s:%d" % [order_id, int(save.next_lot_id)]
+		save.next_lot_id = int(save.next_lot_id) + 1
+		save.trade_income += price
+		save.scrip += price
+		save.record_receipt("lanternmouth", str(sp["buyer"]), {item: qty}, price, clock, op_id)
+		save.record_completed_op(op_id, {"ok": true, "gross": price, "hub": "lanternmouth"})
+		stc[order_id] = mini(12, int(stc.get(order_id, 0)) + 1)
+		var zid := str(sp["zone"])
+		var zdict: Dictionary = st["zones"] as Dictionary
+		if zdict.has(zid):
+			(zdict[zid] as Dictionary)["exports"] = mini(99999, int((zdict[zid] as Dictionary).get("exports", 0)) + qty)
+		if bool(sp.get("quarry_export", false)):
+			st["quarry_stock_exported"] = mini(99999, int(st.get("quarry_stock_exported", 0)) + qty)
+		_record_lm_frontier_freight(save, qty)
+		reconcile_harbour_stage(save)
+		var bonus_txt := _maybe_settle_charter_job(save, clock)
+		return {
+			"ok": true,
+			"kind": "export",
+			"order_id": order_id,
+			"gross": price,
+			"msg": "%s settled with %s (+%ds · %d left this shift)%s" % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id), bonus_txt],
+		}
+
+	# Import order: spends real scrip to deliver shortages physically into Lanternmouth's local Staging Rack (or fuel_drums)!
+	if int(save.scrip) < price:
+		return {"ok": false, "reason": "Need %d scrip to %s (have %d)." % [price, str(sp["label"]), int(save.scrip)]}
+	if item == "fuel_drums":
+		if int(save.fuel_drums) + qty > FUEL_DRUM_CAP:
+			return {"ok": false, "reason": "Fuel Drum storage full (%d/%d)." % [int(save.fuel_drums), FUEL_DRUM_CAP]}
+		save.scrip -= price
+		save.fuel_drums = mini(FUEL_DRUM_CAP, int(save.fuel_drums) + qty)
+	else:
+		if not BayEngineering.can_refund_to_rack(save, fsid, {item: qty}):
+			return {"ok": false, "reason": "Lanternmouth Staging Rack full (%d/%d) — clear rack space before importing." % [BayEngineering.rack_total_count(save, fsid), BayEngineering.RACK_CAP]}
+		save.scrip -= price
+		BayEngineering.deposit_crate_to_rack(save, fsid, item, qty)
+	stc[order_id] = mini(12, int(stc.get(order_id, 0)) + 1)
+	return {
+		"ok": true,
+		"kind": "import",
+		"order_id": order_id,
+		"cost": price,
+		"msg": "%s delivered by %s (-%ds · %d left this shift)." % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id)],
+	}
+
+## Called by BaySkyHarbour when a CSS Sovereign Dawn Bulk Charter settles from frontier:chunk_-6_1!
+static func record_bulk_charter_export(save, items: Dictionary, clock := 150.0) -> void:
+	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return
+	var st := ensure_state(save)
+	var zdict: Dictionary = st["zones"] as Dictionary
+	var q_add := 0
+	var s_add := 0
+	var i_add := 0
+	for k in items:
+		var q := maxi(0, int(items[k]))
+		var ks := str(k)
+		if ks in ["volcanic_ore", "ingot_metal", "scrap"]:
+			q_add += q
+		elif ks in ["driftwood", "planks", "rope", "fish_baskets"]:
+			s_add += q
+		else:
+			i_add += q
+	if q_add > 0:
+		st["quarry_stock_exported"] = mini(99999, int(st.get("quarry_stock_exported", 0)) + q_add)
+		(zdict["west_quarry"] as Dictionary)["exports"] = mini(99999, int((zdict["west_quarry"] as Dictionary).get("exports", 0)) + q_add)
+	if s_add > 0:
+		(zdict["south_beaches"] as Dictionary)["exports"] = mini(99999, int((zdict["south_beaches"] as Dictionary).get("exports", 0)) + s_add)
+	if i_add > 0:
+		(zdict["inner_bay"] as Dictionary)["exports"] = mini(99999, int((zdict["inner_bay"] as Dictionary).get("exports", 0)) + i_add)
+	reconcile_harbour_stage(save)
+	_maybe_settle_charter_job(save, clock)
 
 ## Reconciles real commissioned structures & machinery inside Lanternmouth's 4 zones into bay.lanternmouth_state.zones.
 static func reconcile_zone_commissioning(save, bay_builder, power_net = null, freight = null) -> bool:
@@ -454,6 +937,8 @@ static func reconcile_zone_commissioning(save, bay_builder, power_net = null, fr
 			zrec["commissioned"] = true
 			zrec["stage"] = maxi(1, int(zrec.get("stage", 0)))
 			dirty = true
+	if reconcile_harbour_stage(save):
+		dirty = true
 	return dirty
 
 static func is_discovered(save) -> bool:
@@ -479,7 +964,16 @@ static func hud_region_header(world_pos: Vector3, save) -> Dictionary:
 	var b_tag := "LIT" if bool(st["beacon_lit"]) else "DARK"
 	var b_cnt := (st["beaches_charted"] as Array).size()
 	var claimed: bool = save != null and (LanternmouthTerrain.CHUNK_ID in save.frontier_claims)
-	var status_tag := "HARBOUR" if claimed else ("BEACHES %d/3" % b_cnt)
+	var hstg := harbour_stage(save) if claimed else 0
+	var status_tag := ("BEACHES %d/3" % b_cnt)
+	if claimed:
+		if is_raid_blockaded(save):
+			status_tag = "STAGE %d · BLOCKADED" % hstg
+		elif is_charter_realized(save):
+			var c_lbl := "IRONWORKS" if active_charter_path(save) == "quarry_foundry" else "MARITIME GUILD"
+			status_tag = "STAGE %d · %s" % [hstg, c_lbl]
+		else:
+			status_tag = "HARBOUR · STAGE %d" % hstg if hstg > 0 else "HARBOUR"
 	return {
 		"active": true,
 		"title": "LANTERNMOUTH BAY",
@@ -493,9 +987,13 @@ static func map_summary_line(save) -> String:
 		return "Western Frontier: Uncharted Headlands (fly west of First Light to chart)"
 	var b_tag := "LIT" if bool(st["beacon_lit"]) else "DARK"
 	var b_cnt := (st["beaches_charted"] as Array).size()
-	var j_cnt := (st["early_jobs_done"] as Array).size()
+	var j_arr: Array = st["early_jobs_done"] as Array
+	var j_cnt := 0
+	for ej in ["survey_headlands", "relight_watchfire", "chart_three_beaches"]:
+		if ej in j_arr:
+			j_cnt += 1
 	var claimed: bool = save != null and (LanternmouthTerrain.CHUNK_ID in save.frontier_claims)
-	var c_tag := "CLAIMED" if claimed else "WILD"
+	var c_tag := "CLAIMED · STG %d" % harbour_stage(save) if claimed else "WILD"
 	return "Lanternmouth Bay (%s): Beacon %s · Beaches %d/3 · Survey %d/3" % [c_tag, b_tag, b_cnt, j_cnt]
 
 # ------------------------------------------------------------------------------------------------
@@ -508,14 +1006,27 @@ func step(dt: float, clock: float, focus_pos: Vector3, mode: String, save, lm_no
 	var st := ensure_state(save)
 	var d_center := Vector2(focus_pos.x - LanternmouthTerrain.WORLD_CENTER.x, focus_pos.z - LanternmouthTerrain.WORLD_CENTER.z).length()
 
-	# Track departure > 1,800 m for return-voyage counter (used in LB-4/LB-5!)
+	# Track departure > 1,800 m for return-voyage counter & Charter Transformation (LB-4/LB-5!)
 	if bool(st["discovered"]):
 		if d_center > 1800.0:
 			_away_from_lm = true
 		elif _away_from_lm and d_center <= LanternmouthTerrain.SURVEY_RADIUS_M:
 			_away_from_lm = false
+			var was_realized := is_charter_realized(save)
 			st["visits_completed"] = mini(99999, int(st.get("visits_completed", 0)) + 1)
+			reconcile_harbour_stage(save)
 			out["save_dirty"] = true
+			if not was_realized and is_charter_realized(save):
+				var cp_r := active_charter_path(save)
+				var is_qf := (cp_r == "quarry_foundry")
+				var cname := "Ochre Ironworks & Smelter Annex" if is_qf else "Cedarstrand Boatwright & Maritime Guild"
+				(out["events"] as Array[String]).append("Return Voyage: %s has transformed Lantern Basin!" % cname)
+				var r_line := ("Welcome back to Lanternmouth! While you were out across the Archipelago, the %s built out the quay — check the new smelter & trade rates!" % cname) if is_qf else ("Welcome back to Lanternmouth! While you were out across the Archipelago, the %s raised the boatwright shed, drying racks and fishing fleet!" % cname)
+				out["radio"] = {
+					"speaker": "ada" if is_qf else "jack",
+					"loc": "LANTERNMOUTH BAY · RETURN VOYAGE",
+					"line": r_line,
+				}
 
 	# 1) Fog-of-discovery trigger: entering <= 485 m and y < 240 m charts Lanternmouth Bay persistently!
 	if not bool(st["discovered"]) and d_center <= LanternmouthTerrain.SURVEY_RADIUS_M and focus_pos.y < 240.0:
@@ -660,7 +1171,40 @@ func nearest_interactable(pos: Vector3, mode: String, save) -> Dictionary:
 					"verb": "Harvest Fishery (+1 Fish · %d left)" % zone_deposit_charges_left(save, "lanternmouth_fish"),
 					"can_do": int(save.fish_baskets) < FISH_BASKET_CAP,
 				}
+
+		# 5) LB-4 · Lantern Basin Harbour Trade & Charter Desk (opens interactive desk panel once Inner Bay anchor is surveyed!)
+		if "inner_bay" in surv:
+			var dw := harbour_desk_world_pos()
+			var dreach := 6.5 if mode == "foot" else 26.0
+			var dd := pos.distance_to(dw)
+			if dd <= dreach and dd < best_d:
+				var desk_verb := "Lantern Basin Desk (Blockaded)" if is_raid_blockaded(save) else "Harbour Trade & Charter Desk"
+				best_d = dd
+				best = {
+					"kind": "harbour_desk",
+					"id": "open_harbour_desk",
+					"pos": dw,
+					"distance": dd,
+					"verb": desk_verb,
+					"can_do": true,
+				}
 	return best
+
+static func _best_ready_export_order(save) -> String:
+	var best_id := ""
+	var best_pay := -1
+	for oid in TRADE_ORDER_IDS:
+		var sp: Dictionary = TRADE_ORDERS[oid] as Dictionary
+		if str(sp["kind"]) != "export":
+			continue
+		if trade_order_remaining(save, oid) <= 0:
+			continue
+		if _available_local_stock(save, str(sp["item"])) >= int(sp["qty"]):
+			var pay := trade_order_price(save, oid)
+			if pay > best_pay:
+				best_pay = pay
+				best_id = oid
+	return best_id
 
 func interact_f(pos: Vector3, mode: String, save, clock: float, lm_node: Node3D = null) -> Dictionary:
 	var target := nearest_interactable(pos, mode, save)
@@ -753,6 +1297,13 @@ func interact_f(pos: Vector3, mode: String, save, clock: float, lm_node: Node3D 
 			"msg": "Harvested +1 Fish Basket from South Basin Cove Fishery (%d left this shift)." % zone_deposit_charges_left(save, "lanternmouth_fish"),
 		}
 
+	if kind == "harbour_desk":
+		return {
+			"ok": true,
+			"kind": "open_harbour_desk",
+			"msg": "Opened Lantern Basin Harbour Trade & Charter Desk.",
+		}
+
 	return {}
 
 # ------------------------------------------------------------------------------------------------
@@ -778,6 +1329,14 @@ func sync_visuals(save, lm_node: Node3D, clock: float, dt := 0.0, npr = null) ->
 		_shipyard_rotor = null
 		_south_dep_root = null
 		_buoy_light_mat = null
+		_harbour_desk_root = null
+		_harbour_desk_label = null
+		_stage1_root = null
+		_stage2_root = null
+		_stage3_root = null
+		_charter_quarry_root = null
+		_charter_timber_root = null
+		_moored_craft.clear()
 		var mounted_root := _mount_nav_and_salvage_markers(lm_node)
 		if npr != null and mounted_root != null:
 			npr.convert_subtree(mounted_root)
@@ -801,13 +1360,13 @@ func sync_visuals(save, lm_node: Node3D, clock: float, dt := 0.0, npr = null) ->
 	var surv: Array = st["surveyed_anchors"]
 	var zdict: Dictionary = st["zones"] as Dictionary
 	for zid in _anchor_nodes:
+		var is_s := str(zid) in surv
+		var is_cm := bool((zdict.get(zid, {}) as Dictionary).get("commissioned", false))
 		var an := _anchor_nodes[zid] as Node3D
 		if an != null and is_instance_valid(an):
-			an.visible = is_lm_claimed
+			an.visible = is_lm_claimed and not is_cm
 		var am := _anchor_mats.get(zid) as StandardMaterial3D
 		if am != null:
-			var is_s := str(zid) in surv
-			var is_cm := bool((zdict.get(zid, {}) as Dictionary).get("commissioned", false))
 			var acol := Color("#ffd166") if is_cm else (Color("#5ef2c8") if is_s else Color("#e07c4a"))
 			am.albedo_color = acol
 			am.emission = acol
@@ -815,16 +1374,59 @@ func sync_visuals(save, lm_node: Node3D, clock: float, dt := 0.0, npr = null) ->
 
 	var wq_comm := bool((zdict.get("west_quarry", {}) as Dictionary).get("commissioned", false))
 	var ib_comm := bool((zdict.get("inner_bay", {}) as Dictionary).get("commissioned", false))
+	var blockaded := is_raid_blockaded(save)
 	if _quarry_derrick != null and is_instance_valid(_quarry_derrick):
 		_quarry_derrick.visible = is_lm_claimed and (("west_quarry" in surv) or wq_comm)
-		if _quarry_rotor != null and is_instance_valid(_quarry_rotor) and wq_comm and dt > 0.0:
+		if _quarry_rotor != null and is_instance_valid(_quarry_rotor) and wq_comm and not blockaded and dt > 0.0:
 			_quarry_rotor.rotation.x = wrapf(_quarry_rotor.rotation.x + dt * 2.4, -PI, PI)
 	if _shipyard_slip != null and is_instance_valid(_shipyard_slip):
 		_shipyard_slip.visible = is_lm_claimed and ib_comm
-		if _shipyard_rotor != null and is_instance_valid(_shipyard_rotor) and ib_comm and dt > 0.0:
+		if _shipyard_rotor != null and is_instance_valid(_shipyard_rotor) and ib_comm and not blockaded and dt > 0.0:
 			_shipyard_rotor.rotation.x = wrapf(_shipyard_rotor.rotation.x + dt * 2.0, -PI, PI)
 	if _south_dep_root != null and is_instance_valid(_south_dep_root):
 		_south_dep_root.visible = is_lm_claimed
+
+	# LB-4: Visible Settlement Stages (0..3) & Return-Voyage Harbour Charter Transformation!
+	var hstg := harbour_stage(save) if is_lm_claimed else 0
+	var cpath := active_charter_path(save)
+	var crealized := is_charter_realized(save)
+	if _harbour_desk_root != null and is_instance_valid(_harbour_desk_root):
+		_harbour_desk_root.visible = is_lm_claimed
+		if _harbour_desk_label != null and is_instance_valid(_harbour_desk_label):
+			var c_str := "CHARTER: UNDECIDED"
+			if cpath == "quarry_foundry":
+				c_str = "OCHRE IRONWORKS" if crealized else "OCHRE IRONWORKS (RETURN TO BUILD)"
+			elif cpath == "timber_fishery":
+				c_str = "CEDARSTRAND GUILD" if crealized else "CEDARSTRAND GUILD (RETURN TO BUILD)"
+			if blockaded:
+				_harbour_desk_label.text = "LANTERN BASIN DESK · BLOCKADED\nMEND HARBOUR WITH TIER-1 KIT"
+				_harbour_desk_label.modulate = Color("#ff8866")
+			else:
+				_harbour_desk_label.text = "LANTERN BASIN HARBOUR · STAGE %d\n%s · [F] TRADE" % [hstg, c_str]
+				_harbour_desk_label.modulate = Color("#ffe394")
+	if _stage1_root != null and is_instance_valid(_stage1_root):
+		_stage1_root.visible = is_lm_claimed and hstg >= 1
+	if _stage2_root != null and is_instance_valid(_stage2_root):
+		_stage2_root.visible = is_lm_claimed and hstg >= 2
+	if _stage3_root != null and is_instance_valid(_stage3_root):
+		_stage3_root.visible = is_lm_claimed and hstg >= 3
+	if _charter_quarry_root != null and is_instance_valid(_charter_quarry_root):
+		_charter_quarry_root.visible = is_lm_claimed and crealized and cpath == "quarry_foundry"
+	if _charter_timber_root != null and is_instance_valid(_charter_timber_root):
+		_charter_timber_root.visible = is_lm_claimed and crealized and cpath == "timber_fishery"
+
+	# Animate moored visiting craft gently riding sheltered Lantern Basin swell!
+	for mc in _moored_craft:
+		var mnd := mc.get("node") as Node3D
+		if mnd == null or not is_instance_valid(mnd) or not mnd.is_visible_in_tree():
+			continue
+		var bp: Vector3 = mc["base_pos"] as Vector3
+		var ph: float = float(mc["phase"])
+		var wpos := LanternmouthTerrain.local_to_world(bp)
+		var wy := OceanSwell.height_at(Vector2(wpos.x, wpos.z), clock)
+		mnd.position = Vector3(bp.x, bp.y + wy * 0.55, bp.z)
+		mnd.rotation.z = sin(clock * 1.15 + ph) * 0.032
+		mnd.rotation.x = cos(clock * 0.92 + ph * 1.3) * 0.022
 
 	if _buoy_light_mat != null:
 		var pulse := 0.65 + 0.35 * sin(clock * 3.8)
@@ -1107,4 +1709,231 @@ func _mount_nav_and_salvage_markers(lm_node: Node3D) -> Node3D:
 		dlbl.outline_size = 6
 		dlbl.position = Vector3(0.0, 2.35, 0.0)
 		dnode.add_child(dlbl)
+
+	# 5) LB-4 · Harbour Trade & Charter Desk + Stage 1..3 Living Settlement + Return-Voyage Charter Architecture!
+	_mount_living_harbour_layers(root, wood_m, brass_m)
 	return root
+
+func _place_grounded_glb(parent: Node3D, glb_path: String, node_name: String, local_xz: Vector3, yaw := 0.0, sc := Vector3.ONE, y_off := -0.04, hx := 1.6, hz := 1.4) -> Node3D:
+	var inst := LanternmouthTerrain._instantiate_prop_glb(glb_path)
+	if inst == null:
+		return null
+	# Seat at min(center, 4 rotated footprint corners) so ZERO corners hover above sloped sandstone terrain!
+	var min_y := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(local_xz))
+	var cy := cos(yaw)
+	var sy := sin(yaw)
+	for dx in [-hx, hx]:
+		for dz in [-hz, hz]:
+			var cx := local_xz.x + float(dx) * cy + float(dz) * sy
+			var cz := local_xz.z - float(dx) * sy + float(dz) * cy
+			var ch := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(Vector3(cx, 0.0, cz)))
+			min_y = minf(min_y, ch)
+	inst.name = node_name
+	inst.position = Vector3(local_xz.x, min_y + y_off, local_xz.z)
+	inst.rotation.y = yaw
+	inst.scale = sc
+	LanternmouthTerrain._tag_prop_lod(inst, 1800.0)
+	parent.add_child(inst)
+	return inst
+
+func _place_moored_glb(parent: Node3D, glb_path: String, node_name: String, local_pos: Vector3, yaw := 0.0, sc := Vector3.ONE, phase := 0.0) -> Node3D:
+	var inst := LanternmouthTerrain._instantiate_prop_glb(glb_path)
+	if inst == null:
+		return null
+	inst.name = node_name
+	inst.position = local_pos
+	inst.rotation.y = yaw
+	inst.scale = sc
+	LanternmouthTerrain._tag_prop_lod(inst, 1800.0)
+	parent.add_child(inst)
+	_moored_craft.append({"node": inst, "base_pos": local_pos, "base_yaw": yaw, "phase": phase})
+	return inst
+
+func _mount_living_harbour_layers(root: Node3D, wood_m: StandardMaterial3D, brass_m: StandardMaterial3D) -> void:
+	var amber_em := StandardMaterial3D.new()
+	amber_em.albedo_color = Palette.AMBER_GLOW
+	amber_em.emission_enabled = true
+	amber_em.emission = Palette.AMBER_GLOW
+	amber_em.emission_energy_multiplier = 2.4
+	amber_em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var forge_em := StandardMaterial3D.new()
+	forge_em.albedo_color = Color("#ff7b36")
+	forge_em.emission_enabled = true
+	forge_em.emission = Color("#ff6a24")
+	forge_em.emission_energy_multiplier = 2.8
+	forge_em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var guild_em := StandardMaterial3D.new()
+	guild_em.albedo_color = Color("#46d9b4")
+	guild_em.emission_enabled = true
+	guild_em.emission = Color("#46d9b4")
+	guild_em.emission_energy_multiplier = 1.6
+	guild_em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# Harbour Trade & Charter Desk at verified flat shore bench (84.2, 0.98, -122.4; 0 overlaps, spread 0.39 m)
+	_harbour_desk_root = Node3D.new()
+	_harbour_desk_root.name = "LanternmouthHarbourDesk"
+	_harbour_desk_root.visible = false
+	root.add_child(_harbour_desk_root)
+	var desk_gy := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(HARBOUR_DESK_LOCAL))
+	var desk_min_y := desk_gy
+	for ddx in [-1.35, 1.35]:
+		for ddz in [-0.65, 0.65]:
+			desk_min_y = minf(desk_min_y, LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(HARBOUR_DESK_LOCAL + Vector3(float(ddx), 0.0, float(ddz)))))
+	_harbour_desk_root.position = Vector3(HARBOUR_DESK_LOCAL.x, desk_min_y, HARBOUR_DESK_LOCAL.z)
+	var desk_glb := LanternmouthTerrain._instantiate_prop_glb(GLB_CHART_BOARD)
+	if desk_glb != null:
+		desk_glb.name = "HarbourCharterBoardGLB"
+		desk_glb.position = Vector3(0.0, -0.04, 0.0)
+		desk_glb.rotation.y = 0.15
+		LanternmouthTerrain._tag_prop_lod(desk_glb, 1600.0)
+		_harbour_desk_root.add_child(desk_glb)
+	_harbour_desk_label = Label3D.new()
+	_harbour_desk_label.name = "HarbourDeskSign"
+	_harbour_desk_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_harbour_desk_label.font_size = 20
+	_harbour_desk_label.pixel_size = 0.0068
+	_harbour_desk_label.modulate = Color("#ffe394")
+	_harbour_desk_label.outline_modulate = Color("#181512")
+	_harbour_desk_label.outline_size = 6
+	_harbour_desk_label.visibility_range_end = 42.0
+	_harbour_desk_label.position = Vector3(0.0, 3.25, 0.0)
+	_harbour_desk_label.text = "LANTERN BASIN HARBOUR · STAGE 0\nCHARTER: UNDECIDED · [F] TRADE"
+	_harbour_desk_root.add_child(_harbour_desk_label)
+
+	# Stage 1: Commissioned Landing — Dock Lantern Posts & Moored Coastal Supply Skiff!
+	_stage1_root = Node3D.new()
+	_stage1_root.name = "LanternmouthStage1"
+	_stage1_root.visible = false
+	root.add_child(_stage1_root)
+	var post_cyl := CylinderMesh.new()
+	post_cyl.top_radius = 0.07; post_cyl.bottom_radius = 0.10; post_cyl.height = 3.2; post_cyl.radial_segments = 8
+	var globe_m := SphereMesh.new()
+	globe_m.radius = 0.24; globe_m.height = 0.48; globe_m.radial_segments = 8; globe_m.rings = 5
+	for lp_xy in [Vector3(77.0, 0.0, -122.8), Vector3(86.2, 0.0, -122.4), Vector3(91.0, 0.0, -124.2)]:
+		var gy_l := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(lp_xy as Vector3))
+		var lpost := Node3D.new()
+		lpost.position = Vector3((lp_xy as Vector3).x, gy_l - 0.10, (lp_xy as Vector3).z)
+		_stage1_root.add_child(lpost)
+		var pmi := MeshInstance3D.new()
+		pmi.mesh = post_cyl
+		pmi.material_override = wood_m
+		pmi.position = Vector3(0.0, 1.6, 0.0)
+		lpost.add_child(pmi)
+		var gmi := MeshInstance3D.new()
+		gmi.mesh = globe_m
+		gmi.material_override = amber_em
+		gmi.position = Vector3(0.0, 3.25, 0.0)
+		lpost.add_child(gmi)
+	var s1_light := OmniLight3D.new()
+	s1_light.light_color = Palette.AMBER_GLOW
+	s1_light.light_energy = 2.6
+	s1_light.omni_range = 24.0
+	s1_light.position = Vector3(86.0, desk_gy + 3.6, -122.0)
+	_stage1_root.add_child(s1_light)
+	_place_moored_glb(_stage1_root, GLB_SUPPLY_SKIFF, "Stage1_SupplySkiff", Vector3(64.0, 0.12, -112.0), 0.72, Vector3.ONE, 0.4)
+
+	# Stage 2: Working Industrial Harbour — Grounded Market Stall & Arriving Regional Trader Seaplane (Moth)!
+	_stage2_root = Node3D.new()
+	_stage2_root.name = "LanternmouthStage2"
+	_stage2_root.visible = false
+	root.add_child(_stage2_root)
+	_place_grounded_glb(_stage2_root, GLB_TERRACED_STALL, "Stage2_MarketStall", Vector3(79.5, 0.0, -122.2), 0.10, Vector3(0.82, 0.82, 0.82), -0.04, 1.38, 1.03)
+	_place_moored_glb(_stage2_root, GLB_TRADER_MOTH, "Stage2_TraderMothSeaplane", Vector3(56.0, 0.22, -94.0), -0.82, Vector3(1.0, 1.0, 1.0), 1.9)
+
+	# Stage 3: Thriving Industrial Harbour — Two-Story Lantern Basin Tavern, Cove Promenade Arch, Garlands & Freight Tender!
+	_stage3_root = Node3D.new()
+	_stage3_root.name = "LanternmouthStage3"
+	_stage3_root.visible = false
+	root.add_child(_stage3_root)
+	_place_grounded_glb(_stage3_root, GLB_TAVERN_HALL, "Stage3_LanternBasinTavern", HARBOUR_TAVERN_LOCAL, 0.15, Vector3(0.78, 0.78, 0.78), -0.04, 2.28, 2.44)
+	_place_grounded_glb(_stage3_root, GLB_LANTERN_ARCH, "Stage3_PromenadeLanternArch", Vector3(40.0, 0.0, -144.0), 0.15, Vector3(0.72, 0.72, 0.72), -0.04, 1.80, 0.62)
+	_place_moored_glb(_stage3_root, GLB_FREIGHT_BARGE, "Stage3_FreightTenderBarge", Vector3(116.0, 0.16, -112.0), -1.10, Vector3(0.92, 0.92, 0.92), 3.1)
+	var tav_gy := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(HARBOUR_TAVERN_LOCAL))
+	var tav_light := OmniLight3D.new()
+	tav_light.light_color = Color("#ffcb70")
+	tav_light.light_energy = 3.8
+	tav_light.omni_range = 32.0
+	tav_light.position = Vector3(HARBOUR_TAVERN_LOCAL.x, tav_gy + 4.8, HARBOUR_TAVERN_LOCAL.z + 2.5)
+	_stage3_root.add_child(tav_light)
+	# Overhead amber string lantern garland spanning from Lantern Basin Quay up to Tavern Terrace!
+	var g_start := Vector3(84.2, desk_gy + 4.4, -122.4)
+	var g_end := Vector3(HARBOUR_TAVERN_LOCAL.x, tav_gy + 4.6, HARBOUR_TAVERN_LOCAL.z)
+	for gi in 7:
+		var gt := float(gi) / 6.0
+		var gp := g_start.lerp(g_end, gt) - Vector3(0.0, sin(gt * PI) * 0.85, 0.0)
+		var gbulb := MeshInstance3D.new()
+		gbulb.mesh = globe_m
+		gbulb.material_override = amber_em
+		gbulb.position = gp
+		_stage3_root.add_child(gbulb)
+
+	# Return-Voyage Charter A: Ochre Ironworks & Quarry Smelter Annex (visible ONLY on return visit; 0 OBB overlaps, 0 hover!)
+	_charter_quarry_root = Node3D.new()
+	_charter_quarry_root.name = "LanternmouthCharterQuarryFoundry"
+	_charter_quarry_root.visible = false
+	root.add_child(_charter_quarry_root)
+	_place_grounded_glb(_charter_quarry_root, GLB_FOUNDRY, "CharterQuarry_QuaySmelter", CHARTER_QUAY_LOCAL, 0.20, Vector3(0.85, 0.85, 0.85), -0.04, 1.78, 1.53)
+	_place_grounded_glb(_charter_quarry_root, GLB_CHIMNEY, "CharterQuarry_WestSmelterStack", CHARTER_QUARRY_ANNEX_LOCAL, 1.25, Vector3(1.0, 1.0, 1.0), -0.04, 1.26, 1.26)
+	_place_grounded_glb(_charter_quarry_root, GLB_ORE_HOPPER, "CharterQuarry_WestOreHopper", Vector3(44.0, 0.0, -130.5), 1.25, Vector3(0.95, 0.95, 0.95), -0.04, 1.35, 1.55)
+	_place_grounded_glb(_charter_quarry_root, GLB_WAREHOUSE, "CharterQuarry_WestOreWarehouse", Vector3(33.0, 0.0, -143.0), 0.15, Vector3(0.88, 0.88, 0.88), -0.04, 2.40, 2.40)
+	var cq_gy := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(CHARTER_QUAY_LOCAL))
+	var brazier := MeshInstance3D.new()
+	var br_m := SphereMesh.new()
+	br_m.radius = 0.52; br_m.height = 0.72; br_m.radial_segments = 10; br_m.rings = 6
+	brazier.mesh = br_m
+	brazier.material_override = forge_em
+	brazier.position = Vector3(CHARTER_QUAY_LOCAL.x, cq_gy + 2.4, CHARTER_QUAY_LOCAL.z + 1.8)
+	_charter_quarry_root.add_child(brazier)
+	var q_light := OmniLight3D.new()
+	q_light.light_color = Color("#ff7e3a")
+	q_light.light_energy = 3.5
+	q_light.omni_range = 28.0
+	q_light.position = brazier.position + Vector3(0.0, 0.8, 0.0)
+	_charter_quarry_root.add_child(q_light)
+	var q_sign := Label3D.new()
+	q_sign.text = "OCHRE IRONWORKS · QUARRY CHARTER"
+	q_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	q_sign.font_size = 20
+	q_sign.pixel_size = 0.0070
+	q_sign.modulate = Color("#ffb670")
+	q_sign.outline_modulate = Color("#181512")
+	q_sign.outline_size = 6
+	q_sign.visibility_range_end = 42.0
+	q_sign.position = Vector3(CHARTER_QUAY_LOCAL.x, cq_gy + 5.2, CHARTER_QUAY_LOCAL.z)
+	_charter_quarry_root.add_child(q_sign)
+
+	# Return-Voyage Charter B: Cedarstrand Maritime & Fishery Guild (visible ONLY on return visit; 0 OBB overlaps, 0 hover!)
+	_charter_timber_root = Node3D.new()
+	_charter_timber_root.name = "LanternmouthCharterTimberFishery"
+	_charter_timber_root.visible = false
+	root.add_child(_charter_timber_root)
+	_place_grounded_glb(_charter_timber_root, GLB_SAWMILL, "CharterTimber_QuaySawmillYard", CHARTER_QUAY_LOCAL, 0.20, Vector3(0.85, 0.85, 0.85), -0.04, 1.98, 1.63)
+	_place_grounded_glb(_charter_timber_root, GLB_SAWMILL, "CharterTimber_EastBoatwrightShed", CHARTER_TIMBER_ANNEX_LOCAL, -0.55, Vector3(0.85, 0.85, 0.85), -0.04, 1.98, 1.63)
+	_place_grounded_glb(_charter_timber_root, GLB_CANOE_RACK, "CharterTimber_EastCanoeRack", Vector3(104.0, 0.0, -92.0), -0.25, Vector3(0.72, 0.72, 0.72), -0.04, 2.25, 1.55)
+	_place_grounded_glb(_charter_timber_root, GLB_DRYING_FRAME, "CharterTimber_EastDryingFrame", Vector3(112.0, 0.0, -88.2), -0.55, Vector3(0.68, 0.68, 0.68), -0.04, 2.90, 0.85)
+	_place_moored_glb(_charter_timber_root, GLB_FISH_BOAT, "CharterTimber_FishingDoryA", Vector3(92.0, 0.14, -108.0), -0.45, Vector3.ONE, 2.4)
+	_place_moored_glb(_charter_timber_root, GLB_SUPPLY_SKIFF, "CharterTimber_FishingDoryB", Vector3(104.0, 0.14, -105.0), -0.75, Vector3.ONE, 4.1)
+	var t_beacon := MeshInstance3D.new()
+	t_beacon.mesh = globe_m
+	t_beacon.material_override = guild_em
+	t_beacon.position = Vector3(CHARTER_QUAY_LOCAL.x, cq_gy + 3.4, CHARTER_QUAY_LOCAL.z + 1.4)
+	_charter_timber_root.add_child(t_beacon)
+	var t_light := OmniLight3D.new()
+	t_light.light_color = Color("#58f0c8")
+	t_light.light_energy = 3.2
+	t_light.omni_range = 26.0
+	t_light.position = t_beacon.position + Vector3(0.0, 0.6, 0.0)
+	_charter_timber_root.add_child(t_light)
+	var t_sign := Label3D.new()
+	t_sign.text = "CEDARSTRAND GUILD · MARITIME CHARTER"
+	t_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	t_sign.font_size = 20
+	t_sign.pixel_size = 0.0070
+	t_sign.modulate = Color("#88f4d4")
+	t_sign.outline_modulate = Color("#181512")
+	t_sign.visibility_range_end = 42.0
+	t_sign.outline_size = 6
+	t_sign.position = Vector3(CHARTER_QUAY_LOCAL.x, cq_gy + 5.2, CHARTER_QUAY_LOCAL.z)
+	_charter_timber_root.add_child(t_sign)

@@ -20,6 +20,7 @@ const Region = preload("res://game/region.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
 const APPROACH_DURATION := 3.5
 const WORKSHOP_CYCLE_S := 2.0
@@ -789,7 +790,13 @@ func charter_payout(save, buyer_id := "") -> int:
 				if sets.has(fcid):
 					lvl = clampi(int((sets[fcid] as Dictionary).get("level", 0)), 0, 3)
 			base *= FrontierContent.frontier_trade_multiplier(lvl)
-	return roundi(base)
+			if fcid == LanternmouthTerrain.CHUNK_ID and LanternmouthController.is_charter_realized(save):
+				var ch_p := LanternmouthController.active_charter_path(save)
+				if ch_p == "quarry_foundry" and bid in ["kiln_syndicate", "orlov_factor"]:
+					base *= 1.15
+				elif ch_p == "timber_fishery" and bid == "bellwater_factor":
+					base *= 1.15
+	return mini(roundi(base), int(buyer_spec(bid).get("shift_budget", 200)))
 
 func apply_refits(save, fortress) -> void:
 	if save == null or fortress == null:
@@ -1538,6 +1545,8 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 						FrontierContent.record_frontier_freight(save, f_cid, maxi(2, g_tons))
 						var f_st := FrontierContent.ensure_save_state(save)
 						f_st["frontier_charters_completed"] = mini(99999, int(f_st.get("frontier_charters_completed", 0)) + 1)
+						if f_cid == LanternmouthTerrain.CHUNK_ID:
+							LanternmouthController.record_bulk_charter_export(save, items, clock)
 					else:
 						var g_dist := "orlov" if bid == "orlov_factor" else ("kiln" if bid == "kiln_syndicate" else "bellwater")
 						BayArchipelagoGrowth.record_freight(save, g_dist, maxi(2, g_tons))
