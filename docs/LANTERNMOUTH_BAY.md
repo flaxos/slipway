@@ -1,6 +1,6 @@
 # Slipway & Spire — Lanternmouth Bay (Frontier Harbour Expansion)
 
-**Direction & Scope (30 December 2026):** Stacked cleanly atop the completed **Frontier Mechanical Expansion** (`feat/frontier-mechanical-expansion`, `59b6b3f`, PR #42 — Sprints `FM-1`–`FM-4`, `60/60` suites green) and **Mechanical Archipelago** (`5277c6c`, PR #41 — `MA-1`–`MA-7`). Integrates **Lanternmouth Bay** as Slipway & Spire's first major handcrafted, relief-derived, player-developable Frontier industrial harbour — NOT another generic procedural island.
+**Direction & Status (30 December 2026 — Sprints `LB-1`–`LB-5` COMPLETE, PR #43, `65/65` suites green):** Stacked cleanly atop the completed **Frontier Mechanical Expansion** (`feat/frontier-mechanical-expansion`, `59b6b3f`, PR #42 — Sprints `FM-1`–`FM-4`, `60/60` suites green) and **Mechanical Archipelago** (`5277c6c`, PR #41 — `MA-1`–`MA-7`). Integrates **Lanternmouth Bay** as Slipway & Spire's first major handcrafted, relief-derived, player-developable Frontier industrial harbour — NOT another generic procedural island.
 
 > **Core Anti-Demo & Provenance Rules:**
 > 1. **Zero competing abstractions:** Lanternmouth Bay plugs directly into the existing `ProcgenFrontier`, `FrontierContent`, `BayEngineering`, `BayBuilder`, `BayPower`, `BayIndustry`, `BayLogistics`, `BayFreight`, `BaySkycars`, `BayNavGraph`, `BayVisitors`, `BaySkyHarbour`, `BayRaids`, `BayAmbience`, `BayMapPanel`, `PilotWalk`, `ShoreContact`, and `BaySave` pipelines.
@@ -78,7 +78,7 @@ The raw isolated relief mesh (`435,524` tris, `50.2 MB`) is too heavy for stream
 
 ## 4. Executable 5-Sprint Roadmap (`LB-1` → `LB-5`)
 
-### Sprint `LB-1` · Terrain, Scale & Visual Identity
+### Sprint `LB-1` · Terrain, Scale & Visual Identity — COMPLETE (Round 2 Audit GO)
 - **Prerequisite:** `FM-4` (`59b6b3f`, PR #42).
 - **Deliverables:**
   - Scripted Blender multi-LOD export (`art/lanternmouth/build_lanternmouth.py`, `art/lanternmouth/build_lanternmouth_props.py`), `game/lanternmouth/surface.bin`, `lanternmouth_lod{0,1,2}.glb`, `lanternmouth_foliage.glb`, `lb_watchfire_beacon.glb`, `lb_derelict_jetty_cairn.glb`, `lb_coastal_gum_cluster.glb` logged in `docs/ASSET_LICENCES.md`.
@@ -87,7 +87,7 @@ The raw isolated relief mesh (`435,524` tris, `50.2 MB`) is too heavy for stream
   - Full `BayMain`, `PilotWalk`, `ShoreContact` wiring: `_walk_floor_query` (`-1000.0` sentinel + walkable slope clamp), `_beach_wade_floor`, `_surface_name_at`, `[E]` disembark/board on all 3 beaches & Inner Bay shore, zero headland clipping / floating terrain / invisible walls.
 - **Test Gate (`tests/lb1_lanternmouth_terrain_scale_test.gd`):** Heightfield vs physics raycast parity (`< 0.03 m`) across all 3 beaches + cliffs + Inner Bay, swim -> wade -> walk -> climb-slope-block -> reboard loop on North/West/South beaches, seaplane splashdown & open eastern entrance flight clearance (`0` false contacts), day/dusk/night & squall shader checks, RTX 3060 High & Low GPU benchmark (`< 8.3 ms`), unmodified `1280×720` cockpit/walking/clifftop/dusk captures (visually compared with source prototype layout), `procgen_frontier_test` & `shore_traversal_and_clipping_test` green, Independent Audit `GO`.
 
-### Sprint `LB-2` · Discovery & Travel
+### Sprint `LB-2` · Discovery & Travel — COMPLETE (Round 2 Audit GO)
 - **Prerequisite:** `LB-1`.
 - **Deliverables:**
   - Register `chunk_-6_1` as fixed handcrafted Lanternmouth Bay inside `ProcgenFrontier.describe_chunk` / `_load_chunk` / `crown_surface`, zero duplicate islands, zero procedural overlaps, open eastern sea corridor preserved, fast chunk streaming.
@@ -96,7 +96,7 @@ The raw isolated relief mesh (`435,524` tris, `50.2 MB`) is too heavy for stream
   - Early exploration & survey jobs accessible before full harbour claiming: **Survey the Headlands** (chart Lanternmouth from the air), **Relight Watchfire Beacon** (climb/land at Watchfire Head and light the sweeping beacon with local/hauled scrap+fuel), **Chart the Three Beaches & Coastal Salvage** (visit Galewatch Strand, Saltcreek Strand, Cedarstrand Cove, salvage finite derelict crates, reconciled `trade_receipts` under `hub_id = "lanternmouth"`).
 - **Test Gate (`tests/lb2_lanternmouth_discovery_travel_test.gd`):** Seamless flight from First Light Bay west across the Storm Wall into The Lantern Narrows (`0` contacts), pre-discovery fog -> live discovery event -> persistent `[M]` Map icon & compass pin across cold reload + chunk eviction/re-entry, all 3 early survey/salvage jobs with non-duplicate payouts & conservation, legacy Phase IV/`MA-7`/`FM-4` save migrations & malformed `lanternmouth_state` rejections, High & Low `1280×720` captures, Audit `GO`.
 
-### Sprint `LB-3` · Establish the Harbour
+### Sprint `LB-3` · Establish the Harbour — COMPLETE (Round 2 Audit GO)
 - **Prerequisite:** `LB-2`.
 - **Deliverables:**
   - Claim Lanternmouth Bay via existing Frontier progression (`frontier_unlocked == true`, `[F]` at Lantern Basin, registering `"frontier:chunk_-6_1"` in `BayEngineering` with `site_radius = 460.0` covering all 4 zones and multi-point beach/wharf unloading).
@@ -108,7 +108,7 @@ The raw isolated relief mesh (`435,524` tris, `50.2 MB`) is too heavy for stream
     - **South Beaches (*Cedarstrand Cove*):** Coastal timber & fishing landing deposits (`remote:lanternmouth_timber`, `remote:lanternmouth_fish`).
 - **Test Gate (`tests/lb3_lanternmouth_harbour_establishment_test.gd`):** Progression claim gate, survey all 4 zone anchors, zero-home-teleport staging refusal -> real Albatross/Skiff cargo hauls -> build across all 4 zones with slope raycast cursor -> commission Inner Bay dock + repair shelter, North Cliffs `+25%` windmill, West Quarry Funicular + Heavy Cableway, South Beaches timber/fish landing -> dry-sand waterwheel refusal -> chunk eviction/re-entry & cold reload -> High & Low `1280×720` captures -> Audit `GO`.
 
-### Sprint `LB-4` · A Living Industrial Settlement
+### Sprint `LB-4` · A Living Industrial Settlement — COMPLETE (Round 2 Audit GO)
 - **Prerequisite:** `LB-3`.
 - **Deliverables:**
   - Link Lanternmouth production & Archipelago demand: Quarry stone/ore, Cedarstrand timber & fish, and Lantern Basin refined metal/fittings/cables export meaningfully to First Light, Kiln Bay, Port Orlov, and Far Lantern while importing Lanternmouth shortages (coal coke, silk, fuel drums) via real vessel manifests, AI supply routes, and `CSS Sovereign Dawn` Bulk Charters (`hub_id = "lanternmouth"` / `"sky_harbour"`).
@@ -118,7 +118,7 @@ The raw isolated relief mesh (`435,524` tris, `50.2 MB`) is too heavy for stream
   - Recoverable operational tradeoffs: Galewatch calm/squall power drops, quarry/foundry shortages, output rack backpressure, Corsair raid stakes & local Tier-1 repairs.
 - **Test Gate (`tests/lb4_lanternmouth_living_settlement_test.gd`):** Linked archipelago export/import custody, staffed/powered/supplied machinery gating, Lanternmouth Passenger Skycar commissioning & real Pioneer commuting, Stage 0 -> Stage 3 visual & economic progression, return-voyage charter consequence verified on revisit after `> 1,800 m` departure, weather/power/shortage/raid disruption & recovery, cold reload, High & Low `1280×720` captures, Audit `GO`.
 
-### Sprint `LB-5` · Integrated Campaign, Polish & Release
+### Sprint `LB-5` · Integrated Campaign, Polish & Release — COMPLETE (Round 2 Audit GO)
 - **Prerequisite:** `LB-4`.
 - **Deliverables:**
   - Authoritative end-to-end campaign & comparative suite (`tests/lb5_lanternmouth_campaign_release_test.gd`):

@@ -5329,7 +5329,7 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if not nhc.is_empty():
 				_set_hub_open(true, nhc)
 				return
-		if pressed.has(KEY_F) and lanternmouth != null and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0):
+		if pressed.has(KEY_F) and lanternmouth != null and (sim.wet or (sim.speed < 28.0 and sim.pos.y < 32.0)):
 			_sync_live_vessels_to_save()
 			var lm_c := lanternmouth.interact_f(sim.pos, "craft", save, clock, frontier.get_lanternmouth_node() if frontier != null else null)
 			if not lm_c.is_empty():
@@ -6653,7 +6653,7 @@ func _update_hud(dt: float) -> void:
 	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}
-	elif lanternmouth != null and (sim.wet or sim.speed < 36.0 or sim.pos.y < 52.0) and not lanternmouth.nearest_interactable(sim.pos, "craft", save).is_empty():
+	elif lanternmouth != null and (sim.wet or (sim.speed < 28.0 and sim.pos.y < 32.0)) and not lanternmouth.nearest_interactable(sim.pos, "craft", save).is_empty():
 		var lm_pc := lanternmouth.nearest_interactable(sim.pos, "craft", save)
 		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(lm_pc["verb"])}
 	elif frontier_content != null and not frontier_content.nearest_interactable(sim.pos, 64.0).is_empty():
