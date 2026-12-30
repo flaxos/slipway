@@ -15,6 +15,7 @@ const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const BayFreight = preload("res://game/bay/bay_freight.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 
 const CYCLE_SECONDS := 3.0      ## Reference transit duration (actual duration scales with span length)
 const SOURCE_CADENCE_S := 5.0   ## Discrete crate extraction cadence per connected finite source / tide rack
@@ -237,6 +238,8 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null, 
 		_bay_save = save
 	if sky_harbour != null:
 		_sky_harbour = sky_harbour
+	if _bay_save != null:
+		BayEngineering.sync_frontier_sites(_bay_save)
 	endpoints.clear()
 	if _bollard_root != null:
 		for c in _bollard_root.get_children():
@@ -318,8 +321,10 @@ func refresh_endpoints(bay_node, bay_builder, bay_outposts = null, save = null, 
 	if outp != null and sv != null:
 		for ep in outp.claimed_endpoints(sv):
 			endpoints[str(ep["id"])] = ep
-	# MA-1 · Register Remote Engineering Site finite deposits as live BayLogistics source endpoints!
-	for rs in BayEngineering.REMOTE_SITES:
+	# MA-1 / FM-2 · Register Remote & Claimed Frontier Site finite deposits as live BayLogistics source endpoints!
+	if sv != null:
+		BayEngineering.sync_frontier_sites(sv)
+	for rs in BayEngineering.all_sites():
 		var rsid := str(rs["id"])
 		var dpos := BayEngineering.deposit_world_pos(rsid)
 		var reid := "remote:" + rsid
@@ -529,15 +534,18 @@ func _rebuild_crane_and_pad_visuals() -> void:
 			_crane_visuals[eid] = {"root": croot, "arm": arm, "sling": sling, "crate": cr, "label": lbl}
 		elif str(ep.get("role", "")) == "site":
 			var base_p2: Vector3 = ep["pos"]
+			var proot := Node3D.new()
+			proot.position = base_p2
+			_crane_fx_root.add_child(proot)
 			var arr: Array[MeshInstance3D] = []
 			for pi in PAD_BUFFER_CAP:
 				var pm := MeshInstance3D.new()
 				pm.mesh = _crate_mesh
 				pm.material_override = _crate_mat if (pi % 2 == 0) else _brass_mat
 				pm.scale = Vector3(0.75, 0.72, 0.75)
-				pm.position = base_p2 + Vector3(1.55 + float(pi % 2) * 0.62, 0.24 + float(pi / 2) * 0.44, -0.35 + float(pi / 2) * 0.15)
+				pm.position = Vector3(1.55 + float(pi % 2) * 0.62, 0.24 + float(pi / 2) * 0.44, -0.35 + float(pi / 2) * 0.15)
 				pm.visible = false
-				_crane_fx_root.add_child(pm)
+				proot.add_child(pm)
 				arr.append(pm)
 			_pad_visuals[eid] = arr
 	if _npr != null:
@@ -689,6 +697,7 @@ func reclaim_piece_cargo(piece_id: String, save) -> Dictionary:
 	var reclaimed: Dictionary = {}
 	if save == null:
 		return reclaimed
+	BayEngineering.sync_frontier_sites(save)
 	for eid in ["piece:" + piece_id, "site:" + piece_id]:
 		var rsite := ""
 		if endpoints.has(eid):
@@ -749,6 +758,7 @@ func nearest_held_crane(world_pos: Vector3, reach := 6.2) -> Dictionary:
 func retrieve_suspended_load(crane_eid: String, save) -> Dictionary:
 	if save == null or not crane_states.has(crane_eid):
 		return {"ok": false, "reason": "No crane hook load nearby"}
+	BayEngineering.sync_frontier_sites(save)
 	var cs: Dictionary = crane_states[crane_eid]
 	var sl := str(cs.get("suspended_load", ""))
 	if sl.is_empty():
@@ -824,6 +834,8 @@ func span_seconds(l: Dictionary) -> float:
 	return CYCLE_SECONDS
 
 func sync_stockpiles(save) -> void:
+	if save != null:
+		BayEngineering.sync_frontier_sites(save)
 	_sync_stockpile_visuals(save)
 
 func has_any_link(eid: String) -> bool:
@@ -1114,6 +1126,8 @@ func can_link(id_a: String, id_b: String, save, free_author := false, use_heavy 
 	if not bool(clr2.get("ok", true)):
 		return clr2
 	if not free_author:
+		if save != null:
+			BayEngineering.sync_frontier_sites(save)
 		if use_heavy:
 			var rsite_h := BayEngineering.site_at_pos(endpoints[id_a]["pos"] as Vector3)
 			if rsite_h.is_empty():
@@ -1132,6 +1146,7 @@ func add_link(id_a: String, id_b: String, save, free_author := false, use_heavy 
 		return chk
 	var heavy_site := ""
 	if not free_author and save != null:
+		BayEngineering.sync_frontier_sites(save)
 		if use_heavy:
 			var rsite_h := BayEngineering.site_at_pos(endpoints[id_a]["pos"] as Vector3)
 			if rsite_h.is_empty():
@@ -1282,6 +1297,8 @@ func _refund_removed_link_cargo(l: Dictionary, save, free_author: bool) -> void:
 	BayFreight.prune_commissioned_link(save, str(l.get("id", "")))
 
 func unlink_nearest(world_pos: Vector3, reach: float, save, free_author := false) -> Dictionary:
+	if save != null:
+		BayEngineering.sync_frontier_sites(save)
 	var ep := nearest_endpoint(world_pos, reach)
 	if ep.is_empty():
 		return {"ok": false, "reason": "No rigging endpoint nearby"}
@@ -2655,6 +2672,41 @@ func _deposit_at_depot(res_id: String, depot_ep: Dictionary, save, clock: float)
 	delivered_counts[rname] = int(delivered_counts.get(rname, 0)) + 1
 	last_delivery_text = "+1 %s -> %s" % [rname.capitalize().replace("_", " "), str(depot_ep.get("label", "Depot"))]
 	last_delivery_clock = clock
+
+## FM-2: Hides/restores distant Frontier cableway ropes, trolleys & bollards in sync with ProcgenFrontier.active_chunks!
+func sync_frontier_visual_visibility(frontier_node) -> Dictionary:
+	var total_fl := 0
+	var vis_fl := 0
+	for lid in _link_nodes:
+		var vn: Dictionary = _link_nodes[lid] as Dictionary
+		var p0: Vector3 = vn.get("p0", Vector3.ZERO)
+		var p1: Vector3 = vn.get("p1", Vector3.ZERO)
+		var mid := (p0 + p1) * 0.5
+		if Vector2(mid.x, mid.z).length() < 4000.0:
+			continue
+		total_fl += 1
+		var ckey: Vector2i = ProcgenFrontier.chunk_coord(mid)
+		var want_vis: bool = frontier_node != null and (frontier_node.active_chunks is Dictionary) and bool((frontier_node.active_chunks as Dictionary).has(ckey))
+		var rt: Node3D = vn.get("root") as Node3D
+		if rt != null and is_instance_valid(rt):
+			rt.visible = want_vis
+		if want_vis:
+			vis_fl += 1
+	if _bollard_root != null and is_instance_valid(_bollard_root):
+		for bc in _bollard_root.get_children():
+			if bc is Node3D:
+				var bp: Vector3 = (bc as Node3D).position
+				if Vector2(bp.x, bp.z).length() >= 4000.0:
+					var bkey: Vector2i = ProcgenFrontier.chunk_coord(bp)
+					(bc as Node3D).visible = frontier_node != null and (frontier_node.active_chunks is Dictionary) and bool((frontier_node.active_chunks as Dictionary).has(bkey))
+	if _crane_fx_root != null and is_instance_valid(_crane_fx_root):
+		for cc in _crane_fx_root.get_children():
+			if cc is Node3D:
+				var cp_fx: Vector3 = (cc as Node3D).position
+				if Vector2(cp_fx.x, cp_fx.z).length() >= 4000.0:
+					var ckey_fx: Vector2i = ProcgenFrontier.chunk_coord(cp_fx)
+					(cc as Node3D).visible = frontier_node != null and (frontier_node.active_chunks is Dictionary) and bool((frontier_node.active_chunks as Dictionary).has(ckey_fx))
+	return {"frontier_links": total_fl, "visible_frontier_links": vis_fl}
 
 func hud_summary() -> Dictionary:
 	var active_c := 0

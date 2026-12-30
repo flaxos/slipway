@@ -200,6 +200,7 @@ static func pending_station_items(save, pid: String) -> Dictionary:
 static func on_piece_removed(save, pid: String, pos := Vector3.ZERO) -> void:
 	if save == null or not (save.industry_stations is Dictionary) or not save.industry_stations.has(pid):
 		return
+	BayEngineering.sync_frontier_sites(save)
 	var rsite := BayEngineering.site_at_pos(pos) if pos != Vector3.ZERO else ""
 	var items := pending_station_items(save, pid)
 	for k in items:
@@ -402,6 +403,7 @@ static func _credit_local(save, rsite: String, mat: String, qty: int) -> bool:
 static func load_batch(save, builder, pid: String) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	var rec: Dictionary = builder.find_piece(pid)
 	if rec.is_empty() or str(rec.get("state", "complete")) != "complete":
 		return {"ok": false, "reason": "Station not complete."}
@@ -434,6 +436,7 @@ static func load_batch(save, builder, pid: String) -> Dictionary:
 static func collect_output(save, builder, pid: String) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	var rec: Dictionary = builder.find_piece(pid)
 	if rec.is_empty():
 		return {"ok": false, "reason": "Station not found."}
@@ -469,6 +472,7 @@ static func collect_output(save, builder, pid: String) -> Dictionary:
 static func repair_station(save, builder, pid: String) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	var rec: Dictionary = builder.find_piece(pid)
 	if rec.is_empty():
 		return {"ok": false, "reason": "Station not found."}
@@ -492,6 +496,7 @@ static func repair_station(save, builder, pid: String) -> Dictionary:
 static func cycle_recipe(save, builder, pid: String, target_recipe := "") -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	var rec: Dictionary = builder.find_piece(pid)
 	if rec.is_empty():
 		return {"ok": false, "reason": "Station not found."}
@@ -526,6 +531,7 @@ static func cycle_recipe(save, builder, pid: String, target_recipe := "") -> Dic
 static func interact_piece(save, builder, pid: String) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save context."}
+	BayEngineering.sync_frontier_sites(save)
 	var rec: Dictionary = builder.find_piece(pid)
 	if rec.is_empty() or not is_station_kit(str(rec["kit_id"])):
 		return {"ok": false, "reason": "No industrial station."}
@@ -616,6 +622,7 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 	running_pids.clear()
 	if save == null or builder == null:
 		return
+	BayEngineering.sync_frontier_sites(save)
 	prune_stale_ids(save, builder)
 	var active_stations: Dictionary = {}
 	for p in builder.placed:
@@ -762,6 +769,10 @@ func _sync_station_visual(pid: String, rec: Dictionary, st: Dictionary, running:
 	var vis: Dictionary = _station_visuals.get(pid, {})
 	if vis.is_empty() or vis.get("root") == null or not is_instance_valid(vis["root"]):
 		vis = _build_station_visual(pid, rec)
+	var rec_node: Node3D = rec.get("node") as Node3D
+	var vis_root: Node3D = vis.get("root") as Node3D
+	if vis_root != null and is_instance_valid(vis_root) and rec_node != null and is_instance_valid(rec_node):
+		vis_root.visible = rec_node.visible
 	var rack: Array = st["output_rack"]
 	var crates: Array = vis["crates"]
 	for i in crates.size():
@@ -867,6 +878,26 @@ func _build_station_visual(pid: String, rec: Dictionary) -> Dictionary:
 	var entry := {"root": root, "crates": crates, "crate_mats": crate_mats, "lamp": lamp, "lamp_mat": lmat, "label": lbl}
 	_station_visuals[pid] = entry
 	return entry
+
+## FM-2: Keeps 3D station output racks & status beacons in visibility lockstep with evicted Frontier chunks!
+func sync_visual_visibility(builder) -> Dictionary:
+	var vis_by_pid: Dictionary = {}
+	if builder != null:
+		for p in builder.placed:
+			var nd: Node3D = p.get("node") as Node3D
+			vis_by_pid[str(p["id"])] = (nd != null and is_instance_valid(nd) and nd.visible)
+	var total_v := 0
+	var vis_v := 0
+	for pid in _station_visuals:
+		var v: Dictionary = _station_visuals[pid] as Dictionary
+		var vr: Node3D = v.get("root") as Node3D
+		if vr != null and is_instance_valid(vr):
+			var want_v := bool(vis_by_pid.get(str(pid), true))
+			vr.visible = want_v
+			total_v += 1
+			if want_v:
+				vis_v += 1
+	return {"total_station_visuals": total_v, "visible_station_visuals": vis_v}
 
 func hud_summary(save) -> Dictionary:
 	if save == null or not (save.industry_stations is Dictionary) or (save.industry_stations as Dictionary).is_empty():

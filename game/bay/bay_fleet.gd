@@ -499,11 +499,12 @@ static func free_pilot_ids(save) -> Array[String]:
 	var maint := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
+	var pioneers := BayVisitors.active_pioneer_crew_ids(save)
 	for r_raw in save.residents:
 		if not r_raw is Dictionary:
 			continue
 		var rid := str((r_raw as Dictionary).get("id", ""))
-		if not rid.is_empty() and not flying.has(rid) and not maint.has(rid) and not sky_ops.has(rid) and not sky_pax.has(rid):
+		if not rid.is_empty() and not flying.has(rid) and not maint.has(rid) and not sky_ops.has(rid) and not sky_pax.has(rid) and not pioneers.has(rid):
 			out.append(rid)
 	return out
 
@@ -671,6 +672,7 @@ func dispatch_supply_route(craft_id: String, hub_id: String, save, bay_builder, 
 	var maint_map := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops_map := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pax_map := BayVisitors.active_skycar_passenger_ids(save)
+	var pioneers_map := BayVisitors.active_pioneer_crew_ids(save)
 	var chosen_pilot := pilot_id
 	if not chosen_pilot.is_empty():
 		var found_r := false
@@ -688,6 +690,8 @@ func dispatch_supply_route(craft_id: String, hub_id: String, save, bay_builder, 
 			return {"ok": false, "reason": "%s is operating %s — relieve them at the Skycar Station [Shift+F] before dispatching!" % [resident_name_for(save, chosen_pilot), str((sky_ops_map[chosen_pilot] as Dictionary).get("name", "Skycar"))]}
 		if sky_pax_map.has(chosen_pilot):
 			return {"ok": false, "reason": "%s is currently riding inside a Skycar cabin — wait until disembarked!" % resident_name_for(save, chosen_pilot)}
+		if pioneers_map.has(chosen_pilot):
+			return {"ok": false, "reason": "%s is stationed on a Frontier Hold — cannot fly First Light AI routes!" % resident_name_for(save, chosen_pilot)}
 	else:
 		var free_ps := free_pilot_ids(save)
 		if free_ps.is_empty():
@@ -856,6 +860,9 @@ func relieve_pilot(craft_id: String, new_pilot_id: String, save, bay_builder, vi
 		var sky_pax_r := BayVisitors.active_skycar_passenger_ids(save)
 		if sky_pax_r.has(new_pilot_id):
 			return {"ok": false, "reason": "%s is riding a Skycar cabin — wait until disembarked!" % resident_name_for(save, new_pilot_id)}
+		var pioneers_r := BayVisitors.active_pioneer_crew_ids(save)
+		if pioneers_r.has(new_pilot_id):
+			return {"ok": false, "reason": "%s is stationed on a Frontier Hold — cannot assign as inner-Bay relief pilot!" % resident_name_for(save, new_pilot_id)}
 		rt["relief_pilot_id"] = new_pilot_id
 		rt["pilot_id"] = new_pilot_id
 		(save.hull_states[craft_id] as Dictionary)["last_pilot_id"] = new_pilot_id

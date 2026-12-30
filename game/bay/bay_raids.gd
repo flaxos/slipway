@@ -305,7 +305,8 @@ func _has_crew(save, crew_id: String) -> bool:
 	var maint := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
-	if away.has(crew_id) or maint.has(crew_id) or sky_ops.has(crew_id) or sky_pax.has(crew_id):
+	var pioneers := BayVisitors.active_pioneer_crew_ids(save)
+	if away.has(crew_id) or maint.has(crew_id) or sky_ops.has(crew_id) or sky_pax.has(crew_id) or pioneers.has(crew_id):
 		return false
 	for r in save.residents:
 		if str(r.get("id", "")) == crew_id:
@@ -319,10 +320,11 @@ func _gunner_count(save) -> int:
 	var maint := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
+	var pioneers := BayVisitors.active_pioneer_crew_ids(save)
 	var c := 0
 	for r in save.residents:
 		var rid := str(r.get("id", ""))
-		if away.has(rid) or maint.has(rid) or sky_ops.has(rid) or sky_pax.has(rid):
+		if away.has(rid) or maint.has(rid) or sky_ops.has(rid) or sky_pax.has(rid) or pioneers.has(rid):
 			continue
 		var job := str(r.get("job", ""))
 		if job == "gunner" or (job.is_empty() and rid in ["crew_kip", "crew_ivo", "crew_nadia"]):

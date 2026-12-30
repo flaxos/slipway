@@ -105,6 +105,55 @@ static func restock_shift_frontier(save) -> void:
 		if save.staging_racks is Dictionary and save.staging_racks.has(sid):
 			(save.staging_racks[sid] as Dictionary)["deposit_spent"] = 0
 
+## FM-2 / FM-3: Records real Frontier freight deliveries (funicular / cableway / airship) keeping shift, level & vein charges locked!
+static func record_frontier_freight(save, chunk_id: String, tons := 1) -> void:
+	if save == null or chunk_id.is_empty() or tons <= 0:
+		return
+	var rec := ensure_settlement(save, chunk_id)
+	if rec.is_empty():
+		return
+	var cur_sh := maxi(0, int(save.shift_index))
+	var last_sh := int(rec.get("last_served_shift", -1))
+	if last_sh < cur_sh:
+		rec["last_served_shift"] = cur_sh
+		rec["served_shifts"] = mini(cur_sh + 1, int(rec.get("served_shifts", 0)) + 1)
+	rec["freight_tons"] = mini(99999, int(rec.get("freight_tons", 0)) + tons)
+	rec["level"] = clampi(compute_settlement_level(rec), 0, 3)
+	rec["vein_charges"] = BayEngineering.deposit_charges_left(save, BayEngineering.frontier_site_id(chunk_id))
+
+## FM-2 / FM-3: Records real completed Frontier Skycar commuter crossings keeping shift, level & vein charges locked!
+static func record_frontier_commute(save, chunk_id: String, trips := 1) -> void:
+	if save == null or chunk_id.is_empty() or trips <= 0:
+		return
+	var rec := ensure_settlement(save, chunk_id)
+	if rec.is_empty():
+		return
+	var cur_sh := maxi(0, int(save.shift_index))
+	var last_sh := int(rec.get("last_served_shift", -1))
+	if last_sh < cur_sh:
+		rec["last_served_shift"] = cur_sh
+		rec["served_shifts"] = mini(cur_sh + 1, int(rec.get("served_shifts", 0)) + 1)
+	rec["commutes"] = mini(99999, int(rec.get("commutes", 0)) + trips)
+	rec["level"] = clampi(compute_settlement_level(rec), 0, 3)
+	rec["vein_charges"] = BayEngineering.deposit_charges_left(save, BayEngineering.frontier_site_id(chunk_id))
+
+## FM-2: Registers an existing resident in save.frontier_state.pioneer_crew (unique, never clones).
+static func add_pioneer_crew(save, resident_id: String) -> bool:
+	if save == null or resident_id.is_empty():
+		return false
+	var found := false
+	for r_raw in save.residents:
+		if r_raw is Dictionary and str((r_raw as Dictionary).get("id", "")) == resident_id:
+			found = true
+			break
+	if not found:
+		return false
+	var fs := ensure_save_state(save)
+	var pc: Array = fs["pioneer_crew"]
+	if not (resident_id in pc):
+		pc.append(resident_id)
+	return true
+
 static func _find_rotor_recursive(node: Node, rotor_name: String) -> Node3D:
 	if node == null:
 		return null
@@ -481,6 +530,25 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		dep_lbl.text = "%s\nRig cable [R] or harvest [F]" % str(fspec.get("deposit_label", "Frontier Vein"))
 		dep_holder.add_child(dep_lbl)
 
+		# FM-2: Frontier Crown Ore Chute Hopper GLB (Rotor_HeadSheave) beside Crown Vein + Dock Skycar Shelter GLB!
+		var hopper_rotor: Node3D = null
+		var hopper_glb := KitVisuals.build_hero_prop("fm_frontier_ore_hopper")
+		if hopper_glb != null:
+			hopper_glb.name = "FrontierOreHopperGLB"
+			hopper_glb.position = side_loc * -2.6 + out_dir * 1.4
+			hopper_glb.rotation.y = atan2(out_dir.x, out_dir.z)
+			dep_holder.add_child(hopper_glb)
+			hopper_rotor = _find_rotor_recursive(hopper_glb, "Rotor_HeadSheave")
+		var shelter_holder := Node3D.new()
+		shelter_holder.name = "FrontierSkyShelterHolder"
+		shelter_holder.position = side_loc * 6.8 + out_dir * 4.2
+		shelter_holder.rotation.y = atan2(-out_dir.x, -out_dir.z)
+		shelter_holder.visible = claimed
+		poi_node.add_child(shelter_holder)
+		var shelter_glb := KitVisuals.build_hero_prop("fm_frontier_sky_shelter")
+		if shelter_glb != null:
+			shelter_holder.add_child(shelter_glb)
+
 		# FM-1 Caldera Biome Geothermal Vent Flume GLB (+25% = 90 Tq Waterwheel boost!)
 		var geo_rotor: Node3D = null
 		var geo_pos: Vector3 = fspec.get("geothermal_pos", Vector3.ZERO) if not fspec.is_empty() else Vector3.ZERO
@@ -520,6 +588,8 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		meta["anem_rotor"] = anem_rotor
 		meta["dep_holder"] = dep_holder
 		meta["dep_label"] = dep_lbl
+		meta["hopper_rotor"] = hopper_rotor
+		meta["shelter_holder"] = shelter_holder
 		meta["geo_rotor"] = geo_rotor
 		# Hydrate live crate stacks & labels immediately on chunk stream/re-entry!
 		_refresh_outpost_visuals(meta, _save)
@@ -579,6 +649,8 @@ func _refresh_outpost_visuals(m: Dictionary, save) -> void:
 		(m["survey_holder"] as Node3D).visible = claimed
 	if m.get("dep_holder") != null and is_instance_valid(m["dep_holder"]):
 		(m["dep_holder"] as Node3D).visible = claimed
+	if m.get("shelter_holder") != null and is_instance_valid(m["shelter_holder"]):
+		(m["shelter_holder"] as Node3D).visible = claimed
 	if claimed and save != null:
 		var fsid := str(m.get("site_id", BayEngineering.frontier_site_id(cid)))
 		var items := BayEngineering.rack_items(save, fsid)
@@ -732,6 +804,9 @@ func step(dt: float, clock: float, focus_pos: Vector3, save) -> void:
 			var gr: Variant = m.get("geo_rotor")
 			if gr != null and is_instance_valid(gr):
 				(gr as Node3D).rotation.x += dt * 2.8
+			var hr: Variant = m.get("hopper_rotor")
+			if hr != null and is_instance_valid(hr) and bool(m.get("claimed", false)):
+				(hr as Node3D).rotation.x += dt * 2.1
 
 	if save != null and not save.frontier_claims.is_empty():
 		_convoy_timer += dt

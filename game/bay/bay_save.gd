@@ -64,7 +64,7 @@ const RAFT_PRIORITIES := ["unassigned", "ferry", "tender"]
 const CASTING_STATES := ["floating", "towed", "delivered", "stored_stock"]
 const CAPSTAN_CHARGES_PER_DRUM := 12
 const SHIFT_SECONDS := 360.0
-const WORLD_LIMIT := 12000.0
+const WORLD_LIMIT := 48000.0
 
 var clock := 150.0
 var mode := "foot"          # "foot", "boat", or "craft"
@@ -2865,9 +2865,49 @@ func restore(data: Variant) -> bool:
 			if fsd.has("pioneer_crew"):
 				if not fsd["pioneer_crew"] is Array:
 					return false
+				if not (fsd["pioneer_crew"] as Array).is_empty() and fc_val.is_empty():
+					return false
+				var active_fl_pc: Dictionary = {}
+				for sr_pc in sr_val:
+					if sr_pc is Dictionary and not (str((sr_pc as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
+						var pid_pc := str((sr_pc as Dictionary).get("pilot_id", ""))
+						if not pid_pc.is_empty():
+							active_fl_pc[pid_pc] = true
+				var ev_pc := str(civic_val.get("evening_pilot_id", ""))
+				if not ev_pc.is_empty() and float(civic_val.get("evening_duty_left_s", 0.0)) > 0.0:
+					active_fl_pc[ev_pc] = true
+				var active_mt_pc: Dictionary = {}
+				for hk_pc in hs_hull_val:
+					var hd_pc: Dictionary = hs_hull_val[hk_pc] as Dictionary
+					if bool(hd_pc.get("in_maintenance", false)):
+						var mc_pc := str(hd_pc.get("maint_crew_id", ""))
+						if not mc_pc.is_empty():
+							active_mt_pc[mc_pc] = true
+				var ppos_by_id: Dictionary = {}
+				for p_pc in pieces_val:
+					if p_pc is Dictionary:
+						var p_arr: Array = (p_pc as Dictionary).get("pos", [0.0, 0.0, 0.0]) as Array
+						if p_arr.size() >= 3:
+							ppos_by_id[str((p_pc as Dictionary).get("id", ""))] = Vector2(float(p_arr[0]), float(p_arr[2])).length()
+				var inner_sc_crew: Dictionary = {}
+				for sl_pc in slines_val:
+					if sl_pc is Dictionary:
+						var sl_d: Dictionary = sl_pc as Dictionary
+						var ra_r := float(ppos_by_id.get(str(sl_d.get("station_a_pid", "")), 0.0))
+						var rb_r := float(ppos_by_id.get(str(sl_d.get("station_b_pid", "")), 0.0))
+						if ra_r < 4000.0 and rb_r < 4000.0:
+							var sop := str(sl_d.get("operator_id", ""))
+							if not sop.is_empty():
+								inner_sc_crew[sop] = true
+							for cb_pc in (sl_d.get("cabins", []) as Array):
+								if cb_pc is Dictionary:
+									for px_pc in ((cb_pc as Dictionary).get("passengers", []) as Array):
+										inner_sc_crew[str(px_pc)] = true
 				var seen_pc: Dictionary = {}
 				for raw_pc in (fsd["pioneer_crew"] as Array):
 					if not raw_pc is String or str(raw_pc).is_empty() or seen_pc.has(str(raw_pc)) or not res_ids_all.has(str(raw_pc)):
+						return false
+					if active_fl_pc.has(str(raw_pc)) or active_mt_pc.has(str(raw_pc)) or inner_sc_crew.has(str(raw_pc)):
 						return false
 					seen_pc[str(raw_pc)] = true
 					pcrew_clean.append(str(raw_pc))
