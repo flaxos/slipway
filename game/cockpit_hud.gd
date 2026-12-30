@@ -18,6 +18,7 @@ var region_badge: Label
 var harbour_badge: Label
 var logistics_badge: Label
 var raid_badge: Label
+var save_alert_badge: Label
 var weather_badge: Label
 var scrip_badge: Label
 var cargo_badge: Label
@@ -208,6 +209,13 @@ func _build_top_left() -> void:
 	raid_badge.add_theme_font_size_override("font_size", 11)
 	raid_badge.visible = false
 	stack.add_child(raid_badge)
+
+	save_alert_badge = Label.new()
+	save_alert_badge.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	save_alert_badge.add_theme_color_override("font_color", Color("#ff6f61"))
+	save_alert_badge.add_theme_font_size_override("font_size", 11)
+	save_alert_badge.visible = false
+	stack.add_child(save_alert_badge)
 
 func _build_compass() -> void:
 	compass_panel = PanelContainer.new()
@@ -732,6 +740,20 @@ func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_
 	var meal_bit := "  ·  S%d · %dM/%dF" % [shift_idx, meals, fish_baskets] if (shift_idx > 0 or meals > 0 or fish_baskets > 0) else ""
 	harbour_badge.text = "%s  ·  Crew %d/%d%s%s" % [tier_txt.to_upper(), crew_count, berths, meal_bit, v_bit]
 	harbour_badge.add_theme_color_override("font_color", Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
+
+func update_save_status(save_blocked: bool, save_err := "") -> void:
+	if save_alert_badge == null:
+		return
+	if save_blocked:
+		save_alert_badge.visible = true
+		save_alert_badge.text = "⚠ LOGBOOK READ ERROR · SAVING PAUSED — Press [Esc] to Archive & Recover"
+		save_alert_badge.add_theme_color_override("font_color", Color("#ff6b5e"))
+	elif not save_err.is_empty():
+		save_alert_badge.visible = true
+		save_alert_badge.text = "⚠ SAVE ERROR: %s — Press [Esc] Logbooks" % save_err
+		save_alert_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	else:
+		save_alert_badge.visible = false
 
 func update_raid_hud(summary: Dictionary) -> void:
 	if raid_badge == null:

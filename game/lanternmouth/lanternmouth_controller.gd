@@ -212,6 +212,28 @@ var _charter_timber_root: Node3D = null
 var _moored_craft: Array[Dictionary] = []  ## [{node, base_pos, base_yaw, phase}]
 var _away_from_lm := false
 
+func reset_session_state() -> void:
+	_visual_lm_id = 0
+	_away_from_lm = false
+	_salvage_visuals.clear()
+	_pennant_mats.clear()
+	_anchor_nodes.clear()
+	_anchor_mats.clear()
+	_moored_craft.clear()
+	_quarry_derrick = null
+	_quarry_rotor = null
+	_shipyard_slip = null
+	_shipyard_rotor = null
+	_south_dep_root = null
+	_buoy_light_mat = null
+	_harbour_desk_root = null
+	_harbour_desk_label = null
+	_stage1_root = null
+	_stage2_root = null
+	_stage3_root = null
+	_charter_quarry_root = null
+	_charter_timber_root = null
+
 # ------------------------------------------------------------------------------------------------
 # Canonical Additive Save Schema & Strict Validator (used by BaySave)
 # ------------------------------------------------------------------------------------------------

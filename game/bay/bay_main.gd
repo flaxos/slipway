@@ -67,6 +67,7 @@ const HangarPanel = preload("res://game/bay/hangar_panel.gd")
 const SkyHarbourPanel = preload("res://game/bay/sky_harbour_panel.gd")
 const TimetablePanel = preload("res://game/bay/timetable_panel.gd")
 const BayMapPanel = preload("res://game/bay/bay_map_panel.gd")
+const PauseMenuPanel = preload("res://game/bay/pause_menu_panel.gd")
 const TerrainStampManager = preload("res://game/terrain/terrain_stamp_manager.gd")
 const AuthorStudioPanel = preload("res://game/bay/author_studio_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
@@ -95,6 +96,11 @@ var save_path := BaySave.DEFAULT_PATH
 var no_save := false
 var save_blocked := false
 var load_status := "missing"
+var active_slot := 1
+var use_profile_slots := false
+var _slot_locked_by_caller := false
+var last_saved_msec := -1
+var last_save_error := ""
 var sim = Flight.new()
 var shore: ShoreContact
 var sky_clock = SkyClock.new()
@@ -172,6 +178,8 @@ var _skycar_summary := {}
 var archipelago_growth: BayArchipelagoGrowth
 var _growth_summary := {}
 var map_panel: BayMapPanel
+var pause_panel: PauseMenuPanel
+var pause_open := false
 var visitor_open := false
 var hub_open := false
 var cargo_load_open := false
@@ -286,7 +294,7 @@ func _ready() -> void:
 	shore = ShoreContact.new(get_world_3d())
 	var args := OS.get_cmdline_user_args()
 	no_save = no_save or "--no-save" in args
-	force_low_cli = "--low" in args
+	force_low_cli = force_low_cli or "--low" in args
 	if not no_save:
 		control_settings.load_file(settings_path)
 	if force_low_cli:
@@ -767,8 +775,10 @@ func _swap_craft_visual(craft_id: String) -> void:
 			c.queue_free()
 	propellers.clear()
 	var loaded := BayFleet.load_craft_model(craft_id, propellers)
-	if loaded.get_child_count() > 0:
+	if loaded != null and loaded.get_child_count() > 0:
 		plane.add_child(loaded)
+	elif loaded != null:
+		loaded.free()
 	if propellers.is_empty():
 		box(plane, Vector3(13.4, 0.22, 2.0), Vector3(0, 0.95, -0.12), Palette.SAIL)
 		var hull := box(plane, Vector3(2.2, 1.6, 6.6), Vector3.ZERO, Palette.SAIL)
@@ -834,6 +844,10 @@ func _make_hud() -> void:
 	layer.add_child(map_panel)
 	map_panel.pin_chosen.connect(_on_map_pin_chosen)
 	map_panel.close_requested.connect(func() -> void: _set_map_open(false))
+	pause_panel = PauseMenuPanel.new()
+	layer.add_child(pause_panel)
+	pause_panel.action_chosen.connect(_on_pause_action)
+	pause_panel.close_requested.connect(func() -> void: _set_pause_open(false))
 	studio_panel = AuthorStudioPanel.new()
 	layer.add_child(studio_panel)
 	studio_panel.tab_changed.connect(_on_studio_tab_changed)
@@ -862,10 +876,26 @@ func _make_hud() -> void:
 
 # ------------------------------------------------------------------------------------------------
 func _start_session(args: PackedStringArray) -> void:
+	save_blocked = false
+	_away_from_home = false
+	last_save_error = ""
+	load_status = "missing"
+	lanternmouth.reset_session_state()
+	BayEngineering.clear_dynamic_sites()
+	FirstLightBay.extra_surfaces.clear()
+	FirstLightBay.extra_sockets.clear()
 	if not no_save:
+		if save_path == BaySave.DEFAULT_PATH and not _slot_locked_by_caller:
+			use_profile_slots = true
+			active_slot = BaySave.read_active_slot()
+			save_path = BaySave.slot_path(active_slot)
+		else:
+			active_slot = BaySave.slot_for_path(save_path)
 		load_status = save.load_file(save_path)
 		if load_status == "rejected":
 			save_blocked = true
+		elif load_status == "ok":
+			last_saved_msec = Time.get_ticks_msec()
 	if load_status != "ok":
 		save = BaySave.new()
 		save.clock = 150.0
@@ -2543,6 +2573,27 @@ func step_input(dt: float, input: Dictionary) -> void:
 	for code in pending_ui_keys:
 		pressed[code] = true
 	pending_ui_keys.clear()
+	if _any_modal_open() and audio_cues != null and audio_cues.has_method("set_paused_audio"):
+		audio_cues.set_paused_audio(true)
+	if pause_open:
+		if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+			audio_cues.set_paused_audio(true)
+		if pressed.has(KEY_ESCAPE):
+			_set_pause_open(false)
+			return
+		if pressed.has(KEY_S):
+			_on_pause_action("save_now")
+		elif pressed.has(KEY_B):
+			_on_pause_action("create_backup")
+		elif pressed.has(KEY_R) and save_blocked:
+			_on_pause_action("archive_corrupt")
+		elif pressed.has(KEY_1):
+			_on_pause_action("load_slot:1")
+		elif pressed.has(KEY_2):
+			_on_pause_action("load_slot:2")
+		elif pressed.has(KEY_3):
+			_on_pause_action("load_slot:3")
+		return
 	if pressed.has(KEY_F1) or (settings_open and pressed.has(KEY_ESCAPE)):
 		_set_settings_open(not settings_open)
 		return
@@ -2724,6 +2775,15 @@ func step_input(dt: float, input: Dictionary) -> void:
 		if pressed.has(KEY_0):
 			_on_timetable_action("toggle_peaceful")
 		return
+	if pressed.has(KEY_ESCAPE) and not town_author and not build_mode and not rig_anchor_id.is_empty():
+		rig_anchor_id = ""
+		flash("Cleared cableway anchor.")
+		return
+	if pressed.has(KEY_ESCAPE) and not town_author and not build_mode and rig_anchor_id.is_empty():
+		_set_pause_open(true)
+		return
+	if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+		audio_cues.set_paused_audio(false)
 	if pressed.has(KEY_J) and not build_mode and not town_author:
 		_set_timetable_open(true)
 		return
@@ -2939,7 +2999,7 @@ func _harvest_tide_rack() -> void:
 	_save_now()
 
 func _any_modal_open() -> bool:
-	return settings_open or map_open or workbench_open or visitor_open or hub_open or cargo_load_open or hangar_open or sky_harbour_open or lanternmouth_desk_open or timetable_open
+	return pause_open or settings_open or map_open or workbench_open or visitor_open or hub_open or cargo_load_open or hangar_open or sky_harbour_open or lanternmouth_desk_open or timetable_open
 
 func _reset_build_pointer_state() -> void:
 	_build_orbiting = false
@@ -6142,6 +6202,7 @@ func _update_hud(dt: float) -> void:
 	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary, _freight_summary, _skycar_summary, _growth_summary)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
+	cockpit_hud.update_save_status(save_blocked, last_save_error)
 	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
 	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
 		ControlSettings.key_label(control_settings.key_for("tool_1")),
@@ -6734,17 +6795,317 @@ func capture_state() -> void:
 		logistics.sync_to_save()
 	save.craft = sim.snapshot()
 
-func _save_now() -> void:
+func _save_now() -> bool:
 	autosave_timer = 0.0
 	if no_save or save_blocked:
-		return
+		return false
 	capture_state()
 	var err := save.save_file(save_path)
 	if err != OK:
+		last_save_error = "Disk write error (%d)" % err
 		push_warning("Slipway bay save failed (%d) at %s" % [err, save_path])
+		return false
+	last_save_error = ""
+	last_saved_msec = Time.get_ticks_msec()
+	return true
+
+func _tier_name_lookup() -> Dictionary:
+	return {
+		"derelict_cove": "Tier 0 · Derelict Cove",
+		"fishing_slip": "Tier 1 · Fishing Slip",
+		"seaplane_wharf": "Tier 2 · Seaplane Wharf",
+		"trading_port": "Tier 3 · Trading Port",
+		"sky_harbour": "Tier 5 · Sky Harbour",
+	}
+
+func _sync_pause_panel() -> void:
+	if pause_panel == null:
+		return
+	var age_s := 99999 if last_saved_msec < 0 else maxi(0, int((Time.get_ticks_msec() - last_saved_msec) / 1000))
+	pause_panel.sync_from(
+		active_slot, save_blocked, no_save, age_s,
+		BaySave.inspect_all_slots(), BaySave.list_backups(), _tier_name_lookup()
+	)
+
+func _set_pause_open(opened: bool) -> void:
+	_reset_build_pointer_state()
+	pause_open = opened
+	if pause_panel != null:
+		pause_panel.visible = pause_open
+		if pause_open:
+			_sync_pause_panel()
+	if cockpit_hud != null:
+		cockpit_hud.set_board_open(pause_open)
+	if audio_cues != null:
+		if audio_cues.has_method("set_paused_audio"):
+			audio_cues.set_paused_audio(pause_open)
+		audio_cues.sound("radio_click")
+
+## Performs a 100% isolated live `BayMain` hot-swap into `slot_idx` (or starts a fresh harbour after auto-backing up!).
+func switch_to_slot(slot_idx: int, force_new_harbour := false) -> Node:
+	if no_save:
+		if pause_panel != null:
+			pause_panel.set_status("Session launched with --no-save — disk writes and slot changes are disabled.", Palette.AMBER_GLOW)
+		return self
+	var s_num := clampi(slot_idx, 1, 3)
+	var target_path := BaySave.slot_path(s_num)
+	if not save_blocked:
+		_save_now()
+	if force_new_harbour and FileAccess.file_exists(target_path):
+		var probe := BaySave.new()
+		var st := probe.load_file(target_path)
+		var pres: Dictionary = BaySave.create_backup_snapshot(target_path, "pre-newgame") if st == "ok" else BaySave.archive_corrupt_file(target_path)
+		if not bool(pres.get("ok", false)):
+			if pause_panel != null:
+				pause_panel.set_status("Aborted New Harbour — could not back up existing logbook: %s" % str(pres.get("reason", "I/O error")), Color("#ff7566"))
+			return self
+		if FileAccess.file_exists(target_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(target_path))
+	if use_profile_slots:
+		BaySave.write_active_slot(s_num)
+	return _hot_swap_bay_main(target_path, s_num)
+
+func restore_backup_snapshot(backup_path: String) -> Node:
+	if no_save:
+		if pause_panel != null:
+			pause_panel.set_status("Session launched with --no-save — disk writes and snapshot restores are disabled.", Palette.AMBER_GLOW)
+		return self
+	var probe := BaySave.new()
+	if probe.load_file(backup_path) != "ok":
+		if pause_panel != null:
+			pause_panel.set_status("Backup '%s' failed validation and was rejected." % backup_path.get_file(), Color("#ff7566"))
+		return self
+	if FileAccess.file_exists(save_path):
+		if not save_blocked:
+			_save_now()
+		var pres: Dictionary = BaySave.create_backup_snapshot(save_path, "pre-restore") if not save_blocked else BaySave.archive_corrupt_file(save_path)
+		if not bool(pres.get("ok", false)):
+			if pause_panel != null:
+				pause_panel.set_status("Aborted Restore — could not back up current logbook: %s" % str(pres.get("reason", "I/O error")), Color("#ff7566"))
+			return self
+	var raw := FileAccess.get_file_as_string(backup_path)
+	var tmp := save_path + ".pending"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		if pause_panel != null:
+			pause_panel.set_status("Could not write restored logbook to disk.", Color("#ff7566"))
+		return self
+	f.store_string(raw)
+	f.close()
+	var rerr := DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(save_path))
+	if rerr != OK:
+		if pause_panel != null:
+			pause_panel.set_status("Could not finalize restored logbook (%d)." % rerr, Color("#ff7566"))
+		return self
+	return _hot_swap_bay_main(save_path, active_slot)
+
+func archive_corrupt_and_enable_saving() -> Dictionary:
+	if no_save:
+		return {"ok": false, "reason": "Session launched with --no-save — disk writes disabled."}
+	if not save_blocked:
+		return {"ok": false, "reason": "Logbook is already healthy."}
+	var ares := BaySave.archive_corrupt_file(save_path)
+	if not bool(ares.get("ok", false)):
+		return ares
+	save_blocked = false
+	load_status = "ok"
+	var saved_ok := _save_now()
+	if cockpit_hud != null:
+		cockpit_hud.update_save_status(save_blocked, last_save_error)
+	return {
+		"ok": saved_ok,
+		"archive_path": str(ares.get("archive_path", "")),
+		"archive_name": str(ares.get("archive_name", "")),
+		"reason": "" if saved_ok else "Archived corrupt file, but new save write failed.",
+	}
+
+func _hot_swap_bay_main(target_path: String, s_num: int) -> Node:
+	var parent_n := get_parent()
+	if parent_n == null:
+		return self
+	if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+		audio_cues.set_paused_audio(false)
+	var packed := load("res://game/bay/bay_main.tscn") as PackedScene
+	var fresh := packed.instantiate()
+	fresh.save_path = target_path
+	fresh.active_slot = s_num
+	fresh.use_profile_slots = use_profile_slots
+	fresh._slot_locked_by_caller = true
+	fresh.no_save = no_save
+	fresh.force_low_cli = force_low_cli
+	fresh.process_mode = process_mode
+	parent_n.remove_child(self)
+	parent_n.add_child(fresh)
+	queue_free()
+	return fresh
+
+func _on_pause_action(action_id: String) -> void:
+	if action_id == "save_now":
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes disabled.", Palette.AMBER_GLOW)
+		elif save_blocked:
+			pause_panel.set_status("Saving blocked to protect corrupt logbook — click 'Archive Corrupt Logbook' first.", Color("#ff7566"))
+		elif _save_now():
+			_sync_pause_panel()
+			pause_panel.set_status("Saved Harbour Logbook cleanly to Slot %d (%s)." % [active_slot, save_path.get_file()], Palette.VERDIGRIS)
+			audio_cues.sound("gate_chime")
+		else:
+			pause_panel.set_status("Save failed: %s" % last_save_error, Color("#ff7566"))
+		return
+	if action_id == "create_backup":
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and snapshots disabled.", Palette.AMBER_GLOW)
+			return
+		if save_blocked:
+			pause_panel.set_status("Snapshots blocked while logbook is corrupt — click 'Archive Corrupt Logbook' [R] first.", Color("#ff7566"))
+			return
+		_save_now()
+		var bres := BaySave.create_backup_snapshot(save_path, "manual")
+		_sync_pause_panel()
+		if bool(bres.get("ok", false)):
+			pause_panel.set_status("Created backup snapshot '%s'." % str(bres.get("name", "")), Palette.VERDIGRIS)
+			audio_cues.sound("gate_chime")
+		else:
+			pause_panel.set_status(str(bres.get("reason", "Backup failed.")), Color("#ff7566"))
+		return
+	if action_id == "archive_corrupt":
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes disabled.", Palette.AMBER_GLOW)
+			return
+		var ares := archive_corrupt_and_enable_saving()
+		_sync_pause_panel()
+		if bool(ares.get("ok", false)):
+			pause_panel.set_status("Archived corrupt logbook to '%s' — saving is now active!" % str(ares.get("archive_name", "")), Palette.VERDIGRIS)
+			audio_cues.sound("gate_chime")
+		else:
+			pause_panel.set_status(str(ares.get("reason", "Archive failed.")), Color("#ff7566"))
+		return
+	if action_id.begins_with("load_slot:"):
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and slot changes are disabled.", Palette.AMBER_GLOW)
+			return
+		var s_num := int(action_id.trim_prefix("load_slot:"))
+		if s_num == active_slot:
+			var cur_msg := "Slot %d is active but corrupt — press [R] to archive & recover." % s_num if save_blocked else "Slot %d is already your active harbour logbook." % s_num
+			pause_panel.set_status(cur_msg, Color("#ff7566") if save_blocked else Palette.BRASS_BRIGHT)
+			return
+		if save_path in BaySave.SLOT_PATHS.values():
+			use_profile_slots = true
+		switch_to_slot(s_num, false)
+		return
+	if action_id.begins_with("new_slot:"):
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and slot changes are disabled.", Palette.AMBER_GLOW)
+			return
+		var s_new := int(action_id.trim_prefix("new_slot:"))
+		if save_path in BaySave.SLOT_PATHS.values():
+			use_profile_slots = true
+		switch_to_slot(s_new, true)
+		return
+	if action_id.begins_with("restore_backup:"):
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and snapshot restores are disabled.", Palette.AMBER_GLOW)
+			return
+		var bp := action_id.trim_prefix("restore_backup:")
+		restore_backup_snapshot(bp)
+		return
+	if action_id == "save_and_quit":
+		_save_now()
+		_stop_all_audio_recursive(self)
+		clear_engine_exit_caches()
+		get_tree().quit(0)
+		return
+	if action_id.begins_with("open:"):
+		var target := action_id.trim_prefix("open:")
+		match target:
+			"map":
+				_set_pause_open(false)
+				_set_map_open(true)
+			"visitors":
+				var in_home_v := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+				if mode != "foot" or not in_home_v:
+					pause_panel.set_status("Step ashore at First Light Wharf to open the home Visitors & Crew Board [T].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_visitor_open(true)
+			"timetable":
+				_set_pause_open(false)
+				_set_timetable_open(true)
+			"fleet":
+				var at_fl_h := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+				var has_h := bay_builder != null and bay_builder.count_with_tag("hangar") >= 1
+				if mode != "foot" or not at_fl_h or not has_h:
+					pause_panel.set_status("Build a Hangar Slip and stand ashore at First Light Bay to open Fleet Hangar [G].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_hangar_open(true)
+			"sky":
+				if not _can_open_sky_harbour():
+					pause_panel.set_status("Approach an Airship Mooring Mast or step aboard CSS Sovereign Dawn to open Sky Harbour [K].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_sky_harbour_open(true)
+			"cargo":
+				var lv := _loading_edge_vehicle()
+				if lv.is_empty():
+					pause_panel.set_status("Moor Skiff or Seaplane at First Light Wharf Loading Edge to pack export parcels [L].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_cargo_load_open(true, lv)
+			"build":
+				if mode != "foot":
+					pause_panel.set_status("Step ashore on foot to enter Build Kit Mode [B].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					set_build_mode(true)
+			"settings":
+				_set_pause_open(false)
+				_set_settings_open(true)
+		if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+			audio_cues.set_paused_audio(_any_modal_open())
+
+static func _stop_all_audio_recursive(n: Node) -> void:
+	if n is AudioStreamPlayer:
+		var p := n as AudioStreamPlayer
+		p.stream_paused = false
+		p.stop()
+		p.stream = null
+	elif n is AudioStreamPlayer3D:
+		var p3 := n as AudioStreamPlayer3D
+		p3.stream_paused = false
+		p3.stop()
+		p3.stream = null
+	for c in n.get_children():
+		_stop_all_audio_recursive(c)
+
+func _exit_tree() -> void:
+	_stop_all_audio_recursive(self)
+	if pilot_walk != null:
+		pilot_walk.floor_query = Callable()
+		pilot_walk.zip_on_finish = Callable()
+	if frontier != null:
+		frontier.set_poi_builder(Callable())
+	if shore != null:
+		shore.world = null
+
+static func clear_engine_exit_caches() -> void:
+	var ArchClass = preload("res://game/terrain/archipelago.gd")
+	var UiCraftClass = preload("res://game/ui_craft.gd")
+	ArchClass.clear_static_caches()
+	LanternmouthTerrain.clear_static_caches()
+	KitVisuals.clear_static_caches()
+	KitCatalog.clear_static_caches()
+	UiCraftClass.clear_static_caches()
+	BayVisitors.clear_static_caches()
+	BayFleet.clear_static_caches()
+	BayEngineering.clear_dynamic_sites()
+	FirstLightBay.extra_surfaces.clear()
+	FirstLightBay.extra_sockets.clear()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_save_now()
+		_stop_all_audio_recursive(self)
+		clear_engine_exit_caches()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_build_pointer_state()

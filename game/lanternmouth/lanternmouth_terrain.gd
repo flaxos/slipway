@@ -644,3 +644,10 @@ func sync_atmosphere(day: float, gold: float, twi: float, squall: float, haze_co
 		if bm != null:
 			var beam_int := clampf(lerpf(0.86, 0.24, day) + gold * 0.16 + twi * 0.18 + squall * 0.14, 0.20, 1.15)
 			bm.set_shader_parameter("intensity", beam_int)
+
+static func clear_static_caches() -> void:
+	_cached_heightmap = null
+	_cached_meshes.clear()
+	_cached_prop_scenes.clear()
+	_shared_cliff_mat = null
+	_shared_foliage_mat = null

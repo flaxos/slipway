@@ -2903,3 +2903,7 @@ func near_visitor_or_desk(foot_pos: Vector3, bay_builder) -> bool:
 				if absf(p.y - foot_pos.y) <= 2.6 and Vector2(p.x - foot_pos.x, p.z - foot_pos.z).length() <= 5.2:
 					return true
 	return false
+
+static func clear_static_caches() -> void:
+	_aviator_tmpl = null
+	_aviator_checked = false

@@ -602,3 +602,10 @@ static func _hydrate_hero_materials(node: Node, hero_slots: Dictionary) -> void:
 static func update_ghost_tint(ghost: Node3D, valid: bool) -> void:
 	if ghost != null:
 		_apply_ghost_recursive(ghost, ghost_material(valid))
+
+static func clear_static_caches() -> void:
+	_atlas_tex = null
+	_atlas_checked = false
+	_tex_cache.clear()
+	_hero_templates.clear()
+	_mats.clear()

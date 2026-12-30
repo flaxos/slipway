@@ -25,6 +25,9 @@ const VEHICLE_CARGO_CAP := 8
 ## FM-1: Dynamically registered claimed Frontier Island engineering sites ("frontier:chunk_<cx>_<cz>" -> spec)
 static var _dynamic_sites: Dictionary = {}
 
+static func clear_dynamic_sites() -> void:
+	_dynamic_sites.clear()
+
 const REMOTE_SITES := [
 	{
 		"id": "site_fl_north_headland",

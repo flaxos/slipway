@@ -919,3 +919,6 @@ static func register_extra_specs(extra: Array[Dictionary]) -> void:
 	for sp in extra:
 		var kp: Resource = KitPiece.create(sp)
 		_cache[kp.id] = kp
+
+static func clear_static_caches() -> void:
+	_cache.clear()

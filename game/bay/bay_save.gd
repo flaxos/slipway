@@ -22,6 +22,14 @@ const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_con
 const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
+const PROFILE_PATH := "user://slipway-profile-v1.json"
+const BACKUP_DIR := "user://backups"
+const MAX_BACKUPS := 12
+const SLOT_PATHS := {
+	1: "user://slipway-bay-v1.json",
+	2: "user://slipway-bay-slot2-v1.json",
+	3: "user://slipway-bay-slot3-v1.json",
+}
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
 const BASE_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
 const MA3_RESOURCES := ["hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
@@ -3141,3 +3149,168 @@ func save_file(path := DEFAULT_PATH) -> Error:
 	f.store_string(JSON.stringify(payload, "\t"))
 	f.close()
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+
+# ------------------------------------------------------------------------------------------------
+# Multi-Slot Harbour Logbook, Profile Index, Snapshot Backups & Corrupt-Save Archiving (Sprint MP-1)
+# ------------------------------------------------------------------------------------------------
+static func slot_path(slot_idx: int) -> String:
+	return str(SLOT_PATHS.get(clampi(slot_idx, 1, 3), DEFAULT_PATH))
+
+static func slot_for_path(path: String) -> int:
+	for k in SLOT_PATHS:
+		if str(SLOT_PATHS[k]) == path:
+			return int(k)
+	return 1
+
+static func read_active_slot() -> int:
+	if not FileAccess.file_exists(PROFILE_PATH):
+		return 1
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(PROFILE_PATH))
+	if not (parsed is Dictionary):
+		return 1
+	var d := parsed as Dictionary
+	return clampi(int(d.get("active_slot", 1)), 1, 3)
+
+static func write_active_slot(slot_idx: int) -> Error:
+	var payload := {"version": 1, "active_slot": clampi(slot_idx, 1, 3)}
+	var tmp := PROFILE_PATH + ".pending"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_string(JSON.stringify(payload, "\t"))
+	f.close()
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(PROFILE_PATH))
+
+static func inspect_path(path: String, slot_idx := 1) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"slot": slot_idx, "path": path, "name": path.get_file(), "status": "missing"}
+	var probe := new()
+	var st := probe.load_file(path)
+	var mtime := int(FileAccess.get_modified_time(path))
+	if st != "ok":
+		return {
+			"slot": slot_idx, "path": path, "name": path.get_file(),
+			"status": st, "modified_unix": mtime,
+		}
+	return {
+		"slot": slot_idx,
+		"path": path,
+		"name": path.get_file(),
+		"status": "ok",
+		"tier": probe.tier,
+		"scrip": probe.scrip,
+		"trade_income": probe.trade_income,
+		"residents": probe.residents.size(),
+		"pieces": probe.pieces.size(),
+		"shift": probe.shift_index,
+		"clock": probe.clock,
+		"lanternmouth_discovered": bool(probe.lanternmouth_state.get("discovered", false)),
+		"modified_unix": mtime,
+	}
+
+static func inspect_slot(slot_idx: int) -> Dictionary:
+	var s := clampi(slot_idx, 1, 3)
+	return inspect_path(slot_path(s), s)
+
+static func inspect_all_slots() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for s in range(1, 4):
+		out.append(inspect_slot(s))
+	return out
+
+static func _ensure_backup_dir() -> Error:
+	return DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(BACKUP_DIR))
+
+static func _timestamp_slug() -> String:
+	var dt := Time.get_datetime_dict_from_system()
+	return "%04d%02d%02d-%02d%02d%02d-%04d" % [
+		int(dt.get("year", 2026)), int(dt.get("month", 12)), int(dt.get("day", 31)),
+		int(dt.get("hour", 0)), int(dt.get("minute", 0)), int(dt.get("second", 0)),
+		int(Time.get_ticks_msec() % 10000),
+	]
+
+static func create_backup_snapshot(src_path: String, tag := "manual") -> Dictionary:
+	if not FileAccess.file_exists(src_path):
+		return {"ok": false, "reason": "No saved logbook on disk to back up yet — save first."}
+	var probe := new()
+	if probe.load_file(src_path) != "ok":
+		return {"ok": false, "reason": "Cannot snapshot an unreadable logbook — use Archive Corrupt Logbook instead."}
+	var derr := _ensure_backup_dir()
+	if derr != OK:
+		return {"ok": false, "reason": "Could not create backup directory (%d)." % derr}
+	var raw := FileAccess.get_file_as_string(src_path)
+	var s_num := slot_for_path(src_path)
+	var bname := "slot%d-%s-%s.json" % [s_num, tag, _timestamp_slug()]
+	var bpath := BACKUP_DIR.path_join(bname)
+	var tmp := bpath + ".pending"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return {"ok": false, "reason": "Failed to open snapshot file (%d)." % FileAccess.get_open_error()}
+	f.store_string(raw)
+	f.close()
+	var rerr := DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(bpath))
+	if rerr != OK:
+		return {"ok": false, "reason": "Failed to finalize snapshot (%d)." % rerr}
+	_prune_old_backups()
+	return {"ok": true, "path": bpath, "name": bname}
+
+static func _prune_old_backups() -> void:
+	var dir := DirAccess.open(BACKUP_DIR)
+	if dir == null:
+		return
+	var entries: Array[Dictionary] = []
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while not fname.is_empty():
+		if not dir.current_is_dir() and fname.ends_with(".json"):
+			var fp := BACKUP_DIR.path_join(fname)
+			entries.append({"path": fp, "name": fname, "mtime": int(FileAccess.get_modified_time(fp))})
+		fname = dir.get_next()
+	dir.list_dir_end()
+	if entries.size() <= MAX_BACKUPS:
+		return
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["mtime"]) != int(b["mtime"]):
+			return int(a["mtime"]) > int(b["mtime"])
+		return str(a["name"]) > str(b["name"])
+	)
+	for i in range(MAX_BACKUPS, entries.size()):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(str(entries[i]["path"])))
+
+static func list_backups() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var dir := DirAccess.open(BACKUP_DIR)
+	if dir == null:
+		return out
+	var files: Array[String] = []
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while not fname.is_empty():
+		if not dir.current_is_dir() and fname.ends_with(".json"):
+			files.append(fname)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	for fn in files:
+		var fp := BACKUP_DIR.path_join(fn)
+		var info := inspect_path(fp, 0)
+		if str(info.get("status", "")) == "ok":
+			out.append(info)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a.get("modified_unix", 0)) != int(b.get("modified_unix", 0)):
+			return int(a.get("modified_unix", 0)) > int(b.get("modified_unix", 0))
+		return str(a.get("name", "")) > str(b.get("name", ""))
+	)
+	return out
+
+static func archive_corrupt_file(bad_path: String) -> Dictionary:
+	if not FileAccess.file_exists(bad_path):
+		return {"ok": false, "reason": "No unreadable logbook found at %s." % bad_path}
+	var derr := _ensure_backup_dir()
+	if derr != OK:
+		return {"ok": false, "reason": "Could not create backup directory (%d)." % derr}
+	var aname := "%s.rejected-%s.bak" % [bad_path.get_file(), _timestamp_slug()]
+	var apath := BACKUP_DIR.path_join(aname)
+	var rerr := DirAccess.rename_absolute(ProjectSettings.globalize_path(bad_path), ProjectSettings.globalize_path(apath))
+	if rerr != OK:
+		return {"ok": false, "reason": "Could not archive corrupt logbook (%d)." % rerr}
+	return {"ok": true, "archive_path": apath, "archive_name": aname}

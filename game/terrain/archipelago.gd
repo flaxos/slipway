@@ -381,3 +381,8 @@ func _mesa_point(angle: float, row: int, wall_layers: int, total_layers: int,
 ## Sculpted organic crag/boulder mesh for natural sea-cave vaults, sea-arches, and rocky buttresses.
 func rock_crag_mesh(seed_val: float, segs := 14, rings := 9) -> ArrayMesh:
 	return build_crag_mesh(seed_val, segs, rings)
+
+static func clear_static_caches() -> void:
+	_shared_rock_mat = null
+	_shared_masonry_mat = null
+	_shared_crags.clear()
