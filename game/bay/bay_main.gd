@@ -56,6 +56,7 @@ const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
 const VisitorBoardPanel = preload("res://game/bay/visitor_board_panel.gd")
 const HubPanel = preload("res://game/bay/hub_panel.gd")
@@ -1006,6 +1007,9 @@ func _beach_wade_floor(pos: Vector3) -> float:
 	var a := AtollReef.cay_walk_floor(pos, true)
 	if a > -100.0:
 		return a
+	var lm := LanternmouthTerrain.beach_wade_floor(pos)
+	if lm > -100.0:
+		return lm
 	return Slipway.sunbreak_beach_walk_floor(pos, true)
 
 func _port_orlov_floor_y(pos: Vector3, current_y: float) -> float:
@@ -1077,6 +1081,9 @@ func _surface_name_at(pos: Vector3) -> String:
 	var fl_nm := FirstLightBay.surface_name(pos)
 	if not fl_nm.is_empty():
 		return fl_nm
+	var lm_nm := LanternmouthTerrain.surface_name(pos)
+	if not lm_nm.is_empty():
+		return lm_nm
 	return "Built Wharf"
 
 func _nearest_swim_haulout(swim_pos: Vector3, reach := 3.8) -> Dictionary:
@@ -1095,6 +1102,9 @@ func _nearest_swim_haulout(swim_pos: Vector3, reach := 3.8) -> Dictionary:
 				continue
 			# Skip sloping beaches (swimmers wade directly ashore on beaches without a haul-out button)
 			if _beach_wade_floor(cand) > -100.0 and absf(fy - _beach_wade_floor(cand)) < 0.15:
+				continue
+			# Skip raw Lanternmouth sandstone cliffs/shores (swimmers wade onto beaches; built wharves still haul out!)
+			if LanternmouthTerrain.is_in_bounds(cand, 0.0) and absf(fy - LanternmouthTerrain.raw_floor_at(cand)) < 0.15:
 				continue
 			var land_p := Vector3(cand.x, fy, cand.z)
 			if shore != null and shore.under_terrain(land_p + Vector3.UP * 0.8):
@@ -1164,6 +1174,9 @@ func _walk_floor_query(pos: Vector3, current: float, ignore_carrier := false) ->
 	var bwl := _bellwater_floor_y(pos, current)
 	if bwl > -100.0:
 		return bwl
+	var lm_f := LanternmouthTerrain.walkable_floor_y(pos, current, true)
+	if lm_f > -100.0:
+		return lm_f
 	return Blackwater.walkable_cave_floor_y(pos, current)
 
 func _far_lantern_has_second_pontoon() -> bool:
@@ -1224,6 +1237,11 @@ func near_craft() -> bool:
 			var rc_p: Vector3 = rem_c["pos"]
 			if Vector2(pilot_walk.pos.x - rc_p.x, pilot_walk.pos.z - rc_p.z).length() <= 26.0 and absf(pilot_walk.pos.y - rc_p.y) <= 4.5:
 				return true
+		var lm_c := LanternmouthTerrain.step_ashore_spot(sim.pos, 52.0)
+		if not lm_c.is_empty():
+			var lmc_p: Vector3 = lm_c["pos"]
+			if Vector2(pilot_walk.pos.x - lmc_p.x, pilot_walk.pos.z - lmc_p.z).length() <= 32.0 and absf(pilot_walk.pos.y - lmc_p.y) <= 5.0:
+				return true
 	return false
 
 func near_skiff() -> bool:
@@ -1247,6 +1265,11 @@ func near_skiff() -> bool:
 	var oh_s := _other_hub_step_ashore(skiff.pos)
 	if not oh_s.is_empty() and Vector2(pilot_walk.pos.x - (oh_s["pos"] as Vector3).x, pilot_walk.pos.z - (oh_s["pos"] as Vector3).z).length() <= 26.0:
 		return true
+	var lm_s := LanternmouthTerrain.step_ashore_spot(skiff.pos, 52.0)
+	if not lm_s.is_empty():
+		var lms_p: Vector3 = lm_s["pos"]
+		if Vector2(pilot_walk.pos.x - lms_p.x, pilot_walk.pos.z - lms_p.z).length() <= 32.0 and absf(pilot_walk.pos.y - lms_p.y) <= 5.0:
+			return true
 	return false
 
 func boat_near_craft() -> bool:
@@ -1288,6 +1311,7 @@ func can_step_ashore() -> bool:
 		or not RaftLayout.step_ashore_spot(sim.pos, 36.0).is_empty() \
 		or not AtollReef.step_ashore_spot(sim.pos, 54.0).is_empty() \
 		or not BayEngineering.step_ashore_spot(sim.pos, 46.0).is_empty() \
+		or not LanternmouthTerrain.step_ashore_spot(sim.pos, 52.0).is_empty() \
 		or not _other_hub_step_ashore(sim.pos).is_empty() \
 		or _jacks_step_point().length() > 0.0
 
@@ -1362,6 +1386,8 @@ func step_ashore_from_boat() -> bool:
 		spot = AtollReef.step_ashore_spot(skiff.pos, 54.0)
 	if spot.is_empty():
 		spot = BayEngineering.step_ashore_spot(skiff.pos, 46.0)
+	if spot.is_empty():
+		spot = LanternmouthTerrain.step_ashore_spot(skiff.pos, 52.0)
 	if spot.is_empty():
 		spot = _other_hub_step_ashore(skiff.pos)
 	var jp := _jacks_step_point(skiff.pos)
@@ -1469,6 +1495,8 @@ func step_ashore() -> bool:
 		spot = AtollReef.step_ashore_spot(sim.pos, 54.0)
 	if spot.is_empty():
 		spot = BayEngineering.step_ashore_spot(sim.pos, 46.0)
+	if spot.is_empty():
+		spot = LanternmouthTerrain.step_ashore_spot(sim.pos, 52.0)
 	if spot.is_empty():
 		spot = _other_hub_step_ashore(sim.pos)
 	var dest: Vector3 = spot["pos"] if not spot.is_empty() else _jacks_step_point()
@@ -5590,6 +5618,8 @@ func _update_conditions(force: bool) -> void:
 		fortress_view.sync_atmosphere(day, gold, twi)
 	if frontier_content != null:
 		frontier_content.sync_atmosphere(day, gold, twi)
+	if frontier != null:
+		frontier.sync_atmosphere(day, gold, twi, squall, fog_dusk, 0.0)
 	if outposts != null:
 		outposts.sync_atmosphere(day, gold, twi)
 	if living_world != null:
@@ -5644,6 +5674,12 @@ func _sync_world_views(dt: float) -> void:
 		var f_stat: Dictionary = frontier.update_streaming(fp)
 		if int(f_stat.get("loaded_now", 0)) > 0 and frontier_content != null:
 			frontier_content.sync_from_save(save)
+		var lm_day: float = sky_clock.light_at(clock)
+		var lm_gold: float = sky_clock.golden_at(clock)
+		var lm_twi: float = sky_clock.twilight_at(clock)
+		var lm_sq: float = sky_clock.squall_at(clock)
+		var lm_fog: Color = (_current_biome.get("fog_color", Color("#8ecce0")) as Color).lerp(Color("#c4846c"), lm_gold * 0.65)
+		frontier.sync_atmosphere(lm_day, lm_gold, lm_twi, lm_sq, lm_fog, dt)
 		_sync_frontier_visibility()
 	if outposts != null:
 		outposts.tick(dt)

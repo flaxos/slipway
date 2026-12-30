@@ -158,6 +158,13 @@ static func weights(pos: Vector3) -> Dictionary:
 	w_pirate *= (1.0 - w_citadel * 0.72)
 	var outer := clampf(w_caldera + w_pirate + w_citadel, 0.0, 1.0)
 	var w_sunbreak := 1.0 - outer
+	# Lanternmouth Bay coastal microclimate pocket (-5400, 900): crisp coastal blue/peach sky without affecting chunk_-6_0 (900m north)!
+	var lm_pocket := 1.0 - smoothstep(460.0, 760.0, Vector2(pos.x - (-5400.0), pos.z - 900.0).length())
+	if lm_pocket > 0.001:
+		w_sunbreak = lerpf(w_sunbreak, 0.92, lm_pocket)
+		w_pirate *= (1.0 - lm_pocket * 0.92)
+		w_caldera *= (1.0 - lm_pocket * 0.92)
+		w_citadel *= (1.0 - lm_pocket * 0.92)
 	var total := w_sunbreak + w_caldera + w_pirate + w_citadel
 	if total <= 0.0001:
 		return {SUNBREAK: 1.0, CALDERA: 0.0, PIRATE_REEF: 0.0, CITADEL: 0.0}

@@ -499,13 +499,14 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		var iron_m := _std(Color("#343c44"), 0.55, 0.5)
 		var aqua_m := _emissive(Color("#5ce8d4"), 1.6)
 
+		var is_handcrafted := bool(spec.get("handcrafted", false))
 		var stake := MeshInstance3D.new()
 		var sm := CylinderMesh.new()
 		sm.top_radius = 0.25; sm.bottom_radius = 0.35; sm.height = 5.5
 		stake.mesh = sm
 		stake.material_override = iron_m
 		stake.position = Vector3(0, 2.75, 0)
-		stake.visible = not claimed
+		stake.visible = (not claimed) and (not is_handcrafted)
 		poi_node.add_child(stake)
 		var smark := MeshInstance3D.new()
 		var smb := BoxMesh.new()
@@ -513,8 +514,9 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		smark.mesh = smb
 		smark.material_override = aqua_m
 		smark.position = Vector3(0, 5.8, 0)
-		smark.visible = not claimed
+		smark.visible = (not claimed) and (not is_handcrafted)
 		poi_node.add_child(smark)
+		meta["handcrafted"] = is_handcrafted
 
 		var derrick := Node3D.new()
 		derrick.name = "FrontierOutpostBeaconGLB"
@@ -821,11 +823,12 @@ func sync_from_save(save, bay_builder = null) -> void:
 func _refresh_outpost_visuals(m: Dictionary, save) -> void:
 	var cid := str(m.get("id", ""))
 	var claimed: bool = save != null and save.frontier_claims.has(cid)
+	var is_handcrafted: bool = bool(m.get("handcrafted", false))
 	m["claimed"] = claimed
 	if m.get("stake") != null and is_instance_valid(m["stake"]):
-		(m["stake"] as Node3D).visible = not claimed
+		(m["stake"] as Node3D).visible = (not claimed) and (not is_handcrafted)
 	if m.get("smark") != null and is_instance_valid(m["smark"]):
-		(m["smark"] as Node3D).visible = not claimed
+		(m["smark"] as Node3D).visible = (not claimed) and (not is_handcrafted)
 	if m.get("derrick") != null and is_instance_valid(m["derrick"]):
 		(m["derrick"] as Node3D).visible = claimed
 	if m.get("rack_holder") != null and is_instance_valid(m["rack_holder"]):

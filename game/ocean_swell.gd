@@ -20,6 +20,10 @@ static func shelter_factor(xz: Vector2) -> float:
 		var d := xz.distance_to(port)
 		if d < 160.0:
 			factor = minf(factor, lerpf(0.28, 1.0, smoothstep(26.0, 155.0, d)))
+	# Match GPU water shaders' sheltered Lanternmouth Bay basin (-5320, 915)
+	var d_lm := xz.distance_to(Vector2(-5320.0, 915.0))
+	if d_lm < 440.0:
+		factor = minf(factor, lerpf(0.22, 1.0, smoothstep(220.0, 440.0, d_lm)))
 	return factor
 
 static func sample(xz: Vector2, t: float, storm_scale := 1.0) -> Dictionary:

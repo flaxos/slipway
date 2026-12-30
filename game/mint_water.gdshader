@@ -93,6 +93,7 @@ float bay_shelter(vec2 xz) {
 	s = min(s, mix(0.24, 1.0, smoothstep(24.0, 145.0, distance(xz, vec2(0.0, 10.0)))));
 	s = min(s, mix(0.28, 1.0, smoothstep(24.0, 145.0, distance(xz, vec2(106.0, -343.0)))));
 	s = min(s, mix(0.26, 1.0, smoothstep(28.0, 160.0, distance(xz, vec2(1148.0, -261.0)))));
+	s = min(s, mix(0.22, 1.0, smoothstep(220.0, 440.0, distance(xz, vec2(-5320.0, 915.0)))));
 	return s;
 }
 
@@ -210,6 +211,13 @@ void fragment() {
 	vec3 col_citadel = mix(vec3(0.04, 0.13, 0.29), vec3(0.14, 0.36, 0.51), clamp(0.25 + drift, 0.0, 1.0));
 
 	vec3 water = col_sunbreak * w_sunbreak + col_caldera * w_caldera + col_pirate * w_pirate + col_citadel * w_citadel;
+
+	// Lanternmouth Bay sheltered sea-green harbour lagoon & sandy approach shallows (-5400, 900)
+	float lm_basin = 1.0 - smoothstep(220.0, 560.0, length(p - vec2(-5330.0, 915.0)));
+	vec3 lm_deep = mix(vec3(0.06, 0.39, 0.44), vec3(0.05, 0.27, 0.34), clamp(gold_mix * 0.78 + twi_mix * 0.35, 0.0, 0.90));
+	vec3 lm_shal = mix(vec3(0.14, 0.68, 0.60), vec3(0.11, 0.46, 0.48), clamp(gold_mix * 0.78 + twi_mix * 0.35, 0.0, 0.90));
+	vec3 lm_col = mix(lm_deep, lm_shal, clamp(0.45 + drift + lm_basin * 0.35, 0.0, 1.0));
+	water = mix(water, lm_col, lm_basin * 0.88);
 
 	// Luminous steaming Turquoise-Mineral Geothermal Hot-Spring Pools
 	float sp1 = 1.0 - smoothstep(60.0, 250.0, length(p - vec2(2950.0, -520.0)));
