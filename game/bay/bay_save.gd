@@ -16,6 +16,7 @@ const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
 const FORMAT := "slipway-bay"
@@ -2962,7 +2963,7 @@ func restore(data: Variant) -> bool:
 	# LB-2..LB-5 · Strict atomic validation of optional additive lanternmouth_state BEFORE mutating any fields
 	var lm_state_val: Dictionary = LanternmouthController.empty_state()
 	if b.has("lanternmouth_state"):
-		var lm_v := LanternmouthController.validate_state(b["lanternmouth_state"], clk_f)
+		var lm_v := LanternmouthController.validate_state(b["lanternmouth_state"], clk_f, LanternmouthTerrain.CHUNK_ID in fc_val)
 		if not bool(lm_v.get("ok", false)):
 			return false
 		lm_state_val = lm_v["state"] as Dictionary

@@ -190,11 +190,11 @@ static func zone_id_at(world_pos: Vector3) -> String:
 		return "galewatch_strand"
 	if Vector2(lp.x - WEST_BEACH_LOCAL.x, lp.z - WEST_BEACH_LOCAL.z).length() <= 135.0 and lp.y < 14.0:
 		return "saltcreek_strand"
-	if Vector2(lp.x - SOUTH_BEACH_LOCAL.x, lp.z - SOUTH_BEACH_LOCAL.z).length() <= 145.0 or lp.z > 215.0:
+	if Vector2(lp.x - SOUTH_BEACH_LOCAL.x, lp.z - SOUTH_BEACH_LOCAL.z).length() <= 145.0 or lp.z > 155.0:
 		return "south_beaches"
 	if lp.z < -200.0:
 		return "north_cliffs"
-	if lp.x < -30.0 and lp.z >= -200.0 and lp.z <= 215.0:
+	if lp.x < -30.0 and lp.z >= -200.0 and lp.z <= 155.0:
 		return "west_quarry"
 	return "inner_bay"
 
@@ -331,12 +331,35 @@ static func _instantiate_prop_glb(res_path: String) -> Node3D:
 		if tmpl == null:
 			return null
 		var ps := PackedScene.new()
+		_sanitize_prop_materials(tmpl)
 		_set_owner_recursive(tmpl, tmpl)
 		ps.pack(tmpl)
 		tmpl.free()
 		_cached_prop_scenes[res_path] = ps
 	var packed := _cached_prop_scenes.get(res_path) as PackedScene
 	return packed.instantiate() as Node3D if packed != null else null
+
+static func _sanitize_prop_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(si)
+				if sm is StandardMaterial3D:
+					var dup := (sm as StandardMaterial3D).duplicate() as StandardMaterial3D
+					# Clear GLTF doubleSided so NPRPipeline applies Ghibli 3-band toon shading cleanly
+					# and suppress harsh white specular glare under Compatibility (--low) lighting!
+					dup.cull_mode = BaseMaterial3D.CULL_BACK
+					dup.roughness = maxf(dup.roughness, 0.74)
+					dup.metallic_specular = 0.08
+					var c := dup.albedo_color
+					var luma := c.r * 0.299 + c.g * 0.587 + c.b * 0.114
+					if luma > 0.48:
+						# Tone pale/bleached corrugated roofs & sandstone blocks into warm coastal steel/ochre
+						dup.albedo_color = c.lerp(Color("#607988") if dup.metallic > 0.25 else Color("#8f6f4d"), 0.62)
+					mi.mesh.surface_set_material(si, dup)
+	for ch in node.get_children():
+		_sanitize_prop_materials(ch)
 
 static func _set_owner_recursive(node: Node, own: Node) -> void:
 	for c in node.get_children():
@@ -566,7 +589,7 @@ func _build_wild_landmarks() -> void:
 		[Vector3(237.6, 0.0, -136.8), 0.4, 1.15],
 		[Vector3(171.0, 0.0, 126.0), 2.1, 1.22],
 		[Vector3(-28.8, 0.0, -354.6), 1.3, 1.20],
-		[Vector3(-52.2, 0.0, -84.6), 2.7, 1.18],
+		[Vector3(-42.0, 0.0, -98.0), 2.7, 1.18],
 		[Vector3(-147.6, 0.0, 302.4), 0.9, 1.25],
 		[Vector3(66.6, 0.0, 216.0), 1.8, 1.12],
 		[Vector3(-133.2, 0.0, -383.4), 2.4, 1.08],

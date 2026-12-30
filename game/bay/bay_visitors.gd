@@ -10,6 +10,7 @@ const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
@@ -1915,7 +1916,9 @@ func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array, exclu
 			if rec_frontier != from_frontier:
 				continue
 			if from_frontier and rp_chk.distance_to(from_pos) > 450.0:
-				continue
+				var both_lm := LanternmouthTerrain.is_in_bounds(from_pos, 40.0) and LanternmouthTerrain.is_in_bounds(rp_chk, 40.0)
+				if not both_lm:
+					continue
 			if first_any.is_empty():
 				first_any = rec
 			var p: Array[Dictionary] = nav_graph.find_path(from_pos, rp_chk)
@@ -2210,9 +2213,12 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		for l_raw in save.skycar_lines:
 			if l_raw is Dictionary and bool((l_raw as Dictionary).get("commissioned", false)) and bool((l_raw as Dictionary).get("service_open", false)):
 				var chk_ra: Dictionary = bay_builder.find_piece(str((l_raw as Dictionary).get("station_a_pid", ""))) if bay_builder != null else {}
-				if not chk_ra.is_empty() and (chk_ra["pos"] as Vector3).distance_to(pos) <= 450.0:
-					open_ln = l_raw as Dictionary
-					break
+				if not chk_ra.is_empty():
+					var cra_p: Vector3 = chk_ra["pos"] as Vector3
+					var in_lm_comm := LanternmouthTerrain.is_in_bounds(pos, 40.0) and LanternmouthTerrain.is_in_bounds(cra_p, 40.0)
+					if cra_p.distance_to(pos) <= 450.0 or in_lm_comm:
+						open_ln = l_raw as Dictionary
+						break
 	var can_commute := not open_ln.is_empty() and (
 		is_pioneer
 		or job == "gunner"

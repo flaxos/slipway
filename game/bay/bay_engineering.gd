@@ -11,6 +11,7 @@ const Contact = preload("res://game/shore_contact.gd")
 const Palette = preload("res://game/palette.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const Biomes = preload("res://game/biomes.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const RACK_CAP := 32
 const REMOTE_BUILD_RADIUS_M := 46.0
@@ -103,6 +104,47 @@ static func build_frontier_site_spec(chunk_id: String) -> Dictionary:
 		return {}
 	var cx := int(p["cx"])
 	var cz := int(p["cz"])
+	# LB-3 · Handcrafted Lanternmouth Bay Harbour (chunk_-6_1): 4-zone 460 m footprint + multi-beach unloading!
+	if bool(spec.get("handcrafted", false)) and chunk_id == LanternmouthTerrain.CHUNK_ID:
+		var lm_dock := LanternmouthTerrain.local_to_world(LanternmouthTerrain.INNER_BAY_SHORE_LOCAL)
+		var lm_rack := LanternmouthTerrain.local_to_world(Vector3(88.2, 0.0, -124.2))
+		lm_rack.y = LanternmouthTerrain.raw_floor_at(lm_rack)
+		var lm_quarry := LanternmouthTerrain.local_to_world(LanternmouthTerrain.WEST_QUARRY_RIM_LOCAL)
+		lm_quarry.y = LanternmouthTerrain.raw_floor_at(lm_quarry)
+		var lm_unload: Array[Vector3] = [
+			lm_dock,
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.INNER_BAY_WATER_LOCAL),
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.NORTH_BEACH_LOCAL),
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.WEST_BEACH_LOCAL),
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.SOUTH_BEACH_LOCAL),
+			LanternmouthTerrain.local_to_world(Vector3(70.2, 1.01, 198.0)),
+		]
+		return {
+			"id": frontier_site_id(chunk_id),
+			"chunk_id": chunk_id,
+			"is_frontier": true,
+			"handcrafted": true,
+			"biome_id": Biomes.SUNBREAK,
+			"name": "Lanternmouth Bay Harbour",
+			"short": "LANTERNMOUTH",
+			"pos": lm_dock,
+			"dock_pos": lm_dock,
+			"ashore_pos": lm_dock,
+			"crown_pos": lm_quarry,
+			"crown_half": Vector2(24.0, 22.0),
+			"crown_yaw": 0.0,
+			"crown_shape": "ellipse",
+			"site_radius": LanternmouthTerrain.MATCH_RADIUS_M,
+			"pad_half": Vector2(18.0, 16.0),
+			"rack_offset": lm_rack - lm_dock,
+			"deposit_offset": lm_quarry - lm_dock,
+			"geothermal_pos": Vector3.ZERO,
+			"unload_points": lm_unload,
+			"deposit_label": "Ochre Escarpment Sandstone & Ore Quarry",
+			"deposit_yield": {"volcanic_ore": 2, "scrap": 1},
+			"deposit_charges": 14,
+			"biome_color": Color("#b87d48"),
+		}
 	var bid := str(spec["biome_id"])
 	var dock_p: Vector3 = spec["dock_pos"]
 	var crown := ProcgenFrontier.crown_surface(spec)
@@ -221,11 +263,16 @@ static func site_at_pos(pos: Vector3) -> String:
 			return str(s["id"])
 	for sid in _dynamic_sites:
 		var fs: Dictionary = _dynamic_sites[sid]
+		if bool(fs.get("handcrafted", false)) and str(fs.get("chunk_id", "")) == LanternmouthTerrain.CHUNK_ID:
+			if LanternmouthTerrain.is_in_bounds(pos, 25.0) and pos.y >= -1.5 and pos.y <= 95.0:
+				return str(sid)
+			continue
 		var dp: Vector3 = fs["dock_pos"]
 		var cp: Vector3 = fs["crown_pos"]
+		var srad := float(fs.get("site_radius", FRONTIER_SITE_RADIUS_M))
 		var d_dock := Vector2(pos.x - dp.x, pos.z - dp.z).length()
 		var d_crown := Vector2(pos.x - cp.x, pos.z - cp.z).length()
-		if minf(d_dock, d_crown) <= FRONTIER_SITE_RADIUS_M and pos.y >= -1.5 and pos.y <= cp.y + 42.0:
+		if minf(d_dock, d_crown) <= srad and pos.y >= -1.5 and pos.y <= cp.y + 42.0:
 			return str(sid)
 	return ""
 
@@ -243,6 +290,10 @@ static func nearest_site(pos: Vector3, max_dist := DROP_INTERACT_REACH_M) -> Dic
 		var dp: Vector3 = fs["dock_pos"]
 		var cp: Vector3 = fs["crown_pos"]
 		var d := minf(Vector2(pos.x - dp.x, pos.z - dp.z).length(), Vector2(pos.x - cp.x, pos.z - cp.z).length())
+		var upoints: Array = fs.get("unload_points", []) as Array
+		for up in upoints:
+			var uv: Vector3 = up as Vector3
+			d = minf(d, Vector2(pos.x - uv.x, pos.z - uv.z).length())
 		if d < best_d:
 			best_d = d
 			best = fs
@@ -258,6 +309,12 @@ static func walkable_floor_near(pos: Vector3, ref_y: float) -> float:
 				best = maxf(best, sp.y)
 	for sid in _dynamic_sites:
 		var fs: Dictionary = _dynamic_sites[sid]
+		if bool(fs.get("handcrafted", false)) and str(fs.get("chunk_id", "")) == LanternmouthTerrain.CHUNK_ID:
+			if LanternmouthTerrain.is_in_bounds(pos, 0.0):
+				var lmf := LanternmouthTerrain.walkable_floor_y(pos, ref_y)
+				if lmf > -100.0:
+					best = maxf(best, lmf)
+			continue
 		var dp: Vector3 = fs["dock_pos"]
 		var ph: Vector2 = fs["pad_half"]
 		var ddx := (pos.x - dp.x) / maxf(1.0, ph.x)

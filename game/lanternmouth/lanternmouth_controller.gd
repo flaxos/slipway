@@ -5,12 +5,65 @@ extends RefCounted
 
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const Palette = preload("res://game/palette.gd")
+const FISH_BASKET_CAP := 64
 
 const ZONE_IDS := ["inner_bay", "north_cliffs", "west_quarry", "south_beaches"]
 const BEACH_IDS := ["galewatch_strand", "saltcreek_strand", "cedarstrand_cove"]
 const SALVAGE_IDS := ["narrows_buoy", "galewatch_wreck", "saltcreek_crate", "cedarstrand_timber"]
 const EARLY_JOB_IDS := ["survey_headlands", "relight_watchfire", "chart_three_beaches"]
 const CHARTER_PATHS := ["undecided", "quarry_foundry", "timber_fishery"]
+const PROP_QUARRY_DERRICK := "res://game/assets/props/lb_sandstone_quarry_derrick.glb"
+const PROP_SHIPYARD_SLIP := "res://game/assets/props/lb_harbour_shipyard_slip.glb"
+
+const ZONE_ANCHORS := [
+	{
+		"id": "inner_bay",
+		"name": "Lantern Basin Harbour Anchor",
+		"short": "INNER BAY",
+		"local": Vector3(81.0, 1.15, -124.2),
+		"desc": "Sheltered timber dock, repair shelter, shipyard slip & open-sea Airship Mast",
+	},
+	{
+		"id": "north_cliffs",
+		"name": "Galewatch Ridge Wind Anchor",
+		"short": "NORTH CLIFFS",
+		"local": Vector3(-14.4, 33.81, -345.6),
+		"desc": "+25% Gale Ridge wind power plateau, elevated mooring & ridge footpaths",
+	},
+	{
+		"id": "west_quarry",
+		"name": "Ochre Escarpment Quarry Anchor",
+		"short": "WEST QUARRY",
+		"local": Vector3(-55.8, 25.17, -84.6),
+		"desc": "Sandstone & volcanic ore quarry derrick, steep cliff funicular & heavy cableway",
+	},
+	{
+		"id": "south_beaches",
+		"name": "Cedarstrand Timber & Fishery Anchor",
+		"short": "SOUTH BEACHES",
+		"local": Vector3(-142.2, 12.59, 302.4),
+		"desc": "Coastal gum timber stand & South Basin fishery landing",
+	},
+]
+
+const SOUTH_DEPOSITS := {
+	"lanternmouth_timber": {
+		"id": "lanternmouth_timber",
+		"key": "timber",
+		"label": "Cedarstrand Coastal Gum Timber Stand",
+		"local": Vector3(-142.2, 12.59, 302.4),
+		"yield": {"driftwood": 2, "planks": 1},
+		"charges": 12,
+	},
+	"lanternmouth_fish": {
+		"id": "lanternmouth_fish",
+		"key": "fish",
+		"label": "South Basin Cove Fishery & Rope Landing",
+		"local": Vector3(70.2, 1.01, 198.0),
+		"yield": {"hemp_fibre": 2, "driftwood": 1},
+		"charges": 10,
+	},
+}
 
 const SURVEY_HEADLANDS_PAY := 18
 const RELIGHT_WATCHFIRE_PAY := 28
@@ -62,6 +115,13 @@ const BEACH_SURVEY_POINTS := [
 var _visual_lm_id := 0
 var _salvage_visuals: Dictionary = {}   ## salvage_id -> Node3D
 var _pennant_mats: Dictionary = {}      ## beach_id -> StandardMaterial3D
+var _anchor_nodes: Dictionary = {}      ## zone_id -> Node3D
+var _anchor_mats: Dictionary = {}       ## zone_id -> StandardMaterial3D
+var _quarry_derrick: Node3D = null
+var _quarry_rotor: Node3D = null
+var _shipyard_slip: Node3D = null
+var _shipyard_rotor: Node3D = null
+var _south_dep_root: Node3D = null
 var _buoy_light_mat: StandardMaterial3D = null
 var _away_from_lm := false
 
@@ -84,6 +144,7 @@ static func empty_state() -> Dictionary:
 		"harbour_charter_path": "undecided",
 		"visits_completed": 0,
 		"quarry_stock_exported": 0,
+		"zone_deposits_spent": {"timber": 0, "fish": 0},
 	}
 
 static func ensure_state(save) -> Dictionary:
@@ -113,6 +174,12 @@ static func ensure_state(save) -> Dictionary:
 		st["visits_completed"] = 0
 	if not st.has("quarry_stock_exported"):
 		st["quarry_stock_exported"] = 0
+	if not (st.get("zone_deposits_spent") is Dictionary):
+		st["zone_deposits_spent"] = {"timber": 0, "fish": 0}
+	var zds: Dictionary = st["zone_deposits_spent"] as Dictionary
+	for dk in ["timber", "fish"]:
+		if not zds.has(dk):
+			zds[dk] = 0
 	return st
 
 static func _is_whole(v: Variant) -> bool:
@@ -136,14 +203,14 @@ static func _validate_unique_str_list(raw: Variant, allowed: Array) -> Dictionar
 
 ## Strictly validates an optional `bay.lanternmouth_state` dictionary from disk.
 ## Returns {"ok": true, "state": clean_dict} or {"ok": false}.
-static func validate_state(raw: Variant, max_clock := -1.0) -> Dictionary:
+static func validate_state(raw: Variant, max_clock := -1.0, is_claimed := true) -> Dictionary:
 	if not (raw is Dictionary):
 		return {"ok": false}
 	var d: Dictionary = raw
 	var allowed_keys := [
 		"discovered", "charted_clock", "beacon_lit", "surveyed_anchors", "beaches_charted",
 		"salvage_claimed", "early_jobs_done", "zones", "harbour_charter_path",
-		"visits_completed", "quarry_stock_exported",
+		"visits_completed", "quarry_stock_exported", "zone_deposits_spent",
 	]
 	for k in d:
 		if not (k is String) or not (str(k) in allowed_keys):
@@ -173,6 +240,8 @@ static func validate_state(raw: Variant, max_clock := -1.0) -> Dictionary:
 	var sc_l: Array[String] = sc["list"]
 	var ej_l: Array[String] = ej["list"]
 	if not disc and (not sa_l.is_empty() or not bc_l.is_empty() or not sc_l.is_empty() or not ej_l.is_empty()):
+		return {"ok": false}
+	if not is_claimed and not sa_l.is_empty():
 		return {"ok": false}
 	if blit and not ("relight_watchfire" in ej_l):
 		return {"ok": false}
@@ -204,7 +273,7 @@ static func validate_state(raw: Variant, max_clock := -1.0) -> Dictionary:
 		var comm_z := bool(zvd.get("commissioned", false))
 		var exp_z := int(zvd.get("exports", 0))
 		var stg_z := int(zvd.get("stage", 0))
-		if not disc and (comm_z or exp_z > 0 or stg_z > 0):
+		if (not disc or not is_claimed) and (comm_z or exp_z > 0 or stg_z > 0):
 			return {"ok": false}
 		clean_z[str(zk)] = {"commissioned": comm_z, "exports": exp_z, "stage": stg_z}
 	for zid in ZONE_IDS:
@@ -226,6 +295,20 @@ static func validate_state(raw: Variant, max_clock := -1.0) -> Dictionary:
 	var qexp := int(d.get("quarry_stock_exported", 0))
 	if not disc and qexp > 0:
 		return {"ok": false}
+	var clean_zds := {"timber": 0, "fish": 0}
+	if d.has("zone_deposits_spent"):
+		var raw_zds: Variant = d["zone_deposits_spent"]
+		if not (raw_zds is Dictionary):
+			return {"ok": false}
+		for zdk in (raw_zds as Dictionary):
+			if not (zdk is String) or not (str(zdk) in ["timber", "fish"]):
+				return {"ok": false}
+			var zv2: Variant = (raw_zds as Dictionary)[zdk]
+			if not _is_whole(zv2) or int(zv2) < 0 or int(zv2) > 16:
+				return {"ok": false}
+			if (not disc or not is_claimed) and int(zv2) > 0:
+				return {"ok": false}
+			clean_zds[str(zdk)] = int(zv2)
 
 	return {
 		"ok": true,
@@ -241,6 +324,7 @@ static func validate_state(raw: Variant, max_clock := -1.0) -> Dictionary:
 			"harbour_charter_path": str(hcp),
 			"visits_completed": visits,
 			"quarry_stock_exported": qexp,
+			"zone_deposits_spent": clean_zds,
 		},
 	}
 
@@ -257,6 +341,120 @@ static func salvage_world_pos(spec: Dictionary) -> Vector3:
 static func watchfire_world_pos() -> Vector3:
 	var wp := LanternmouthTerrain.local_to_world(LanternmouthTerrain.WATCHFIRE_HEAD_LOCAL)
 	return Vector3(wp.x, LanternmouthTerrain.raw_floor_at(wp), wp.z)
+
+static func zone_anchor_world_pos(zone_id: String) -> Vector3:
+	for za in ZONE_ANCHORS:
+		if str(za["id"]) == zone_id:
+			var wp := LanternmouthTerrain.local_to_world(za["local"] as Vector3)
+			return Vector3(wp.x, LanternmouthTerrain.raw_floor_at(wp), wp.z)
+	return LanternmouthTerrain.local_to_world(LanternmouthTerrain.INNER_BAY_SHORE_LOCAL)
+
+static func south_deposit_world_pos(dep_id: String) -> Vector3:
+	if not SOUTH_DEPOSITS.has(dep_id):
+		return Vector3.ZERO
+	var lp: Vector3 = (SOUTH_DEPOSITS[dep_id] as Dictionary)["local"] as Vector3
+	var wp := LanternmouthTerrain.local_to_world(lp)
+	return Vector3(wp.x, LanternmouthTerrain.raw_floor_at(wp), wp.z)
+
+static func zone_deposit_charges_left(save, dep_id: String) -> int:
+	if save == null or not SOUTH_DEPOSITS.has(dep_id):
+		return 0
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return 0
+	var spec: Dictionary = SOUTH_DEPOSITS[dep_id] as Dictionary
+	var st := ensure_state(save)
+	var zds: Dictionary = st["zone_deposits_spent"] as Dictionary
+	var spent := int(zds.get(str(spec["key"]), 0))
+	return maxi(0, int(spec["charges"]) - spent)
+
+static func consume_zone_deposit_unit(save, dep_id: String) -> String:
+	if save == null or not SOUTH_DEPOSITS.has(dep_id):
+		return ""
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return ""
+	var left := zone_deposit_charges_left(save, dep_id)
+	if left <= 0:
+		return ""
+	var spec: Dictionary = SOUTH_DEPOSITS[dep_id] as Dictionary
+	var st := ensure_state(save)
+	var zds: Dictionary = st["zone_deposits_spent"] as Dictionary
+	var dk := str(spec["key"])
+	var spent := int(zds.get(dk, 0))
+	var y: Dictionary = spec["yield"] as Dictionary
+	var units: Array[String] = []
+	for k in y:
+		for _i in range(int(y[k])):
+			units.append(str(k))
+	if units.is_empty():
+		return ""
+	var mat := units[spent % units.size()]
+	zds[dk] = mini(16, spent + 1)
+	return mat
+
+static func restock_shift_deposits(save) -> void:
+	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return
+	var st := ensure_state(save)
+	var zds: Dictionary = st["zone_deposits_spent"] as Dictionary
+	zds["timber"] = 0
+	zds["fish"] = 0
+
+## Reconciles real commissioned structures & machinery inside Lanternmouth's 4 zones into bay.lanternmouth_state.zones.
+static func reconcile_zone_commissioning(save, bay_builder, power_net = null, freight = null) -> bool:
+	if save == null or bay_builder == null:
+		return false
+	if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return false
+	var st := ensure_state(save)
+	var zdict: Dictionary = st["zones"] as Dictionary
+	var dirty := false
+	var zone_hits := {"inner_bay": 0, "north_cliffs": 0, "west_quarry": 0, "south_beaches": 0}
+	var zone_has_power := {"inner_bay": false, "north_cliffs": false, "west_quarry": false, "south_beaches": false}
+	for rec in bay_builder.placed:
+		if str(rec.get("state", "complete")) != "complete":
+			continue
+		var ppos: Vector3 = rec["pos"] as Vector3
+		if not LanternmouthTerrain.is_in_bounds(ppos, 40.0):
+			continue
+		var zraw := LanternmouthTerrain.zone_id_at(ppos)
+		var zid := "inner_bay"
+		if zraw in ["north_cliffs", "watchfire_head", "galewatch_strand"]:
+			zid = "north_cliffs"
+		elif zraw in ["west_quarry", "saltcreek_strand"]:
+			zid = "west_quarry"
+		elif zraw in ["south_beaches", "redstone_point"]:
+			zid = "south_beaches"
+		zone_hits[zid] = int(zone_hits[zid]) + 1
+		var kid := str(rec.get("kit_id", ""))
+		if kid in [
+			"sail_windmill", "waterwheel_mill", "steam_boiler_engine", "diesel_generator_engine",
+			"workbench_shed", "wharf_deck", "covered_pier", "hangar_slip", "airship_mast",
+			"funicular_station", "heavy_gantry_crane", "crane_davit", "sawmill_station",
+			"foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still",
+			"warehouse_depot", "market_hall", "skycar_drive_station",
+		]:
+			zone_has_power[zid] = true
+		if power_net != null and power_net.node_status is Dictionary:
+			var ps: Dictionary = (power_net.node_status as Dictionary).get(str(rec["id"]), {}) as Dictionary
+			if float(ps.get("output_torque", 0.0)) > 0.5 or bool(ps.get("powered", false)):
+				zone_has_power[zid] = true
+	if freight != null and save.freight_routes is Dictionary:
+		for inc in (save.freight_routes.get("inclines", []) as Array):
+			if inc is Dictionary and bool((inc as Dictionary).get("commissioned", false)):
+				var a_p: Dictionary = bay_builder.find_piece(str((inc as Dictionary).get("start_pid", "")))
+				var b_p: Dictionary = bay_builder.find_piece(str((inc as Dictionary).get("end_pid", "")))
+				for ep_p in [a_p, b_p]:
+					if not ep_p.is_empty() and LanternmouthTerrain.is_in_bounds(ep_p["pos"] as Vector3, 40.0):
+						zone_hits["west_quarry"] = int(zone_hits["west_quarry"]) + 1
+						zone_has_power["west_quarry"] = true
+	for zid in ZONE_IDS:
+		var zrec: Dictionary = zdict[zid] as Dictionary
+		var should_comm := int(zone_hits[zid]) >= 1 and bool(zone_has_power[zid])
+		if should_comm and not bool(zrec.get("commissioned", false)):
+			zrec["commissioned"] = true
+			zrec["stage"] = maxi(1, int(zrec.get("stage", 0)))
+			dirty = true
+	return dirty
 
 static func is_discovered(save) -> bool:
 	if save == null or not (save.lanternmouth_state is Dictionary):
@@ -303,7 +501,7 @@ static func map_summary_line(save) -> String:
 # ------------------------------------------------------------------------------------------------
 # Per-Frame Discovery, Beach Charting, Return-Visit Counter & Streamed Visual Sync
 # ------------------------------------------------------------------------------------------------
-func step(dt: float, clock: float, focus_pos: Vector3, mode: String, save, lm_node: Node3D) -> Dictionary:
+func step(dt: float, clock: float, focus_pos: Vector3, mode: String, save, lm_node: Node3D, npr = null) -> Dictionary:
 	var out := {"events": [] as Array[String], "radio": {}, "save_dirty": false}
 	if save == null:
 		return out
@@ -362,7 +560,7 @@ func step(dt: float, clock: float, focus_pos: Vector3, mode: String, save, lm_no
 
 	# 3) Keep streamed LanternmouthTerrain visuals synced (Watchfire beacon, entrance buoy, beach salvage & pennants)
 	if lm_node != null and is_instance_valid(lm_node):
-		sync_visuals(save, lm_node, clock, dt)
+		sync_visuals(save, lm_node, clock, dt, npr)
 
 	return out
 
@@ -423,6 +621,45 @@ func nearest_interactable(pos: Vector3, mode: String, save) -> Dictionary:
 				"verb": "Salvage %s (%s)" % [str(sp["label"]), str(sp["hint"])],
 				"can_do": true,
 			}
+
+	# 3) LB-3 · 4-Zone Anchor Surveying (requires claiming Lanternmouth Bay via Frontier progression first!)
+	var is_claimed: bool = LanternmouthTerrain.CHUNK_ID in save.frontier_claims
+	if is_claimed:
+		var surv: Array = st["surveyed_anchors"]
+		for za in ZONE_ANCHORS:
+			var zid := str(za["id"])
+			if zid in surv:
+				continue
+			var zw := zone_anchor_world_pos(zid)
+			var zreach := 11.5 if mode == "foot" else 36.0
+			var dz := pos.distance_to(zw)
+			if dz <= zreach and dz < best_d:
+				best_d = dz
+				best = {
+					"kind": "survey_anchor",
+					"id": zid,
+					"spec": za,
+					"pos": zw,
+					"distance": dz,
+					"verb": "Survey %s (%s)" % [str(za["name"]), str(za["short"])],
+					"can_do": true,
+				}
+
+		# 4) LB-3 · South Basin Cove Fishery direct harvest (+1 Fish Basket from finite shift stock when South Beaches surveyed!)
+		if "south_beaches" in surv and zone_deposit_charges_left(save, "lanternmouth_fish") > 0:
+			var fw := south_deposit_world_pos("lanternmouth_fish")
+			var freach := 9.0 if mode == "foot" else 28.0
+			var df := pos.distance_to(fw)
+			if df <= freach and df < best_d:
+				best_d = df
+				best = {
+					"kind": "fishery_harvest",
+					"id": "lanternmouth_fish",
+					"pos": fw,
+					"distance": df,
+					"verb": "Harvest Fishery (+1 Fish · %d left)" % zone_deposit_charges_left(save, "lanternmouth_fish"),
+					"can_do": int(save.fish_baskets) < FISH_BASKET_CAP,
+				}
 	return best
 
 func interact_f(pos: Vector3, mode: String, save, clock: float, lm_node: Node3D = null) -> Dictionary:
@@ -480,12 +717,48 @@ func interact_f(pos: Vector3, mode: String, save, clock: float, lm_node: Node3D 
 			"msg": "Recovered %s (%s)." % [str(sp["label"]), str(sp["hint"])],
 		}
 
+	if kind == "survey_anchor":
+		if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+			return {"ok": false, "reason": "Claim Lanternmouth Bay via Frontier progression before surveying harbour zone anchors."}
+		var za: Dictionary = target["spec"]
+		var zid := str(za["id"])
+		var surv: Array = st["surveyed_anchors"]
+		if zid in surv:
+			return {"ok": false, "reason": "%s already surveyed." % str(za["name"])}
+		surv.append(zid)
+		if lm_node != null and is_instance_valid(lm_node):
+			sync_visuals(save, lm_node, clock, 0.0)
+		return {
+			"ok": true,
+			"kind": "survey_anchor",
+			"id": zid,
+			"msg": "Surveyed %s (%d/4 anchors) — %s." % [str(za["name"]), surv.size(), str(za["desc"])],
+			"radio": {
+				"speaker": "ada" if zid == "west_quarry" else "mara",
+				"loc": "LANTERNMOUTH · " + str(za["short"]),
+				"line": "Anchor staked at %s (%d/4)! Haul materials to the Lantern Basin Staging Rack [F] to commission this sector." % [str(za["name"]), surv.size()],
+			},
+		}
+
+	if kind == "fishery_harvest":
+		if int(save.fish_baskets) >= FISH_BASKET_CAP:
+			return {"ok": false, "reason": "Fish Basket storage full (%d/%d) — cook meals or trade before harvesting more." % [int(save.fish_baskets), FISH_BASKET_CAP]}
+		var fmat := consume_zone_deposit_unit(save, "lanternmouth_fish")
+		if fmat.is_empty():
+			return {"ok": false, "reason": "South Basin Cove Fishery racks are empty until next shift."}
+		save.fish_baskets = mini(FISH_BASKET_CAP, int(save.fish_baskets) + 1)
+		return {
+			"ok": true,
+			"kind": "fishery_harvest",
+			"msg": "Harvested +1 Fish Basket from South Basin Cove Fishery (%d left this shift)." % zone_deposit_charges_left(save, "lanternmouth_fish"),
+		}
+
 	return {}
 
 # ------------------------------------------------------------------------------------------------
 # Streamed Visual Markers on LanternmouthTerrain (Entrance Buoy, Salvage Caches & Beach Pennants)
 # ------------------------------------------------------------------------------------------------
-func sync_visuals(save, lm_node: Node3D, clock: float, _dt := 0.0) -> void:
+func sync_visuals(save, lm_node: Node3D, clock: float, dt := 0.0, npr = null) -> void:
 	if lm_node == null or not is_instance_valid(lm_node):
 		return
 	var st := ensure_state(save)
@@ -497,8 +770,17 @@ func sync_visuals(save, lm_node: Node3D, clock: float, _dt := 0.0) -> void:
 		_visual_lm_id = inst_id
 		_salvage_visuals.clear()
 		_pennant_mats.clear()
+		_anchor_nodes.clear()
+		_anchor_mats.clear()
+		_quarry_derrick = null
+		_quarry_rotor = null
+		_shipyard_slip = null
+		_shipyard_rotor = null
+		_south_dep_root = null
 		_buoy_light_mat = null
-		_mount_nav_and_salvage_markers(lm_node)
+		var mounted_root := _mount_nav_and_salvage_markers(lm_node)
+		if npr != null and mounted_root != null:
+			npr.convert_subtree(mounted_root)
 
 	var claimed: Array = st["salvage_claimed"]
 	for sid in _salvage_visuals:
@@ -515,11 +797,40 @@ func sync_visuals(save, lm_node: Node3D, clock: float, _dt := 0.0) -> void:
 			pm.emission = Palette.AMBER_GLOW if is_c else Color("#4ec9b0")
 			pm.emission_energy_multiplier = 1.6 if is_c else 0.7
 
+	var is_lm_claimed: bool = save != null and (LanternmouthTerrain.CHUNK_ID in save.frontier_claims)
+	var surv: Array = st["surveyed_anchors"]
+	var zdict: Dictionary = st["zones"] as Dictionary
+	for zid in _anchor_nodes:
+		var an := _anchor_nodes[zid] as Node3D
+		if an != null and is_instance_valid(an):
+			an.visible = is_lm_claimed
+		var am := _anchor_mats.get(zid) as StandardMaterial3D
+		if am != null:
+			var is_s := str(zid) in surv
+			var is_cm := bool((zdict.get(zid, {}) as Dictionary).get("commissioned", false))
+			var acol := Color("#ffd166") if is_cm else (Color("#5ef2c8") if is_s else Color("#e07c4a"))
+			am.albedo_color = acol
+			am.emission = acol
+			am.emission_energy_multiplier = 2.0 if is_cm else (1.4 if is_s else 0.9)
+
+	var wq_comm := bool((zdict.get("west_quarry", {}) as Dictionary).get("commissioned", false))
+	var ib_comm := bool((zdict.get("inner_bay", {}) as Dictionary).get("commissioned", false))
+	if _quarry_derrick != null and is_instance_valid(_quarry_derrick):
+		_quarry_derrick.visible = is_lm_claimed and (("west_quarry" in surv) or wq_comm)
+		if _quarry_rotor != null and is_instance_valid(_quarry_rotor) and wq_comm and dt > 0.0:
+			_quarry_rotor.rotation.x = wrapf(_quarry_rotor.rotation.x + dt * 2.4, -PI, PI)
+	if _shipyard_slip != null and is_instance_valid(_shipyard_slip):
+		_shipyard_slip.visible = is_lm_claimed and ib_comm
+		if _shipyard_rotor != null and is_instance_valid(_shipyard_rotor) and ib_comm and dt > 0.0:
+			_shipyard_rotor.rotation.x = wrapf(_shipyard_rotor.rotation.x + dt * 2.0, -PI, PI)
+	if _south_dep_root != null and is_instance_valid(_south_dep_root):
+		_south_dep_root.visible = is_lm_claimed
+
 	if _buoy_light_mat != null:
 		var pulse := 0.65 + 0.35 * sin(clock * 3.8)
 		_buoy_light_mat.emission_energy_multiplier = 1.4 + pulse * 1.4
 
-func _mount_nav_and_salvage_markers(lm_node: Node3D) -> void:
+func _mount_nav_and_salvage_markers(lm_node: Node3D) -> Node3D:
 	var root := Node3D.new()
 	root.name = "LanternmouthNavMarkers"
 	lm_node.add_child(root)
@@ -651,3 +962,149 @@ func _mount_nav_and_salvage_markers(lm_node: Node3D) -> void:
 		flag.material_override = pmat
 		flag.position = Vector3(0.82, 4.15, 0.0)
 		p_node.add_child(flag)
+
+	# 4) LB-3 · 4-Zone Harbour Survey Beacons + Grounded Quarry Derrick & Shipyard Slip GLBs!
+	for za in ZONE_ANCHORS:
+		var zid := str(za["id"])
+		var zlp: Vector3 = za["local"] as Vector3
+		var zgy := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(zlp))
+		var anode := Node3D.new()
+		anode.name = "ZoneAnchor_" + zid
+		anode.position = Vector3(zlp.x, zgy - 0.12, zlp.z)
+		anode.visible = false
+		root.add_child(anode)
+		var post := MeshInstance3D.new()
+		var pmc := CylinderMesh.new()
+		pmc.top_radius = 0.08; pmc.bottom_radius = 0.12; pmc.height = 3.8; pmc.radial_segments = 8
+		post.mesh = pmc
+		post.material_override = pole_m
+		post.position = Vector3(0.0, 1.9, 0.0)
+		anode.add_child(post)
+		var amat := StandardMaterial3D.new()
+		amat.albedo_color = Color("#e07c4a")
+		amat.emission_enabled = true
+		amat.emission = Color("#e07c4a")
+		amat.emission_energy_multiplier = 1.0
+		amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_anchor_mats[zid] = amat
+		var orb := MeshInstance3D.new()
+		var osm := SphereMesh.new()
+		osm.radius = 0.38; osm.height = 0.76; osm.radial_segments = 10; osm.rings = 6
+		orb.mesh = osm
+		orb.material_override = amat
+		orb.position = Vector3(0.0, 4.0, 0.0)
+		anode.add_child(orb)
+		var albl := Label3D.new()
+		albl.text = "%s ANCHOR" % str(za["short"])
+		albl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		albl.font_size = 20
+		albl.pixel_size = 0.0072
+		albl.modulate = Color("#ffe394")
+		albl.outline_modulate = Color("#181512")
+		albl.outline_size = 6
+		albl.position = Vector3(0.0, 4.85, 0.0)
+		anode.add_child(albl)
+		_anchor_nodes[zid] = anode
+
+	# Grounded Sandstone Quarry Derrick GLB on Ochre Escarpment (-63.0, 25.69, -86.4)
+	var qd_w := LanternmouthTerrain.local_to_world(Vector3(-63.0, 0.0, -86.4))
+	var qd_gy := LanternmouthTerrain.raw_floor_at(qd_w)
+	_quarry_derrick = LanternmouthTerrain._instantiate_prop_glb(PROP_QUARRY_DERRICK)
+	if _quarry_derrick != null:
+		_quarry_derrick.name = "LanternmouthQuarryDerrickGLB"
+		_quarry_derrick.position = Vector3(-63.0, qd_gy - 0.14, -86.4)
+		_quarry_derrick.rotation.y = 1.28
+		_quarry_derrick.visible = false
+		LanternmouthTerrain._tag_prop_lod(_quarry_derrick, 1800.0)
+		root.add_child(_quarry_derrick)
+		_quarry_rotor = _quarry_derrick.find_child("Rotor_BoomSheave", true, false) as Node3D
+
+	# Grounded Harbour Shipyard Slip GLB wading into Lantern Basin shallow shore (96.0, -0.24, -118.8)
+	var sy_w := LanternmouthTerrain.local_to_world(Vector3(96.0, 0.0, -118.8))
+	var sy_gy := LanternmouthTerrain.raw_floor_at(sy_w)
+	_shipyard_slip = LanternmouthTerrain._instantiate_prop_glb(PROP_SHIPYARD_SLIP)
+	if _shipyard_slip != null:
+		_shipyard_slip.name = "LanternmouthShipyardSlipGLB"
+		_shipyard_slip.position = Vector3(96.0, maxf(0.10, sy_gy), -118.8)
+		_shipyard_slip.rotation.y = -0.35
+		_shipyard_slip.visible = false
+		LanternmouthTerrain._tag_prop_lod(_shipyard_slip, 1800.0)
+		root.add_child(_shipyard_slip)
+		_shipyard_rotor = _shipyard_slip.find_child("Rotor_SlipWinch", true, false) as Node3D
+
+	# South Beaches Timber & Fishery Landing handcrafted clusters (visible once claimed)
+	_south_dep_root = Node3D.new()
+	_south_dep_root.name = "LanternmouthSouthDeposits"
+	_south_dep_root.visible = false
+	root.add_child(_south_dep_root)
+	var basket_m := StandardMaterial3D.new()
+	basket_m.albedo_color = Color("#b88e52")
+	basket_m.roughness = 0.88
+	var rope_m := StandardMaterial3D.new()
+	rope_m.albedo_color = Color("#a88b5a")
+	rope_m.roughness = 0.90
+	for dep_id in SOUTH_DEPOSITS:
+		var dspec: Dictionary = SOUTH_DEPOSITS[dep_id] as Dictionary
+		var dlp: Vector3 = dspec["local"] as Vector3
+		var dgy := LanternmouthTerrain.raw_floor_at(LanternmouthTerrain.local_to_world(dlp))
+		var dnode := Node3D.new()
+		dnode.name = "Deposit_" + str(dep_id)
+		dnode.position = Vector3(dlp.x, dgy, dlp.z)
+		_south_dep_root.add_child(dnode)
+		if str(dep_id) == "lanternmouth_timber":
+			# Stacked coastal gum logs on weathered timber chocks + sawbuck frame
+			for li in 4:
+				var log_mi := MeshInstance3D.new()
+				var lm_c := CylinderMesh.new()
+				lm_c.top_radius = 0.24; lm_c.bottom_radius = 0.26; lm_c.height = 2.6; lm_c.radial_segments = 8
+				log_mi.mesh = lm_c
+				log_mi.material_override = wood_m
+				log_mi.rotation.z = PI * 0.5
+				var row := li / 2
+				var col := li % 2
+				log_mi.position = Vector3(0.0, 0.26 + float(row) * 0.44, -0.32 + float(col) * 0.64 + float(row) * 0.16)
+				dnode.add_child(log_mi)
+		else:
+			# Weathered timber fishery landing rack, pilings, 3 wicker fish baskets & coiled mooring rope!
+			var deck := MeshInstance3D.new()
+			var dkm := BoxMesh.new()
+			dkm.size = Vector3(2.8, 0.24, 2.0)
+			deck.mesh = dkm
+			deck.material_override = wood_m
+			deck.position = Vector3(0.0, 0.42, 0.0)
+			dnode.add_child(deck)
+			for px in [-1.2, 1.2]:
+				for pz in [-0.8, 0.8]:
+					var pil := MeshInstance3D.new()
+					var pm := CylinderMesh.new()
+					pm.top_radius = 0.11; pm.bottom_radius = 0.13; pm.height = 1.45; pm.radial_segments = 8
+					pil.mesh = pm
+					pil.material_override = wood_m
+					pil.position = Vector3(px, 0.45, pz)
+					dnode.add_child(pil)
+			for bi in 3:
+				var bsk := MeshInstance3D.new()
+				var bm_c := CylinderMesh.new()
+				bm_c.top_radius = 0.34; bm_c.bottom_radius = 0.26; bm_c.height = 0.58; bm_c.radial_segments = 8
+				bsk.mesh = bm_c
+				bsk.material_override = basket_m if bi < 2 else drum_m
+				bsk.position = Vector3(-0.75 + float(bi) * 0.72, 0.82, -0.25 + float(bi % 2) * 0.48)
+				dnode.add_child(bsk)
+			var coil := MeshInstance3D.new()
+			var cm_t := CylinderMesh.new()
+			cm_t.top_radius = 0.36; cm_t.bottom_radius = 0.36; cm_t.height = 0.22; cm_t.radial_segments = 10
+			coil.mesh = cm_t
+			coil.material_override = rope_m
+			coil.position = Vector3(0.85, 0.64, 0.55)
+			dnode.add_child(coil)
+		var dlbl := Label3D.new()
+		dlbl.text = str(dspec["label"])
+		dlbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		dlbl.font_size = 18
+		dlbl.pixel_size = 0.0068
+		dlbl.modulate = Color("#98f0d0")
+		dlbl.outline_modulate = Color("#181512")
+		dlbl.outline_size = 6
+		dlbl.position = Vector3(0.0, 2.35, 0.0)
+		dnode.add_child(dlbl)
+	return root

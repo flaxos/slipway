@@ -14,6 +14,7 @@ const Palette = preload("res://game/palette.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const Biomes = preload("res://game/biomes.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const VALID_GEAR_RATIOS := ["direct", "torque", "speed"]
 const GEAR_RATIO_SPECS := {
@@ -133,6 +134,12 @@ static func water_site_profile(pos: Vector3) -> Dictionary:
 				"torque_mult": 1.25,
 				"label": "GEOTHERMAL STREAM (+25% Tq)" if is_kiln else "WATERFALL STREAM (+25% Tq)",
 			}
+	if LanternmouthTerrain.is_in_bounds(pos, 0.0):
+		var lm_h := LanternmouthTerrain.raw_floor_at(pos)
+		var lm_dw := LanternmouthTerrain.dist_to_waterline(pos, 10.0)
+		if pos.y <= 3.15 and (lm_h <= 0.35 or lm_dw <= 6.0):
+			return {"ok": true, "kind": "tidal_bay", "torque_mult": 1.0, "label": "LANTERNMOUTH TIDAL COVE (1.0x)"}
+		return {"ok": false, "kind": "dry_sand" if pos.y <= 3.5 else "dry_cliff", "torque_mult": 0.0, "label": "DRY SANDSTONE — NO WATER"}
 	if pos.y <= 3.15:
 		var loc := pos - FirstLightBay.CENTER
 		if loc.length() <= 220.0:
@@ -151,9 +158,10 @@ static func has_water_access(pos: Vector3) -> bool:
 static func evaluate_windmill(pos: Vector3, sky_clock, clock: float) -> Dictionary:
 	var hub_pos := pos + Vector3(0.0, 6.45, 0.0)
 	var ck_w := ProcgenFrontier.chunk_coord(pos)
-	var is_citadel_frontier := ProcgenFrontier.is_frontier_chunk(ck_w.x, ck_w.y) and Biomes.dominant_id(pos) == Biomes.CITADEL and pos.y >= 18.0
+	var is_lm_ridge := LanternmouthTerrain.is_in_bounds(pos, 0.0) and pos.y >= 18.0 and (LanternmouthTerrain.zone_id_at(pos) in ["north_cliffs", "watchfire_head", "west_quarry"])
+	var is_citadel_frontier := (ProcgenFrontier.is_frontier_chunk(ck_w.x, ck_w.y) and Biomes.dominant_id(pos) == Biomes.CITADEL and pos.y >= 18.0) or is_lm_ridge
 	var ridge_bonus := 0.25 if is_citadel_frontier else smoothstep(6.0, 24.0, hub_pos.y) * 0.25
-	var topo_tag := "FRONTIER GALE RIDGE (+25%)" if is_citadel_frontier else (("EXPOSED RIDGE (+%d%%)" % roundi(ridge_bonus * 100.0)) if ridge_bonus >= 0.12 else "SHELTERED COVE")
+	var topo_tag := "GALEWATCH RIDGE (+25%)" if is_lm_ridge else ("FRONTIER GALE RIDGE (+25%)" if is_citadel_frontier else (("EXPOSED RIDGE (+%d%%)" % roundi(ridge_bonus * 100.0)) if ridge_bonus >= 0.12 else "SHELTERED COVE"))
 	if sky_clock == null:
 		return {"factor": 0.72 + ridge_bonus * 0.5 if is_citadel_frontier else 0.65 + ridge_bonus * 0.5, "status": "POWERED", "reason": "", "ridge_bonus": ridge_bonus, "topo_tag": topo_tag}
 	var sq: float = float(sky_clock.squall_at(clock))
