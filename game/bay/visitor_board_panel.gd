@@ -13,6 +13,7 @@ const MAX_JOB_ROWS := 6
 
 var _head_lbl: Label
 var _society_lbl: Label
+var _milestone_lbl: Label
 var _chapter_lbl: Label
 var _status_lbl: Label
 var _commuter_box: VBoxContainer
@@ -72,6 +73,11 @@ func _ready() -> void:
 	_society_lbl.add_theme_color_override("font_color", Palette.SAND_GOLD)
 	_society_lbl.add_theme_font_size_override("font_size", 11)
 	col.add_child(_society_lbl)
+
+	_milestone_lbl = Label.new()
+	_milestone_lbl.add_theme_color_override("font_color", Color("#9be8cf"))
+	_milestone_lbl.add_theme_font_size_override("font_size", 10)
+	col.add_child(_milestone_lbl)
 
 	for i in BayVisitors.TRADES.size():
 		var tr: Dictionary = BayVisitors.TRADES[i]
@@ -171,8 +177,10 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 	var v_lbl := "Docked: %s%s" % [visitors.current_captain_name(), hold_txt] if visitors.visitor_state == "docked" else ("Inbound: %s" % visitors.current_captain_name() if visitors.visitor_state == "approaching" else "Build Fuel Dock or Tavern to summon visitors")
 	var bed_warn := " (! %d bed blocked)" % blocked_b if blocked_b > 0 else ""
 	_head_lbl.text = "%s  ·  Scrip: %d  ·  Beds: %d/%d%s  ·  %s" % [
-		BayVisitors.tier_label(save.tier), save.scrip, save.residents.size(), berths, bed_warn, v_lbl,
+		BayVisitors.harbour_display_tier_label(save, bay_builder), save.scrip, save.residents.size(), berths, bed_warn, v_lbl,
 	]
+	if _milestone_lbl != null:
+		_milestone_lbl.text = BayVisitors.next_tier_checklist_text(save, bay_builder)
 
 	var clk_now := clock if clock >= 0.0 else float(save.clock)
 	var shift_rem := maxi(0, ceili(float(save.shift_next_clock) - clk_now))

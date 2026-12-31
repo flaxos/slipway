@@ -928,6 +928,83 @@ func deposit_manual_crate(world_pos: Vector3, res_id: String, amount: int, save,
 	sync_to_save()
 	return {"ok": true, "mode": "hopper", "label": str(ep["label"]), "msg": "Loaded +%d %s crate%s into %s rigging hopper!" % [added, rk.capitalize(), "s" if added > 1 else "", str(ep["label"])]}
 
+func deposit_manual_crate_bundle(world_pos: Vector3, bundle: Dictionary, save, reach := 6.0) -> Dictionary:
+	var best_depot := {}
+	var best_depot_d := reach
+	var best_hopper := {}
+	var best_hopper_d := reach
+	for eid_k in endpoints:
+		var cand: Dictionary = endpoints[eid_k]
+		var p: Vector3 = cand["pos"]
+		if absf(p.y - world_pos.y) > 4.5:
+			continue
+		var d := Vector2(p.x - world_pos.x, p.z - world_pos.z).length()
+		if d >= reach:
+			continue
+		var r := str(cand.get("role", ""))
+		if str(cand.get("kit_id", "")) in ["skycar_drive_station", "skycar_anchor_tower"]:
+			continue
+		if r == "depot" and d < best_depot_d:
+			best_depot_d = d
+			best_depot = cand
+		elif (r == "relay" or (r == "source" and has_any_link(str(eid_k)))) and d < best_hopper_d:
+			best_hopper_d = d
+			best_hopper = cand
+	var ep: Dictionary = best_depot if not best_depot.is_empty() else best_hopper
+	if ep.is_empty():
+		return {"ok": false, "reason": "No Workbench, Warehouse, or Rigging Hopper nearby"}
+	var eid := str(ep["id"])
+	var role := str(ep.get("role", ""))
+	var parts: Array[String] = []
+	if role == "depot":
+		var tot_amt := 0
+		for k in bundle:
+			var rk := str(k)
+			var amt := maxi(0, int(bundle[k]))
+			if amt <= 0 or (save != null and not save.resources.has(rk)):
+				continue
+			if save != null:
+				save.resources[rk] = mini(99999, int(save.resources[rk]) + amt)
+			delivered_total += amt
+			deposited_manual_total += amt
+			delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + amt
+			tot_amt += amt
+			parts.append("+%d %s" % [amt, rk.capitalize()])
+		if tot_amt <= 0:
+			return {"ok": false, "reason": "Empty crate bundle"}
+		_sync_stockpile_visuals(save)
+		return {"ok": true, "mode": "depot", "label": str(ep["label"]), "msg": "Deposited %s into %s stockpile!" % [", ".join(parts), str(ep["label"])]}
+	if not node_buffers.has(eid):
+		node_buffers[eid] = []
+	var buf: Array = node_buffers[eid]
+	var need_slots := 0
+	for k_chk in bundle:
+		var q_chk := maxi(0, int(bundle[k_chk]))
+		if q_chk > 0 and (save == null or save.resources.has(str(k_chk))):
+			need_slots += q_chk
+	if buf.size() + need_slots > NODE_BUFFER_CAP:
+		return {"ok": false, "reason": "%s hopper buffer needs %d free slot(s) (%d/%d used)" % [str(ep["label"]), need_slots, buf.size(), NODE_BUFFER_CAP]}
+	var added_tot := 0
+	for k2 in bundle:
+		var rk2 := str(k2)
+		var amt2 := maxi(0, int(bundle[k2]))
+		if amt2 <= 0 or (save != null and not save.resources.has(rk2)):
+			continue
+		var sub_added := 0
+		for _i in amt2:
+			if buf.size() < NODE_BUFFER_CAP:
+				buf.append(rk2)
+				added_tot += 1
+				sub_added += 1
+				deposited_manual_total += 1
+		if sub_added > 0:
+			parts.append("+%d %s" % [sub_added, rk2.capitalize()])
+	if added_tot == 0:
+		return {"ok": false, "reason": "%s hopper buffer full (%d/%d)" % [str(ep["label"]), buf.size(), NODE_BUFFER_CAP]}
+	recompute_network()
+	sync_to_save()
+	return {"ok": true, "mode": "hopper", "label": str(ep["label"]), "msg": "Loaded %s into %s rigging hopper!" % [", ".join(parts), str(ep["label"])]}
+
 func _prune_orphaned_links() -> void:
 	var kept: Array[Dictionary] = []
 	for l in links:
@@ -1809,7 +1886,7 @@ func _deliver_to_site_or_pad(carry: String, dn_id: String, dn_ep: Dictionary, sa
 		return {"ok": true, "mode": "pad"}
 	return {"ok": false, "mode": "pad_full"}
 
-func _endpoint_shelter_method(eid: String, builder) -> String:
+func _endpoint_shelter_method(eid: String, builder, save = null) -> String:
 	if not endpoints.has(eid):
 		return ""
 	var ep: Dictionary = endpoints[eid]
@@ -1819,6 +1896,8 @@ func _endpoint_shelter_method(eid: String, builder) -> String:
 	if kid == "covered_pier":
 		return "covered_davit"
 	if builder != null:
+		var eff_save = save if save != null else _bay_save
+		var sh_rad := COVERED_SHELTER_RADIUS_M * (1.35 if (eff_save != null and ("covered_pier" in eff_save.unlocked_blueprints)) else 1.0)
 		var p: Vector3 = ep["pos"]
 		for rec in builder.placed:
 			if str(rec.get("state", "complete")) != "complete":
@@ -1826,7 +1905,7 @@ func _endpoint_shelter_method(eid: String, builder) -> String:
 			if str(rec.get("kit_id", "")) != "covered_pier":
 				continue
 			var cp: Vector3 = rec["pos"]
-			if absf(cp.y - p.y) <= 4.2 and Vector2(cp.x - p.x, cp.z - p.z).length() <= COVERED_SHELTER_RADIUS_M:
+			if absf(cp.y - p.y) <= 4.2 and Vector2(cp.x - p.x, cp.z - p.z).length() <= sh_rad:
 				return "covered_davit"
 	return ""
 
@@ -1869,8 +1948,10 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not str(cs.get("suspended_load", "")).is_empty():
 				held_count += 1
 			continue
-		if c_net_conn and not c_net_running and not bool(c_pw.get("manual_override", false)):
-			cs["status"] = str(c_pw.get("status", "NO POWER"))
+		var c_pw_st := str(c_pw.get("status", "NO POWER"))
+		var c_calm_creep := c_net_conn and (not c_net_running) and (not bool(c_pw.get("manual_override", false))) and c_pw_st == "CALM WIND"
+		if c_net_conn and not c_net_running and not bool(c_pw.get("manual_override", false)) and not c_calm_creep:
+			cs["status"] = "%s · [F] HAND CRANK" % c_pw_st
 			if not str(cs.get("suspended_load", "")).is_empty():
 				held_count += 1
 			continue
@@ -1880,7 +1961,7 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 		var reach_c := _crane_reach_for(ckid_s)
 		var crane_spd_m := _crane_speed_for(ckid_s)
 		var staff_m := 1.0 + float(stationed_map.get(cid, 0.0))
-		var shelter_m := _endpoint_shelter_method(cid, builder)
+		var shelter_m := _endpoint_shelter_method(cid, builder, save)
 		var rain_m := 1.0 if (not raining or not shelter_m.is_empty()) else RAIN_EXPOSED_SPEED_MULT
 		var sl := str(cs.get("suspended_load", ""))
 
@@ -1944,7 +2025,7 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 				cs["target_eid"] = best_target
 				cs["swing_progress"] = 0.0
 				cs["powered_token"] = tok_c
-				cs["status"] = ("POWERED SWING" if (c_net_conn and bool(c_pw.get("powered", false))) else ("OVERLOAD SWING" if (c_net_conn and bool(c_pw.get("overloaded", false))) else ("HAND CRANK (FALLBACK)" if c_net_conn else ("SWINGING" if tok_c else "HAND CRANK (NO FUEL)"))))
+				cs["status"] = ("POWERED SWING (1.65x)" if (c_net_conn and bool(c_pw.get("powered", false))) else ("OVERLOAD SWING" if (c_net_conn and bool(c_pw.get("overloaded", false))) else ("COUNTERWEIGHT CREEP · CALM WIND" if c_calm_creep else ("HAND CRANK (FALLBACK)" if c_net_conn else ("SWINGING" if tok_c else "HAND CRANK (NO FUEL)")))))
 			else:
 				cs["status"] = "IDLE"
 		else:
@@ -1955,8 +2036,8 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not tid.is_empty() and endpoints.has(tid):
 				var tp: Vector3 = endpoints[tid]["pos"]
 				var want_ang := atan2(tp.x - cpos.x, tp.z - cpos.z)
-				var is_pw_c := true if (c_net_conn and c_net_running) else (false if (c_net_conn and bool(c_pw.get("manual_override", false))) else bool(cs.get("powered_token", false)))
-				var cap_m := float(c_pw.get("speed_mult", 1.0)) if (c_net_conn and c_net_running) else (1.0 if is_pw_c else HAND_CRANK_SPEED_MULT)
+				var is_pw_c := true if (c_net_conn and c_net_running) else (false if (c_net_conn and (bool(c_pw.get("manual_override", false)) or c_calm_creep)) else bool(cs.get("powered_token", false)))
+				var cap_m := (1.65 * float(c_pw.get("speed_mult", 1.0))) if (c_net_conn and bool(c_pw.get("powered", false))) else (float(c_pw.get("speed_mult", 1.0)) if (c_net_conn and c_net_running) else (0.55 if c_calm_creep else (1.0 if is_pw_c else HAND_CRANK_SPEED_MULT)))
 				if not is_pw_c and not c_net_conn:
 					_last_hand_crank_cranes += 1
 				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m * cap_m * crane_spd_m))
@@ -2363,9 +2444,11 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				else:
 					l["status"] = "HAULING"
 				var staff_bonus := maxf(float(stationed_map.get(up_id, 0.0)), float(stationed_map.get(dn_id, 0.0)))
-				var up_sh := _endpoint_shelter_method(up_id, builder)
-				var dn_sh := _endpoint_shelter_method(dn_id, builder)
+				var up_sh := _endpoint_shelter_method(up_id, builder, save)
+				var dn_sh := _endpoint_shelter_method(dn_id, builder, save)
 				var link_shelter := "cliff_lift" if (up_sh == "cliff_lift" or dn_sh == "cliff_lift") else (dn_sh if not dn_sh.is_empty() else up_sh)
+				if link_shelter == "cliff_lift" and save != null and ("cliff_cargo_lift" in save.unlocked_blueprints):
+					powered_boost *= 1.25
 				var rain_link_m := 1.0
 				if raining and link_shelter.is_empty():
 					rain_link_m = RAIN_EXPOSED_SPEED_MULT

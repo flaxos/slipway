@@ -961,12 +961,20 @@ func cycle_berth(carrier, bay_builder, save, clock := 150.0) -> Dictionary:
 	var idx := order.find(cur)
 	if idx < 0:
 		idx = 0
+	var skipped_kiln_crown := false
 	for step_i in range(1, order.size() + 1):
 		var cand: String = str(order[(idx + step_i) % order.size()])
 		if cand == "kiln_crown" and not bool((save.hub_states.get("kiln", {}) as Dictionary).get("crown_lift_walked", false)):
+			skipped_kiln_crown = true
 			continue
 		if cand != cur:
-			return change_berth(cand, carrier, bay_builder, save, clock)
+			var cb_res := change_berth(cand, carrier, bay_builder, save, clock)
+			if skipped_kiln_crown and bool(cb_res.get("ok", false)):
+				cb_res["msg"] = str(cb_res.get("msg", "")) + " (Kiln Crown Mast unlocks after riding Kiln Bay's Crown Lift up from Engine Quay)"
+				cb_res["kiln_crown_hint"] = true
+			return cb_res
+	if skipped_kiln_crown:
+		return {"ok": false, "reason": "Kiln Crown Mast not charted yet — ride Kiln Bay's Crown Lift up from Engine Quay first (or build a Frontier Island Airship Mast)."}
 	return {"ok": false, "reason": "No alternate staffed mast berth available"}
 
 func cycle_buyer(save) -> Dictionary:

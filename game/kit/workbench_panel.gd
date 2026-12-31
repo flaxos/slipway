@@ -20,10 +20,10 @@ func _ready() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -360
-	offset_right = 360
-	offset_top = -225
-	offset_bottom = 225
+	offset_left = -390
+	offset_right = 390
+	offset_top = -245
+	offset_bottom = 245
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 
@@ -58,6 +58,13 @@ func _ready() -> void:
 	_stock_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
 	_stock_lbl.add_theme_font_size_override("font_size", 12)
 	col.add_child(_stock_lbl)
+
+	var ind_hint := Label.new()
+	ind_hint.text = "Powered Upgrades [B -> Tab]: Sawmill adds free Coal Coke & 4 Hemp Fibre · Ropeworks 3.3× Rope · Machine Workshop 2× Fittings + Gears/Shafts"
+	ind_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ind_hint.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	ind_hint.add_theme_font_size_override("font_size", 10)
+	col.add_child(ind_hint)
 
 	for i in Workbench.RECIPES.size():
 		var rec: Dictionary = Workbench.RECIPES[i]

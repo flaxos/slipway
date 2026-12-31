@@ -139,7 +139,7 @@ const HUBS := [
 		"pos": Vector3(-1161.0, 0.9, -568.0),
 		"specialty": {"label": "Barter Raft Rigging Loft (+2 Rope · 2 Driftwood aboard)", "give": {"rope": 2}, "cost": {"driftwood": 2}},
 		"trade": {"label": "Deliver 1 Fitting aboard -> Raft Repair Yard (+34 base scrip)", "inputs": {"fittings": 1}, "scrip": 34},
-		"blueprint": {"id": "bp_covered_pier", "label": "Blueprint: Sheltered Covered Pier", "cost_scrip": 18, "unlocks": ["covered_pier"]},
+		"blueprint": {"id": "bp_covered_pier", "label": "Charter: Extended Covered Pier Shelter (+35% Rain Radius)", "cost_scrip": 18, "unlocks": ["covered_pier"]},
 		"recruit": {"id": "crew_oren", "name": "Rigger Oren", "role": "Raft Pontoon & Ferry Hand", "cost_scrip": 22},
 	},
 	{
@@ -150,7 +150,7 @@ const HUBS := [
 		"pos": Vector3(-341.0, 0.9, -2348.0),
 		"specialty": {"label": "Barter Strait Provisions (+2 Fish Baskets +2 Driftwood · 1 Rope)", "give": {"fish_baskets": 2, "driftwood": 2}, "cost": {"rope": 1}},
 		"trade": {"label": "Export 2 Caldera Silk aboard -> Bellwater Exchange (+44 base scrip)", "inputs": {"caldera_silk": 2}, "scrip": 44},
-		"blueprint": {"id": "bp_cliff_lift", "label": "Blueprint: Counterweighted Cliff Lift", "cost_scrip": 20, "unlocks": ["cliff_cargo_lift"]},
+		"blueprint": {"id": "bp_cliff_lift", "label": "Charter: Counterweighted Hoist Overdrive (+25% Lift & Incline Speed)", "cost_scrip": 20, "unlocks": ["cliff_cargo_lift"]},
 		"recruit": {"id": "crew_petra", "name": "Pilot Petra", "role": "Strait Ferry & Provisioner", "cost_scrip": 24},
 	},
 ]

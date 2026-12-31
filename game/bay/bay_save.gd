@@ -157,6 +157,7 @@ var skycar_lines: Array = []             # MA-5 earned aerial passenger skycars 
 var archipelago_growth: Dictionary = BayArchipelagoGrowth.empty_growth_state()  # MA-6 regional district growth (levels 0..3, stalls, freight, commutes)
 var frontier_state: Dictionary = FrontierContent.empty_frontier_state()        # FM-1..FM-3 Frontier mechanical settlements, finite shift convoys, pioneer crew & charters
 var lanternmouth_state: Dictionary = LanternmouthController.empty_state()      # LB-2..LB-5 Lanternmouth Bay discovery, early survey jobs, salvage, zones & return-voyage charter
+var slung_crates: Array = []                                                   # MP-3 persisted aero-grappled wreck pods aboard active craft (<= 4)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -236,6 +237,7 @@ func record() -> Dictionary:
 			"archipelago_growth": archipelago_growth.duplicate(true),
 			"frontier_state": frontier_state.duplicate(true),
 			"lanternmouth_state": lanternmouth_state.duplicate(true),
+			"slung_crates": slung_crates.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -2985,6 +2987,30 @@ func restore(data: Variant) -> bool:
 		if not bool(lm_v.get("ok", false)):
 			return false
 		lm_state_val = lm_v["state"] as Dictionary
+	var slung_val: Array = []
+	if b.has("slung_crates"):
+		if not (b["slung_crates"] is Array) or (b["slung_crates"] as Array).size() > 4:
+			return false
+		for raw_sc in (b["slung_crates"] as Array):
+			if not (raw_sc is Dictionary):
+				return false
+			var scd: Dictionary = raw_sc as Dictionary
+			for sck in scd:
+				if not (str(sck) in ["id", "yield"]):
+					return false
+			if not (scd.get("id") is String) or str(scd["id"]).is_empty() or str(scd["id"]).length() > 64:
+				return false
+			if not (scd.get("yield") is Dictionary) or (scd["yield"] as Dictionary).is_empty():
+				return false
+			var y_clean: Dictionary = {}
+			for yk in (scd["yield"] as Dictionary):
+				if not (yk is String) or not (str(yk) in RESOURCES):
+					return false
+				var yv: Variant = (scd["yield"] as Dictionary)[yk]
+				if not _is_whole(yv) or int(yv) <= 0 or int(yv) > 16:
+					return false
+				y_clean[str(yk)] = int(yv)
+			slung_val.append({"id": str(scd["id"]), "yield": y_clean})
 	# Every check passed: apply.
 	clock = float(d["clock"])
 	mode = str(d["mode"])
@@ -3060,6 +3086,7 @@ func restore(data: Variant) -> bool:
 	archipelago_growth = agrowth_val
 	frontier_state = fstate_val
 	lanternmouth_state = lm_state_val
+	slung_crates = slung_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

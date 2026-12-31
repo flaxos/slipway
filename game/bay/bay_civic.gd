@@ -1230,7 +1230,14 @@ func choose_or_cycle_ambition(save, choice_id := "") -> Dictionary:
 	var nxt := choice_id
 	if nxt.is_empty() or not nxt in AMBITION_ORDER:
 		var idx := AMBITION_ORDER.find(cur)
-		nxt = str(AMBITION_ORDER[(idx + 1) % AMBITION_ORDER.size()])
+		for step_a in range(1, AMBITION_ORDER.size() + 1):
+			var cand_a := str(AMBITION_ORDER[(idx + step_a) % AMBITION_ORDER.size()])
+			if cand_a == "compact_owner" and save.owned_craft.size() > 1:
+				continue
+			nxt = cand_a
+			break
+	elif nxt == "compact_owner" and save.owned_craft.size() > 1:
+		return {"ok": false, "reason": "Compact Owner-Operated Yard requires owning 1 hull (you own %d). Choose Satellite Foundry Works or All Inhabited Layers instead!" % save.owned_craft.size()}
 	cs["post_festival_choice"] = nxt
 	if nxt != cur:
 		cs["ambition_progress"] = 0

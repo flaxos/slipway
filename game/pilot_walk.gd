@@ -62,6 +62,7 @@ var _hand_attach: BoneAttachment3D
 var _lantern_attach: BoneAttachment3D
 var _tool_meshes: Array[Node3D] = []
 var _lantern_light: OmniLight3D
+var lantern_high_beam := false
 var _held_crate_prop: Node3D
 var _procedural_fallback: Node3D
 var _wade_ripple: MeshInstance3D
@@ -271,8 +272,12 @@ func _attach_hand_tools(skel: Skeleton3D) -> void:
 		_cyl(lantern, 0.008, 0.008, 0.22, Vector3(sx, -0.08, 0), iron_mat, 6)
 	_lantern_light = OmniLight3D.new()
 	_lantern_light.light_color = Palette.AMBER_GLOW
-	_lantern_light.light_energy = 1.9
-	_lantern_light.omni_range = 10.5
+	_lantern_light.light_energy = 2.6
+	_lantern_light.omni_range = 16.5
+	_lantern_light.distance_fade_enabled = true
+	_lantern_light.distance_fade_begin = 65.0
+	_lantern_light.distance_fade_length = 25.0
+	_lantern_light.set_meta("_no_dist_fade", true)
 	_lantern_light.position = Vector3(0.0, -0.08, 0.0)
 	lantern.add_child(_lantern_light)
 	_lantern_attach.add_child(lantern)
@@ -309,6 +314,13 @@ func set_tool_slot(slot: int) -> void:
 		_tool_meshes[i].visible = show_tools and (i == tool_slot)
 	if _lantern_light != null:
 		_lantern_light.visible = (tool_slot == 2) and active and visible
+
+func toggle_lantern_beam() -> bool:
+	lantern_high_beam = not lantern_high_beam
+	if _lantern_light != null:
+		_lantern_light.light_energy = 3.8 if lantern_high_beam else 2.6
+		_lantern_light.omni_range = 24.0 if lantern_high_beam else 16.5
+	return lantern_high_beam
 
 func cycle_tool(step := 1) -> int:
 	set_tool_slot((tool_slot + step + 3) % 3)

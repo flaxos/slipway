@@ -48,6 +48,13 @@ var steam_bar: _MetricBar
 var outfit_badge: Label
 var weapons_badge: Label
 var reticle: _BrassReticle
+var _flight_dials_row: HBoxContainer
+var _flight_bars_row: HBoxContainer
+var _satchel_box: VBoxContainer
+var _satchel_row1: Label
+var _satchel_row2: Label
+var _satchel_hold: Label
+var _satchel_on_foot := false
 
 var controls_panel: PanelContainer
 var controls_btn: Button
@@ -269,9 +276,9 @@ func _build_action_tray() -> void:
 	action_tray.anchor_bottom = 1.0
 	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	action_tray.offset_left = 322
-	action_tray.offset_right = -310
-	action_tray.offset_top = -132
+	action_tray.offset_left = 330
+	action_tray.offset_right = -308
+	action_tray.offset_top = -182
 	action_tray.offset_bottom = -50
 	action_tray.clip_contents = true
 	action_tray.alignment = BoxContainer.ALIGNMENT_END
@@ -307,8 +314,11 @@ func _build_action_tray() -> void:
 	coach_center.add_child(coach_panel)
 
 	coach_label = Label.new()
+	coach_label.custom_minimum_size = Vector2(540, 0)
+	coach_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	coach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	coach_label.add_theme_color_override("font_color", Palette.SAIL)
-	coach_label.add_theme_font_size_override("font_size", 14)
+	coach_label.add_theme_font_size_override("font_size", 12)
 	coach_panel.add_child(coach_label)
 
 	pills_row = HBoxContainer.new()
@@ -362,6 +372,7 @@ func _build_instruments() -> void:
 
 	# Analog Glass-Domed Brass Airspeed & Altimeter Mini-Dials flanking crisp numerals!
 	var dials := HBoxContainer.new()
+	_flight_dials_row = dials
 	dials.add_theme_constant_override("separation", 8)
 	dials.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(dials)
@@ -397,6 +408,7 @@ func _build_instruments() -> void:
 	stack.add_child(step_gauge)
 
 	var bars := HBoxContainer.new()
+	_flight_bars_row = bars
 	bars.add_theme_constant_override("separation", 10)
 	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(bars)
@@ -408,6 +420,31 @@ func _build_instruments() -> void:
 	steam_bar = _MetricBar.new("CABLE", Palette.BRASS_BRIGHT)
 	steam_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bars.add_child(steam_bar)
+
+	# MP-3 Ashore Satchel & Vessel Hold Readout (replaces aircraft dials inside instruments_panel while walking on foot!)
+	_satchel_box = VBoxContainer.new()
+	_satchel_box.name = "AshoreSatchelBox"
+	_satchel_box.visible = false
+	_satchel_box.add_theme_constant_override("separation", 4)
+	_satchel_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(_satchel_box)
+
+	_satchel_row1 = Label.new()
+	_satchel_row1.add_theme_color_override("font_color", Palette.SAIL)
+	_satchel_row1.add_theme_font_size_override("font_size", 12)
+	_satchel_box.add_child(_satchel_row1)
+
+	_satchel_row2 = Label.new()
+	_satchel_row2.add_theme_color_override("font_color", Color("#b8e6d2"))
+	_satchel_row2.add_theme_font_size_override("font_size", 12)
+	_satchel_box.add_child(_satchel_row2)
+
+	_satchel_hold = Label.new()
+	_satchel_hold.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	_satchel_hold.add_theme_font_size_override("font_size", 11)
+	_satchel_hold.clip_text = true
+	_satchel_hold.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_satchel_box.add_child(_satchel_hold)
 
 	outfit_badge = Label.new()
 	outfit_badge.visible = false
@@ -929,8 +966,36 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	_set_lbl(logistics_badge, out_txt)
 	_set_lbl_col(logistics_badge, out_col)
 
+func update_ashore_satchel(on_foot: bool, pool: Dictionary, pool_label: String, spools: int, fuel_drums: int, hold_summary: String) -> void:
+	if _satchel_box == null:
+		return
+	if _satchel_on_foot != on_foot:
+		_satchel_on_foot = on_foot
+		_satchel_box.visible = on_foot
+		if _flight_dials_row != null:
+			_flight_dials_row.visible = not on_foot
+		if step_gauge != null:
+			step_gauge.visible = not on_foot
+		if _flight_bars_row != null:
+			_flight_bars_row.visible = not on_foot
+		if vs_value != null:
+			vs_value.visible = not on_foot
+		if hull_badge != null and on_foot:
+			hull_badge.visible = false
+	if not on_foot:
+		return
+	_set_lbl(_satchel_row1, "Wood %d  ·  Scrap %d  ·  Brass %d  ·  Planks %d" % [
+		int(pool.get("driftwood", 0)), int(pool.get("scrap", 0)),
+		int(pool.get("brass", 0)), int(pool.get("planks", 0)),
+	])
+	_set_lbl(_satchel_row2, "Rope %d  ·  Fit %d  ·  Spools %d  ·  Fuel %d" % [
+		int(pool.get("rope", 0)), int(pool.get("fittings", 0)), spools, fuel_drums,
+	])
+	var hold_txt := "%s%s" % [pool_label, ("  ·  " + hold_summary) if not hold_summary.is_empty() else ""]
+	_set_lbl(_satchel_hold, hold_txt)
+
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
-	var show_hull := not is_airship
+	var show_hull := (not is_airship) and (not _satchel_on_foot)
 	if hull_badge.visible != show_hull:
 		hull_badge.visible = show_hull
 	if show_hull:
@@ -979,7 +1044,7 @@ func update_landing_feedback(text: String, heavy: bool, shown: bool) -> void:
 		st.border_color = tint
 
 func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: float) -> void:
-	var show_coach := not coach.is_empty() and primary.is_empty()
+	var show_coach := not coach.is_empty()
 	if coach_panel.visible != show_coach:
 		coach_panel.visible = show_coach
 	if show_coach:

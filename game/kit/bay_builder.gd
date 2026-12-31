@@ -943,7 +943,7 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 		return {"ok": false, "reason": "No piece selected", "support": ""}
 	if not town_author:
 		if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
-			return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
+			return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
 		if bay_save != null:
 			BayEngineering.sync_frontier_sites(bay_save)
 		var rsite := BayEngineering.site_at_pos(pos)
@@ -981,7 +981,7 @@ func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save
 	if piece == null:
 		return {"ok": false, "reason": "No piece selected", "support": ""}
 	if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
-		return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
+		return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
 	if not is_in_buildable_zone(pos, bay_save):
 		return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
 	var allow_sb := allow_staged_ground_base and ground_support_y(pos, bay_save) > -100.0

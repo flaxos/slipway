@@ -118,6 +118,7 @@ var _tier1_group: Node3D
 var _tier2_group: Node3D
 var _tier3_group: Node3D
 var _tier4_group: Node3D
+var _loading_edge_group: Node3D
 var _active_tier := "derelict_cove"
 var _weather_flag_hi: MeshInstance3D
 var _weather_flag_lo: MeshInstance3D
@@ -648,8 +649,11 @@ func _build_wharf() -> void:
 
 func _build_loading_edge() -> void:
 	## Sprint 01 · Painted First Light Wharf Loading Edges beside Skiff (west flank) & Seaplane (east T-head).
+	## Hidden at Tier 0 (Derelict Cove) so Minute-1 players aren't lured into packing starter driftwood into the Skiff hold!
 	var le := Node3D.new()
 	le.name = "FirstLightLoadingEdges"
+	le.visible = false
+	_loading_edge_group = le
 	add_child(le)
 	var vermilion := _std(Color("#c44a32"), 0.72)
 	var cream := _std(Color("#e8dec5"), 0.84)
@@ -1295,6 +1299,8 @@ func set_tier_state(tier: String) -> void:
 			m.material_override = lmat
 	if _tier1_group != null:
 		_tier1_group.visible = lit
+	if _loading_edge_group != null:
+		_loading_edge_group.visible = lit
 	if _tier2_group != null:
 		_tier2_group.visible = tier in ["seaplane_wharf", "trading_port", "sky_harbour"]
 	if _tier3_group != null:
@@ -1360,9 +1366,9 @@ func _build_cliff_lookout_and_net() -> void:
 func _build_carry_crates() -> void:
 	carry_crates.clear()
 	var specs := [
-		{"id": "wharf_crate", "label": "Timber Supply Crate", "pos": Vector3(3.8, DECK_Y, 10.2), "col": Color("#8b633c")},
-		{"id": "beach_crate", "label": "Copper Salvage Crate", "pos": Vector3(-8.5, BEACH_Y, 64.5), "col": Color("#7c4e36")},
-		{"id": "lookout_crate", "label": "Lantern Oil Crate", "pos": Vector3(14.0, LOOKOUT_Y, 89.2), "col": Color("#5d6a49")},
+		{"id": "wharf_crate", "label": "Timber Supply Crate", "pos": Vector3(3.8, DECK_Y, 10.2), "col": Color("#8b633c"), "yield": {"driftwood": 3}},
+		{"id": "beach_crate", "label": "Copper Salvage Crate", "pos": Vector3(-8.5, BEACH_Y, 64.5), "col": Color("#7c4e36"), "yield": {"brass": 1, "scrap": 1}},
+		{"id": "lookout_crate", "label": "Lantern Oil Crate", "pos": Vector3(14.0, LOOKOUT_Y, 89.2), "col": Color("#5d6a49"), "yield": {"brass": 1, "driftwood": 1}},
 	]
 	for sp in specs:
 		var cr := Node3D.new()
@@ -1382,4 +1388,5 @@ func _build_carry_crates() -> void:
 			"node": cr,
 			"world_pos": CENTER + (sp["pos"] as Vector3),
 			"held": false,
+			"yield": (sp["yield"] as Dictionary).duplicate(),
 		})

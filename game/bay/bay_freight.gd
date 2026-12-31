@@ -809,6 +809,8 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 				speed_mult *= (1.0 + float(mini(track_segs, 4)) * 0.08)
 			if op_bonus:
 				speed_mult *= 1.25
+			if "cliff_cargo_lift" in save.unlocked_blueprints:
+				speed_mult *= 1.25
 			if wear >= 0.70:
 				speed_mult *= 0.65
 				status_txt = "WORN (65%)"

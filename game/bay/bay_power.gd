@@ -318,9 +318,13 @@ func interact_piece(pid: String, save, builder) -> Dictionary:
 		if cur_df > 32 - DIESEL_CHARGES_PER_DRUM:
 			return {"ok": false, "reason": "Diesel Generator tank is nearly full (%d/32) — wait until <= %d/32 to pour a full 4-charge drum." % [cur_df, 32 - DIESEL_CHARGES_PER_DRUM]}
 		if not rsite.is_empty():
-			# On remote engineering sites, draw strictly from physical fuel_drums carried aboard docked skiff/craft (NEVER teleport from First Light!)
+			# On remote engineering sites, draw strictly from physical fuel_drums carried aboard docked skiff/craft AT THIS SITE (NEVER teleport from a vessel 5 km away!)
+			BayEngineering.sync_frontier_sites(save)
+			var enforce_prox := BayEngineering.live_vehicles_active or BayEngineering.is_frontier_site_id(rsite)
 			var used_veh := ""
 			for v_k in ["craft", "skiff"]:
+				if enforce_prox and BayEngineering.has_vehicle_coords(save, v_k) and not BayEngineering.is_vehicle_at_site(save, v_k, rsite):
+					continue
 				var v_items: Dictionary = save.vehicle_items(v_k)
 				if int(v_items.get("fuel_drums", 0)) > 0:
 					var ent: Dictionary = (save.vehicle_cargo[v_k] as Dictionary).duplicate(true)

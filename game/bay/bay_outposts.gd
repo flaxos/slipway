@@ -4,6 +4,7 @@ extends Node3D
 ## long-span inter-island aerial cableways directly into First Light Bay's Warehouse / Workbench.
 
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const Palette = preload("res://game/palette.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -279,11 +280,10 @@ func claim_site(site_id: String, save, free_author := false) -> Dictionary:
 		if site_id in save.claimed_outposts:
 			return {"ok": false, "reason": "%s already claimed" % str(s["name"])}
 		if not free_author:
-			for k in CLAIM_COST:
-				if int(save.resources.get(k, 0)) < int(CLAIM_COST[k]):
-					return {"ok": false, "reason": "Need 2 Planks, 2 Scrap & 1 Brass to claim Outpost"}
-			for k in CLAIM_COST:
-				save.resources[k] = int(save.resources[k]) - int(CLAIM_COST[k])
+			var s_pos: Vector3 = s["pos"] as Vector3
+			if not BayEngineering.can_afford_expedition(save, s_pos, CLAIM_COST):
+				return {"ok": false, "reason": "Need 2 Planks, 2 Scrap & 1 Brass (aboard nearby craft/skiff, local rack, or First Light stores) to claim Outpost"}
+			BayEngineering.debit_expedition_cost(save, s_pos, CLAIM_COST)
 		save.claimed_outposts.append(site_id)
 		save.outpost_stocks[site_id] = OUTPOST_SHIFT_CAP
 		sync_from_save(save)

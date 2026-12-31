@@ -149,14 +149,14 @@ func sync_from(save) -> void:
 	_head_lbl.text = "Stage %d/3 · Scrip: %d · Staging Rack: %d/%d · Fish: %d · Fuel Drums: %d" % [
 		stg, int(save.scrip), rk_cnt, BayEngineering.RACK_CAP, int(save.fish_baskets), int(save.fuel_drums)
 	]
-	_sub_lbl.text = "CORSAIR BLOCKADE — Mend with local Tier-1 kit (1 Driftwood + 1 Scrap) to resume trade!" if blk else ("Active Harbour Charter: %s" % c_str)
+	_sub_lbl.text = "CORSAIR BLOCKADE — Mend with local Tier-1 kit (1 Driftwood + 1 Scrap) to resume trade!" if blk else ("Active Harbour Charter: %s  ·  %s" % [c_str, LanternmouthController.next_stage_requirement_text(save)])
 
 	var b_qf: Button = _btns["charter:quarry_foundry"]
-	b_qf.text = "[Q] Sign Ochre Ironworks Charter (quarry_foundry) · +30%% Ore/Ingots, +1 Lot, -25%% Coke, Smelter Annex%s" % (" [ACTIVE]" if cp == "quarry_foundry" else "")
+	b_qf.text = "[Q] Sign Ochre Ironworks Charter · +30%% Ore/Ingots, +1 Lot, -25%% Coke, Smelter Annex%s" % (" [ACTIVE]" if cp == "quarry_foundry" else "")
 	b_qf.add_theme_stylebox_override("normal", _plate_ok if cp == "quarry_foundry" else _plate_warn)
 
 	var b_tf: Button = _btns["charter:timber_fishery"]
-	b_tf.text = "[W] Sign Cedarstrand Maritime Guild Charter (timber_fishery) · +30%% Planks/Fish, +2 Harvests, -25%% Silk, +3s Skycar%s" % (" [ACTIVE]" if cp == "timber_fishery" else "")
+	b_tf.text = "[W] Sign Cedarstrand Maritime Guild Charter · +30%% Planks/Fish, +2 Harvests, -25%% Silk, +3 scrip Skycar%s" % (" [ACTIVE]" if cp == "timber_fishery" else "")
 	b_tf.add_theme_stylebox_override("normal", _plate_ok if cp == "timber_fishery" else _plate_warn)
 
 	var order_keys := [
@@ -181,11 +181,11 @@ func sync_from(save) -> void:
 		if str(sp["kind"]) == "export":
 			var have := LanternmouthController._available_local_stock(save, item)
 			var ok_e := (not blk) and rem > 0 and have >= qty
-			btn.text = "[%s] %s -> %s · +%ds  (Local: %d/%d · %d left)" % [hk, str(sp["label"]), str(sp["buyer"]), price, have, qty, rem]
+			btn.text = "[%s] %s -> %s · +%d scrip  (Local: %d/%d · %d left)" % [hk, str(sp["label"]), str(sp["buyer"]), price, have, qty, rem]
 			btn.add_theme_stylebox_override("normal", _plate_ok if ok_e else _plate_off)
 		else:
 			var ok_i := (not blk) and rem > 0 and int(save.scrip) >= price
-			btn.text = "[%s] %s from %s · -%ds  (%d left)" % [hk, str(sp["label"]), str(sp["buyer"]), price, rem]
+			btn.text = "[%s] %s from %s · -%d scrip  (%d left)" % [hk, str(sp["label"]), str(sp["buyer"]), price, rem]
 			btn.add_theme_stylebox_override("normal", _plate_ok if ok_i else _plate_off)
 
 	var next_m := next_loadable_rack_mat(save)

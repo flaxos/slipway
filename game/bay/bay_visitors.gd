@@ -721,6 +721,50 @@ static func tier_label(tier: String) -> String:
 		"sky_harbour": return "Tier 5 · Sky Harbour"
 		_: return "Tier 0 · Derelict Cove"
 
+static func is_tier4_industrial_port(save, bay_builder = null) -> bool:
+	if save == null or save.tier != "trading_port":
+		return false
+	if not (save.claimed_outposts as Array).is_empty():
+		return true
+	if save.industry_stations is Dictionary and not (save.industry_stations as Dictionary).is_empty():
+		return true
+	if bay_builder != null and bay_builder.count_with_tag("industry_station") > 0:
+		return true
+	return false
+
+static func harbour_display_tier_label(save, bay_builder = null) -> String:
+	if is_tier4_industrial_port(save, bay_builder):
+		return "Tier 4 · Industrial Port"
+	return tier_label(save.tier if save != null else "derelict_cove")
+
+static func next_tier_checklist_text(save, bay_builder = null) -> String:
+	if save == null:
+		return ""
+	var built_n := _inner_completed_count(bay_builder) if bay_builder != null else (save.pieces as Array).size()
+	var fuel_n := _count_inner_with_tag(bay_builder, "fuel") if bay_builder != null else 0
+	var social_n := (_count_inner_with_tag(bay_builder, "tavern") + _count_inner_with_tag(bay_builder, "bunkhouse")) if bay_builder != null else 0
+	var hangar_n := _count_inner_with_tag(bay_builder, "hangar") if bay_builder != null else 0
+	var trade_n := (_count_inner_with_tag(bay_builder, "market") + _count_inner_with_tag(bay_builder, "warehouse")) if bay_builder != null else 0
+	var mast_n := _count_inner_with_tag(bay_builder, "airship_mast") if bay_builder != null else 0
+	if save.tier == "derelict_cove":
+		return "Milestone -> Tier 1 Fishing Slip: Build 2 harbour pieces (%d/2) incl. Workbench or Fuel Dock" % mini(2, built_n)
+	if save.tier == "fishing_slip":
+		return "Milestone -> Tier 2 Seaplane Wharf: Fuel Dock (%d/1) · Tavern/Bunkhouse (%d/1) · Crew (%d/1)" % [
+			mini(1, fuel_n), mini(1, social_n), mini(1, (save.residents as Array).size()),
+		]
+	if save.tier == "seaplane_wharf":
+		return "Milestone -> Tier 3 Trading Port: Twin Seaplane Hangar (%d/1) + Warehouse or Market Hall (%d/1)" % [
+			mini(1, hangar_n), mini(1, trade_n),
+		]
+	if save.tier == "trading_port":
+		if not is_tier4_industrial_port(save, bay_builder):
+			return "Milestone -> Tier 4 Industrial Port: Claim 1 Outpost Beacon [F] or build 1 Powered Industry Station [B -> Tab]"
+		var has_mast_bp: bool = "airship_mast" in (save.unlocked_blueprints as Array)
+		return "Milestone -> Tier 5 Sky Harbour: Kiln Sky Mast Charter (%s) & build Airship Mooring Mast (%d/1)" % [
+			"OWNED ✓" if has_mast_bp else "24 scrip at Kiln", mini(1, mast_n),
+		]
+	return "Tier 5 Sky Harbour ✓ · Hail Sovereign Dawn [K] · Spark Festival [J] -> Frontier & Lanternmouth"
+
 static func _tier_rank(t: String) -> int:
 	var idx := BaySave.TIERS.find(t)
 	return maxi(0, idx)

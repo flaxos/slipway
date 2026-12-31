@@ -928,3 +928,20 @@ static func register_extra_specs(extra: Array[Dictionary]) -> void:
 static func clear_static_caches() -> void:
 	_cache.clear()
 	_ordered_pieces.clear()
+
+static func blueprint_source_label(kit_id: String) -> String:
+	match kit_id:
+		"tavern_hall", "crew_bunkhouse":
+			return "Visiting Seaplane [T] at First Light (15 scrip)"
+		"warehouse_depot":
+			return "Barnacle Jack's Yard (18 scrip)"
+		"hangar_slip":
+			return "Wren's Grotto (20 scrip) or Port Orlov (22 scrip)"
+		"market_hall":
+			return "Port Orlov Citadel (22 scrip)"
+		"outpost_beacon":
+			return "Blackwater Smuggler Cave (20 scrip)"
+		"airship_mast":
+			return "Kiln Bay Furnace Slip (24 scrip)"
+		_:
+			return "Visiting Seaplane [T]"
