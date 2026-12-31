@@ -16,6 +16,8 @@ const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -25,7 +27,7 @@ const BASE_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fitti
 const MA3_RESOURCES := ["hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
 const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets"]
-const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets", "commuter_fare"]
+const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets", "commuter_fare", "survey_chart", "beacon_service", "charter_shipment"]
 const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
@@ -146,6 +148,7 @@ var freight_routes: Dictionary = {"inclines": [], "commissioned_links": []}  # M
 var skycar_lines: Array = []             # MA-5 earned aerial passenger skycars & commuter lines
 var archipelago_growth: Dictionary = BayArchipelagoGrowth.empty_growth_state()  # MA-6 regional district growth (levels 0..3, stalls, freight, commutes)
 var frontier_state: Dictionary = FrontierContent.empty_frontier_state()        # FM-1..FM-3 Frontier mechanical settlements, finite shift convoys, pioneer crew & charters
+var lanternmouth_state: Dictionary = LanternmouthController.empty_state()      # LB-2..LB-5 Lanternmouth Bay discovery, early survey jobs, salvage, zones & return-voyage charter
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -224,6 +227,7 @@ func record() -> Dictionary:
 			"skycar_lines": skycar_lines.duplicate(true),
 			"archipelago_growth": archipelago_growth.duplicate(true),
 			"frontier_state": frontier_state.duplicate(true),
+			"lanternmouth_state": lanternmouth_state.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -430,7 +434,7 @@ func restore(data: Variant) -> bool:
 	for vehicle in loads:
 		if vehicle not in ["skiff", "craft"] or not loads[vehicle] is String:
 			return false
-		if (str(loads[vehicle]) != "atoll" and NeighbourHubs._by_id(loads[vehicle]).is_empty()) or (vehicle == "skiff" and sk_val.is_empty()):
+		if (str(loads[vehicle]) not in ["atoll", "lanternmouth"] and NeighbourHubs._by_id(loads[vehicle]).is_empty()) or (vehicle == "skiff" and sk_val.is_empty()):
 			return false
 	var next_lot_val := 1
 	if b.has("next_lot_id"):
@@ -468,10 +472,10 @@ func restore(data: Variant) -> bool:
 			if total_u <= 0 or total_u > NeighbourHubs.VEHICLE_CARGO_CAP:
 				return false
 			var orig_s: Variant = ed.get("origin", "first_light")
-			if not orig_s is String or (str(orig_s) not in ["first_light", "atoll"] and NeighbourHubs._by_id(str(orig_s)).is_empty()):
+			if not orig_s is String or (str(orig_s) not in ["first_light", "atoll", "lanternmouth"] and NeighbourHubs._by_id(str(orig_s)).is_empty()):
 				return false
 			var inb_s: Variant = ed.get("inbound_hub", "")
-			if not inb_s is String or (not str(inb_s).is_empty() and str(inb_s) != "atoll" and NeighbourHubs._by_id(str(inb_s)).is_empty()):
+			if not inb_s is String or (not str(inb_s).is_empty() and str(inb_s) not in ["atoll", "lanternmouth"] and NeighbourHubs._by_id(str(inb_s)).is_empty()):
 				return false
 			var lid_s: Variant = ed.get("lot_id", "")
 			if not lid_s is String or str(lid_s).is_empty():
@@ -804,7 +808,7 @@ func restore(data: Variant) -> bool:
 				return false
 			seen_rc[str(rop)] = true
 			var rhid: Variant = rrd.get("hub_id", "")
-			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour", "atoll"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
+			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour", "atoll", "lanternmouth"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
 				return false
 			var rbuy: Variant = rrd.get("buyer", "")
 			if not rbuy is String or str(rbuy).is_empty():
@@ -2605,10 +2609,15 @@ func restore(data: Variant) -> bool:
 			active_flight_pilots[ev_op_chk] = true
 		var skycar_fare_rcpt_sum := 0
 		for rc_sc in receipts_val:
-			if rc_sc is Dictionary and str((rc_sc as Dictionary).get("hub_id", "")) == "first_light":
+			if rc_sc is Dictionary and (str((rc_sc as Dictionary).get("hub_id", "")) in ["first_light", "lanternmouth"]):
 				var rci: Dictionary = (rc_sc as Dictionary).get("items", {}) as Dictionary
 				if rci.has("commuter_fare"):
 					skycar_fare_rcpt_sum += int((rc_sc as Dictionary).get("gross", 0))
+		var piece_pos_by_pid: Dictionary = {}
+		for pv_raw in pieces_val:
+			if pv_raw is Dictionary and (pv_raw as Dictionary).get("pos") is Array and ((pv_raw as Dictionary)["pos"] as Array).size() == 3:
+				var pva: Array = (pv_raw as Dictionary)["pos"] as Array
+				piece_pos_by_pid[str((pv_raw as Dictionary).get("id", ""))] = Vector3(float(pva[0]), float(pva[1]), float(pva[2]))
 		var active_maint_crew: Dictionary = {}
 		for hk_chk in hs_hull_val:
 			var hsd_chk: Dictionary = hs_hull_val[hk_chk] as Dictionary
@@ -2682,7 +2691,19 @@ func restore(data: Variant) -> bool:
 				return false
 			if not _is_whole(trips_v) or int(trips_v) < 0 or int(trips_v) > 9999999:
 				return false
-			if int(fares_v) != int(trips_v) * BaySkycars.COMMUTER_FARE_SCRIP:
+			var ps_sc := ""
+			if sld.has("paid_site"):
+				if not sld["paid_site"] is String:
+					return false
+				ps_sc = str(sld["paid_site"])
+				if not ps_sc.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ps_sc, fc_val):
+					return false
+			var min_fares := int(trips_v) * BaySkycars.COMMUTER_FARE_SCRIP
+			var lm_stations_ok := false
+			if ps_sc == BayEngineering.frontier_site_id(LanternmouthTerrain.CHUNK_ID) and piece_pos_by_pid.has(str(sta_v)) and piece_pos_by_pid.has(str(stb_v)):
+				lm_stations_ok = LanternmouthTerrain.is_in_bounds(piece_pos_by_pid[str(sta_v)] as Vector3, 40.0) and LanternmouthTerrain.is_in_bounds(piece_pos_by_pid[str(stb_v)] as Vector3, 40.0)
+			var max_fares := int(trips_v) * (BaySkycars.COMMUTER_FARE_SCRIP + 1) if lm_stations_ok else min_fares
+			if int(fares_v) < min_fares or int(fares_v) > max_fares:
 				return false
 			if not bool(comm_sc):
 				if bool(srv_open) or not op_s.is_empty() or int(fares_v) > 0 or int(trips_v) > 0:
@@ -2693,13 +2714,6 @@ func restore(data: Variant) -> bool:
 			if op_s.is_empty() and bool(srv_open):
 				return false
 			total_sl_fares += int(fares_v)
-			var ps_sc := ""
-			if sld.has("paid_site"):
-				if not sld["paid_site"] is String:
-					return false
-				ps_sc = str(sld["paid_site"])
-				if not ps_sc.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ps_sc, fc_val):
-					return false
 			var fa_sc := false
 			if sld.has("free_author"):
 				if typeof(sld["free_author"]) != TYPE_BOOL:
@@ -2956,6 +2970,13 @@ func restore(data: Variant) -> bool:
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
+	# LB-2..LB-5 · Strict atomic validation of optional additive lanternmouth_state BEFORE mutating any fields
+	var lm_state_val: Dictionary = LanternmouthController.empty_state()
+	if b.has("lanternmouth_state"):
+		var lm_v := LanternmouthController.validate_state(b["lanternmouth_state"], clk_f, LanternmouthTerrain.CHUNK_ID in fc_val)
+		if not bool(lm_v.get("ok", false)):
+			return false
+		lm_state_val = lm_v["state"] as Dictionary
 	# Every check passed: apply.
 	clock = float(d["clock"])
 	mode = str(d["mode"])
@@ -3030,6 +3051,7 @@ func restore(data: Variant) -> bool:
 	skycar_lines = slines_val
 	archipelago_growth = agrowth_val
 	frontier_state = fstate_val
+	lanternmouth_state = lm_state_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

@@ -9,6 +9,7 @@ const SHOTS := [
 	["First Light Bay", FirstLightBay.CENTER + Vector3(40.0, 22.0, -70.0), FirstLightBay.CENTER + Vector3(0.0, 8.0, 60.0)],
 	["Kiln Bay", Vector3(1067, 45, -239), Vector3(1176, 13, -302)],
 	["Far Lantern Raft (busy)", Vector3(-1112.0, 24.0, -540.0), Vector3(-1184.0, 4.0, -595.0)],
+	["Lanternmouth Bay", Vector3(-5015.0, 28.0, 856.0), Vector3(-5360.0, 12.0, 875.0)],
 ]
 var frames := 600
 var repeats := 3
@@ -37,6 +38,8 @@ func run() -> void:
 		world.far_lantern.sync_raft_state(203.0, "ferry", true, 2, true)
 	for shot in SHOTS:
 		world.pilot_walk.pos = shot[1]
+		if world.frontier != null:
+			world.frontier.update_streaming(shot[1], Vector2((shot[1] as Vector3).x, (shot[1] as Vector3).z).length() > 3800.0)
 		world._update_conditions(true)
 		world.cam.position = shot[1]
 		world.cam.look_at(shot[2])

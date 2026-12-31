@@ -70,6 +70,10 @@ func _build_isle_impostors() -> void:
 		var sy := rng.randf_range(260.0, 560.0)
 		var sz := rng.randf_range(190.0, 390.0)
 		var pos := Vector3(cos(ang) * rad, sy * 0.42 - 18.0, sin(ang) * rad)
+		# Keep distant impostor cones clear of Lanternmouth Bay's western horizon (-5400, 900)
+		if Vector2(pos.x - (-5400.0), pos.z - 900.0).length() < 2100.0:
+			rad = rng.randf_range(8900.0, 9600.0)
+			pos = Vector3(cos(ang) * rad, sy * 0.42 - 18.0, sin(ang) * rad)
 		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sx, sy, sz))
 		mm.set_instance_transform(i, Transform3D(b, pos))
 

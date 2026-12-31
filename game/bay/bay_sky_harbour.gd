@@ -19,6 +19,8 @@ const SkyClock = preload("res://game/sky_clock.gd")
 const Region = preload("res://game/region.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
 const APPROACH_DURATION := 3.5
 const WORKSHOP_CYCLE_S := 2.0
@@ -580,7 +582,14 @@ func berth_info(berth_id: String, bay_builder = null, save = null) -> Dictionary
 			if sets.has(cid):
 				lvl = clampi(int((sets[cid] as Dictionary).get("level", 0)), 0, 3)
 		var sea_dir := Vector3(0.0, 0.0, -1.0)
-		if not fspec.is_empty():
+		var dock_y_off := 32.0
+		var b_title := "%s Frontier Sky-Mast (Lv %d)" % [str(fspec.get("short", cid)), lvl]
+		if cid == LanternmouthTerrain.CHUNK_ID:
+			# Relief-verified 22-deg ESE tangent open-water heading over Lantern Basin / Narrows (+10.8 m keel clearance from ANY shore mast, barge at -1.20 m!)
+			sea_dir = Vector3(0.927, 0.0, 0.375).normalized()
+			dock_y_off = 36.0
+			b_title = "Lanternmouth Basin Sky-Mast (Lv %d)" % lvl
+		elif not fspec.is_empty():
 			var d_p: Vector3 = fspec.get("dock_pos", mp) as Vector3
 			var c_p: Vector3 = fspec.get("crown_pos", d_p + Vector3(0.0, 24.0, 60.0)) as Vector3
 			var raw_s := Vector3(d_p.x - c_p.x, 0.0, d_p.z - c_p.z)
@@ -593,10 +602,10 @@ func berth_info(berth_id: String, bay_builder = null, save = null) -> Dictionary
 		var fr_yaw := atan2(side_dir.x, -side_dir.z)
 		return {
 			"id": berth_id,
-			"name": "%s Frontier Sky-Mast (Lv %d)" % [str(fspec.get("short", cid)), lvl],
+			"name": b_title,
 			"chapter_method": "frontier_mast",
 			"fixed_mast_pos": mp,
-			"dock_offset": sea_dir * 76.0 + Vector3(0.0, 32.0, 0.0),
+			"dock_offset": sea_dir * 76.0 + Vector3(0.0, dock_y_off, 0.0),
 			"dock_yaw": fr_yaw,
 			"sea_dir": sea_dir,
 			"side_dir": side_dir,
@@ -701,6 +710,17 @@ func frontier_pad_pos(chunk_id: String, bay_builder) -> Vector3:
 	var mp := frontier_mast_pos(chunk_id, bay_builder)
 	if mp == Vector3.ZERO:
 		return Vector3.ZERO
+	if chunk_id == LanternmouthTerrain.CHUNK_ID:
+		for off in [Vector3(-4.2, 0.0, 4.2), Vector3(4.2, 0.0, 3.6), Vector3(-4.2, 0.0, -3.6), Vector3(0.0, 0.0, 4.8)]:
+			var cand: Vector3 = mp + (off as Vector3)
+			var bfy: float = bay_builder.walkable_floor_at(cand, mp.y) if (bay_builder != null and bay_builder.has_method("walkable_floor_at")) else -1000.0
+			if bfy > 0.4 and absf(bfy - mp.y) <= 1.2:
+				return Vector3(cand.x, bfy, cand.z)
+			var lgy := LanternmouthTerrain.raw_floor_at(cand)
+			if lgy >= 0.45 and LanternmouthTerrain.normal_at(cand).y >= 0.78 and absf(lgy - mp.y) <= 2.2:
+				return Vector3(cand.x, lgy, cand.z)
+		var gy0 := maxf(0.55, LanternmouthTerrain.raw_floor_at(mp + Vector3(-4.2, 0.0, 4.2)))
+		return Vector3(mp.x - 4.2, gy0, mp.z + 4.2)
 	return mp + Vector3(-4.2, 0.0, 4.2)
 
 func ground_pad_pos(bay_builder, save = null) -> Vector3:
@@ -770,7 +790,13 @@ func charter_payout(save, buyer_id := "") -> int:
 				if sets.has(fcid):
 					lvl = clampi(int((sets[fcid] as Dictionary).get("level", 0)), 0, 3)
 			base *= FrontierContent.frontier_trade_multiplier(lvl)
-	return roundi(base)
+			if fcid == LanternmouthTerrain.CHUNK_ID and LanternmouthController.is_charter_realized(save):
+				var ch_p := LanternmouthController.active_charter_path(save)
+				if ch_p == "quarry_foundry" and bid in ["kiln_syndicate", "orlov_factor"]:
+					base *= 1.15
+				elif ch_p == "timber_fishery" and bid == "bellwater_factor":
+					base *= 1.15
+	return mini(roundi(base), int(buyer_spec(bid).get("shift_budget", 200)))
 
 func apply_refits(save, fortress) -> void:
 	if save == null or fortress == null:
@@ -1519,6 +1545,8 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 						FrontierContent.record_frontier_freight(save, f_cid, maxi(2, g_tons))
 						var f_st := FrontierContent.ensure_save_state(save)
 						f_st["frontier_charters_completed"] = mini(99999, int(f_st.get("frontier_charters_completed", 0)) + 1)
+						if f_cid == LanternmouthTerrain.CHUNK_ID:
+							LanternmouthController.record_bulk_charter_export(save, items, clock)
 					else:
 						var g_dist := "orlov" if bid == "orlov_factor" else ("kiln" if bid == "kiln_syndicate" else "bellwater")
 						BayArchipelagoGrowth.record_freight(save, g_dist, maxi(2, g_tons))

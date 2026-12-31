@@ -7,6 +7,7 @@ extends RefCounted
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const STEP_HEIGHT_MAX := 0.95  ## Max horizontal walk step-up without stairs/lift
 
@@ -115,6 +116,96 @@ func rebuild(bay_node, bay_builder, save = null) -> void:
 			continue
 		var fsid := str(fs["id"])
 		var fname := str(fs["name"])
+		if bool(fs.get("handcrafted", false)) and str(fs.get("chunk_id", "")) == LanternmouthTerrain.CHUNK_ID:
+			# LB-3 · Compact grounded 4-zone Lanternmouth pedestrian lattices + verified mainland trails (<= ~95 nodes, zero O(N^2) lag!)
+			var lm_zones := [
+				["Lantern Basin Wharf", LanternmouthTerrain.INNER_BAY_SHORE_LOCAL, 10.0, 5.0],
+				["Ochre Escarpment Quarry", LanternmouthTerrain.WEST_QUARRY_RIM_LOCAL, 10.0, 5.0],
+				["Galewatch Ridge Cliffs", LanternmouthTerrain.NORTH_CLIFFS_LOCAL, 10.0, 5.0],
+				["Cedarstrand Timber Terrace", Vector3(-142.2, 12.59, 302.4), 8.0, 4.0],
+				["South Basin Fishery Cove", Vector3(70.2, 1.01, 198.0), 8.0, 4.0],
+			]
+			for lz in lm_zones:
+				var zl_name := str(lz[0])
+				var zl_c: Vector3 = lz[1] as Vector3
+				var zl_rad := float(lz[2])
+				var zl_step := float(lz[3])
+				var ox := -zl_rad
+				while ox <= zl_rad + 0.1:
+					var oz := -zl_rad
+					while oz <= zl_rad + 0.1:
+						var wp_z := LanternmouthTerrain.local_to_world(Vector3(zl_c.x + ox, 0.0, zl_c.z + oz))
+						var gy_z := LanternmouthTerrain.raw_floor_at(wp_z)
+						if gy_z >= 0.35 and LanternmouthTerrain.normal_at(wp_z).y >= LanternmouthTerrain.WALKABLE_MIN_NY:
+							_add_node(Vector3(wp_z.x, gy_z, wp_z.z), "plateau", zl_name, "")
+						oz += zl_step
+					ox += zl_step
+			_add_node(BayEngineering.rack_world_pos(fsid), "plateau", "Lantern Basin Rack", "")
+			_add_node(BayEngineering.deposit_world_pos(fsid), "salvage", str(fs["deposit_label"]), "")
+			# Relief-verified dry overland contour trails (100% h >= 0.35 m, ny >= 0.66, zero water crossings, zero cliff jumps!)
+			var contour_trails := [
+				[
+					"Quarry Trail",
+					[
+						Vector2(81.0, -124.2), Vector2(73.8, -131.4), Vector2(73.8, -142.2), Vector2(72.0, -153.0),
+						Vector2(63.0, -158.4), Vector2(54.0, -160.2), Vector2(46.8, -165.6), Vector2(39.6, -172.8),
+						Vector2(32.4, -180.0), Vector2(28.8, -187.2), Vector2(23.4, -187.2), Vector2(21.6, -181.8), Vector2(18.0, -172.8), Vector2(14.4, -163.8),
+						Vector2(12.6, -153.0), Vector2(10.8, -151.2), Vector2(9.0, -151.2), Vector2(7.2, -149.4),
+						Vector2(5.4, -149.4), Vector2(3.6, -147.6), Vector2(1.8, -145.8), Vector2(-1.8, -142.2),
+						Vector2(-3.6, -140.4), Vector2(-5.4, -131.4), Vector2(-7.2, -122.4), Vector2(-12.6, -113.4),
+						Vector2(-18.0, -106.2), Vector2(-27.0, -102.6), Vector2(-36.0, -97.2), Vector2(-43.2, -90.0),
+						Vector2(-52.2, -86.4), Vector2(-55.8, -84.6),
+					],
+				],
+				[
+					"Galewatch Trail",
+					[
+						Vector2(81.0, -124.2), Vector2(73.8, -131.4), Vector2(73.8, -142.2), Vector2(73.8, -151.2),
+						Vector2(73.8, -156.6), Vector2(73.8, -160.2), Vector2(73.8, -162.0), Vector2(73.8, -163.8),
+						Vector2(73.8, -165.6), Vector2(73.8, -167.4), Vector2(75.6, -169.2), Vector2(75.6, -171.0),
+						Vector2(75.6, -172.8), Vector2(75.6, -174.6), Vector2(75.6, -176.4), Vector2(75.6, -178.2),
+						Vector2(75.6, -180.0), Vector2(75.6, -185.4), Vector2(72.0, -194.4), Vector2(66.6, -203.4),
+						Vector2(61.2, -212.4), Vector2(57.6, -221.4), Vector2(52.2, -230.4), Vector2(46.8, -237.6),
+						Vector2(39.6, -244.8), Vector2(36.0, -250.2), Vector2(32.4, -253.8), Vector2(25.2, -261.0),
+						Vector2(21.6, -270.0), Vector2(14.4, -277.2), Vector2(7.2, -282.6), Vector2(3.6, -291.6),
+						Vector2(1.8, -300.6), Vector2(-5.4, -307.8), Vector2(-7.2, -316.8), Vector2(-10.8, -320.4),
+						Vector2(-10.8, -322.2), Vector2(-10.8, -324.0), Vector2(-10.8, -325.8), Vector2(-10.8, -333.0),
+						Vector2(-12.6, -334.8), Vector2(-14.4, -336.6), Vector2(-14.4, -338.4), Vector2(-14.4, -340.2),
+						Vector2(-14.4, -343.8), Vector2(-14.4, -345.6),
+					],
+				],
+				[
+					"Lantern Basin Tavern Spur",
+					[
+						Vector2(88.2, -124.2), Vector2(91.0, -128.0), Vector2(94.0, -134.0), Vector2(94.0, -138.0), Vector2(96.0, -144.0), Vector2(98.0, -144.0),
+					],
+				],
+				[
+					"Escarpment Skycar Spur",
+					[
+						Vector2(-43.2, -90.0), Vector2(-34.0, -90.0), Vector2(-26.0, -90.0), Vector2(-22.0, -88.0),
+					],
+				],
+			]
+			for ct in contour_trails:
+				var tlbl := str(ct[0])
+				var wpts: Array = ct[1] as Array
+				var prev_id := -1
+				for wv in wpts:
+					var lp2: Vector2 = wv as Vector2
+					var wp_t := LanternmouthTerrain.local_to_world(Vector3(lp2.x, 0.0, lp2.y))
+					var gy_t := LanternmouthTerrain.raw_floor_at(wp_t)
+					if gy_t < 0.35:
+						continue
+					var nid := _add_node(Vector3(wp_t.x, gy_t, wp_t.z), "plateau", tlbl, "")
+					if prev_id >= 0:
+						var p_prev: Vector3 = nodes[prev_id]["pos"] as Vector3
+						var p_cur: Vector3 = nodes[nid]["pos"] as Vector3
+						var mid_p := p_prev.lerp(p_cur, 0.5)
+						if p_prev.distance_to(p_cur) <= 13.5 and absf(p_cur.y - p_prev.y) <= 3.1 and LanternmouthTerrain.raw_floor_at(mid_p) >= 0.35:
+							_add_edge(prev_id, nid, p_prev.distance_to(p_cur), "walk")
+					prev_id = nid
+			continue
 		var dp: Vector3 = fs["dock_pos"]
 		var ap: Vector3 = fs.get("ashore_pos", dp)
 		var ph: Vector2 = fs["pad_half"]

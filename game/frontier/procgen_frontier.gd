@@ -7,6 +7,7 @@ extends "res://game/terrain/archipelago.gd"
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const Biomes = preload("res://game/biomes.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const CHUNK_SIZE := 900.0
 const FRONTIER_MIN_R := 4750.0  ## Past Storm Wall boundary, completely clear of all authored landmarks
@@ -168,6 +169,9 @@ static func describe_chunk_id(chunk_id: String) -> Dictionary:
 static func crown_surface(spec: Dictionary) -> Dictionary:
 	if spec.is_empty():
 		return {}
+	if str(spec.get("handcrafted_id", "")) == "lanternmouth_bay":
+		var ridge_p := LanternmouthTerrain.local_to_world(LanternmouthTerrain.NORTH_CLIFFS_LOCAL)
+		return {"pos": ridge_p, "half": Vector2(26.0, 22.0), "crown_y": ridge_p.y, "yaw": 0.0, "kind": "handcrafted_ridge", "shape": "ellipse"}
 	var isle_p: Vector3 = spec.get("island_pos", Vector3.ZERO)
 	var main_h: float = float(spec.get("island_height", 32.0))
 	var st_arr: Array = spec.get("stamps", [])
@@ -206,6 +210,29 @@ static func _chunk_seed(cx: int, cz: int, salt := 0) -> int:
 static func describe_chunk(cx: int, cz: int) -> Dictionary:
 	if not is_frontier_chunk(cx, cz):
 		return {}
+	if LanternmouthTerrain.is_lanternmouth_chunk(cx, cz):
+		var lm_center := LanternmouthTerrain.WORLD_CENTER
+		return {
+			"coord": LanternmouthTerrain.CHUNK_COORD,
+			"id": LanternmouthTerrain.CHUNK_ID,
+			"seed": _chunk_seed(cx, cz, 1),
+			"handcrafted": true,
+			"handcrafted_id": "lanternmouth_bay",
+			"display_name": LanternmouthTerrain.DISPLAY_NAME,
+			"biome_id": Biomes.SUNBREAK,
+			"archetype": "sandstone_headlands",
+			"crown_color": Color("#4e8758"),
+			"center": lm_center,
+			"island_pos": LanternmouthTerrain.local_to_world(LanternmouthTerrain.WEST_QUARRY_RIM_LOCAL),
+			"island_height": LanternmouthTerrain.NORTH_CLIFFS_LOCAL.y,
+			"dock_pos": LanternmouthTerrain.local_to_world(LanternmouthTerrain.INNER_BAY_SHORE_LOCAL),
+			"match_radius": LanternmouthTerrain.MATCH_RADIUS_M,
+			"stamps": [],
+			"kits": [],
+			"prefab_id": "lanternmouth_bay_relief",
+			"prefab_source": LanternmouthTerrain.SURFACE_BIN_PATH,
+			"poi": "outpost",
+		}
 	var c := chunk_center(cx, cz)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _chunk_seed(cx, cz, 1)
@@ -333,6 +360,19 @@ func _load_chunk(key: Vector2i) -> void:
 	root.name = "FrontierChunk_" + str(spec["id"])
 	add_child(root)
 
+	if bool(spec.get("handcrafted", false)) and str(spec.get("handcrafted_id", "")) == "lanternmouth_bay":
+		var lm := LanternmouthTerrain.new()
+		lm.position = spec["center"] as Vector3
+		root.add_child(lm)
+		var lm_poi := {}
+		if _poi_callback.is_valid():
+			lm_poi = _poi_callback.call(root, spec)
+		if _npr != null:
+			_npr.convert_subtree(root)
+		active_chunks[key] = {"node": root, "spec": spec, "poi": lm_poi, "lanternmouth_node": lm}
+		total_loaded += 1
+		return
+
 	var bid := str(spec["biome_id"])
 	var rmat: Material = _rock_mats.get(bid, shared_rock_material())
 	var crown_col: Color = spec["crown_color"]
@@ -442,6 +482,18 @@ static func _tag_chunk_lod(node: Node, max_dist: float) -> void:
 		gi.visibility_range_end_margin = 140.0
 	for c in node.get_children():
 		_tag_chunk_lod(c, max_dist)
+
+func get_lanternmouth_node() -> Node3D:
+	if not active_chunks.has(LanternmouthTerrain.CHUNK_COORD):
+		return null
+	var entry: Dictionary = active_chunks[LanternmouthTerrain.CHUNK_COORD] as Dictionary
+	var lm := entry.get("lanternmouth_node", null) as Node3D
+	return lm if (lm != null and is_instance_valid(lm)) else null
+
+func sync_atmosphere(day: float, gold: float, twi: float, squall: float, haze_col: Color, dt := 0.0) -> void:
+	var lm := get_lanternmouth_node()
+	if lm != null and lm.has_method("sync_atmosphere"):
+		lm.call("sync_atmosphere", day, gold, twi, squall, haze_col, dt)
 
 func update_streaming(focus_pos: Vector3, force_load := false) -> Dictionary:
 	var c_here := chunk_coord(focus_pos)

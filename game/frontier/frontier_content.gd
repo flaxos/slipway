@@ -12,6 +12,8 @@ const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const Biomes = preload("res://game/biomes.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const Contact = preload("res://game/shore_contact.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const OUTPOST_CLAIM_COST := {"planks": 3, "fittings": 2, "brass": 2}
@@ -32,14 +34,17 @@ static func frontier_trade_multiplier(level: int) -> float:
 static func piece_matches_frontier_chunk(pos: Vector3, chunk_id: String) -> bool:
 	if chunk_id.is_empty():
 		return false
+	if chunk_id == LanternmouthTerrain.CHUNK_ID:
+		return LanternmouthTerrain.is_in_bounds(pos, 40.0)
 	var spec := ProcgenFrontier.describe_chunk_id(chunk_id)
 	if spec.is_empty():
 		return false
+	var mrad := float(spec.get("match_radius", FRONTIER_PIECE_MATCH_RADIUS))
 	var dp: Vector3 = spec["dock_pos"]
-	if Vector2(pos.x - dp.x, pos.z - dp.z).length() <= FRONTIER_PIECE_MATCH_RADIUS:
+	if Vector2(pos.x - dp.x, pos.z - dp.z).length() <= mrad:
 		return true
 	var cp: Vector3 = ProcgenFrontier.crown_surface(spec).get("pos", spec["island_pos"] as Vector3)
-	return Vector2(pos.x - cp.x, pos.z - cp.z).length() <= FRONTIER_PIECE_MATCH_RADIUS
+	return Vector2(pos.x - cp.x, pos.z - cp.z).length() <= mrad
 
 static func has_complete_frontier_mast(chunk_id: String, bay_builder) -> bool:
 	if bay_builder == null or chunk_id.is_empty():
@@ -205,6 +210,8 @@ static func restock_shift_frontier(save) -> void:
 		var sid := BayEngineering.frontier_site_id(cid)
 		if save.staging_racks is Dictionary and save.staging_racks.has(sid):
 			(save.staging_racks[sid] as Dictionary)["deposit_spent"] = 0
+		if cid == LanternmouthTerrain.CHUNK_ID:
+			LanternmouthController.restock_shift_deposits(save)
 
 ## FM-2 / FM-3: Records real Frontier freight deliveries (funicular / cableway / airship) keeping shift, level & vein charges locked!
 static func record_frontier_freight(save, chunk_id: String, tons := 1) -> void:
@@ -499,13 +506,14 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		var iron_m := _std(Color("#343c44"), 0.55, 0.5)
 		var aqua_m := _emissive(Color("#5ce8d4"), 1.6)
 
+		var is_handcrafted := bool(spec.get("handcrafted", false))
 		var stake := MeshInstance3D.new()
 		var sm := CylinderMesh.new()
 		sm.top_radius = 0.25; sm.bottom_radius = 0.35; sm.height = 5.5
 		stake.mesh = sm
 		stake.material_override = iron_m
 		stake.position = Vector3(0, 2.75, 0)
-		stake.visible = not claimed
+		stake.visible = (not claimed) and (not is_handcrafted)
 		poi_node.add_child(stake)
 		var smark := MeshInstance3D.new()
 		var smb := BoxMesh.new()
@@ -513,8 +521,9 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		smark.mesh = smb
 		smark.material_override = aqua_m
 		smark.position = Vector3(0, 5.8, 0)
-		smark.visible = not claimed
+		smark.visible = (not claimed) and (not is_handcrafted)
 		poi_node.add_child(smark)
+		meta["handcrafted"] = is_handcrafted
 
 		var derrick := Node3D.new()
 		derrick.name = "FrontierOutpostBeaconGLB"
@@ -523,9 +532,10 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		var bcn := KitVisuals.build_piece_node("outpost_beacon", false)
 		bcn.scale = Vector3.ONE * 1.35
 		derrick.add_child(bcn)
-		var pier := KitVisuals.build_piece_node("covered_pier", false)
-		pier.position = Vector3(4.2, 0.0, 0.0)
-		derrick.add_child(pier)
+		if not is_handcrafted:
+			var pier := KitVisuals.build_piece_node("covered_pier", false)
+			pier.position = Vector3(4.2, 0.0, 0.0)
+			derrick.add_child(pier)
 
 		# FM-1: Grounded Frontier Staging Rack + 12 physical crates + Survey Pylon (Rotor_Anemometer) + Crown Vein!
 		var fspec := BayEngineering.build_frontier_site_spec(cid)
@@ -586,7 +596,12 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		var side_loc := Vector3(-out_dir.z, 0.0, out_dir.x)
 		var survey_holder := Node3D.new()
 		survey_holder.name = "FrontierSurveyPylonHolder"
-		survey_holder.position = -side_loc * 11.4 - out_dir * 2.2
+		var sv_off := -side_loc * 11.4 - out_dir * 2.2
+		if is_handcrafted and cid == LanternmouthTerrain.CHUNK_ID:
+			var sv_w := LanternmouthTerrain.local_to_world(Vector3(78.0, 0.0, -126.0))
+			sv_w.y = LanternmouthTerrain.raw_floor_at(sv_w)
+			sv_off = sv_w - opos
+		survey_holder.position = sv_off
 		survey_holder.visible = claimed
 		poi_node.add_child(survey_holder)
 		var survey_glb := KitVisuals.build_hero_prop("fm_frontier_survey_pylon")
@@ -642,7 +657,12 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 			hopper_rotor = _find_rotor_recursive(hopper_glb, "Rotor_HeadSheave")
 		var shelter_holder := Node3D.new()
 		shelter_holder.name = "FrontierSkyShelterHolder"
-		shelter_holder.position = side_loc * 6.8 + out_dir * 4.2
+		var sh_off := side_loc * 6.8 + out_dir * 4.2
+		if is_handcrafted and cid == LanternmouthTerrain.CHUNK_ID:
+			var sh_w := LanternmouthTerrain.local_to_world(Vector3(78.0, 0.0, -130.0))
+			sh_w.y = LanternmouthTerrain.raw_floor_at(sh_w)
+			sh_off = sh_w - opos
+		shelter_holder.position = sh_off
 		shelter_holder.rotation.y = atan2(-out_dir.x, -out_dir.z)
 		shelter_holder.visible = claimed
 		poi_node.add_child(shelter_holder)
@@ -656,16 +676,21 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		lv1_root.visible = false
 		poi_node.add_child(lv1_root)
 		var kiosk_glb := KitVisuals.build_hero_prop("fm_frontier_trade_kiosk")
+		var lv1_pos := side_loc * 2.8 - out_dir * 3.8
+		if is_handcrafted and cid == LanternmouthTerrain.CHUNK_ID:
+			var k_w := LanternmouthTerrain.local_to_world(Vector3(82.0, 0.0, -126.0))
+			k_w.y = LanternmouthTerrain.raw_floor_at(k_w)
+			lv1_pos = k_w - opos
 		if kiosk_glb != null:
 			kiosk_glb.name = "FrontierTradeKioskGLB"
-			kiosk_glb.position = side_loc * 2.8 - out_dir * 3.8
+			kiosk_glb.position = lv1_pos
 			kiosk_glb.rotation.y = atan2(out_dir.x, out_dir.z)
 			lv1_root.add_child(kiosk_glb)
 		var lv1_lamp := OmniLight3D.new()
 		lv1_lamp.light_color = Palette.AMBER_GLOW
 		lv1_lamp.light_energy = 2.6
 		lv1_lamp.omni_range = 18.0
-		lv1_lamp.position = side_loc * 2.8 - out_dir * 2.4 + Vector3(0.0, 3.2, 0.0)
+		lv1_lamp.position = lv1_pos + Vector3(0.0, 3.2, 0.0)
 		lv1_root.add_child(lv1_lamp)
 
 		var lv2_root := Node3D.new()
@@ -673,17 +698,26 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		lv2_root.visible = false
 		poi_node.add_child(lv2_root)
 		var chimney_rotor: Node3D = null
+		var ch_pos := -side_loc * 6.8 - out_dir * 5.8
+		var st_pos := -side_loc * 2.4 - out_dir * 5.4
+		if is_handcrafted and cid == LanternmouthTerrain.CHUNK_ID:
+			var ch_w := LanternmouthTerrain.local_to_world(Vector3(94.0, 0.0, -138.0))
+			ch_w.y = LanternmouthTerrain.raw_floor_at(ch_w)
+			ch_pos = ch_w - opos
+			var st_w := LanternmouthTerrain.local_to_world(Vector3(90.0, 0.0, -126.0))
+			st_w.y = LanternmouthTerrain.raw_floor_at(st_w)
+			st_pos = st_w - opos
 		var chimney_glb := KitVisuals.build_hero_prop("ma6_skyline_chimney")
 		if chimney_glb != null:
 			chimney_glb.name = "FrontierSkylineChimneyGLB"
-			chimney_glb.position = -side_loc * 6.8 - out_dir * 5.8
+			chimney_glb.position = ch_pos
 			chimney_glb.rotation.y = atan2(out_dir.x, out_dir.z)
 			lv2_root.add_child(chimney_glb)
 			chimney_rotor = _find_rotor_recursive(chimney_glb, "Rotor_Turbine")
 		var stall_glb := KitVisuals.build_hero_prop("ma6_terraced_stall")
 		if stall_glb != null:
 			stall_glb.name = "FrontierMarketStallGLB"
-			stall_glb.position = -side_loc * 2.4 - out_dir * 5.4
+			stall_glb.position = st_pos
 			stall_glb.rotation.y = atan2(out_dir.x, out_dir.z)
 			lv2_root.add_child(stall_glb)
 
@@ -692,10 +726,15 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		lv3_root.visible = false
 		poi_node.add_child(lv3_root)
 		var searchlight_rotor: Node3D = null
+		var bas_pos := side_loc * 9.8 - out_dir * 1.4
+		if is_handcrafted and cid == LanternmouthTerrain.CHUNK_ID:
+			var b_w := LanternmouthTerrain.local_to_world(Vector3(94.0, 0.0, -134.0))
+			b_w.y = LanternmouthTerrain.raw_floor_at(b_w)
+			bas_pos = b_w - opos
 		var bastion_glb := KitVisuals.build_hero_prop("fm_frontier_flak_bastion")
 		if bastion_glb != null:
 			bastion_glb.name = "FrontierFlakBastionGLB"
-			bastion_glb.position = side_loc * 9.8 - out_dir * 1.4
+			bastion_glb.position = bas_pos
 			bastion_glb.rotation.y = atan2(out_dir.x, out_dir.z)
 			lv3_root.add_child(bastion_glb)
 			searchlight_rotor = _find_rotor_recursive(bastion_glb, "Rotor_Searchlight")
@@ -704,7 +743,7 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		fest_bm.size = Vector3(0.32, 0.36, 0.32)
 		for fi in 5:
 			var ft := float(fi) / 4.0
-			var flp := (-side_loc * 6.0).lerp(side_loc * 8.0, ft) - out_dir * 2.8 + Vector3(0.0, 4.9 - sin(ft * PI) * 0.75, 0.0)
+			var flp := (lv1_pos.lerp(bas_pos, ft) + Vector3(0.0, 4.9 - sin(ft * PI) * 0.65, 0.0)) if (is_handcrafted and cid == LanternmouthTerrain.CHUNK_ID) else ((-side_loc * 6.0).lerp(side_loc * 8.0, ft) - out_dir * 2.8 + Vector3(0.0, 4.9 - sin(ft * PI) * 0.75, 0.0))
 			var fl_mi := MeshInstance3D.new()
 			fl_mi.mesh = fest_bm
 			fl_mi.material_override = fest_glow_m
@@ -714,7 +753,7 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		lv3_lamp.light_color = Color("#ffcf68")
 		lv3_lamp.light_energy = 3.2
 		lv3_lamp.omni_range = 24.0
-		lv3_lamp.position = side_loc * 9.8 - out_dir * 1.4 + Vector3(0.0, 4.1, 0.0)
+		lv3_lamp.position = bas_pos + Vector3(0.0, 4.1, 0.0)
 		lv3_root.add_child(lv3_lamp)
 
 		var hold_lbl := Label3D.new()
@@ -821,11 +860,12 @@ func sync_from_save(save, bay_builder = null) -> void:
 func _refresh_outpost_visuals(m: Dictionary, save) -> void:
 	var cid := str(m.get("id", ""))
 	var claimed: bool = save != null and save.frontier_claims.has(cid)
+	var is_handcrafted: bool = bool(m.get("handcrafted", false))
 	m["claimed"] = claimed
 	if m.get("stake") != null and is_instance_valid(m["stake"]):
-		(m["stake"] as Node3D).visible = not claimed
+		(m["stake"] as Node3D).visible = (not claimed) and (not is_handcrafted)
 	if m.get("smark") != null and is_instance_valid(m["smark"]):
-		(m["smark"] as Node3D).visible = not claimed
+		(m["smark"] as Node3D).visible = (not claimed) and (not is_handcrafted)
 	if m.get("derrick") != null and is_instance_valid(m["derrick"]):
 		(m["derrick"] as Node3D).visible = claimed
 	if m.get("rack_holder") != null and is_instance_valid(m["rack_holder"]):
@@ -949,11 +989,13 @@ func interact_f(pos: Vector3, reach: float, save, free_author := false) -> Dicti
 		if save == null:
 			return {"ok": false, "reason": "No save"}
 		if not free_author:
+			if cid == LanternmouthTerrain.CHUNK_ID and not LanternmouthController.is_discovered(save):
+				return {"ok": false, "reason": "Chart Lanternmouth Bay first before filing a harbour claim!"}
 			if not (save.civic_state is Dictionary) or not bool((save.civic_state as Dictionary).get("frontier_unlocked", false)):
 				return {"ok": false, "reason": "Frontier Expansion locked — celebrate Harbour Festival & complete a Post-Festival Ambition in Timetable [J] first!"}
 			for k in OUTPOST_CLAIM_COST:
 				if int(save.resources.get(k, 0)) < int(OUTPOST_CLAIM_COST[k]):
-					return {"ok": false, "reason": "Need 3 Planks, 2 Fittings & 2 Brass to claim Frontier Island"}
+					return {"ok": false, "reason": "Need 3 Planks, 2 Fittings & 2 Brass to claim %s" % ("Lanternmouth Bay" if cid == LanternmouthTerrain.CHUNK_ID else "Frontier Island")}
 			for k in OUTPOST_CLAIM_COST:
 				save.resources[k] = int(save.resources[k]) - int(OUTPOST_CLAIM_COST[k])
 		if not save.frontier_claims.has(cid):
@@ -962,6 +1004,8 @@ func interact_f(pos: Vector3, reach: float, save, free_author := false) -> Dicti
 		BayEngineering.sync_frontier_sites(save)
 		BayEngineering.ensure_rack(save, BayEngineering.frontier_site_id(cid))
 		sync_from_save(save)
+		if cid == LanternmouthTerrain.CHUNK_ID:
+			return {"ok": true, "msg": "Claimed Lanternmouth Bay Harbour! Local Staging Rack online at Lantern Basin — survey anchors & haul materials across all 4 zones."}
 		return {"ok": true, "msg": "Claimed Frontier Island (%s)! Staging Rack & finite shift convoy online." % cid}
 	return {}
 

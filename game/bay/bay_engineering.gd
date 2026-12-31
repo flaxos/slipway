@@ -11,6 +11,7 @@ const Contact = preload("res://game/shore_contact.gd")
 const Palette = preload("res://game/palette.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const Biomes = preload("res://game/biomes.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const RACK_CAP := 32
 const REMOTE_BUILD_RADIUS_M := 46.0
@@ -19,6 +20,7 @@ const DROP_INTERACT_REACH_M := 48.0   ## On-foot / boat / airborne grapple-drop 
 const FOOT_RACK_REACH_M := 8.5
 const MAX_BLUEPRINTS := 12
 const MAX_BP_PIECES := 12
+const VEHICLE_CARGO_CAP := 8
 
 ## FM-1: Dynamically registered claimed Frontier Island engineering sites ("frontier:chunk_<cx>_<cz>" -> spec)
 static var _dynamic_sites: Dictionary = {}
@@ -103,6 +105,47 @@ static func build_frontier_site_spec(chunk_id: String) -> Dictionary:
 		return {}
 	var cx := int(p["cx"])
 	var cz := int(p["cz"])
+	# LB-3 · Handcrafted Lanternmouth Bay Harbour (chunk_-6_1): 4-zone 460 m footprint + multi-beach unloading!
+	if bool(spec.get("handcrafted", false)) and chunk_id == LanternmouthTerrain.CHUNK_ID:
+		var lm_dock := LanternmouthTerrain.local_to_world(LanternmouthTerrain.INNER_BAY_SHORE_LOCAL)
+		var lm_rack := LanternmouthTerrain.local_to_world(Vector3(88.2, 0.0, -124.2))
+		lm_rack.y = LanternmouthTerrain.raw_floor_at(lm_rack)
+		var lm_quarry := LanternmouthTerrain.local_to_world(LanternmouthTerrain.WEST_QUARRY_RIM_LOCAL)
+		lm_quarry.y = LanternmouthTerrain.raw_floor_at(lm_quarry)
+		var lm_unload: Array[Vector3] = [
+			lm_dock,
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.INNER_BAY_WATER_LOCAL),
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.NORTH_BEACH_LOCAL),
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.WEST_BEACH_LOCAL),
+			LanternmouthTerrain.local_to_world(LanternmouthTerrain.SOUTH_BEACH_LOCAL),
+			LanternmouthTerrain.local_to_world(Vector3(70.2, 1.01, 198.0)),
+		]
+		return {
+			"id": frontier_site_id(chunk_id),
+			"chunk_id": chunk_id,
+			"is_frontier": true,
+			"handcrafted": true,
+			"biome_id": Biomes.SUNBREAK,
+			"name": "Lanternmouth Bay Harbour",
+			"short": "LANTERNMOUTH",
+			"pos": lm_dock,
+			"dock_pos": lm_dock,
+			"ashore_pos": lm_dock,
+			"crown_pos": lm_quarry,
+			"crown_half": Vector2(24.0, 22.0),
+			"crown_yaw": 0.0,
+			"crown_shape": "ellipse",
+			"site_radius": LanternmouthTerrain.MATCH_RADIUS_M,
+			"pad_half": Vector2(18.0, 16.0),
+			"rack_offset": lm_rack - lm_dock,
+			"deposit_offset": lm_quarry - lm_dock,
+			"geothermal_pos": Vector3.ZERO,
+			"unload_points": lm_unload,
+			"deposit_label": "Ochre Escarpment Sandstone & Ore Quarry",
+			"deposit_yield": {"volcanic_ore": 2, "scrap": 1},
+			"deposit_charges": 14,
+			"biome_color": Color("#b87d48"),
+		}
 	var bid := str(spec["biome_id"])
 	var dock_p: Vector3 = spec["dock_pos"]
 	var crown := ProcgenFrontier.crown_surface(spec)
@@ -221,11 +264,16 @@ static func site_at_pos(pos: Vector3) -> String:
 			return str(s["id"])
 	for sid in _dynamic_sites:
 		var fs: Dictionary = _dynamic_sites[sid]
+		if bool(fs.get("handcrafted", false)) and str(fs.get("chunk_id", "")) == LanternmouthTerrain.CHUNK_ID:
+			if LanternmouthTerrain.is_in_bounds(pos, 25.0) and pos.y >= -1.5 and pos.y <= 95.0:
+				return str(sid)
+			continue
 		var dp: Vector3 = fs["dock_pos"]
 		var cp: Vector3 = fs["crown_pos"]
+		var srad := float(fs.get("site_radius", FRONTIER_SITE_RADIUS_M))
 		var d_dock := Vector2(pos.x - dp.x, pos.z - dp.z).length()
 		var d_crown := Vector2(pos.x - cp.x, pos.z - cp.z).length()
-		if minf(d_dock, d_crown) <= FRONTIER_SITE_RADIUS_M and pos.y >= -1.5 and pos.y <= cp.y + 42.0:
+		if minf(d_dock, d_crown) <= srad and pos.y >= -1.5 and pos.y <= cp.y + 42.0:
 			return str(sid)
 	return ""
 
@@ -243,6 +291,10 @@ static func nearest_site(pos: Vector3, max_dist := DROP_INTERACT_REACH_M) -> Dic
 		var dp: Vector3 = fs["dock_pos"]
 		var cp: Vector3 = fs["crown_pos"]
 		var d := minf(Vector2(pos.x - dp.x, pos.z - dp.z).length(), Vector2(pos.x - cp.x, pos.z - cp.z).length())
+		var upoints: Array = fs.get("unload_points", []) as Array
+		for up in upoints:
+			var uv: Vector3 = up as Vector3
+			d = minf(d, Vector2(pos.x - uv.x, pos.z - uv.z).length())
 		if d < best_d:
 			best_d = d
 			best = fs
@@ -258,6 +310,12 @@ static func walkable_floor_near(pos: Vector3, ref_y: float) -> float:
 				best = maxf(best, sp.y)
 	for sid in _dynamic_sites:
 		var fs: Dictionary = _dynamic_sites[sid]
+		if bool(fs.get("handcrafted", false)) and str(fs.get("chunk_id", "")) == LanternmouthTerrain.CHUNK_ID:
+			if LanternmouthTerrain.is_in_bounds(pos, 0.0):
+				var lmf := LanternmouthTerrain.walkable_floor_y(pos, ref_y)
+				if lmf > -100.0:
+					best = maxf(best, lmf)
+			continue
 		var dp: Vector3 = fs["dock_pos"]
 		var ph: Vector2 = fs["pad_half"]
 		var ddx := (pos.x - dp.x) / maxf(1.0, ph.x)
@@ -481,6 +539,92 @@ static func deposit_crate_to_rack(save, site_id: String, res_id: String, amount 
 	return {
 		"ok": true,
 		"msg": "Stacked +%d %s onto %s Staging Rack (%d/%d)." % [amount, res_id.capitalize(), str(s["short"]), cur + amount, cap],
+	}
+
+## Helper: returns actual world position of "craft" or "skiff" from save state (Vector3.ZERO if unavailable).
+static func _vehicle_world_pos(save, vehicle: String) -> Vector3:
+	if save == null:
+		return Vector3.ZERO
+	if vehicle == "craft" and save.craft is Dictionary:
+		var cp: Variant = (save.craft as Dictionary).get("pos", null)
+		if cp is Vector3:
+			return cp as Vector3
+		if cp is Array and (cp as Array).size() == 3:
+			return Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
+	elif vehicle == "skiff" and save.skiff is Dictionary and not (save.skiff as Dictionary).is_empty():
+		var sd: Dictionary = save.skiff as Dictionary
+		return Vector3(float(sd.get("x", 0.0)), 0.5, float(sd.get("z", 0.0)))
+	return Vector3.ZERO
+
+static func is_vehicle_at_site(save, vehicle: String, site_id: String) -> bool:
+	var vp := _vehicle_world_pos(save, vehicle)
+	if vp == Vector3.ZERO:
+		return false
+	if site_id == frontier_site_id(LanternmouthTerrain.CHUNK_ID):
+		return LanternmouthTerrain.is_in_bounds(vp, 140.0)
+	var s := site_by_id(site_id)
+	if s.is_empty():
+		return false
+	var sp: Vector3 = s.get("dock_pos", s.get("pos", Vector3.ZERO)) as Vector3
+	return Vector2(vp.x - sp.x, vp.z - sp.z).length() <= 210.0
+
+## LB-4: Loads finite goods FROM a remote/Frontier Staging Rack ONTO a docked vessel ("craft" or "skiff") for Archipelago export!
+static func load_rack_to_vehicle(save, site_id: String, vehicle: String, res_id: String, amount := 1) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {"ok": false, "reason": "Unknown remote site."}
+	if is_frontier_site_id(site_id) and not is_valid_site_id_for_claims(site_id, save.frontier_claims):
+		return {"ok": false, "reason": "Claim this Frontier outpost before loading from its Staging Rack."}
+	if not (vehicle in ["craft", "skiff"]):
+		return {"ok": false, "reason": "Select seaplane or Harbour Skiff to load cargo."}
+	if vehicle == "skiff" and save.skiff.is_empty():
+		return {"ok": false, "reason": "Harbour Skiff unavailable."}
+	if not is_vehicle_at_site(save, vehicle, site_id):
+		return {"ok": false, "reason": "%s is not docked at %s — sail or fly it here before loading!" % [vehicle.capitalize(), str(s["short"])]}
+	if not (res_id in save.RESOURCES) or amount <= 0:
+		return {"ok": false, "reason": "Invalid material."}
+	var rk := ensure_rack(save, site_id)
+	var r_items: Dictionary = rk["items"]
+	var have := int(r_items.get(res_id, 0))
+	if have < amount:
+		return {"ok": false, "reason": "%s Staging Rack only holds %d %s." % [str(s["short"]), have, res_id.capitalize().replace("_", " ")]}
+	var cur_items: Dictionary = save.vehicle_items(vehicle).duplicate()
+	var used := 0
+	for k in cur_items:
+		used += int(cur_items[k])
+	if used + amount > VEHICLE_CARGO_CAP:
+		return {"ok": false, "reason": "%s cargo hold full (%d/%d)." % [vehicle.capitalize(), used, VEHICLE_CARGO_CAP]}
+	var cur_inb: String = save.vehicle_inbound_hub(vehicle)
+	var orig := "lanternmouth" if site_id == frontier_site_id(LanternmouthTerrain.CHUNK_ID) else "first_light"
+	if not cur_inb.is_empty() and cur_inb != orig:
+		return {"ok": false, "reason": "Unload existing %s regional cargo aboard %s before loading from %s." % [cur_inb.capitalize(), vehicle, str(s["short"])]}
+	if not debit_rack(save, site_id, {res_id: amount}):
+		return {"ok": false, "reason": "Could not debit %s Staging Rack." % str(s["short"])}
+	cur_items[res_id] = int(cur_items.get(res_id, 0)) + amount
+	var ent: Dictionary = (save.vehicle_cargo.get(vehicle, {}) as Dictionary).duplicate(true)
+	if ent.is_empty():
+		ent = {
+			"lot_id": save.alloc_lot_id(),
+			"origin": orig,
+			"items": cur_items,
+			"inbound_hub": "",
+			"inbound_items": {},
+			"mark": "%s -> Export" % str(s["short"]),
+		}
+	else:
+		ent["items"] = cur_items
+		if str(ent.get("origin", "")).is_empty():
+			ent["origin"] = orig
+		if str(ent.get("lot_id", "")).is_empty():
+			ent["lot_id"] = save.alloc_lot_id()
+		if str(ent.get("mark", "")).is_empty():
+			ent["mark"] = "%s -> Export" % str(s["short"])
+	save.vehicle_cargo[vehicle] = ent
+	save.sync_regional_mirror()
+	return {
+		"ok": true,
+		"loaded": {res_id: amount},
+		"msg": "Loaded %d %s from %s Staging Rack aboard %s (%d/%d)." % [amount, res_id.capitalize().replace("_", " "), str(s["short"]), vehicle.capitalize(), used + amount, VEHICLE_CARGO_CAP],
 	}
 
 ## Debits piece cost strictly from a remote site's local Staging Rack (NEVER home warehouse!).

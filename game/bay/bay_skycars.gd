@@ -17,6 +17,8 @@ const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
 const MIN_SPAN_M := 14.0
 const MAX_SPAN_M := 360.0
@@ -230,6 +232,8 @@ static func _debit_local(save, rsite: String, bill: Dictionary) -> bool:
 	return true
 
 static func _site_label(pos: Vector3) -> String:
+	if LanternmouthTerrain.is_in_bounds(pos, 40.0):
+		return "Lanternmouth Ridge" if pos.y >= 12.0 else "Lanternmouth Basin"
 	var rs := BayEngineering.site_at_pos(pos)
 	if not rs.is_empty():
 		var sh := str(BayEngineering.site_by_id(rs).get("short", rs))
@@ -1158,14 +1162,22 @@ func _disembark_cabin(ln: Dictionary, cab: Dictionary, docked_a: bool, ra: Dicti
 			"completed_crossing": completed_crossing,
 		})
 		if completed_crossing and save != null:
+			var in_lm_fare := LanternmouthTerrain.is_in_bounds(dpos, 40.0)
+			var fare_amt := COMMUTER_FARE_SCRIP
+			if in_lm_fare and LanternmouthController.is_charter_realized(save) and LanternmouthController.active_charter_path(save) == "timber_fishery":
+				fare_amt = COMMUTER_FARE_SCRIP + 1
 			ln["trips_completed"] = int(ln.get("trips_completed", 0)) + 1
-			ln["fares_collected"] = int(ln.get("fares_collected", 0)) + COMMUTER_FARE_SCRIP
-			save.scrip = int(save.scrip) + COMMUTER_FARE_SCRIP
-			save.trade_income = int(save.trade_income) + COMMUTER_FARE_SCRIP
-			save.record_receipt("first_light", "Skycar Commuter Fare", {"commuter_fare": 1}, COMMUTER_FARE_SCRIP, clock)
+			ln["fares_collected"] = int(ln.get("fares_collected", 0)) + fare_amt
+			save.scrip = int(save.scrip) + fare_amt
+			save.trade_income = int(save.trade_income) + fare_amt
+			var fare_hub := "lanternmouth" if in_lm_fare else "first_light"
+			var fare_buyer := "Lanternmouth Skycar Fare" if in_lm_fare else "Skycar Commuter Fare"
+			save.record_receipt(fare_hub, fare_buyer, {"commuter_fare": 1}, fare_amt, clock)
 			var fsite_cm := BayEngineering.site_at_pos(dpos)
 			if BayEngineering.is_frontier_site_id(fsite_cm):
 				FrontierContent.record_frontier_commute(save, BayEngineering.chunk_id_from_site(fsite_cm), 1)
+				if in_lm_fare:
+					LanternmouthController.reconcile_harbour_stage(save)
 			else:
 				BayArchipelagoGrowth.record_commute(save, BayArchipelagoGrowth.district_for_pos(dpos), 1)
 	pax.clear()

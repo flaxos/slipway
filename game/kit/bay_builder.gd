@@ -17,6 +17,7 @@ const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const MAX_CANTILEVER_HOPS := 2
 const MAX_TRUSS_CANTILEVER_HOPS := 3
@@ -560,6 +561,10 @@ func ground_support_y(pos: Vector3, bay_save = null) -> float:
 	if best < 0.35:
 		best = -1000.0
 	best = maxf(best, BayEngineering.walkable_floor_near(pos, pos.y))
+	if LanternmouthTerrain.is_in_bounds(pos, 0.0):
+		var lm_g := LanternmouthTerrain.walkable_floor_y(pos, pos.y)
+		if lm_g > -100.0:
+			best = maxf(best, lm_g)
 	if _terrain_stamps != null and _terrain_stamps.has_method("walkable_floor_near"):
 		best = maxf(best, float(_terrain_stamps.call("walkable_floor_near", pos, pos.y)))
 	if _bay_outposts != null:
@@ -594,6 +599,9 @@ func _dist_to_shore_anchor(pos: Vector3, bay_save = null) -> float:
 			best = minf(best, Vector2(pos.x - sp.x, pos.z - sp.z).length())
 	for fs in BayEngineering.all_sites():
 		if bool(fs.get("is_frontier", false)):
+			if bool(fs.get("handcrafted", false)) and str(fs.get("chunk_id", "")) == LanternmouthTerrain.CHUNK_ID:
+				if LanternmouthTerrain.is_in_bounds(pos, 24.0):
+					best = minf(best, LanternmouthTerrain.dist_to_waterline(pos, 24.0))
 			var dp: Vector3 = fs["dock_pos"]
 			best = minf(best, Vector2(pos.x - dp.x, pos.z - dp.z).length())
 			var gp: Vector3 = fs.get("geothermal_pos", Vector3.ZERO)

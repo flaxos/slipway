@@ -10,6 +10,8 @@ const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
@@ -829,6 +831,7 @@ static func active_skycar_passenger_ids(save) -> Dictionary:
 						"line_id": str(ln.get("id", "")),
 						"cabin_id": str(cab.get("id", "")),
 						"line_name": str(ln.get("name", "Skycar")),
+						"cabin_state": str(cab.get("state", "docked_a")),
 					}
 	return out
 
@@ -1403,7 +1406,7 @@ func _visitor_called(bay_builder) -> bool:
 		return false
 	return _count_inner_with_tag(bay_builder, "fuel") >= 1 or _count_inner_with_tag(bay_builder, "tavern") >= 1
 
-func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null, forecast := {}, skycars = null) -> void:
+func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null, forecast := {}, skycars = null, industry = null) -> void:
 	last_job_msg = ""
 	last_radio_speaker = ""
 	last_radio_line = ""
@@ -1508,7 +1511,7 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 			p.rotation.z += dt * spin
 
 	for ci in _crew_nodes.size():
-		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics, skycars)
+		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics, skycars, industry)
 
 func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 	if save == null:
@@ -1915,7 +1918,9 @@ func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array, exclu
 			if rec_frontier != from_frontier:
 				continue
 			if from_frontier and rp_chk.distance_to(from_pos) > 450.0:
-				continue
+				var both_lm := LanternmouthTerrain.is_in_bounds(from_pos, 40.0) and LanternmouthTerrain.is_in_bounds(rp_chk, 40.0)
+				if not both_lm:
+					continue
 			if first_any.is_empty():
 				first_any = rec
 			var p: Array[Dictionary] = nav_graph.find_path(from_pos, rp_chk)
@@ -1950,7 +1955,7 @@ func _piece_display_name(rec: Dictionary) -> String:
 		return str(kp.display_name)
 	return str(rec.get("kit_id", "Structure")).replace("_", " ").capitalize()
 
-func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, bay_builder, bay_node, raids, logistics, skycars = null) -> void:
+func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, bay_builder, bay_node, raids, logistics, skycars = null, industry = null) -> void:
 	var job := str(cn["job"])
 	var pos: Vector3 = cn["pos"]
 	var crate_m: MeshInstance3D = cn.get("crate_mesh") as MeshInstance3D
@@ -2010,8 +2015,9 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		if skycars != null and skycars.has_method("passenger_world_pos"):
 			var seat_p: Vector3 = skycars.passenger_world_pos(rid_ai, save, bay_builder)
 			var cur_p_sc: Vector3 = cn["pos"]
-			# Smoothly walk into cabin doorway during dock dwell (or snap directly if cold-reloaded from wharf spawn)
-			if cur_p_sc.distance_to(seat_p) <= 12.0 and cur_p_sc.distance_to(seat_p) > 0.35:
+			var cab_st_sc := str((sky_pax_map[rid_ai] as Dictionary).get("cabin_state", "in_transit"))
+			# Smoothly walk into cabin doorway ONLY while docked; once airborne/moving, lock cleanly to cabin seat (zero mid-air trailing lag!)
+			if cab_st_sc in ["docked_a", "docked_b"] and cur_p_sc.distance_to(seat_p) <= 12.0 and cur_p_sc.distance_to(seat_p) > 0.35:
 				var d_sc := seat_p - cur_p_sc
 				var mv_sc := minf(d_sc.length(), maxf(6.5, d_sc.length() * 2.5) * dt)
 				cn["pos"] = cur_p_sc + d_sc.normalized() * mv_sc
@@ -2108,8 +2114,84 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	var raid_alarm := (raids != null and str(raids.state) in ["warning", "raid"] and str(raids.target_frontier_cid).is_empty())
 
 	var on_frontier := Vector2(pos.x, pos.z).length() >= 4000.0
+	var in_lm_res := LanternmouthTerrain.is_in_bounds(pos, 40.0)
 	var pcrew_list: Array = (save.frontier_state as Dictionary).get("pioneer_crew", []) if (save != null and save.frontier_state is Dictionary) else []
 	var is_pioneer := on_frontier or (rid_ai in pcrew_list)
+
+	# LB-4 · Exclusive Lanternmouth Industrial Station tending (assigned Pioneer walks to their machine & runs it!)
+	if in_lm_res and industry != null and industry.get("staffed_by") is Dictionary and bay_builder != null:
+		var assigned_pid := ""
+		var sby: Dictionary = industry.get("staffed_by") as Dictionary
+		for st_pid in sby:
+			if str(sby[st_pid]) == rid_ai:
+				assigned_pid = str(st_pid)
+				break
+		if not assigned_pid.is_empty():
+			var st_rec: Dictionary = bay_builder.find_piece(assigned_pid)
+			if not st_rec.is_empty():
+				var st_pos: Vector3 = (st_rec["pos"] as Vector3) + Vector3(0.0, 0.20, 1.35)
+				var st_name := _piece_display_name(st_rec)
+				var st_run := bool((industry.get("running_pids") as Dictionary).get(assigned_pid, false)) if industry.get("running_pids") is Dictionary else false
+				cn["stationed"] = true
+				cn["station_piece_id"] = assigned_pid
+				if crate_m != null:
+					crate_m.visible = false
+				if pos.distance_to(st_pos) > 2.4:
+					if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(st_pos) > 2.2:
+						_assign_path(cn, st_pos, true)
+					cn["state"] = "LM_STATION_WALK"
+					cn["task"] = "Walking to staff %s" % st_name
+					clip = "Walk_Loop"
+					if not (cn["path"] as Array).is_empty():
+						_follow_path(cn, dt, 4.4 * spd_scale, save, bay_builder, skycars, clock)
+				else:
+					cn["state"] = "LM_STATION_WORK"
+					if st_run:
+						cn["task"] = "Operating %s" % st_name
+						clip = "Fixing_Kneeling"
+						if spark_m != null:
+							spark_m.visible = true
+					else:
+						var hr_s := str((save.industry_stations.get(assigned_pid, {}) as Dictionary).get("halted_reason", "STANDBY")) if (save != null and save.industry_stations is Dictionary) else "STANDBY"
+						cn["task"] = "Inspecting %s (%s)" % [st_name, hr_s]
+						clip = "Idle_Loop"
+				if rig_node != null and is_instance_valid(rig_node):
+					rig_node.visible = not bool(cn.get("frontier_hidden", false))
+					rig_node.position = cn["pos"]
+					rig_node.rotation.y = float(cn["yaw"])
+				_set_resident_clip(cn, clip, dt)
+				return
+
+	# LB-4 · Lanternmouth Stage 3 Evening Supper Routine (evaluated BEFORE Skycar commuting, matching First Light Bay!)
+	var want_lm_supper := in_lm_res and (not raid_alarm) and save != null and str(cn.get("carry_res", "")).is_empty() and LanternmouthController.harbour_stage(save) >= 3 and is_supper_window(clock, save)
+	if want_lm_supper:
+		var tw_lm := LanternmouthTerrain.local_to_world(LanternmouthController.HARBOUR_TAVERN_LOCAL)
+		var tav_pos_lm := Vector3(tw_lm.x, LanternmouthTerrain.raw_floor_at(tw_lm), tw_lm.z)
+		cn["stationed"] = false
+		cn["station_piece_id"] = ""
+		if pos.distance_to(tav_pos_lm) > 3.2:
+			if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(tav_pos_lm) > 2.5:
+				_assign_path(cn, tav_pos_lm, true)
+			cn["state"] = "SUPPER_WALK"
+			cn["task"] = "Walking to Lantern Basin Tavern Supper"
+			clip = "Walk_Loop"
+			if not (cn["path"] as Array).is_empty() and _follow_path(cn, dt, 4.2 * spd_scale, save, bay_builder, skycars, clock):
+				cn["state"] = "SUPPER"
+		else:
+			cn["state"] = "SUPPER"
+			cn["task"] = "Evening Supper at Lantern Basin Tavern"
+			if int(cn.get("last_supper_shift", -1)) != int(save.shift_index):
+				cn["last_supper_shift"] = int(save.shift_index)
+				cn["suppers"] = int(cn.get("suppers", 0)) + 1
+			clip = "Idle_Loop"
+		if crate_m != null:
+			crate_m.visible = false
+		if rig_node != null and is_instance_valid(rig_node):
+			rig_node.visible = not bool(cn.get("frontier_hidden", false))
+			rig_node.position = cn["pos"]
+			rig_node.rotation.y = float(cn["yaw"])
+		_set_resident_clip(cn, clip, dt)
+		return
 
 	# Evening Supper Routine (last 40s of shift when Tavern is built & reachable within 350 m, unless raid alarm or carrying salvage!)
 	var want_supper := (not raid_alarm) and (not on_frontier) and str(cn.get("carry_res", "")).is_empty() and is_supper_window(clock, save) and has_reachable_tavern(bay_builder)
@@ -2210,10 +2292,14 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		for l_raw in save.skycar_lines:
 			if l_raw is Dictionary and bool((l_raw as Dictionary).get("commissioned", false)) and bool((l_raw as Dictionary).get("service_open", false)):
 				var chk_ra: Dictionary = bay_builder.find_piece(str((l_raw as Dictionary).get("station_a_pid", ""))) if bay_builder != null else {}
-				if not chk_ra.is_empty() and (chk_ra["pos"] as Vector3).distance_to(pos) <= 450.0:
-					open_ln = l_raw as Dictionary
-					break
-	var can_commute := not open_ln.is_empty() and (
+				if not chk_ra.is_empty():
+					var cra_p: Vector3 = chk_ra["pos"] as Vector3
+					var in_lm_comm := LanternmouthTerrain.is_in_bounds(pos, 40.0) and LanternmouthTerrain.is_in_bounds(cra_p, 40.0)
+					if cra_p.distance_to(pos) <= 450.0 or in_lm_comm:
+						open_ln = l_raw as Dictionary
+						break
+	var lm_charter_turn := in_lm_res and save != null and LanternmouthController.is_charter_realized(save) and (int(cn.get("commute_leg", 0)) % 3 == 2) and float(cn.get("charter_duty_left", 0.0)) > 0.0
+	var can_commute := (not lm_charter_turn) and (not open_ln.is_empty()) and (
 		is_pioneer
 		or job == "gunner"
 		or bool(cn.get("commute_active", false))
@@ -2245,8 +2331,8 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			if wait_c > 0.0:
 				cn["commute_wait"] = maxf(0.0, wait_c - dt)
 				cn["state"] = "SKYCAR_COMMUTE"
-				var up_lbl := "Frontier Crown" if on_frontier else "Upper Terrace"
-				var lo_lbl := "Frontier Wharf" if on_frontier else "First Light Wharf"
+				var up_lbl := "Lanternmouth Ridge" if in_lm_res else ("Frontier Crown" if on_frontier else "Upper Terrace")
+				var lo_lbl := "Lanternmouth Basin" if in_lm_res else ("Frontier Wharf" if on_frontier else "First Light Wharf")
 				cn["task"] = "At %s between Skycar shifts" % (up_lbl if leg % 2 == 1 else lo_lbl)
 				clip = "Idle_Loop"
 			else:
@@ -2258,13 +2344,19 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 					clip = "Walk_Loop"
 					if not (cn["path"] as Array).is_empty():
 						if _follow_path(cn, dt, 4.4 * spd_scale, save, bay_builder, skycars, clock):
-							cn["commute_leg"] = leg + 1
+							var next_leg := leg + 1
+							cn["commute_leg"] = next_leg
 							cn["commute_wait"] = 2.0
+							if in_lm_res and save != null and LanternmouthController.is_charter_realized(save) and (next_leg % 3 == 2):
+								cn["charter_duty_left"] = 10.0
 							cn["path"] = []
 							cn["path_idx"] = 0
 				else:
-					cn["commute_leg"] = leg + 1
+					var next_leg2 := leg + 1
+					cn["commute_leg"] = next_leg2
 					cn["commute_wait"] = 2.0
+					if in_lm_res and save != null and LanternmouthController.is_charter_realized(save) and (next_leg2 % 3 == 2):
+						cn["charter_duty_left"] = 10.0
 					cn["path"] = []
 					cn["path_idx"] = 0
 			if str(cn.get("state", "")) == "SKYCAR_WAITING":
@@ -2284,18 +2376,54 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		cn["path"] = []
 		cn["path_idx"] = 0
 
-	# FM-2: Frontier Pioneer crew stay on their Frontier Island during squall/maintenance standby (never attempt 5 km ocean walk!)
+	# FM-2 + LB-4: Frontier Pioneer crew stay on their Frontier Island (and run living Lanternmouth routines!)
 	if on_frontier:
-		cn["state"] = "IDLE"
-		cn["task"] = "Standing by at Frontier Dock"
 		if crate_m != null:
 			crate_m.visible = false
+		if in_lm_res and save != null:
+			var lm_stg := LanternmouthController.harbour_stage(save)
+			var lm_real := LanternmouthController.is_charter_realized(save)
+			var lm_cp := LanternmouthController.active_charter_path(save)
+			var lm_goal := LanternmouthController.harbour_desk_world_pos()
+			var lm_task := "Standing by at Lantern Basin Quay"
+			var lm_st := "IDLE"
+			if lm_stg >= 3 and is_supper_window(clock, save):
+				var tw := LanternmouthTerrain.local_to_world(LanternmouthController.HARBOUR_TAVERN_LOCAL)
+				lm_goal = Vector3(tw.x, LanternmouthTerrain.raw_floor_at(tw), tw.z)
+				lm_task = "Evening Supper at Lantern Basin Tavern"
+				lm_st = "SUPPER"
+			elif lm_real:
+				var cq_w := LanternmouthTerrain.local_to_world(LanternmouthController.CHARTER_QUAY_LOCAL)
+				var cq_pos := Vector3(cq_w.x, LanternmouthTerrain.raw_floor_at(cq_w), cq_w.z)
+				var leg_lm := int(floor(clock / 24.0)) % 2
+				lm_goal = cq_pos if leg_lm == 0 else LanternmouthController.harbour_desk_world_pos()
+				lm_task = "Tending Ochre Ironworks Bins" if lm_cp == "quarry_foundry" else "Mending Cedarstrand Timber & Nets"
+				lm_st = "LM_CHARTER_DUTY"
+				if float(cn.get("charter_duty_left", 0.0)) > 0.0:
+					cn["charter_duty_left"] = maxf(0.0, float(cn["charter_duty_left"]) - dt)
+					if float(cn["charter_duty_left"]) <= 0.0:
+						cn["commute_leg"] = int(cn.get("commute_leg", 0)) + 1
+			if pos.distance_to(lm_goal) > 2.8:
+				if (cn["path"] as Array).is_empty() or (cn["target_pos"] as Vector3).distance_to(lm_goal) > 2.4:
+					_assign_path(cn, lm_goal, true)
+				cn["state"] = lm_st
+				cn["task"] = lm_task
+				clip = "Walk_Loop"
+				if not (cn["path"] as Array).is_empty():
+					_follow_path(cn, dt, 4.0 * spd_scale, save, bay_builder, skycars, clock)
+			else:
+				cn["state"] = lm_st
+				cn["task"] = lm_task
+				clip = "Idle_Loop"
+		else:
+			cn["state"] = "IDLE"
+			cn["task"] = "Standing by at Frontier Dock"
 		var rig_f: Node3D = cn["node"]
 		if rig_f != null and is_instance_valid(rig_f):
 			rig_f.visible = not bool(cn.get("frontier_hidden", false))
 			rig_f.position = cn["pos"]
 			rig_f.rotation.y = float(cn["yaw"])
-		_set_resident_clip(cn, "Idle_Loop", dt)
+		_set_resident_clip(cn, clip, dt)
 		return
 
 	# 1) BEACH SALVAGER: A* walk -> finite pile or Public Tide-Catch Rack -> extract 1 real unit (ZERO dup) -> carry to Depot!

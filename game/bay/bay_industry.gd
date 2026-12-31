@@ -9,6 +9,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const Palette = preload("res://game/palette.gd")
+const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const OUTPUT_RACK_CAP := 6
 const INPUT_BUF_CAP := 16
@@ -135,6 +136,7 @@ const ROTOR_BY_STATION := {
 var _station_visuals: Dictionary = {}  ## pid -> {root, crates, lamp_mat, label}
 var _power_restored_hint: Dictionary = {}  ## pid -> bool (live network can resume full power if Hand-Crank Fallback disengaged)
 var running_pids: Dictionary = {}  ## pid -> bool (exact ground-truth running state this step for spatial audio!)
+var staffed_by: Dictionary = {}  ## LB-4: Lanternmouth station pid -> exclusive Pioneer resident_id tending it
 var _npr = null
 var total_batches_completed := 0
 var total_items_produced := 0
@@ -612,18 +614,69 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.6
 		if ready_in or bool(_power_restored_hint.get(pid, false)) or not can_load_one:
 			return {}
 	var hr := str(st.get("halted_reason", ""))
-	if hr in ["JAMMED", "NO POWER", "NO FUEL", "NO WATER", "CALM WIND", "FURLED (GUST)", "OVERLOAD"]:
+	if hr in ["JAMMED", "NO POWER", "NO FUEL", "NO WATER", "CALM WIND", "FURLED (GUST)", "OVERLOAD", "NO STAFF"]:
 		if ready_in:
 			return {}
 	return {"pid": pid, "verb": "Load %s" % sname, "score": best_d}
 
+## LB-4: Computes exclusive free Pioneer Crew available to staff Lanternmouth industrial stations
+## (never clones residents already flying a route, in Hangar maintenance, operating a Skycar, or riding a Skycar!).
+static func available_lanternmouth_pioneers(save) -> Array[String]:
+	var out: Array[String] = []
+	if save == null or not (save.frontier_state is Dictionary):
+		return out
+	var pcrew: Array = (save.frontier_state as Dictionary).get("pioneer_crew", []) as Array
+	if pcrew.is_empty():
+		return out
+	var valid_rids: Dictionary = {}
+	for r_raw in save.residents:
+		if r_raw is Dictionary:
+			valid_rids[str((r_raw as Dictionary).get("id", ""))] = true
+	var busy: Dictionary = {}
+	if save.get("supply_routes") is Array:
+		for rt_raw in save.supply_routes:
+			if rt_raw is Dictionary and not (str((rt_raw as Dictionary).get("stage", "outbound")) in ["relieved", "paused"]):
+				var pid_r := str((rt_raw as Dictionary).get("pilot_id", ""))
+				if not pid_r.is_empty():
+					busy[pid_r] = true
+	if save.get("civic_state") is Dictionary and float((save.civic_state as Dictionary).get("evening_duty_left_s", 0.0)) > 0.0:
+		var ev_pid := str((save.civic_state as Dictionary).get("evening_pilot_id", ""))
+		if not ev_pid.is_empty():
+			busy[ev_pid] = true
+	if save.get("hull_states") is Dictionary:
+		for cid_m in save.hull_states:
+			var md: Variant = save.hull_states[cid_m]
+			if md is Dictionary and bool((md as Dictionary).get("in_maintenance", false)):
+				var mcid := str((md as Dictionary).get("maint_crew_id", ""))
+				if not mcid.is_empty():
+					busy[mcid] = true
+	if save.skycar_lines is Array:
+		for l_raw in save.skycar_lines:
+			if l_raw is Dictionary:
+				var ld: Dictionary = l_raw as Dictionary
+				var op := str(ld.get("operator_id", ""))
+				if not op.is_empty():
+					busy[op] = true
+				for c_raw in (ld.get("cabins", []) as Array):
+					if c_raw is Dictionary:
+						for pax_id in ((c_raw as Dictionary).get("passengers", []) as Array):
+							busy[str(pax_id)] = true
+	for raw_id in pcrew:
+		var rid := str(raw_id)
+		if valid_rids.has(rid) and not busy.has(rid) and not (rid in out):
+			out.append(rid)
+	return out
+
 ## Per-tick manufacturing solver + BayLogistics buffer intake + 6-slot 3D output rack & spinning Rotor_* sync!
 func step(dt: float, save, builder, power_net, logistics = null) -> void:
 	running_pids.clear()
+	staffed_by.clear()
 	if save == null or builder == null:
 		return
 	BayEngineering.sync_frontier_sites(save)
 	prune_stale_ids(save, builder)
+	var free_lm_pioneers: Array[String] = available_lanternmouth_pioneers(save)
+	var lm_pioneer_idx := 0
 	var active_stations: Dictionary = {}
 	for p in builder.placed:
 		if str(p.get("state", "complete")) != "complete":
@@ -672,6 +725,17 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 		var pw_q: Dictionary = power_net.query_machine_power(pid) if power_net != null else {"connected": false}
 		_power_restored_hint[pid] = bool(pw_q.get("can_resume_power", false))
 		var pw_ok := bool(pw_q.get("connected", false)) and (bool(pw_q.get("powered", false)) or bool(pw_q.get("overloaded", false)) or bool(pw_q.get("manual_override", false))) and not bool(pw_q.get("jammed", false))
+		var in_lm := LanternmouthTerrain.is_in_bounds(p["pos"] as Vector3, 40.0)
+		var lm_staff_ok := true
+		if in_lm:
+			if lm_pioneer_idx < free_lm_pioneers.size():
+				staffed_by[pid] = free_lm_pioneers[lm_pioneer_idx]
+				lm_pioneer_idx += 1
+				lm_staff_ok = true
+			elif bool(pw_q.get("manual_override", false)):
+				lm_staff_ok = true
+			else:
+				lm_staff_ok = false
 		var running := false
 		var eff_spd := 0.0
 
@@ -679,6 +743,8 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 			st["halted_reason"] = "NEEDS REPAIR"
 		elif rack.size() + out_cnt > OUTPUT_RACK_CAP:
 			st["halted_reason"] = "OUTPUT RACK FULL"
+		elif not lm_staff_ok:
+			st["halted_reason"] = "NO STAFF"
 		elif not pw_ok:
 			if bool(pw_q.get("jammed", false)):
 				st["halted_reason"] = "JAMMED"
