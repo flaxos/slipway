@@ -2545,18 +2545,25 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 
 		if _link_nodes.has(lid):
 			var vn: Dictionary = _link_nodes[lid]
+			var v_rt: Node3D = vn.get("root") as Node3D
+			if v_rt != null and is_instance_valid(v_rt) and not v_rt.visible:
+				continue
 			var p0: Vector3 = vn["p0"]
 			var p1: Vector3 = vn["p1"]
 			var sag: float = vn["sag"]
 			var segs: Array = vn["segs"]
 			var is_hvy_v := bool(vn.get("heavy", false))
-			for i in ROPE_SEGMENTS:
-				var t0 := float(i) / float(ROPE_SEGMENTS)
-				var t1 := float(i + 1) / float(ROPE_SEGMENTS)
-				_place_span(segs[i], _curve_point(p0, p1, sag, t0, clock), _curve_point(p0, p1, sag, t1, clock))
-				if is_hvy_v and (segs[i] as MeshInstance3D).visible:
-					var hs := (segs[i] as MeshInstance3D).scale
-					(segs[i] as MeshInstance3D).scale = Vector3(1.65, hs.y, 1.65)
+			var sway_step := int(clock * 6.0)
+			var need_rope_xform := moving_now or hauling_now or int(vn.get("last_sway_step", -9999)) != sway_step
+			if need_rope_xform:
+				vn["last_sway_step"] = sway_step
+				for i in ROPE_SEGMENTS:
+					var t0 := float(i) / float(ROPE_SEGMENTS)
+					var t1 := float(i + 1) / float(ROPE_SEGMENTS)
+					_place_span(segs[i], _curve_point(p0, p1, sag, t0, clock), _curve_point(p0, p1, sag, t1, clock))
+					if is_hvy_v and (segs[i] as MeshInstance3D).visible:
+						var hs := (segs[i] as MeshInstance3D).scale
+						(segs[i] as MeshInstance3D).scale = Vector3(1.65, hs.y, 1.65)
 			for p in vn["pulleys"]:
 				var pm: MeshInstance3D = p
 				pm.look_at(p1 if p == vn["pulleys"][0] else p0, Vector3.UP)

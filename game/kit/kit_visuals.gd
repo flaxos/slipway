@@ -186,6 +186,16 @@ static func _cyl(parent: Node3D, rt: float, rb: float, h: float, pos: Vector3, m
 static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Kit_" + kit_id
+	if (kit_id in HERO_GLB_IDS) and _hero_templates.has(kit_id):
+		var cached_tmpl: PackedScene = _hero_templates.get(kit_id, null) as PackedScene
+		if cached_tmpl != null:
+			var dup_fast := cached_tmpl.instantiate() as Node3D
+			if dup_fast != null:
+				dup_fast.name = "HeroGLB_" + kit_id
+				root.add_child(dup_fast)
+				if as_ghost:
+					_apply_ghost_recursive(root, ghost_material(ghost_valid))
+				return root
 
 	var timber := _mat("k_timber", Color("#f2dcb8") if _get_atlas() != null else Color("#7d5b3e"), 0.78, 0.0, 0.0, 0)
 	var timber_dark := _mat("k_timber_dk", Color("#bca07a") if _get_atlas() != null else Color("#4b3829"), 0.86, 0.0, 0.0, 0)
@@ -515,6 +525,14 @@ static func _apply_ghost_recursive(node: Node, gm: Material) -> void:
 		_apply_ghost_recursive(c, gm)
 
 static func build_hero_prop(glb_id: String) -> Node3D:
+	if _hero_templates.has(glb_id):
+		var cached_prop: PackedScene = _hero_templates.get(glb_id, null) as PackedScene
+		if cached_prop == null:
+			return null
+		var dup_prop := cached_prop.instantiate() as Node3D
+		if dup_prop != null:
+			dup_prop.name = "HeroGLB_" + glb_id
+		return dup_prop
 	var timber := _mat("k_timber", Color("#f2dcb8") if _get_atlas() != null else Color("#7d5b3e"), 0.78, 0.0, 0.0, 0)
 	var timber_dark := _mat("k_timber_dk", Color("#bca07a") if _get_atlas() != null else Color("#4b3829"), 0.86, 0.0, 0.0, 0)
 	var rope := _mat("k_rope", Color("#e6d1a4") if _get_atlas() != null else Color("#9a7e53"), 0.90, 0.0, 0.0, 1)

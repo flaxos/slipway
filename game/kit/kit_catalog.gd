@@ -67,6 +67,7 @@ const MA5_SKYCAR_IDS := [
 ]
 
 static var _cache: Dictionary = {}
+static var _ordered_pieces: Array = []
 
 static func _cardinal_sockets(half_x: float, half_z: float, y: float, accepts: Array, socket_type := "structural") -> Array:
 	return [
@@ -895,6 +896,8 @@ static func _specs() -> Array[Dictionary]:
 	]
 
 static func all_pieces() -> Array:
+	if not _ordered_pieces.is_empty():
+		return _ordered_pieces
 	if _cache.is_empty():
 		for sp in _specs():
 			var kp: Resource = KitPiece.create(sp)
@@ -906,7 +909,8 @@ static func all_pieces() -> Array:
 	for kid in _cache:
 		if not kid in STARTER_IDS:
 			out.append(_cache[kid])
-	return out
+	_ordered_pieces = out
+	return _ordered_pieces
 
 static func get_piece(kit_id: String) -> Resource:
 	if _cache.is_empty():
@@ -919,6 +923,8 @@ static func register_extra_specs(extra: Array[Dictionary]) -> void:
 	for sp in extra:
 		var kp: Resource = KitPiece.create(sp)
 		_cache[kp.id] = kp
+	_ordered_pieces.clear()
 
 static func clear_static_caches() -> void:
 	_cache.clear()
+	_ordered_pieces.clear()

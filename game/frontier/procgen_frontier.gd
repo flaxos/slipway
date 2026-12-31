@@ -460,6 +460,7 @@ func _load_chunk(key: Vector2i) -> void:
 	var poi_meta := {}
 	if _poi_callback.is_valid():
 		poi_meta = _poi_callback.call(root, spec)
+	_tag_chunk_lod(root, 1650.0)
 	if _npr != null:
 		_npr.convert_subtree(root)
 	active_chunks[key] = {"node": root, "spec": spec, "poi": poi_meta}
@@ -476,10 +477,16 @@ func _unload_chunk(key: Vector2i) -> void:
 	total_unloaded += 1
 
 static func _tag_chunk_lod(node: Node, max_dist: float) -> void:
-	if node is GeometryInstance3D:
+	if node is GPUParticles3D:
+		var gp := node as GPUParticles3D
+		if gp.visibility_range_end <= 0.0:
+			gp.visibility_range_end = 950.0
+			gp.visibility_range_end_margin = 90.0
+	elif node is GeometryInstance3D and not (node is Label3D):
 		var gi := node as GeometryInstance3D
-		gi.visibility_range_end = max_dist
-		gi.visibility_range_end_margin = 140.0
+		if gi.visibility_range_end <= 0.0:
+			gi.visibility_range_end = max_dist
+			gi.visibility_range_end_margin = 140.0
 	for c in node.get_children():
 		_tag_chunk_lod(c, max_dist)
 

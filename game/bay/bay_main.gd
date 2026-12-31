@@ -143,6 +143,7 @@ var _prev_combat_prizes := 0
 var slipway_ambience = Slipway.new()
 var hub_views := {}
 var _hub_people: Array[Dictionary] = []
+var _dist_view_accum := 99.0
 
 # Player
 var pilot_walk: PilotWalk
@@ -269,6 +270,9 @@ var _build_ghost_stake_support := ""
 var _build_ghost_reason := ""
 var _build_ghost_support := ""
 var _socket_markers: Node3D
+var _frontier_vis_dirty := true
+var _frontier_vis_timer := 0.0
+var _modal_sync_timer := 0.20
 var _snap_highlight: Node3D
 var _ghost_arrow: Node3D
 var propellers: Array[Node3D] = []
@@ -407,7 +411,7 @@ func person(parent: Node3D, coat: Color) -> Node3D:
 						anim.loop_mode = Animation.LOOP_LINEAR
 					ap.play(clip)
 					ap.advance(float(_hub_people.size()) * 0.55)
-				_hub_people.append({"anim": ap})
+				_hub_people.append({"anim": ap, "root": person_root})
 			return person_root
 	for x in [-0.13, 0.13]:
 		box(person_root, Vector3(0.15, 0.48, 0.21), Vector3(x, 0.28, 0), Palette.INK)
@@ -498,6 +502,7 @@ func _make_world() -> void:
 	add_child(visitors)
 	visitors.setup(npr)
 	bay_builder.bay_changed.connect(func() -> void:
+		_frontier_vis_dirty = true
 		if visitors != null:
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if nav_beacons != null:
@@ -618,7 +623,6 @@ func _make_world() -> void:
 	horizon_impostors.name = "HorizonImpostors"
 	add_child(horizon_impostors)
 	horizon_impostors.setup(cloud_mat)
-	horizon_impostors.apply_hlod_pass(hub_views)
 	living_world = LivingWorld.new()
 	living_world.name = "LivingWorld"
 	add_child(living_world)
@@ -636,6 +640,17 @@ func _make_world() -> void:
 	nav_beacons.name = "NavBeacons"
 	add_child(nav_beacons)
 	nav_beacons.setup(npr, true)
+	var hlod_targets := hub_views.duplicate()
+	hlod_targets["GrandArchipelago"] = grand_regions
+	hlod_targets["LivingWorld"] = living_world
+	hlod_targets["NavBeacons"] = nav_beacons
+	hlod_targets["FirstLightBay"] = bay
+	hlod_targets["AtollReef"] = atoll_reef
+	hlod_targets["BrassWreckField"] = wreck_field
+	hlod_targets["BayOutposts"] = outposts
+	hlod_targets["BayEngineering"] = engineering
+	hlod_targets["NeighbourHubs"] = hubs
+	horizon_impostors.apply_hlod_pass(hlod_targets)
 
 func _make_clouds() -> void:
 	cloud_mat = ShaderMaterial.new()
@@ -654,23 +669,32 @@ func _make_clouds() -> void:
 	]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2026
-	for spec in banks:
-		var group := Node3D.new()
-		group.position = spec[0]
-		add_child(group)
+	var cloud_root := Node3D.new()
+	cloud_root.name = "CloudAnvilBanks"
+	add_child(cloud_root)
+	for bi in banks.size():
+		var spec: Array = banks[bi]
+		var gpos: Vector3 = spec[0]
 		var s: float = spec[1]
-		# 9-lobe towering cumulonimbus anvil stacks (wide flat bases + crowned cumulus turrets)
+		var bank_mm := MultiMesh.new()
+		bank_mm.transform_format = MultiMesh.TRANSFORM_3D
+		bank_mm.mesh = shape
+		bank_mm.instance_count = 9
+		# 9-lobe towering cumulonimbus anvil stack batched per bank so off-screen banks frustum-cull cleanly!
 		for i in 9:
 			var t := (float(i) - 4.0) / 4.0
-			var puff := MeshInstance3D.new()
-			puff.mesh = shape
-			puff.material_override = cloud_mat
-			puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var dome := 1.0 - t * t * 0.72
 			var crown := 1.0 if absf(t) < 0.36 else 0.0
-			puff.position = Vector3(t * 108.0 * s, dome * 24.0 * s + crown * 22.0 * s + rng.randf_range(-4.0, 6.0), rng.randf_range(-18.0, 18.0) * s)
-			puff.scale = Vector3((30.0 + dome * 26.0) * s, (12.0 + dome * 22.0 + crown * 14.0) * s, (24.0 + dome * 16.0) * s)
-			group.add_child(puff)
+			var p_pos := Vector3(t * 108.0 * s, dome * 24.0 * s + crown * 22.0 * s + rng.randf_range(-4.0, 6.0), rng.randf_range(-18.0, 18.0) * s)
+			var p_scl := Vector3((30.0 + dome * 26.0) * s, (12.0 + dome * 22.0 + crown * 14.0) * s, (24.0 + dome * 16.0) * s)
+			bank_mm.set_instance_transform(i, Transform3D(Basis.from_scale(p_scl), p_pos))
+		var bank_mmi := MultiMeshInstance3D.new()
+		bank_mmi.name = "CloudBankMM_%d" % bi
+		bank_mmi.position = gpos
+		bank_mmi.multimesh = bank_mm
+		bank_mmi.material_override = cloud_mat
+		bank_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cloud_root.add_child(bank_mmi)
 
 func _make_barnacle_jacks() -> void:
 	# Barnacle Jack's yard: the nearest living harbour, now a neighbour hub (P7) rather than a job board.
@@ -878,6 +902,7 @@ func _make_hud() -> void:
 func _start_session(args: PackedStringArray) -> void:
 	save_blocked = false
 	_away_from_home = false
+	_dist_view_accum = 99.0
 	last_save_error = ""
 	load_status = "missing"
 	lanternmouth.reset_session_state()
@@ -3572,6 +3597,7 @@ func _refresh_socket_markers() -> void:
 	ring.outer_radius = 0.44
 	ring.rings = 16
 	ring.ring_segments = 6
+	var by_type: Dictionary = {}
 	for ws in bay_builder.open_world_sockets(kp):
 		var wp: Vector3 = ws["world_pos"]
 		if wp.distance_to(focus_pt) > 44.0 and wp.distance_to(pilot_walk.pos) > 44.0:
@@ -3586,12 +3612,23 @@ func _refresh_socket_markers() -> void:
 			m_st.emission = c_st
 			m_st.emission_energy_multiplier = 1.65
 			ring_mats[stype] = m_st
-		var mi := MeshInstance3D.new()
-		mi.mesh = ring
-		mi.material_override = ring_mats[stype] as StandardMaterial3D
-		mi.position = wp + Vector3.UP * 0.10
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_socket_markers.add_child(mi)
+		if not by_type.has(stype):
+			by_type[stype] = []
+		(by_type[stype] as Array).append(wp + Vector3.UP * 0.10)
+	for stype_k in by_type:
+		var pts_s: Array = by_type[stype_k]
+		var mm_s := MultiMesh.new()
+		mm_s.transform_format = MultiMesh.TRANSFORM_3D
+		mm_s.mesh = ring
+		mm_s.instance_count = pts_s.size()
+		for si in pts_s.size():
+			mm_s.set_instance_transform(si, Transform3D(Basis.IDENTITY, pts_s[si] as Vector3))
+		var mmi_s := MultiMeshInstance3D.new()
+		mmi_s.name = "SocketRings_" + str(stype_k)
+		mmi_s.multimesh = mm_s
+		mmi_s.material_override = ring_mats[stype_k] as StandardMaterial3D
+		mmi_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_socket_markers.add_child(mmi_s)
 
 func _try_stake_active_piece() -> bool:
 	_update_build_ghost()
@@ -5486,6 +5523,10 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		_save_now()
 
 func _step_world(dt: float) -> void:
+	_modal_sync_timer += dt
+	var sync_modals_now := _modal_sync_timer >= 0.20
+	if sync_modals_now:
+		_modal_sync_timer = 0.0
 	var pre_cpos: Vector3 = carrier.pos if carrier != null else Vector3.ZERO
 	var pre_cyaw: float = float(carrier.yaw) if carrier != null else 0.0
 	var plane_was_on_deck: bool = carrier != null and sim != null and mode != "carrier" and sim.on_deck and carrier.is_on_deck(sim.pos)
@@ -5493,6 +5534,7 @@ func _step_world(dt: float) -> void:
 	var pre_plane_lyaw: float = wrapf(sim.yaw - pre_cyaw, -PI, PI) if plane_was_on_deck else 0.0
 	if sky_harbour != null:
 		sky_harbour.step(dt, clock, save, carrier, bay_builder)
+		var sh_event_fired := not sky_harbour.last_event_msg.is_empty() or sky_harbour.pad_changed_flag
 		if not sky_harbour.last_event_msg.is_empty():
 			flash(sky_harbour.last_event_msg)
 			audio_cues.sound("mooring")
@@ -5505,7 +5547,7 @@ func _step_world(dt: float) -> void:
 			if frontier_content != null:
 				frontier_content.sync_from_save(save, bay_builder)
 			_save_now()
-		if sky_harbour_open and sky_harbour_panel != null:
+		if sky_harbour_open and sky_harbour_panel != null and (sync_modals_now or sh_event_fired):
 			var on_car_w := pilot_walk != null and pilot_walk.surface_kind == "carrier"
 			var near_act_w := on_car_w or sky_harbour.near_active_berth_mast(pilot_walk.pos, bay_builder, 26.0, save)
 			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, on_car_w, clock, near_act_w)
@@ -5599,6 +5641,7 @@ func _step_world(dt: float) -> void:
 			show_radio(civic.last_radio_line, civic.last_radio_speaker if not civic.last_radio_speaker.is_empty() else "tessa")
 			civic.last_radio_line = ""
 			civic.last_radio_speaker = ""
+		var civ_event_fired := not c_sh_msg.is_empty() or not civic.last_event_msg.is_empty() or civic.nav_dirty
 		if not civic.last_event_msg.is_empty():
 			flash(civic.last_event_msg)
 			audio_cues.sound("mooring")
@@ -5606,7 +5649,7 @@ func _step_world(dt: float) -> void:
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
-		if timetable_open and timetable_panel != null:
+		if timetable_open and timetable_panel != null and (sync_modals_now or civ_event_fired):
 			timetable_panel.sync_from(save, civic, bay_builder, visitors, clock, sky_clock)
 	if power_net != null:
 		power_net.step(dt, clock, sky_clock, save, bay_builder)
@@ -5670,10 +5713,11 @@ func _step_world(dt: float) -> void:
 		var prev_del := fleet.deliveries_total
 		var prev_msg := fleet.last_delivery_msg
 		fleet.step(dt, clock, save, logistics, hubs, visitors, sky_clock, focus_pos(), bay_builder)
-		if (fleet.deliveries_total > prev_del or fleet.last_delivery_msg != prev_msg) and not fleet.last_delivery_msg.is_empty():
+		var flt_event_fired := (fleet.deliveries_total > prev_del or fleet.last_delivery_msg != prev_msg) and not fleet.last_delivery_msg.is_empty()
+		if flt_event_fired:
 			flash(fleet.last_delivery_msg)
 			audio_cues.sound("mooring")
-		if hangar_open and hangar_panel != null:
+		if hangar_open and hangar_panel != null and (sync_modals_now or flt_event_fired):
 			hangar_panel.sync_from(save, fleet, bay_builder, visitors, hangar_policy_standing, hangar_min_home_stock)
 	if hubs != null:
 		hubs.step(save, clock)
@@ -5992,8 +6036,14 @@ func _sync_world_views(dt: float) -> void:
 				var lmr: Dictionary = lm_step["radio"]
 				show_radio(str(lmr["line"]), str(lmr.get("speaker", "mara")), str(lmr.get("loc", "LANTERNMOUTH BAY")))
 			if lm_comm_dirty or bool(lm_step.get("save_dirty", false)):
+				_frontier_vis_dirty = true
 				_save_now()
-		_sync_frontier_visibility()
+		_frontier_vis_timer += dt
+		var has_fclaims := save != null and not (save.frontier_claims as Array).is_empty()
+		if int(f_stat.get("loaded_now", 0)) > 0 or int(f_stat.get("unloaded_now", 0)) > 0 or _frontier_vis_dirty or (has_fclaims and _frontier_vis_timer >= 0.25):
+			_frontier_vis_dirty = false
+			_frontier_vis_timer = 0.0
+			_sync_frontier_visibility()
 	if outposts != null:
 		outposts.tick(dt)
 	living_world.tick(clock, carrier, dt)
@@ -6008,53 +6058,80 @@ func _sync_world_views(dt: float) -> void:
 			fortress_view.sync(fortress, clock, dt, focus_pos())
 	if nav_beacons != null:
 		nav_beacons.tick(clock, fp)
+	_dist_view_accum += dt
+	var sync_distant := _dist_view_accum >= 0.20
+	var dist_dt := _dist_view_accum if sync_distant else dt
+	if sync_distant:
+		_dist_view_accum = 0.0
+	var fp_xz := Vector2(fp.x, fp.z)
 	for hp in _hub_people:
 		var ap: AnimationPlayer = hp.get("anim") as AnimationPlayer
-		if ap != null and is_instance_valid(ap):
+		if ap == null or not is_instance_valid(ap):
+			continue
+		var pr: Node3D = hp.get("root") as Node3D
+		if pr != null and is_instance_valid(pr):
+			var gp := pr.global_position
+			var d2 := fp_xz.distance_squared_to(Vector2(gp.x, gp.z))
+			if d2 <= 220.0 * 220.0:
+				ap.advance(dt * 0.90)
+			elif sync_distant and d2 <= 520.0 * 520.0:
+				ap.advance(dist_dt * 0.90)
+		else:
 			ap.advance(dt * 0.90)
-	if kiln_bay != null and kiln_bay.has_method("sync_kiln_state"):
-		var khs_v: Dictionary = save.hub_states.get("kiln", {}) if save != null else {}
-		var c_st := _kiln_casting_state()
-		var tb_v := str((save.kiln_tow as Dictionary).get("towed_by", "")) if save != null else ""
-		var t_anc: Vector3 = (sim.pos as Vector3) if (c_st == "towed" and tb_v == "craft") else ((skiff.pos as Vector3) if (c_st == "towed" and tb_v == "skiff" and skiff != null) else Vector3.ZERO)
-		kiln_bay.sync_kiln_state(
-			clock,
-			bool(khs_v.get("pump_repaired", false)),
-			int(khs_v.get("ore_bins", 2)),
-			bool(khs_v.get("fuel_divert", false)),
-			int(khs_v.get("fuel_hulk_drums", 2)),
-			c_st,
-			_kiln_casting_pos(),
-			t_anc
-		)
-	else:
-		(hub_views["KilnBay"] as Node3D).call("sync", clock)
-	if far_lantern != null and far_lantern.has_method("sync_raft_state"):
-		var fls_v: Dictionary = save.hub_states.get("far_lantern", {}) if save != null else {}
-		var fl_prio := str(fls_v.get("berth_priority", "unassigned"))
-		var fl_p2 := bool(fls_v.get("second_pontoon", false))
-		var fl_rb := int(fls_v.get("reef_baskets", 2))
-		var fl_comm := (fl_p2 or fl_prio == "ferry") and save != null and (int(save.served_shifts_streak) >= 1 or int(save.tavern_meals) > 0)
-		far_lantern.sync_raft_state(clock, fl_prio, fl_p2, fl_rb, fl_comm)
-	else:
-		(hub_views["FarLantern"] as Node3D).call("sync", clock)
-	if port_orlov != null and port_orlov.has_method("sync_orlov_state"):
-		var ohs_v: Dictionary = save.hub_states.get("orlov", {}) if save != null else {}
-		var opay: Dictionary = hubs.trade_payout("orlov", -1.0, save) if hubs != null else {}
-		port_orlov.sync_orlov_state(clock, false, int(ohs_v.get("awnings_built", 0)), int(opay.get("open_orders", 2)), int(opay.get("payout", 48)))
-	else:
-		(hub_views["PortOrlov"] as Node3D).call("sync", clock, false)
-	var bell_v: Node3D = hub_views.get("Bellwater") as Node3D
-	if bell_v != null and bell_v.has_method("sync_bellwater_state"):
-		var bpay: Dictionary = hubs.trade_payout("bellwater", -1.0, save) if hubs != null else {}
-		bell_v.call("sync_bellwater_state", int(bpay.get("open_orders", 2)), int(bpay.get("payout", 55)), bool(bpay.get("high_demand", true)))
-	if atoll_reef != null and atoll_reef.has_method("sync_atoll_state"):
-		var rcv: Dictionary = save.reef_circuit if save != null else {}
-		var aw_spd := (sky_clock.wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock) + sky_clock.squall_wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock)).length()
-		atoll_reef.sync_atoll_state(clock, int(rcv.get("atoll_baskets", 4)), bool(rcv.get("missed_delivery", false)), bool(rcv.get("second_ferry", false)), aw_spd)
-	(hub_views["BentProp"] as Node3D).call("sync", clock, dt)
-	(hub_views["LivingSlipway"] as Node3D).call("sync", slipway_ambience, clock, dt, sea_mat, false)
-	(hub_views["BlackwaterCove"] as Node3D).call("sync", clock, dt, fp)
+	var c_st := _kiln_casting_state()
+	var near_kiln := (c_st == "towed") or (fp_xz.distance_squared_to(Vector2(1149.0, -261.0)) <= 520.0 * 520.0)
+	if near_kiln or sync_distant:
+		if kiln_bay != null and kiln_bay.has_method("sync_kiln_state"):
+			var khs_v: Dictionary = save.hub_states.get("kiln", {}) if save != null else {}
+			var tb_v := str((save.kiln_tow as Dictionary).get("towed_by", "")) if save != null else ""
+			var t_anc: Vector3 = (sim.pos as Vector3) if (c_st == "towed" and tb_v == "craft") else ((skiff.pos as Vector3) if (c_st == "towed" and tb_v == "skiff" and skiff != null) else Vector3.ZERO)
+			kiln_bay.sync_kiln_state(
+				clock,
+				bool(khs_v.get("pump_repaired", false)),
+				int(khs_v.get("ore_bins", 2)),
+				bool(khs_v.get("fuel_divert", false)),
+				int(khs_v.get("fuel_hulk_drums", 2)),
+				c_st,
+				_kiln_casting_pos(),
+				t_anc
+			)
+		else:
+			(hub_views["KilnBay"] as Node3D).call("sync", clock)
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-1161.0, -568.0)) <= 520.0 * 520.0:
+		if far_lantern != null and far_lantern.has_method("sync_raft_state"):
+			var fls_v: Dictionary = save.hub_states.get("far_lantern", {}) if save != null else {}
+			var fl_prio := str(fls_v.get("berth_priority", "unassigned"))
+			var fl_p2 := bool(fls_v.get("second_pontoon", false))
+			var fl_rb := int(fls_v.get("reef_baskets", 2))
+			var fl_comm := (fl_p2 or fl_prio == "ferry") and save != null and (int(save.served_shifts_streak) >= 1 or int(save.tavern_meals) > 0)
+			far_lantern.sync_raft_state(clock, fl_prio, fl_p2, fl_rb, fl_comm)
+		else:
+			(hub_views["FarLantern"] as Node3D).call("sync", clock)
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-1180.0, -1380.0)) <= 520.0 * 520.0:
+		if port_orlov != null and port_orlov.has_method("sync_orlov_state"):
+			var ohs_v: Dictionary = save.hub_states.get("orlov", {}) if save != null else {}
+			var opay: Dictionary = hubs.trade_payout("orlov", -1.0, save) if hubs != null else {}
+			port_orlov.sync_orlov_state(clock, false, int(ohs_v.get("awnings_built", 0)), int(opay.get("open_orders", 2)), int(opay.get("payout", 48)))
+		else:
+			(hub_views["PortOrlov"] as Node3D).call("sync", clock, false)
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-341.0, -2348.0)) <= 520.0 * 520.0:
+		var bell_v: Node3D = hub_views.get("Bellwater") as Node3D
+		if bell_v != null and bell_v.has_method("sync_bellwater_state"):
+			var bpay: Dictionary = hubs.trade_payout("bellwater", -1.0, save) if hubs != null else {}
+			bell_v.call("sync_bellwater_state", int(bpay.get("open_orders", 2)), int(bpay.get("payout", 55)), bool(bpay.get("high_demand", true)))
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-560.0, -1140.0)) <= 520.0 * 520.0:
+		if atoll_reef != null and atoll_reef.has_method("sync_atoll_state"):
+			var rcv: Dictionary = save.reef_circuit if save != null else {}
+			var aw_spd := (sky_clock.wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock) + sky_clock.squall_wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock)).length()
+			atoll_reef.sync_atoll_state(clock, int(rcv.get("atoll_baskets", 4)), bool(rcv.get("missed_delivery", false)), bool(rcv.get("second_ferry", false)), aw_spd)
+	var near_jacks := fp_xz.distance_squared_to(Vector2(0.0, 10.0)) <= 360.0 * 360.0
+	if near_jacks or sync_distant:
+		var j_dt := dt if near_jacks else dist_dt
+		(hub_views["BentProp"] as Node3D).call("sync", clock, j_dt)
+		(hub_views["LivingSlipway"] as Node3D).call("sync", slipway_ambience, clock, j_dt, sea_mat, false)
+	var near_bw := fp_xz.distance_squared_to(Vector2(-780.0, 2390.0)) <= 520.0 * 520.0
+	if near_bw or sync_distant:
+		(hub_views["BlackwaterCove"] as Node3D).call("sync", clock, dt if near_bw else dist_dt, fp)
 	var w_int: float = bay_ambience.weld_intensity(clock) if bay_ambience != null and not bay_ambience.weld_arcs.is_empty() else slipway_ambience.weld_arc_intensity(clock)
 	var zep_p: Vector3 = bay_ambience.dirigible_pos if bay_ambience != null and focus_pos().distance_to(FirstLightBay.CENTER) < 350.0 else Slipway.zeppelin_pos(clock)
 	var salv_on: bool = logistics != null and not logistics.links.is_empty()
@@ -6617,13 +6694,11 @@ func _update_hud(dt: float) -> void:
 			if primary.is_empty():
 				coach = _first_harbour_hint()
 	elif mode == "carrier":
-		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		primary = {"key": KEY_SPACE, "key_label": "Space/Ctrl", "verb": "Fire 6-Gun Brass Broadside"}
 		secondary.append({"key": KEY_E, "key_label": "E", "verb": "Launch %s from Deck" % active_craft_name()})
 		secondary.append({"key": KEY_H, "key_label": "H", "verb": "Step onto Carrier Deck"})
 		coach = "W/S Carrier Throttle · A/D Rudder · ↑/↓ Alt (160–450 m) · Space/Ctrl 6-Gun Broadside"
 	elif mode == "boat":
-		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		var dock := hubs.nearest_hub(skiff.pos)
 		if _kiln_casting_delivery_ready("skiff", skiff.pos, absf(skiff.speed)):
 			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Deliver Feed-Pump Casting to Ada's Quay"}
@@ -6759,7 +6834,6 @@ func _update_hud(dt: float) -> void:
 		if not ep_c.is_empty():
 			secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_c["label"])})
 	if mode == "craft":
-		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		if nav_beacons != null:
 			var ag: Dictionary = nav_beacons.approach_guidance(sim.pos, sim.yaw, sim.speed, sim.wet, sim.on_deck)
 			cockpit_hud.update_landing_feedback(str(ag["text"]), bool(ag["heavy"]), bool(ag["active"]))
@@ -6773,7 +6847,7 @@ func _update_hud(dt: float) -> void:
 			coach = "Aboard · %s · [F] Unload Home" % regional_cargo
 	cockpit_hud.update_prompts(primary, secondary, coach, dt)
 	var tier_cue := BayVisitors.tier_label(save.tier).get_slice(" · ", 1).to_lower()
-	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · %s" % tier_cue if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])
+	cockpit_hud.set_cue_text(flash_text if flash_time > 0.0 else ("First Light Bay · %s" % tier_cue if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)]))
 	cockpit_hud.tick_radio(dt)
 
 # ------------------------------------------------------------------------------------------------

@@ -24,9 +24,13 @@ const VEHICLE_CARGO_CAP := 8
 
 ## FM-1: Dynamically registered claimed Frontier Island engineering sites ("frontier:chunk_<cx>_<cz>" -> spec)
 static var _dynamic_sites: Dictionary = {}
+static var _synced_save_iid: int = 0
+static var _synced_claims_sig: String = ""
 
 static func clear_dynamic_sites() -> void:
 	_dynamic_sites.clear()
+	_synced_save_iid = 0
+	_synced_claims_sig = ""
 
 const REMOTE_SITES := [
 	{
@@ -205,15 +209,34 @@ static func build_frontier_site_spec(chunk_id: String) -> Dictionary:
 		"biome_color": spec.get("crown_color", Color("#7c8762")),
 	}
 
+static func _frontier_claims_sig(claims: Array) -> String:
+	if claims.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	parts.resize(claims.size())
+	for i in claims.size():
+		parts[i] = str(claims[i])
+	return "|".join(parts)
+
 static func sync_frontier_sites(save) -> void:
-	_dynamic_sites.clear()
 	if save == null or not (save.frontier_claims is Array):
+		_dynamic_sites.clear()
+		_synced_save_iid = 0
+		_synced_claims_sig = ""
 		return
-	for raw_cid in save.frontier_claims:
+	var claims: Array = save.frontier_claims as Array
+	var iid: int = save.get_instance_id()
+	var sig := _frontier_claims_sig(claims)
+	if iid == _synced_save_iid and sig == _synced_claims_sig and _dynamic_sites.size() == claims.size():
+		return
+	_dynamic_sites.clear()
+	for raw_cid in claims:
 		var cid := str(raw_cid)
 		var fspec := build_frontier_site_spec(cid)
 		if not fspec.is_empty():
 			_dynamic_sites[str(fspec["id"])] = fspec
+	_synced_save_iid = iid
+	_synced_claims_sig = sig
 
 static func all_sites() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

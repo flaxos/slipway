@@ -79,6 +79,12 @@ var networks: Array[Dictionary] = []
 var _overload_timers: Dictionary = {}  ## net_signature -> float seconds overloaded
 var _burn_accum: Dictionary = {}       ## pid -> float seconds elapsed toward next fuel unit
 var _gauge_visuals: Dictionary = {}    ## pid -> {root, needle, jewel_mat, label}
+var _rotor_cache: Dictionary = {}      ## pid -> {iid, crank, wheel, sails, fw, gov}
+var _cached_graph_builder_iid := 0
+var _cached_graph_topo_rev := -1
+var _cached_graph_piece_cnt := -1
+var _cached_adj: Dictionary = {}
+var _cached_comps: Array = []
 var _npr = null
 
 func setup(npr_pipeline) -> void:
@@ -544,45 +550,87 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 		_cleanup_stale_gauges({})
 		return
 
-	# 2. Build undirected mechanical adjacency graph (typed shaft/belt sockets + direct mount proximity)
-	var adj: Dictionary = {}
-	for pid in pieces:
-		adj[pid] = []
-	var pids: Array = pieces.keys()
-	for i in pids.size():
-		var id_a := str(pids[i])
-		var rec_a: Dictionary = pieces[id_a]
-		var kid_a := str(rec_a["kit_id"])
-		var pa: Vector3 = rec_a["pos"]
-		for j in range(i + 1, pids.size()):
-			var id_b := str(pids[j])
-			var rec_b: Dictionary = pieces[id_b]
-			var kid_b := str(rec_b["kit_id"])
-			var pb: Vector3 = rec_b["pos"]
-			var dist := pa.distance_to(pb)
-			if dist > 6.5:
+	# 2. Build (or reuse cached) undirected mechanical adjacency graph & connected components
+	var b_iid: int = builder.get_instance_id()
+	var b_rev: int = int(builder.topology_revision) if builder.get("topology_revision") != null else -1
+	var p_cnt: int = pieces.size()
+	var adj: Dictionary
+	var comps_list: Array
+	if b_rev >= 0 and b_iid == _cached_graph_builder_iid and b_rev == _cached_graph_topo_rev and p_cnt == _cached_graph_piece_cnt:
+		var all_match := true
+		for c_chk in _cached_comps:
+			for cpid in (c_chk as Array):
+				if not pieces.has(str(cpid)):
+					all_match = false
+					break
+			if not all_match:
+				break
+		if all_match:
+			adj = _cached_adj
+			comps_list = _cached_comps
+		else:
+			_cached_graph_topo_rev = -1
+	if _cached_graph_topo_rev != b_rev or _cached_graph_builder_iid != b_iid or _cached_graph_piece_cnt != p_cnt:
+		adj = {}
+		for pid in pieces:
+			adj[pid] = []
+		var pids: Array = pieces.keys()
+		for i in pids.size():
+			var id_a := str(pids[i])
+			var rec_a: Dictionary = pieces[id_a]
+			var kid_a := str(rec_a["kit_id"])
+			var pa: Vector3 = rec_a["pos"]
+			for j in range(i + 1, pids.size()):
+				var id_b := str(pids[j])
+				var rec_b: Dictionary = pieces[id_b]
+				var kid_b := str(rec_b["kit_id"])
+				var pb: Vector3 = rec_b["pos"]
+				var dist := pa.distance_to(pb)
+				if dist > 6.5:
+					continue
+				var edge_type := ""
+				var ct: String = builder.connection_type_between(rec_a, rec_b, 0.72)
+				if ct in ["shaft", "belt"]:
+					edge_type = ct
+				else:
+					var dxz := Vector2(pa.x - pb.x, pa.z - pb.z).length()
+					var dy := absf(pa.y - pb.y)
+					if dxz <= 3.75 and dy <= 2.35:
+						var a_is_c := CONSUMER_LOADS.has(kid_a)
+						var b_is_c := CONSUMER_LOADS.has(kid_b)
+						var a_is_p := SOURCE_SPECS.has(kid_a) or (kid_a in BUFFER_IDS) or (kid_a in TRANSMISSION_IDS)
+						var b_is_p := SOURCE_SPECS.has(kid_b) or (kid_b in BUFFER_IDS) or (kid_b in TRANSMISSION_IDS)
+						if (a_is_c and b_is_p) or (b_is_c and a_is_p) or (SOURCE_SPECS.has(kid_a) and (kid_b in BUFFER_IDS)) or (SOURCE_SPECS.has(kid_b) and (kid_a in BUFFER_IDS)):
+							edge_type = "direct"
+				if not edge_type.is_empty():
+					(adj[id_a] as Array).append({"to": id_b, "type": edge_type})
+					(adj[id_b] as Array).append({"to": id_a, "type": edge_type})
+		var visited: Dictionary = {}
+		comps_list = []
+		for start_pid in pids:
+			var spid := str(start_pid)
+			if visited.has(spid):
 				continue
-			var edge_type := ""
-			var ct: String = builder.connection_type_between(rec_a, rec_b, 0.72)
-			if ct in ["shaft", "belt"]:
-				edge_type = ct
-			else:
-				# Proximity coupling: allows bolting power sources/transmission/flywheels right beside legacy cranes/lifts/winches (or adjacent shafts/sources)!
-				var dxz := Vector2(pa.x - pb.x, pa.z - pb.z).length()
-				var dy := absf(pa.y - pb.y)
-				if dxz <= 3.75 and dy <= 2.35:
-					var a_is_c := CONSUMER_LOADS.has(kid_a)
-					var b_is_c := CONSUMER_LOADS.has(kid_b)
-					var a_is_p := SOURCE_SPECS.has(kid_a) or (kid_a in BUFFER_IDS) or (kid_a in TRANSMISSION_IDS)
-					var b_is_p := SOURCE_SPECS.has(kid_b) or (kid_b in BUFFER_IDS) or (kid_b in TRANSMISSION_IDS)
-					if (a_is_c and b_is_p) or (b_is_c and a_is_p) or (SOURCE_SPECS.has(kid_a) and (kid_b in BUFFER_IDS)) or (SOURCE_SPECS.has(kid_b) and (kid_a in BUFFER_IDS)):
-						edge_type = "direct"
-			if not edge_type.is_empty():
-				(adj[id_a] as Array).append({"to": id_b, "type": edge_type})
-				(adj[id_b] as Array).append({"to": id_a, "type": edge_type})
+			var comp_build: Array[String] = []
+			var q: Array[String] = [spid]
+			visited[spid] = true
+			while not q.is_empty():
+				var cur := str(q.pop_front())
+				comp_build.append(cur)
+				for e in (adj[cur] as Array):
+					var nxt := str((e as Dictionary)["to"])
+					if not visited.has(nxt):
+						visited[nxt] = true
+						q.append(nxt)
+			comp_build.sort()
+			comps_list.append(comp_build)
+		_cached_adj = adj
+		_cached_comps = comps_list
+		_cached_graph_builder_iid = b_iid
+		_cached_graph_topo_rev = b_rev
+		_cached_graph_piece_cnt = p_cnt
 
-	# 3. Partition into connected networks
-	var visited: Dictionary = {}
+	# 3. Evaluate partitioned networks
 	var new_status: Dictionary = {}
 	var new_nets: Array[Dictionary] = []
 	var active_net_sigs: Dictionary = {}
@@ -595,22 +643,8 @@ func step(dt: float, clock: float, sky_clock, save, builder) -> void:
 	var gr_map: Dictionary = ps["gear_ratios"]
 	var jids: Array = ps["jammed_ids"]
 
-	for start_pid in pids:
-		var spid := str(start_pid)
-		if visited.has(spid):
-			continue
-		var comp: Array[String] = []
-		var q: Array[String] = [spid]
-		visited[spid] = true
-		while not q.is_empty():
-			var cur := str(q.pop_front())
-			comp.append(cur)
-			for e in (adj[cur] as Array):
-				var nxt := str((e as Dictionary)["to"])
-				if not visited.has(nxt):
-					visited[nxt] = true
-					q.append(nxt)
-		comp.sort()
+	for comp_v in comps_list:
+		var comp: Array[String] = comp_v
 		var net_id := new_nets.size()
 		var net_sig := ",".join(comp)
 		active_net_sigs[net_sig] = true
@@ -1008,33 +1042,45 @@ func _animate_rotors_and_gauges(dt: float, pieces: Dictionary, save) -> void:
 		var rdir := float(st.get("rot_dir", 1))
 		var st_s := str(st.get("status", "IDLE"))
 
+		var r_iid: int = root_n.get_instance_id()
+		var r_refs: Dictionary = _rotor_cache.get(pid, {})
+		if int(r_refs.get("iid", 0)) != r_iid:
+			r_refs = {
+				"iid": r_iid,
+				"crank": _find_child_by_name(root_n, "Rotor_Crank"),
+				"wheel": _find_child_by_name(root_n, "Rotor_Wheel"),
+				"sails": _find_child_by_name(root_n, "Rotor_Sails"),
+				"fw": _find_child_by_name(root_n, "Rotor_Flywheel"),
+				"gov": _find_child_by_name(root_n, "Rotor_Governor"),
+			}
+			_rotor_cache[pid] = r_refs
 		# Spin true axle-pivoted Rotor_* meshes exported by build_ma2.py!
 		if dt > 0.0 and absf(rpm) > 0.01:
 			var d_ang := rpm * rdir * dt
-			var r_crank := _find_child_by_name(root_n, "Rotor_Crank")
-			if r_crank != null:
-				r_crank.rotate_z(d_ang)
-			var r_wheel := _find_child_by_name(root_n, "Rotor_Wheel")
-			if r_wheel != null:
-				r_wheel.rotate_x(-d_ang)
-			var r_sails := _find_child_by_name(root_n, "Rotor_Sails")
-			if r_sails != null:
-				r_sails.rotate_z(d_ang)
-				r_sails.scale = Vector3.ONE
-			var r_fw := _find_child_by_name(root_n, "Rotor_Flywheel")
-			if r_fw != null:
+			var rc_v: Variant = r_refs.get("crank", null)
+			if rc_v != null and is_instance_valid(rc_v):
+				(rc_v as Node3D).rotate_z(d_ang)
+			var rw_v: Variant = r_refs.get("wheel", null)
+			if rw_v != null and is_instance_valid(rw_v):
+				(rw_v as Node3D).rotate_x(-d_ang)
+			var rs_v: Variant = r_refs.get("sails", null)
+			if rs_v != null and is_instance_valid(rs_v):
+				(rs_v as Node3D).rotate_z(d_ang)
+				(rs_v as Node3D).scale = Vector3.ONE
+			var rf_v: Variant = r_refs.get("fw", null)
+			if rf_v != null and is_instance_valid(rf_v):
 				if kid == "steam_boiler_engine":
-					r_fw.rotate_x(-d_ang)
+					(rf_v as Node3D).rotate_x(-d_ang)
 				else:
-					r_fw.rotate_z(d_ang)
-			var r_gov := _find_child_by_name(root_n, "Rotor_Governor")
-			if r_gov != null:
-				r_gov.rotate_y(d_ang * 1.8)
+					(rf_v as Node3D).rotate_z(d_ang)
+			var rg_v: Variant = r_refs.get("gov", null)
+			if rg_v != null and is_instance_valid(rg_v):
+				(rg_v as Node3D).rotate_y(d_ang * 1.8)
 		elif kid == "sail_windmill":
-			var r_sails2 := _find_child_by_name(root_n, "Rotor_Sails")
-			if r_sails2 != null:
+			var rs2_v: Variant = r_refs.get("sails", null)
+			if rs2_v != null and is_instance_valid(rs2_v):
 				# Visibly tuck/furl sails slightly during severe squall storm-furl!
-				r_sails2.scale = Vector3(0.72, 0.72, 1.0) if st_s == "FURLED (GUST)" else Vector3.ONE
+				(rs2_v as Node3D).scale = Vector3(0.72, 0.72, 1.0) if st_s == "FURLED (GUST)" else Vector3.ONE
 
 		# Diegetic 3D Pressure/Torque Gauge on every power source, flywheel, gearbox & connected consumer!
 		var show_gauge := SOURCE_SPECS.has(kid) or (kid in BUFFER_IDS) or kid == "brass_gear_wheel" or (CONSUMER_LOADS.has(kid) and bool(st.get("connected", false)))
@@ -1318,6 +1364,9 @@ func _cleanup_stale_gauges(pieces: Dictionary) -> void:
 			if r != null and is_instance_valid(r):
 				r.queue_free()
 			_gauge_visuals.erase(pid)
+	for rpid in _rotor_cache.keys():
+		if not pieces.has(rpid):
+			_rotor_cache.erase(rpid)
 
 ## Concise HUD telemetry summary for cockpit_hud.gd (returns empty summary when player has built no power pieces yet).
 func hud_summary() -> Dictionary:

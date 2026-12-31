@@ -107,6 +107,13 @@ var _fish_skiff_root: Node3D
 var _fish_skiff_body: StaticBody3D
 var _fish_skiff_label: Label3D
 var _cached_bed_survey: Dictionary = {"total_beds": 0, "accessible_beds": 0, "blocked_beds": 0, "blocked_names": [], "bunk_positions": []}
+var _bed_cache_nav_rev := -1
+var _bed_cache_topo_rev := -1
+var _step_flying_map: Dictionary = {}
+var _step_maint_map: Dictionary = {}
+var _step_sky_pax_map: Dictionary = {}
+var _step_sky_op_map: Dictionary = {}
+var _in_step := false
 
 var _plane_root: Node3D
 var _plane_props: Array[Node3D] = []
@@ -415,6 +422,10 @@ func bed_survey(bay_builder) -> Dictionary:
 	}
 
 func max_berths(bay_builder) -> int:
+	var cur_nav_rev: int = int(nav_graph.revision) if nav_graph != null else -1
+	var cur_topo_rev: int = int(bay_builder.topology_revision) if (bay_builder != null and bay_builder.get("topology_revision") != null) else -1
+	if _bed_cache_nav_rev >= 0 and cur_nav_rev == _bed_cache_nav_rev and cur_topo_rev == _bed_cache_topo_rev:
+		return int(_cached_bed_survey.get("accessible_beds", 0))
 	return int(bed_survey(bay_builder)["accessible_beds"])
 
 func has_reachable_tavern(bay_builder) -> bool:
@@ -1416,6 +1427,11 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 	var cur_sig := _nav_signature(bay_builder, save)
 	if nav_graph == null or nav_graph.nodes.is_empty() or cur_sig != _last_nav_sig:
 		rebuild_nav_graph(bay_node, bay_builder, save)
+	_step_flying_map = active_flight_pilot_ids(save)
+	_step_maint_map = active_maint_crew_ids(save)
+	_step_sky_pax_map = active_skycar_passenger_ids(save)
+	_step_sky_op_map = active_skycar_operator_ids(save)
+	_in_step = true
 	# Sprint MA-5: Hand off any passengers who just disembarked a Skycar cabin onto the destination Boarding Platform!
 	if skycars != null and skycars.has_method("consume_disembarked_events"):
 		var disembarks: Array = skycars.consume_disembarked_events()
@@ -1454,7 +1470,12 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 					cn_d["state"] = "BLOCKED_CARRY" if has_carry else "IDLE"
 					cn_d["task"] = ("Holding %s (Skycar closed)" % str(cn_d.get("carry_res", "")).capitalize()) if has_carry else "Safely disembarked (Skycar closed)"
 				break
-	_cached_bed_survey = bed_survey(bay_builder)
+	var cur_nav_rev: int = int(nav_graph.revision) if nav_graph != null else -1
+	var cur_topo_rev: int = int(bay_builder.topology_revision) if (bay_builder != null and bay_builder.get("topology_revision") != null) else -1
+	if cur_nav_rev != _bed_cache_nav_rev or cur_topo_rev != _bed_cache_topo_rev or cur_nav_rev < 0:
+		_cached_bed_survey = bed_survey(bay_builder)
+		_bed_cache_nav_rev = cur_nav_rev
+		_bed_cache_topo_rev = cur_topo_rev
 	_step_fish_seller(dt, clock, save, bay_builder)
 	_step_bed_accessibility(save)
 	_step_shift_clock(clock, save, bay_builder, bay_node)
@@ -1512,6 +1533,7 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 
 	for ci in _crew_nodes.size():
 		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics, skycars, industry)
+	_in_step = false
 
 func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 	if save == null:
@@ -1966,10 +1988,10 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		spark_m.visible = false
 	# Sprint 07 + MA-5 · Exclusive active duty: Flight pilot, Hangar maint mechanic, Skycar passenger, or Skycar operator!
 	var rid_ai := str(cn.get("id", ""))
-	var flying_map := active_flight_pilot_ids(save)
-	var maint_map := active_maint_crew_ids(save)
-	var sky_pax_map := active_skycar_passenger_ids(save)
-	var sky_op_map := active_skycar_operator_ids(save)
+	var flying_map := _step_flying_map if _in_step else active_flight_pilot_ids(save)
+	var maint_map := _step_maint_map if _in_step else active_maint_crew_ids(save)
+	var sky_pax_map := _step_sky_pax_map if _in_step else active_skycar_passenger_ids(save)
+	var sky_op_map := _step_sky_op_map if _in_step else active_skycar_operator_ids(save)
 	if flying_map.has(rid_ai):
 		var rt_f: Dictionary = flying_map[rid_ai]
 		cn["stationed"] = false

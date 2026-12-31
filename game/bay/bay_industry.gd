@@ -785,16 +785,27 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 		# 3. Animate physical Rotor_* sub-mesh ONLY while actively running & sync 6-slot 3D Output Rack visuals!
 		var root_n: Node3D = p.get("node") as Node3D
 		if root_n != null and is_instance_valid(root_n):
+			_sync_station_visual(pid, p, st, running)
 			if running and dt > 0.0:
 				var rcfg: Dictionary = ROTOR_BY_STATION.get(kid, {})
-				var rnode := BayPower._find_child_by_name(root_n, str(rcfg.get("name", "")))
+				var sv_r: Dictionary = _station_visuals.get(pid, {})
+				var r_iid: int = root_n.get_instance_id()
+				var rnode: Node3D = null
+				if int(sv_r.get("rotor_iid", 0)) != r_iid:
+					rnode = BayPower._find_child_by_name(root_n, str(rcfg.get("name", "")))
+					if _station_visuals.has(pid):
+						_station_visuals[pid]["rotor_iid"] = r_iid
+						_station_visuals[pid]["rotor_node"] = rnode
+				else:
+					var raw_rn: Variant = sv_r.get("rotor_node", null)
+					if raw_rn != null and is_instance_valid(raw_rn):
+						rnode = raw_rn as Node3D
 				if rnode != null:
 					var da := float(rcfg.get("speed", 4.0)) * eff_spd * dt
 					match str(rcfg.get("axis", "z")):
 						"x": rnode.rotate_x(da)
 						"y": rnode.rotate_y(da)
 						_: rnode.rotate_z(da)
-			_sync_station_visual(pid, p, st, running)
 
 	# Cleanup stale station visuals
 	for pid in _station_visuals.keys():
@@ -837,8 +848,11 @@ func _sync_station_visual(pid: String, rec: Dictionary, st: Dictionary, running:
 		vis = _build_station_visual(pid, rec)
 	var rec_node: Node3D = rec.get("node") as Node3D
 	var vis_root: Node3D = vis.get("root") as Node3D
-	if vis_root != null and is_instance_valid(vis_root) and rec_node != null and is_instance_valid(rec_node):
-		vis_root.visible = rec_node.visible
+	if vis_root != null and is_instance_valid(vis_root):
+		vis_root.position = rec["pos"] as Vector3
+		vis_root.rotation.y = -float(rec.get("yaw", 0.0))
+		if rec_node != null and is_instance_valid(rec_node):
+			vis_root.visible = rec_node.visible
 	var rack: Array = st["output_rack"]
 	var crates: Array = vis["crates"]
 	for i in crates.size():

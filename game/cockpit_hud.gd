@@ -75,6 +75,22 @@ var _last_pill_sig := ""
 var _pulse_time := 0.0
 var _primary_btn: Button = null
 var _board_open := false
+var _lbl_col_cache: Dictionary = {}
+
+func _set_lbl(lbl: Label, txt: String) -> void:
+	if lbl != null and lbl.text != txt:
+		lbl.text = txt
+
+func _set_lbl_col(lbl: Label, col: Color) -> void:
+	if lbl == null:
+		return
+	var lid := lbl.get_instance_id()
+	if _lbl_col_cache.get(lid) != col:
+		_lbl_col_cache[lid] = col
+		lbl.add_theme_color_override("font_color", col)
+
+func set_cue_text(txt: String) -> void:
+	_set_lbl(cue, txt)
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -668,44 +684,46 @@ func set_board_open(opened: bool) -> void:
 	action_tray.visible = hud_panel.visible and not _board_open
 
 func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weather_report: String, flashing: bool, region_name := "", region_danger := "", region_safe := true) -> void:
-	craft_badge.text = craft_name.to_upper()
-	scrip_badge.text = "%d scrip" % scrip_total
-	cargo_badge.visible = cargo_kg > 0.5
-	if cargo_badge.visible:
-		cargo_badge.text = "%d kg" % roundi(cargo_kg)
-	weather_badge.text = weather_report
+	_set_lbl(craft_badge, craft_name.to_upper())
+	_set_lbl(scrip_badge, "%d scrip" % scrip_total)
+	var show_cargo := cargo_kg > 0.5
+	if cargo_badge.visible != show_cargo:
+		cargo_badge.visible = show_cargo
+	if show_cargo:
+		_set_lbl(cargo_badge, "%d kg" % roundi(cargo_kg))
+	_set_lbl(weather_badge, weather_report)
 	if not region_name.is_empty():
-		region_badge.text = "%s  ·  %s" % [region_name.to_upper(), region_danger]
-		region_badge.add_theme_color_override("font_color", Palette.VERDIGRIS if region_safe else Palette.CRIMSON.lightened(0.22))
-	cue.add_theme_color_override("font_color", Palette.BRASS_BRIGHT if flashing else Palette.PARCHMENT)
+		_set_lbl(region_badge, "%s  ·  %s" % [region_name.to_upper(), region_danger])
+		_set_lbl_col(region_badge, Palette.VERDIGRIS if region_safe else Palette.CRIMSON.lightened(0.22))
+	_set_lbl_col(cue, Palette.BRASS_BRIGHT if flashing else Palette.PARCHMENT)
 
 func update_compass(heading_yaw: float, bearing_rad: float, target_name: String, range_m: float, has_target: bool) -> void:
 	compass_tape.set_state(heading_yaw, bearing_rad, has_target and range_m >= 6.0)
 	if has_target and not target_name.is_empty():
-		compass_target.text = "%s  ·  At berth" % target_name if range_m < 6.0 else "%s  ·  %d m" % [target_name, roundi(range_m)]
+		_set_lbl(compass_target, "%s  ·  At berth" % target_name if range_m < 6.0 else "%s  ·  %d m" % [target_name, roundi(range_m)])
 	else:
-		compass_target.text = target_name if not target_name.is_empty() else "Open archipelago"
+		_set_lbl(compass_target, target_name if not target_name.is_empty() else "Open archipelago")
 
 func update_flight_instruments(phase: String, speed_mps: float, altitude_m: float, vs_mps: float, throttle: float, steam: float, firing: bool, on_step: bool, is_airship := false) -> void:
-	phase_badge.text = phase.to_upper()
+	_set_lbl(phase_badge, phase.to_upper())
 	if on_step:
-		phase_badge.add_theme_color_override("font_color", Palette.LANTERN)
+		_set_lbl_col(phase_badge, Palette.LANTERN)
 	elif phase == "Airborne" or phase == "Under way":
-		phase_badge.add_theme_color_override("font_color", Color("#9fd4d9"))
+		_set_lbl_col(phase_badge, Color("#9fd4d9"))
 	else:
-		phase_badge.add_theme_color_override("font_color", SEA_GLASS)
-	speed_value.text = "%d km/h" % roundi(speed_mps * 3.6)
-	alt_value.text = "%d m" % roundi(maxf(0.0, altitude_m))
+		_set_lbl_col(phase_badge, SEA_GLASS)
+	_set_lbl(speed_value, "%d km/h" % roundi(speed_mps * 3.6))
+	_set_lbl(alt_value, "%d m" % roundi(maxf(0.0, altitude_m)))
 	if speed_dial != null:
 		speed_dial.set_fraction(clampf(absf(speed_mps) / (30.0 if is_airship else 62.0), 0.0, 1.0), Palette.AMBER_GLOW if on_step else Palette.BRASS_BRIGHT)
 	if alt_dial != null:
 		alt_dial.set_fraction(clampf(maxf(0.0, altitude_m) / 420.0, 0.0, 1.0), Palette.VERDIGRIS if vs_mps >= -0.8 else Palette.CRIMSON.lightened(0.2))
 	if absf(vs_mps) < 0.35:
-		vs_value.text = "— 0.0 m/s"
+		_set_lbl(vs_value, "— 0.0 m/s")
 	elif vs_mps > 0.0:
-		vs_value.text = "▲ +%.1f m/s" % vs_mps
+		_set_lbl(vs_value, "▲ +%.1f m/s" % vs_mps)
 	else:
-		vs_value.text = "▼ %.1f m/s" % vs_mps
+		_set_lbl(vs_value, "▼ %.1f m/s" % vs_mps)
 	step_gauge.set_state(speed_mps, on_step, is_airship)
 	if is_airship:
 		throttle_bar.set_value("PWR", absf(throttle), "%+d%%" % roundi(throttle * 100.0), Palette.LANTERN if throttle < -0.05 else Color("#a9ccb7"))
@@ -738,21 +756,23 @@ func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_
 	elif visitor_state == "approaching":
 		v_bit = "  ·  ✈ %s INBOUND" % visitor_name
 	var meal_bit := "  ·  S%d · %dM/%dF" % [shift_idx, meals, fish_baskets] if (shift_idx > 0 or meals > 0 or fish_baskets > 0) else ""
-	harbour_badge.text = "%s  ·  Crew %d/%d%s%s" % [tier_txt.to_upper(), crew_count, berths, meal_bit, v_bit]
-	harbour_badge.add_theme_color_override("font_color", Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
+	_set_lbl(harbour_badge, "%s  ·  Crew %d/%d%s%s" % [tier_txt.to_upper(), crew_count, berths, meal_bit, v_bit])
+	_set_lbl_col(harbour_badge, Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
 
 func update_save_status(save_blocked: bool, save_err := "") -> void:
 	if save_alert_badge == null:
 		return
 	if save_blocked:
-		save_alert_badge.visible = true
-		save_alert_badge.text = "⚠ LOGBOOK READ ERROR · SAVING PAUSED — Press [Esc] to Archive & Recover"
-		save_alert_badge.add_theme_color_override("font_color", Color("#ff6b5e"))
+		if not save_alert_badge.visible:
+			save_alert_badge.visible = true
+		_set_lbl(save_alert_badge, "⚠ LOGBOOK READ ERROR · SAVING PAUSED — Press [Esc] to Archive & Recover")
+		_set_lbl_col(save_alert_badge, Color("#ff6b5e"))
 	elif not save_err.is_empty():
-		save_alert_badge.visible = true
-		save_alert_badge.text = "⚠ SAVE ERROR: %s — Press [Esc] Logbooks" % save_err
-		save_alert_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
-	else:
+		if not save_alert_badge.visible:
+			save_alert_badge.visible = true
+		_set_lbl(save_alert_badge, "⚠ SAVE ERROR: %s — Press [Esc] Logbooks" % save_err)
+		_set_lbl_col(save_alert_badge, Palette.AMBER_GLOW)
+	elif save_alert_badge.visible:
 		save_alert_badge.visible = false
 
 func update_raid_hud(summary: Dictionary) -> void:
@@ -765,29 +785,34 @@ func update_raid_hud(summary: Dictionary) -> void:
 	var t_lbl := str(summary.get("target_label", "First Light Bay"))
 	var f_blk := int(summary.get("blockaded_frontier", 0))
 	if peace:
-		raid_badge.visible = true
-		raid_badge.text = "☮ PEACEFUL HARBOUR  ·  Raids disabled ([F1] Settings)%s" % (" · %d damaged" % dmg if dmg > 0 else "")
-		raid_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
+		if not raid_badge.visible:
+			raid_badge.visible = true
+		_set_lbl(raid_badge, "☮ PEACEFUL HARBOUR  ·  Raids disabled ([F1] Settings)%s" % (" · %d damaged" % dmg if dmg > 0 else ""))
+		_set_lbl_col(raid_badge, Palette.VERDIGRIS)
 		return
 	if st == "warning":
-		raid_badge.visible = true
+		if not raid_badge.visible:
+			raid_badge.visible = true
 		var hdr := ("RAID (%s)" % t_lbl) if not f_cid.is_empty() else "RAID BELL WARNING"
-		raid_badge.text = "🔔 %s: %ds · [B] Flak / [U] Tribute" % [hdr, ceili(float(summary.get("warning_left", 0.0)))]
-		raid_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		_set_lbl(raid_badge, "🔔 %s: %ds · [B] Flak / [U] Tribute" % [hdr, ceili(float(summary.get("warning_left", 0.0)))])
+		_set_lbl_col(raid_badge, Palette.AMBER_GLOW)
 	elif st == "raid":
-		raid_badge.visible = true
+		if not raid_badge.visible:
+			raid_badge.visible = true
 		var hdr_r := ("RAID (%s)" % t_lbl) if not f_cid.is_empty() else "UNDER RAID"
-		raid_badge.text = "⚔ %s: %d · [U] Tribute / Flak / [Ctrl]" % [hdr_r, int(summary.get("raiders", 1))]
-		raid_badge.add_theme_color_override("font_color", Color("#ff7566"))
+		_set_lbl(raid_badge, "⚔ %s: %d · [U] Tribute / Flak / [Ctrl]" % [hdr_r, int(summary.get("raiders", 1))])
+		_set_lbl_col(raid_badge, Color("#ff7566"))
 	elif f_blk > 0:
-		raid_badge.visible = true
-		raid_badge.text = "⚠ %d FR BLOCKADED (%d dmg) · Repair [F] (1Dw+1Sc)" % [f_blk, dmg]
-		raid_badge.add_theme_color_override("font_color", Color("#ff8a65"))
+		if not raid_badge.visible:
+			raid_badge.visible = true
+		_set_lbl(raid_badge, "⚠ %d FR BLOCKADED (%d dmg) · Repair [F] (1Dw+1Sc)" % [f_blk, dmg])
+		_set_lbl_col(raid_badge, Color("#ff8a65"))
 	elif dmg > 0:
-		raid_badge.visible = true
-		raid_badge.text = "🔧 %d DAMAGED KIT · Hammer [1]+[F] or Workbench [5] (1 Dw + 1 Sc)" % dmg
-		raid_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
-	else:
+		if not raid_badge.visible:
+			raid_badge.visible = true
+		_set_lbl(raid_badge, "🔧 %d DAMAGED KIT · Hammer [1]+[F] or Workbench [5] (1 Dw + 1 Sc)" % dmg)
+		_set_lbl_col(raid_badge, Palette.AMBER_GLOW)
+	elif raid_badge.visible:
 		raid_badge.visible = false
 
 func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}, freight_summary: Dictionary = {}, skycar_summary: Dictionary = {}, growth_summary: Dictionary = {}) -> void:
@@ -809,9 +834,11 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	var sc_open := int(skycar_summary.get("open", 0))
 	var gr_cnt := int(growth_summary.get("grown_districts", 0))
 	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty() and fr_inc <= 0 and sc_lines <= 0 and gr_cnt <= 0:
-		logistics_badge.visible = false
+		if logistics_badge.visible:
+			logistics_badge.visible = false
 		return
-	logistics_badge.visible = true
+	if not logistics_badge.visible:
+		logistics_badge.visible = true
 	var active := int(summary.get("active", 0))
 	var idle := int(summary.get("idle", 0))
 	var rate := int(summary.get("throughput_per_min", 0))
@@ -826,123 +853,137 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		var route_s := "%s -> %s" % [str(prev.get("from_label", "Anchor")), to_lbl] if not to_lbl.is_empty() else str(prev.get("from_label", "Anchor"))
 		var nxt_c := str(prev.get("next_crate", ""))
 		var nxt_tag := (" · next: " + nxt_c) if not nxt_c.is_empty() else ""
-		logistics_badge.text = "CABLE PREVIEW (%s) · %.0f/%.0fm · sag %.1fm · clr %.1fm · buf %d/%d%s" % [
+		_set_lbl(logistics_badge, "CABLE PREVIEW (%s) · %.0f/%.0fm · sag %.1fm · clr %.1fm · buf %d/%d%s" % [
 			route_s, dist_m, max_m, sag_m, clr_m,
 			int(prev.get("buffer_used", 0)), int(prev.get("buffer_cap", 6)), nxt_tag
-		]
-		logistics_badge.add_theme_color_override("font_color", Color("#5ce8d4") if ok_p else Color("#ff7566"))
+		])
+		_set_lbl_col(logistics_badge, Color("#5ce8d4") if ok_p else Color("#ff7566"))
 		return
+	var out_txt := ""
+	var out_col := Color("#7be0b4")
 	if not warn.is_empty():
-		logistics_badge.text = "⚠ %s" % warn
-		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		out_txt = "⚠ %s" % warn
+		out_col = Palette.AMBER_GLOW
 	elif damaged > 0:
-		logistics_badge.text = "⚠ RIGGING  ·  %d/%d HAULING · %d DAMAGED (50%%)  ·  %d spools" % [active, total, damaged, spools]
-		logistics_badge.add_theme_color_override("font_color", Color("#ff8f70"))
+		out_txt = "⚠ RIGGING  ·  %d/%d HAULING · %d DAMAGED (50%%)  ·  %d spools" % [active, total, damaged, spools]
+		out_col = Color("#ff8f70")
 	elif total > 0:
 		var latest := str(summary.get("last_delivery", "")).replace(" -> ", " to ")
-		logistics_badge.text = "RIGGING  ·  %d/%d LIVE  ·  %d/min  ·  %d idle  ·  %d spools" % [active, total, rate, idle, spools]
+		out_txt = "RIGGING  ·  %d/%d LIVE  ·  %d/min  ·  %d idle  ·  %d spools" % [active, total, rate, idle, spools]
 		if not latest.is_empty():
-			logistics_badge.text += "\nDelivered " + latest
-		logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
-	else:
-		logistics_badge.text = ""
+			out_txt += "\nDelivered " + latest
+		out_col = Color("#7be0b4")
 	if not crew_warns.is_empty():
 		var c_line := "⚠ %s" % crew_warns[0]
-		logistics_badge.text = (logistics_badge.text + "\n" + c_line) if not logistics_badge.text.is_empty() else c_line
-		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		out_txt = (out_txt + "\n" + c_line) if not out_txt.is_empty() else c_line
+		out_col = Palette.AMBER_GLOW
 	if not pw_warn.is_empty():
 		var p_line := "⚠ %s" % pw_warn
-		logistics_badge.text = (logistics_badge.text + "\n" + p_line) if not logistics_badge.text.is_empty() else p_line
-		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		out_txt = (out_txt + "\n" + p_line) if not out_txt.is_empty() else p_line
+		out_col = Palette.AMBER_GLOW
 	elif pw_sources > 0:
 		var p_ok := "POWER  ·  %d/%d Tq  ·  %d source(s)" % [int(power_summary.get("demand", 0)), int(power_summary.get("supply", 0)), pw_sources]
-		logistics_badge.text = (logistics_badge.text + "\n" + p_ok) if not logistics_badge.text.is_empty() else p_ok
+		out_txt = (out_txt + "\n" + p_ok) if not out_txt.is_empty() else p_ok
 		if warn.is_empty() and crew_warns.is_empty():
-			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+			out_col = Color("#7be0b4")
 	if not ind_warn.is_empty():
 		var i_line := "⚠ %s" % ind_warn
-		logistics_badge.text = (logistics_badge.text + "\n" + i_line) if not logistics_badge.text.is_empty() else i_line
-		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		out_txt = (out_txt + "\n" + i_line) if not out_txt.is_empty() else i_line
+		out_col = Palette.AMBER_GLOW
 	elif ind_cnt > 0:
 		var i_ok := "INDUSTRY  ·  %d/%d RUNNING" % [int(industry_summary.get("running", 0)), ind_cnt]
-		logistics_badge.text = (logistics_badge.text + "\n" + i_ok) if not logistics_badge.text.is_empty() else i_ok
+		out_txt = (out_txt + "\n" + i_ok) if not out_txt.is_empty() else i_ok
 		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty():
-			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+			out_col = Color("#7be0b4")
 	if fr_inc > 0:
 		if fr_hlt > 0:
 			var f_warn := "⚠ FUNICULAR  ·  %s" % str(freight_summary.get("halted_reason", "HALTED"))
-			logistics_badge.text = (logistics_badge.text + "\n" + f_warn) if not logistics_badge.text.is_empty() else f_warn
-			logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+			out_txt = (out_txt + "\n" + f_warn) if not out_txt.is_empty() else f_warn
+			out_col = Palette.AMBER_GLOW
 		else:
 			var f_ok := "FREIGHT  ·  %d incline(s) · %d commissioned · %d deliv" % [fr_inc, int(freight_summary.get("commissioned", 0)), int(freight_summary.get("deliveries", 0))]
-			logistics_badge.text = (logistics_badge.text + "\n" + f_ok) if not logistics_badge.text.is_empty() else f_ok
+			out_txt = (out_txt + "\n" + f_ok) if not out_txt.is_empty() else f_ok
 			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty():
-				logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+				out_col = Color("#7be0b4")
 	if sc_lines > 0:
 		if sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty():
 			var sc_warn := "⚠ SKYCAR  ·  %s" % str(skycar_summary.get("closed_reason", "CLOSED"))
-			logistics_badge.text = (logistics_badge.text + "\n" + sc_warn) if not logistics_badge.text.is_empty() else sc_warn
-			logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+			out_txt = (out_txt + "\n" + sc_warn) if not out_txt.is_empty() else sc_warn
+			out_col = Palette.AMBER_GLOW
 		else:
 			var sc_ok := "SKYCARS  ·  %d/%d OPEN · %d riding · %d trips · %ds" % [
 				sc_open, sc_lines, int(skycar_summary.get("riding", 0)),
 				int(skycar_summary.get("trips", 0)), int(skycar_summary.get("fares", 0)),
 			]
-			logistics_badge.text = (logistics_badge.text + "\n" + sc_ok) if not logistics_badge.text.is_empty() else sc_ok
+			out_txt = (out_txt + "\n" + sc_ok) if not out_txt.is_empty() else sc_ok
 			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0:
-				logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+				out_col = Color("#7be0b4")
 	var sc_has_warn := sc_lines > 0 and sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty()
 	if gr_cnt > 0:
 		var gr_line := "ARCHIPELAGO  ·  %d/7 grown (max Lv %d · %d stalls)" % [
 			gr_cnt, int(growth_summary.get("max_level", 0)), int(growth_summary.get("total_stalls", 0)),
 		]
-		logistics_badge.text = (logistics_badge.text + "\n" + gr_line) if not logistics_badge.text.is_empty() else gr_line
+		out_txt = (out_txt + "\n" + gr_line) if not out_txt.is_empty() else gr_line
 		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0 and not sc_has_warn:
-			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+			out_col = Color("#7be0b4")
+	_set_lbl(logistics_badge, out_txt)
+	_set_lbl_col(logistics_badge, out_col)
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
-	hull_badge.visible = not is_airship
-	if hull_badge.visible:
+	var show_hull := not is_airship
+	if hull_badge.visible != show_hull:
+		hull_badge.visible = show_hull
+	if show_hull:
 		var pct := roundi(hull_pct * 100.0)
-		hull_badge.text = "HULL %d%%" % pct
+		_set_lbl(hull_badge, "HULL %d%%" % pct)
 		if pct < 55:
-			hull_badge.add_theme_color_override("font_color", Color("#ff8f70"))
+			_set_lbl_col(hull_badge, Color("#ff8f70"))
 		elif pct < 80:
-			hull_badge.add_theme_color_override("font_color", Palette.LANTERN)
+			_set_lbl_col(hull_badge, Palette.LANTERN)
 		else:
-			hull_badge.add_theme_color_override("font_color", Color("#9ec4b7"))
-	outfit_badge.visible = not is_airship and not outfit_tags.is_empty()
-	if outfit_badge.visible:
-		outfit_badge.text = "FITTED  ·  " + outfit_tags
+			_set_lbl_col(hull_badge, Color("#9ec4b7"))
+	var show_outfit := not is_airship and not outfit_tags.is_empty()
+	if outfit_badge.visible != show_outfit:
+		outfit_badge.visible = show_outfit
+	if show_outfit:
+		_set_lbl(outfit_badge, "FITTED  ·  " + outfit_tags)
 
 func update_combat_hud(show_reticle: bool, target_name: String, target_hp_frac: float, gunner_label: String, harpoon_tethered: bool, safe_haven: bool) -> void:
 	if reticle != null:
-		reticle.visible = show_reticle and hud_panel.visible and not _board_open
-		if reticle.visible:
+		var show_ret := show_reticle and hud_panel.visible and not _board_open
+		if reticle.visible != show_ret:
+			reticle.visible = show_ret
+		if show_ret:
 			reticle.set_target(target_name, target_hp_frac, harpoon_tethered)
 	if weapons_badge != null:
-		weapons_badge.visible = show_reticle or harpoon_tethered or gunner_label != "UNSTAFFED"
-		if weapons_badge.visible:
+		var show_wpn := show_reticle or harpoon_tethered or gunner_label != "UNSTAFFED"
+		if weapons_badge.visible != show_wpn:
+			weapons_badge.visible = show_wpn
+		if show_wpn:
 			var h_tag := "HARPOON LOCKED" if harpoon_tethered else "HARPOON [Shift]"
 			var s_tag := "TRUCE LOCK" if safe_haven else "GUNS [Ctrl]"
-			weapons_badge.text = "%s · %s · %s" % [s_tag, h_tag, gunner_label]
-			weapons_badge.add_theme_color_override("font_color", Palette.VERDIGRIS if safe_haven else (Palette.AMBER_GLOW if harpoon_tethered else Palette.BRASS_BRIGHT))
+			_set_lbl(weapons_badge, "%s · %s · %s" % [s_tag, h_tag, gunner_label])
+			_set_lbl_col(weapons_badge, Palette.VERDIGRIS if safe_haven else (Palette.AMBER_GLOW if harpoon_tethered else Palette.BRASS_BRIGHT))
 
 func update_landing_feedback(text: String, heavy: bool, shown: bool) -> void:
-	landing_panel.visible = shown and not text.is_empty()
-	if not landing_panel.visible:
+	var show_lf := shown and not text.is_empty()
+	if landing_panel.visible != show_lf:
+		landing_panel.visible = show_lf
+	if not show_lf:
 		return
-	landing_label.text = text
+	_set_lbl(landing_label, text)
 	var tint := Palette.VERMILION.lightened(0.28) if heavy else Color("#8ee6bc")
-	landing_label.add_theme_color_override("font_color", Color("#ffd6b8") if heavy else Color("#c9f7de"))
+	_set_lbl_col(landing_label, Color("#ffd6b8") if heavy else Color("#c9f7de"))
 	var st := landing_panel.get_theme_stylebox("panel") as StyleBoxFlat
-	if st != null:
+	if st != null and st.border_color != tint:
 		st.border_color = tint
 
 func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: float) -> void:
-	coach_panel.visible = not coach.is_empty() and primary.is_empty()
-	if coach_panel.visible:
-		coach_label.text = coach
+	var show_coach := not coach.is_empty() and primary.is_empty()
+	if coach_panel.visible != show_coach:
+		coach_panel.visible = show_coach
+	if show_coach:
+		_set_lbl(coach_label, coach)
 
 	var items: Array = []
 	if not primary.is_empty():
@@ -1006,7 +1047,10 @@ class _CompassTape extends Control:
 	var show_target := false
 
 	func set_state(yaw_rad: float, bearing_rad: float, has_target: bool) -> void:
-		heading = fposmod(rad_to_deg(yaw_rad), 360.0)
+		var next_h := fposmod(rad_to_deg(yaw_rad), 360.0)
+		if absf(wrapf(next_h - heading, -180.0, 180.0)) < 0.08 and absf(bearing_rad - target_bearing) < 0.002 and has_target == show_target:
+			return
+		heading = next_h
 		target_bearing = bearing_rad
 		show_target = has_target
 		queue_redraw()
@@ -1061,6 +1105,8 @@ class _StepGauge extends Control:
 	var airship := false
 
 	func set_state(speed_mps: float, on_step: bool, is_airship: bool) -> void:
+		if absf(speed_mps - speed) < 0.02 and on_step == stepping and is_airship == airship:
+			return
 		speed = speed_mps
 		stepping = on_step
 		airship = is_airship
@@ -1104,7 +1150,10 @@ class _AnalogDial extends Control:
 		needle_col = col
 
 	func set_fraction(f: float, col: Color) -> void:
-		frac = clampf(f, 0.0, 1.0)
+		var nf := clampf(f, 0.0, 1.0)
+		if absf(nf - frac) < 0.0015 and col == needle_col:
+			return
+		frac = nf
 		needle_col = col
 		queue_redraw()
 
@@ -1157,10 +1206,14 @@ class _MetricBar extends VBoxContainer:
 		add_child(bar)
 
 	func set_value(tag: String, ratio: float, readout: String, tint: Color) -> void:
-		caption.text = "%s  %s" % [tag, readout]
-		bar.fill_color = tint
-		bar.ratio = clampf(ratio, 0.0, 1.0)
-		bar.queue_redraw()
+		var next_txt := "%s  %s" % [tag, readout]
+		if caption.text != next_txt:
+			caption.text = next_txt
+		var nr := clampf(ratio, 0.0, 1.0)
+		if absf(nr - bar.ratio) >= 0.0015 or bar.fill_color != tint:
+			bar.fill_color = tint
+			bar.ratio = nr
+			bar.queue_redraw()
 
 class _FillBar extends Control:
 	var ratio := 0.0
@@ -1182,8 +1235,11 @@ class _BrassReticle extends Control:
 	var tethered := false
 
 	func set_target(nm: String, hp_f: float, is_tether: bool) -> void:
+		var nf := clampf(hp_f, 0.0, 1.0)
+		if nm == t_name and absf(nf - t_hp) < 0.002 and is_tether == tethered:
+			return
 		t_name = nm
-		t_hp = clampf(hp_f, 0.0, 1.0)
+		t_hp = nf
 		tethered = is_tether
 		queue_redraw()
 

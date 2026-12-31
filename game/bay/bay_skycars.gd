@@ -48,6 +48,7 @@ const CABIN_SEAT_OFFSETS := [
 ]
 
 var _line_visuals: Dictionary = {}  ## line_id -> {root, cables: Array, cabins: Array<{root, pulley, lamp_mat}>, label_a, label_b, lamp_a, lamp_b}
+var _rotor_cache: Dictionary = {}   ## pid -> {iid, bullwheel, sheave}
 var _npr = null
 var _next_seq := 1
 var _anim_clock := 0.0
@@ -1268,6 +1269,8 @@ func _build_line_visual(ln: Dictionary, builder) -> void:
 	haul_mat.roughness = 0.45
 
 	var cable_segs: Array = []
+	var track_xforms: Array[Transform3D] = []
+	var haul_xforms: Array[Transform3D] = []
 	for i in range(pts.size() - 1):
 		var a := pts[i]
 		var b := pts[i + 1]
@@ -1283,7 +1286,7 @@ func _build_line_visual(ln: Dictionary, builder) -> void:
 			for si in range(1, steps + 1):
 				var t := float(si) / float(steps)
 				var cur_p: Vector3 = a.lerp(b, t) - Vector3(0.0, sin(t * PI) * sag, 0.0) + right * (TRACK_HALF_GAUGE_M * track_sign)
-				# Twin cables: thick dark track cable + thinner brass haul rope right underneath!
+				# Twin cables: thick dark track cable + thinner brass haul rope right underneath, batched into 2 MultiMeshes!
 				for rope_i in 2:
 					var y_off := 0.0 if rope_i == 0 else -0.16
 					var p0 := prev_p + Vector3(0.0, y_off, 0.0)
@@ -1292,23 +1295,38 @@ func _build_line_visual(ln: Dictionary, builder) -> void:
 					var d_len := d_vec.length()
 					if d_len < 0.05:
 						continue
-					var seg_m := MeshInstance3D.new()
-					var cm := CylinderMesh.new()
-					cm.top_radius = 0.048 if rope_i == 0 else 0.024
-					cm.bottom_radius = 0.048 if rope_i == 0 else 0.024
-					cm.height = d_len
-					cm.radial_segments = 6
-					seg_m.mesh = cm
-					seg_m.material_override = cable_mat if rope_i == 0 else haul_mat
-					seg_m.position = (p0 + p1) * 0.5
 					var dir_n := d_vec / d_len
 					var up_ref := Vector3.FORWARD if absf(dir_n.dot(Vector3.UP)) > 0.95 else Vector3.UP
 					var x_ax := up_ref.cross(dir_n).normalized()
 					var z_ax := dir_n.cross(x_ax).normalized()
-					seg_m.basis = Basis(x_ax, dir_n, z_ax)
-					root.add_child(seg_m)
-					cable_segs.append(seg_m)
+					var xf := Transform3D(Basis(x_ax, dir_n * d_len, z_ax), (p0 + p1) * 0.5)
+					if rope_i == 0:
+						track_xforms.append(xf)
+					else:
+						haul_xforms.append(xf)
 				prev_p = cur_p
+	for rope_i in 2:
+		var xfs: Array[Transform3D] = track_xforms if rope_i == 0 else haul_xforms
+		if xfs.is_empty():
+			continue
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.048 if rope_i == 0 else 0.024
+		cm.bottom_radius = cm.top_radius
+		cm.height = 1.0
+		cm.radial_segments = 6
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = cm
+		mm.instance_count = xfs.size()
+		for xi in xfs.size():
+			mm.set_instance_transform(xi, xfs[xi])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "TrackCableMM" if rope_i == 0 else "HaulCableMM"
+		mmi.multimesh = mm
+		mmi.material_override = cable_mat if rope_i == 0 else haul_mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mmi)
+		cable_segs.append(mmi)
 
 	# Spawn 2 counterbalanced physical Skycar Passenger Cabins (skycar_passenger_cabin.glb)!
 	var cab_vis: Array = []
@@ -1459,16 +1477,24 @@ func _update_line_visuals(ln: Dictionary, pts: Array[Vector3], ra: Dictionary, r
 	# Spin station bullwheels & intermediate anchor tower sheaves whenever cable moves!
 	if moving and dt > 0.0:
 		for st_rec in [ra, rb]:
-			var sn: Node3D = st_rec.get("node") as Node3D
-			var bw := _find_child_by_name(sn, "Rotor_Bullwheel")
-			if bw != null:
-				bw.rotation.y += dt * 2.8 * haul_sign
+			var sn_v: Variant = st_rec.get("node", null)
+			if sn_v != null and is_instance_valid(sn_v):
+				var bw_refs := _get_skycar_rotors(str(st_rec.get("id", "")), sn_v as Node3D)
+				var bw_v: Variant = bw_refs.get("bullwheel", null)
+				if bw_v != null and is_instance_valid(bw_v):
+					(bw_v as Node3D).rotation.y += dt * 2.8 * haul_sign
 		for tpid in (ln.get("tower_pids", []) as Array):
 			var tr: Dictionary = builder.find_piece(str(tpid))
-			var tn: Node3D = tr.get("node") as Node3D
-			var sh := _find_child_by_name(tn, "Rotor_Sheave")
-			if sh != null:
-				sh.rotation.x += dt * 3.8 * haul_sign
+			var tn_v: Variant = tr.get("node", null)
+			if tn_v != null and is_instance_valid(tn_v):
+				var sh_refs := _get_skycar_rotors(str(tpid), tn_v as Node3D)
+				var sh_v: Variant = sh_refs.get("sheave", null)
+				if sh_v != null and is_instance_valid(sh_v):
+					(sh_v as Node3D).rotation.x += dt * 3.8 * haul_sign
+	if _rotor_cache.size() > builder.placed.size() + 8:
+		for rpid in _rotor_cache.keys():
+			if builder.find_piece(str(rpid)).is_empty():
+				_rotor_cache.erase(rpid)
 
 	# Update diegetic 3D station signboard & jewel color
 	var is_open := bool(ln.get("service_open", false))
@@ -1501,6 +1527,19 @@ static func _find_child_by_name(node: Node, target: String) -> Node3D:
 		if sub != null:
 			return sub
 	return null
+
+func _get_skycar_rotors(pid: String, nd: Node3D) -> Dictionary:
+	var iid: int = nd.get_instance_id()
+	var cur: Dictionary = _rotor_cache.get(pid, {})
+	if int(cur.get("iid", 0)) == iid:
+		return cur
+	cur = {
+		"iid": iid,
+		"bullwheel": _find_child_by_name(nd, "Rotor_Bullwheel"),
+		"sheave": _find_child_by_name(nd, "Rotor_Sheave"),
+	}
+	_rotor_cache[pid] = cur
+	return cur
 
 func _free_line_visual(lid: String) -> void:
 	if _line_visuals.has(lid):

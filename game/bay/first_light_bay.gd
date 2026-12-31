@@ -1285,6 +1285,8 @@ func _build_tier_props() -> void:
 		_box(_tier4_group, Vector3(0.10, 0.75, 1.9), Vector3(px, LOOKOUT_Y + 4.1, 90.4), _std(Palette.VERMILION, 0.8))
 
 func set_tier_state(tier: String) -> void:
+	if _active_tier == tier:
+		return
 	_active_tier = tier
 	var lit := tier != "derelict_cove"
 	var lmat: Material = _glass_lit if lit else _glass_dead
