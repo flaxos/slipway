@@ -10,6 +10,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
+const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const DT := 0.05
 
 var _capture_dir := ""
@@ -852,23 +853,88 @@ func _continue_sky_harbour(scene) -> void:
 	_check("moth" in resumed.save.owned_craft and resumed.save.craft_id == "moth"
 		and resumed.save.scrip == scrip_pre_moth - 30,
 		"Commissioned Moth with trade-earned scrip and switched slip to Moth")
-	_key(resumed, KEY_5)  # Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk)
-	_key(resumed, KEY_6)  # Dispatch AI Pilot: Albatross <-> Kiln Bay (+2 Volcanic Ore)
-	_check(resumed.save.supply_routes.size() == 2
+	_key(resumed, KEY_5)  # Dispatch AI Pilot: Moth <-> Wren's Grotto (+2 Caldera Silk; keeps Albatross as playable hull!)
+	_check(resumed.save.supply_routes.size() == 1
 		and "RUNNING" in (resumed.hangar_panel._btns["route:moth:wrens"] as Button).text,
-		"Dispatched Moth (Wren's Silk) & Albatross (Kiln Ore) AI supply pilots with RUNNING status shown")
+		"Dispatched Moth (Wren's Silk) AI supply pilot with RUNNING status shown (keeping 1 playable hull free)")
+	_key(resumed, KEY_ESCAPE)
+	# Let Moth launch outbound (>10% progress), then schedule clean relief on return so home planks stay stocked!
+	for _launch in 90:
+		resumed.step_input(DT, {})
+	_key(resumed, KEY_G)
+	_key(resumed, KEY_R)
 	_key(resumed, KEY_ESCAPE)
 
-	# Wait for AI Supply Pilots to visibly fly out and deliver Caldera Silk + Volcanic Ore!
+	# Wait for Moth's finite Wren's rotation to deliver +2 Caldera Silk and relieve pilot!
 	for _ai in 1200:
 		resumed.step_input(DT, {})
-		if resumed.save.resources["caldera_silk"] >= 2 and resumed.save.resources["volcanic_ore"] >= 2 and resumed.fleet.deliveries_total >= 2:
+		if resumed.save.resources["caldera_silk"] >= 2 and resumed.fleet.deliveries_total >= 1 and resumed.fleet.ai_pilots.is_empty():
+			break
+	# Mill planks (gathering 1 charge from South Beach Driftwood if empty) & trade 1 lot to Mara if scrip < 18!
+	if resumed.save.scrip < 18 or resumed.save.resources["planks"] < 6:
+		if resumed.save.resources["driftwood"] < 4:
+			_walk_to(resumed, c + Vector3(0.0, FirstLightBay.BEACH_Y, 80.5))
+			_walk_to(resumed, c + Vector3(-10.0, FirstLightBay.BEACH_Y, 80.5))
+			_key(resumed, KEY_F)
+			_walk_to(resumed, c + Vector3(0.0, FirstLightBay.BEACH_Y, 80.5))
+		_walk_to(resumed, wharf_entry)
+		_walk_to(resumed, bench)
+		for _wd in 600:
+			if resumed.save.resources["driftwood"] >= 4:
+				break
+			resumed.step_input(DT, {})
+		_key(resumed, KEY_F)
+		_key(resumed, KEY_1)  # +4 Planks
+		_key(resumed, KEY_1)  # +4 Planks
+		_key(resumed, KEY_ESCAPE)
+		if resumed.save.scrip < 18:
+			for _wm in 1500:
+				if resumed.visitors.visitor_state == "docked":
+					break
+				resumed.step_input(DT, {})
+			_key(resumed, KEY_T)
+			_key(resumed, KEY_1)  # Sell 2 Planks -> +22 scrip
+			_key(resumed, KEY_ESCAPE)
+		_walk_to(resumed, wharf_entry)
+		_walk_to(resumed, c + Vector3(14.0, FirstLightBay.BEACH_Y, 69.0))
+	# Wait for Kiln's next real shift rollover if its quiet-shift ore bins were emptied by our earlier manual run!
+	for _ks in 12000:
+		var khs_cur: Dictionary = NeighbourHubs.ensure_hub_state(resumed.save, "kiln", resumed.clock)
+		if int(khs_cur.get("ore_bins", 0)) >= 2:
+			break
+		resumed.step_input(DT, {})
+	# Now select Moth onto active slip for our Outpost expedition and dispatch Albatross <-> Kiln Bay (+2 Volcanic Ore)!
+	_key(resumed, KEY_G)
+	_key(resumed, KEY_2)  # Select Moth onto active slip
+	_key(resumed, KEY_6)  # Dispatch Albatross <-> Kiln Bay (+2 Volcanic Ore; Moth stays free as playable hull!)
+	_key(resumed, KEY_ESCAPE)
+	for _launch2 in 90:
+		resumed.step_input(DT, {})
+	_key(resumed, KEY_G)
+	_key(resumed, KEY_R)
+	_key(resumed, KEY_ESCAPE)
+	for _ai2 in 1200:
+		resumed.step_input(DT, {})
+		if resumed.save.resources["volcanic_ore"] >= 2 and resumed.fleet.deliveries_total >= 2 and resumed.fleet.ai_pilots.is_empty():
 			break
 	_check(resumed.fleet.deliveries_total >= 2 and resumed.save.resources["caldera_silk"] >= 2 and resumed.save.resources["volcanic_ore"] >= 2,
 		"AI Supply Pilots completed live round trips delivering Caldera Silk & Volcanic Ore (deliveries=%d, silk=%d, ore=%d)" % [
 			resumed.fleet.deliveries_total, resumed.save.resources["caldera_silk"], resumed.save.resources["volcanic_ore"]])
 
-	# Build Trading Market Hall on West Beach!
+	# Build Trading Market Hall on West Beach (ensure 4 Planks + 2 Fittings at bench if raid repairs/Moth dispatch used stock)!
+	if resumed.save.resources["planks"] < 4 or resumed.save.resources["fittings"] < 2:
+		_walk_to(resumed, wharf_entry)
+		_walk_to(resumed, bench)
+		_key(resumed, KEY_F)
+		if resumed.save.resources["planks"] < 4 and resumed.save.resources["driftwood"] >= 2:
+			_key(resumed, KEY_1)
+		if resumed.save.resources["fittings"] < 2:
+			if resumed.save.resources["brass"] < 1 or resumed.save.resources["scrap"] < 2:
+				if resumed.save.resources["volcanic_ore"] >= 1:
+					_key(resumed, KEY_6)
+			_key(resumed, KEY_3)
+		_key(resumed, KEY_ESCAPE)
+		_walk_to(resumed, wharf_entry)
 	_walk_to(resumed, c + Vector3(-13.0, FirstLightBay.BEACH_Y, 69.0))
 	_build(resumed, c + Vector3(-17.5, FirstLightBay.BEACH_Y, 69.0), "market_hall")
 	_check(resumed.bay_builder.count_with_tag("market") == 1, "Built Trading Market Hall on West Beach")
@@ -978,43 +1044,91 @@ func _continue_sky_harbour(scene) -> void:
 	await _snap(resumed, "06-tier5-sky-harbour-sovereign-dawn.png", Vector3(112.0, 68.0, 122.0), Vector3(0.0, 26.0, -24.0))
 
 	# Wait briefly if we need 1 extra ore/silk from AI pilots so BOTH Sky-Foundry AND Bulk Charter succeed!
-	for _mat_w in 600:
+	if resumed.save.resources["volcanic_ore"] < 3:
+		# Dispatch one finite Albatross -> Kiln Bay rotation if Kiln's next shift restocked ore_bins!
+		for _ks2 in 12000:
+			var khs2: Dictionary = NeighbourHubs.ensure_hub_state(resumed.save, "kiln", resumed.clock)
+			if int(khs2.get("ore_bins", 0)) >= 2:
+				break
+			resumed.step_input(DT, {})
+		if resumed.save.scrip < 18 and resumed.save.resources["planks"] >= 2:
+			for _wm2 in 1500:
+				if resumed.visitors.visitor_state == "docked":
+					break
+				resumed.step_input(DT, {})
+			_key(resumed, KEY_T)
+			_key(resumed, KEY_1)
+			_key(resumed, KEY_ESCAPE)
+		_key(resumed, KEY_G)
+		_key(resumed, KEY_6)  # Albatross -> Kiln Bay (+2 Volcanic Ore)
+		_key(resumed, KEY_ESCAPE)
+		for _la3 in 90:
+			resumed.step_input(DT, {})
+		_key(resumed, KEY_G)
+		_key(resumed, KEY_R)
+		_key(resumed, KEY_ESCAPE)
+	for _mat_w in 1200:
 		resumed.step_input(DT, {})
 		if resumed.save.resources["volcanic_ore"] >= 3 and resumed.save.resources["caldera_silk"] >= 1 and resumed.save.resources["scrap"] >= 1:
 			break
-	var fit_pre_sky: int = resumed.save.resources["fittings"]
+	# Wait out any passing open-sea squall wind-hold before Mast Lift & Bulk Buyer loading!
+	for _sq_w in 2400:
+		if not BaySkyHarbour.is_wind_held(resumed.clock):
+			break
+		resumed.step_input(DT, {})
 	var scrip_pre_charter: int = resumed.save.scrip
 	var inc_pre_charter: int = resumed.save.trade_income
+	var expected_fee: int = 0 if int(resumed.save.fuel_drums) >= 1 else 10
 	_key(resumed, KEY_K)
-	_key(resumed, KEY_2)  # Sky-Foundry Refit (2 Ore + 1 Scrap -> +4 Fittings + 3 Planks)
-	_check(resumed.save.resources["fittings"] == fit_pre_sky + 4, "Moored Sky-Foundry Refit forged +4 Fittings + 3 Planks")
-	_key(resumed, KEY_4)  # Launch Bulk Archipelago Charter (+65 scrip after 7.5s)
+	# Sprint 08: Hoist yard materials up into Sovereign Dawn's finite onboard workshop stores until >=2 Ore & >=1 Scrap are aboard!
+	for _hoist in 24:
+		var sh_st_h: Dictionary = BaySkyHarbour.ensure_state(resumed.save)
+		var onb_h: Dictionary = sh_st_h["onboard_stores"]
+		if int(onb_h.get("volcanic_ore", 0)) >= 2 and int(onb_h.get("scrap", 0)) >= 1:
+			break
+		_key(resumed, KEY_0)
+	var fit_pre_sky: int = resumed.save.resources["fittings"]
+	var pl_pre_sky: int = resumed.save.resources["planks"]
+	_key(resumed, KEY_2)  # Start finite Sky-Foundry Refit (2 Ore + 1 Scrap -> +4 Fittings + 3 Planks via Mast Lift)
+	_key(resumed, KEY_4)  # Launch Factor Ilyana Bulk Buyer Barge contract (+65 gross, 1 Fuel Drum or 10s fee)
 	_check(resumed.sky_harbour.charter_active, "Bulk Archipelago Charter launched aboard moored CSS Sovereign Dawn")
 	_key(resumed, KEY_5)  # Board Moored 310 m CSS Sovereign Dawn Flight Deck!
 	_check(resumed.mode == "foot" and resumed.pilot_walk.surface_kind == "carrier" and not resumed.sky_harbour_open,
 		"Stepped aboard moored 310 m CSS Sovereign Dawn Flight Deck!")
 
-	# Walk forward along the 310 m flight deck while Bulk Charter settles!
+	# Walk forward along the 310 m flight deck while Bulk Charter & Onboard Sky-Workshop run!
 	var deck_start: Vector3 = resumed.pilot_walk.pos
 	for _walk_d in 30:
 		resumed.step_input(DT, {"walk": 1.0})
 	_check(resumed.pilot_walk.pos.distance_to(deck_start) > 4.0 and resumed.pilot_walk.surface_kind == "carrier",
 		"Walked freely along the moored 310 m CSS Sovereign Dawn flight deck")
-	for _ch_w in 220:
+	for _ch_w in 400:
 		resumed.step_input(DT, {})
-		if resumed.sky_harbour.charters_completed >= 1:
+		if resumed.sky_harbour.charters_completed >= 1 and not bool(BaySkyHarbour.ensure_state(resumed.save)["workshop_job"].get("active", false)):
 			break
-	_check(resumed.sky_harbour.charters_completed >= 1 and resumed.save.scrip == scrip_pre_charter + 65
+	_check(resumed.sky_harbour.charters_completed >= 1 and resumed.save.scrip == scrip_pre_charter + 65 - expected_fee
 		and resumed.save.trade_income == inc_pre_charter + 65 and resumed.save.scrip <= resumed.save.trade_income,
-		"Bulk Sky Charter settled +65 trade-backed scrip (scrip=%d/%d)" % [resumed.save.scrip, resumed.save.trade_income])
+		"Bulk Sky Charter settled +65 trade-backed scrip (net +%d after %ds fee, scrip=%d/%d)" % [
+			65 - expected_fee, expected_fee, resumed.save.scrip, resumed.save.trade_income])
 	await _snap_world(resumed, "07-sovereign-dawn-moored-deck-walk.png",
 		resumed.pilot_walk.pos + Vector3(10.0, 5.5, -14.0), FirstLightBay.CENTER + Vector3(0.0, 14.0, 42.0))
 
-	# Ride Mooring Mast lift back down to First Light Wharf!
+	# Ride Mooring Mast lift back down to First Light Wharf & collect all 7 Sky-Foundry crates from the Mast Ground Pad!
 	_key(resumed, KEY_K)
 	_key(resumed, KEY_5)
 	_check(resumed.pilot_walk.surface_kind == "pontoon" and resumed.walkable_at(resumed.pilot_walk.pos),
 		"Rode Mooring Mast lift safely back to walkable First Light Wharf ground")
+	for _drain in 320:
+		resumed.step_input(DT, {})
+		if BaySkyHarbour.pad_crate_count(resumed.save) > 0:
+			_key(resumed, KEY_K)
+			_key(resumed, KEY_0)
+			_key(resumed, KEY_ESCAPE)
+		var sh_d: Dictionary = BaySkyHarbour.ensure_state(resumed.save)
+		if (sh_d["lift_out_queue"] as Array).is_empty() and not bool((sh_d["lift_in_transit"] as Dictionary).get("active", false)) and BaySkyHarbour.pad_crate_count(resumed.save) == 0:
+			break
+	_check(resumed.save.resources["fittings"] == fit_pre_sky + 4 and resumed.save.resources["planks"] == pl_pre_sky + 3,
+		"Moored Sky-Foundry Refit forged +4 Fittings + 3 Planks via Mast Cargo Lift & Ground Transfer Pad")
 
 	# 12. Final Cold Save & Reload Verification across the ENTIRE Tier 5 Sky Harbour!
 	var final_scrip: int = resumed.save.scrip

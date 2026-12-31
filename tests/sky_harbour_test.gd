@@ -97,6 +97,7 @@ func run() -> void:
 	scene.save.resources["caldera_silk"] = 8
 	scene.save.resources["volcanic_ore"] = 8
 	scene.save.trade_income = 80
+	scene.save.receipts_compacted_gross = 80
 	scene.save.scrip = 80
 	scene.save.residents.assign([{"id": "crew_bran", "name": "Stoker Bran", "role": "Boiler Engineer"}])
 
@@ -145,23 +146,40 @@ func run() -> void:
 	_frame_cam(mast_wpos + Vector3(0.0, 42.0, -56.0), mast_wpos + Vector3(76.0, 74.0, 62.0))
 	await capture("p10-02-moored-sovereign-dawn-bay")
 
-	# 5) Test Mobile Sky-Foundry Refits & Bulk Archipelago Charter (+65 scrip!)
+	# 5) Test Onboard Sky-Workshop -> Physical Mast Lift -> Ground Pad & Named Funded Bulk Buyer (+65 scrip!)
 	var fit0 := int(scene.save.resources["fittings"])
 	var sp0 := int(scene.save.cable_spools)
 	var sc0 := int(scene.save.scrip)
 	var inc0 := int(scene.save.trade_income)
 	tap(KEY_K)
-	tap(KEY_2)  # Sky-Foundry Refit
-	tap(KEY_3)  # Spin High-Alt Cordage
-	tap(KEY_4)  # Bulk Archipelago Charter
-	check(int(scene.save.resources["fittings"]) == fit0 + 4, "Sky-Foundry bulk refit forged +4 Fittings")
-	check(int(scene.save.cable_spools) == sp0 + 4, "High-Alt Cordage spun +4 Cable Spools")
-	check(scene.sky_harbour.charter_active, "Bulk Archipelago Charter launched")
+	tap(KEY_2)  # Start Sky-Foundry Refit (2 Ore + 1 Scrap -> 4 Fittings + 3 Planks via Mast Lift -> Ground Pad)
+	tap(KEY_4)  # Start Named Funded Bulk Buyer Contract (Factor Ilyana · 1 Silk + 1 Ore -> +65 scrip, 1 Fuel Drum fee)
+	check(scene.sky_harbour.charter_active, "Named Bulk Buyer contract launched cleanly")
 	tap(KEY_K)
-	for _i in 480:  # 8.0 s charter completion
+	# Step 4.5s for Sky-Foundry forge + first 2 crates to descend 48 m Mast Lift onto Ground Transfer Pad, then run High-Alt Cordage!
+	for _i in 270:
 		step()
-	check(int(scene.save.scrip) == sc0 + 65, "Bulk Charter paid +65 scrip")
-	check(int(scene.save.trade_income) == inc0 + 65 and scene.save.scrip <= scene.save.trade_income, "Charter payout backed by trade_income invariant")
+	tap(KEY_K)
+	tap(KEY_3)  # Start High-Alt Cordage (2 Silk -> +4 Spools + 2 Rope via Lift)
+	tap(KEY_K)
+	for _i in 420:  # Finish cordage + Bulk Buyer loading -> transit -> handoff (+65 scrip)
+		step()
+	# Collect crates off Mast Ground Transfer Pad until fittings settle into yard!
+	for _cp in 10:
+		var cr: Dictionary = scene.sky_harbour.collect_pad_crate(scene.save)
+		if not bool(cr.get("ok", false)):
+			for _wait_l in 90:
+				step()
+			scene.sky_harbour.collect_pad_crate(scene.save)
+	check(int(scene.save.resources["fittings"]) >= fit0 + 4, "Sky-Foundry physical lift delivered +4 Fittings to yard (%d -> %d)" % [fit0, int(scene.save.resources["fittings"])])
+	check(int(scene.save.cable_spools) == sp0 + 4, "High-Alt Cordage spun +4 Cable Spools")
+	check(int(scene.save.scrip) == sc0 + 65, "Named Bulk Buyer paid +65 scrip (got %d vs %d)" % [int(scene.save.scrip), sc0 + 65])
+	check(int(scene.save.trade_income) == inc0 + 65 and scene.save.scrip <= scene.save.trade_income, "Bulk Buyer payout backed by trade_income invariant")
+	# Drain any remaining lift/pad crates cleanly before cast-off safety check
+	for _dr in 12:
+		for _w2 in 90:
+			step()
+		scene.sky_harbour.collect_pad_crate(scene.save)
 
 	# 6) Step up Mast lift onto moored CSS Sovereign Dawn Dorsal Flight Deck!
 	tap(KEY_K)

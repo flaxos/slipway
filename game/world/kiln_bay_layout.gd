@@ -8,10 +8,19 @@ extends RefCounted
 
 const Region = preload("res://game/region.gd")
 
-# Elevations (world Y in metres — exact flush top surfaces of make_quays() timber dock, stone quay & shift terrace!)
+# Elevations (world Y in metres — exact flush top surfaces of make_quays() timber dock, stone quay, shift terrace & Kiln Crown Airfield!)
 const DOCK_Y := 2.10
 const QUAY_Y := 4.30
 const TOWN_Y := 10.00
+const CROWN_Y := 112.60
+
+# Kiln Crown Hilltop Airfield & Walkable Last-Mile Lift (Sprint 07 strip-to-strip aircraft service!)
+# Surveyed on ShoreContact.SOLIDS: x=1232.0, top_z=-440.0 (cantilevered 4 m south of mesa brow where cliff rock
+# drops to y=88.1 m) -> bot_z=-304.5 (East Lift Apron 5+ m clear east of Tea Street Awning): 0 rock hits!
+const CROWN_STRIP_CENTER := Vector3(1242.0, CROWN_Y, -530.0)
+const CROWN_STRIP_HALF := Vector2(48.0, 9.5)  ## x in [1194, 1290], z in [-539.5, -520.5] (96 x 19 m)
+const CROWN_LIFT_TOP := Vector3(1232.0, CROWN_Y, -440.0)
+const CROWN_LIFT_BOT := Vector3(1232.0, TOWN_Y, -304.5)
 
 # Key interaction, walking & tow anchors (world coordinates, anchored directly to KILN_SLIP = (1149, 0.9, -261))
 const SLIP_WATER_ANCHOR := Vector3(1149.0, 0.9, -261.0)
@@ -40,13 +49,53 @@ const ORE_INCLINE_TOP := Vector3(1248.0, 74.0, -364.0)
 const ORE_INCLINE_BOT := Vector3(1186.0, 12.2, -305.8)
 
 static func is_at_kiln_precinct(pos: Vector3) -> bool:
-	return pos.x >= 1070.0 and pos.x <= 1245.0 and pos.z >= -335.0 and pos.z <= -230.0
+	return pos.x >= 1070.0 and pos.x <= 1296.0 and pos.z >= -545.0 and pos.z <= -230.0
+
+static func runway_height_at(pos: Vector3) -> float:
+	# Flat meadow overrun apron (+16 m east/west, +4 m lateral) keeps short touchdowns and
+	# east liftoff rolls smoothly supported by Kiln North Crown Mesa's flat grass meadow!
+	if absf(pos.x - CROWN_STRIP_CENTER.x) <= CROWN_STRIP_HALF.x + 16.0 \
+			and absf(pos.z - CROWN_STRIP_CENTER.z) <= CROWN_STRIP_HALF.y + 4.0 \
+			and pos.y >= CROWN_Y - 4.0:
+		return CROWN_Y
+	return -1000.0
+
+static func is_on_crown_strip(pos: Vector3, margin := 4.5) -> bool:
+	return absf(pos.x - CROWN_STRIP_CENTER.x) <= CROWN_STRIP_HALF.x + margin \
+		and absf(pos.z - CROWN_STRIP_CENTER.z) <= CROWN_STRIP_HALF.y + margin \
+		and absf(pos.y - CROWN_Y) <= 6.0
 
 static func is_kiln_berth(pos: Vector3) -> bool:
+	if is_on_crown_strip(pos, 10.0):
+		return true
 	var d_slip := Vector2(pos.x - SLIP_WATER_ANCHOR.x, pos.z - SLIP_WATER_ANCHOR.z).length()
 	var d_cov := Vector2(pos.x - Region.KILN_COVERED.x, pos.z - Region.KILN_COVERED.z).length()
 	var d_hulk := Vector2(pos.x - FUEL_HULK_POS.x, pos.z - FUEL_HULK_POS.z).length()
 	return (d_slip <= 68.0 or d_cov <= 42.0 or d_hulk <= 42.0) and pos.y <= 14.0
+
+static func near_crown_lift(foot_pos: Vector3, reach := 4.2) -> Dictionary:
+	## Symmetric walkable last-mile cliff lift connecting Kiln Crown Airfield (112.6 m) <-> Shift Town & Ada's Quay (10.0 m)!
+	var d_top := Vector2(foot_pos.x - CROWN_LIFT_TOP.x, foot_pos.z - CROWN_LIFT_TOP.z).length()
+	if d_top <= reach and absf(foot_pos.y - CROWN_Y) <= 3.0:
+		return {
+			"id": "kiln_crown_lift_down",
+			"direction": "down",
+			"from_pos": CROWN_LIFT_TOP,
+			"to_pos": CROWN_LIFT_BOT,
+			"dir_label": "Down to Kiln Shift Town & Ada's Quay",
+			"dest_name": "Kiln Shift Town · Tea Street & Baths",
+		}
+	var d_bot := Vector2(foot_pos.x - CROWN_LIFT_BOT.x, foot_pos.z - CROWN_LIFT_BOT.z).length()
+	if d_bot <= reach and absf(foot_pos.y - TOWN_Y) <= 3.0:
+		return {
+			"id": "kiln_crown_lift_up",
+			"direction": "up",
+			"from_pos": CROWN_LIFT_BOT,
+			"to_pos": CROWN_LIFT_TOP,
+			"dir_label": "Up to Kiln Crown Airfield (112 m)",
+			"dest_name": "Kiln Crown Airfield Lift Headhouse",
+		}
+	return {}
 
 static func step_ashore_spot(vessel_pos: Vector3, reach := 36.0) -> Dictionary:
 	if vessel_pos.y > 6.5:
@@ -129,11 +178,19 @@ static func walkable_floor_y(pos: Vector3, current_y: float) -> float:
 		var t_s := clampf((pos.x - 1200.8) / 10.8, 0.0, 1.0)
 		candidates.append(lerpf(QUAY_Y, TOWN_Y, t_s))
 
-	# 5. Exterior Stair Top Landing & Upwind Shift Housing / Bathhouse / Tea Street Promenade (y = 10.00 m!)
+	# 5. Exterior Stair Top Landing & Upwind Shift Housing / Bathhouse / Tea Street + East Lift Apron (y = 10.00 m!)
 	var on_stair_landing := pos.x >= 1211.4 and pos.x <= 1215.6 and pos.z >= -300.2 and pos.z <= -295.3
-	var on_town_promenade := pos.x >= 1199.3 and pos.x <= 1232.5 and pos.z >= -310.1 and pos.z <= -299.7
+	var on_town_promenade := pos.x >= 1199.3 and pos.x <= 1236.5 and pos.z >= -310.1 and pos.z <= -299.7
 	if on_stair_landing or on_town_promenade:
 		candidates.append(TOWN_Y)
+
+	# 6. Kiln Crown Hilltop Airfield Deck, Connecting Rim Promenade & Cantilevered Crown Lift Headhouse (y = 112.60 m, Sprint 07!)
+	var on_crown_strip := pos.x >= CROWN_STRIP_CENTER.x - CROWN_STRIP_HALF.x - 1.0 and pos.x <= CROWN_STRIP_CENTER.x + CROWN_STRIP_HALF.x + 1.0 \
+		and pos.z >= CROWN_STRIP_CENTER.z - CROWN_STRIP_HALF.y - 1.0 and pos.z <= CROWN_STRIP_CENTER.z + CROWN_STRIP_HALF.y + 1.0
+	var on_crown_walk := pos.x >= 1222.0 and pos.x <= 1242.0 and pos.z >= -521.5 and pos.z <= -444.0
+	var on_crown_headhouse := pos.x >= 1227.5 and pos.x <= 1236.5 and pos.z >= -444.5 and pos.z <= -436.0
+	if on_crown_strip or on_crown_walk or on_crown_headhouse:
+		candidates.append(CROWN_Y)
 
 	if candidates.is_empty():
 		return -1000.0
@@ -154,6 +211,12 @@ static func walkable_floor_y(pos: Vector3, current_y: float) -> float:
 static func surface_name(pos: Vector3) -> String:
 	if not is_at_kiln_precinct(pos):
 		return ""
+	if pos.y >= CROWN_Y - 3.5:
+		if pos.z <= -518.0:
+			return "Kiln Crown Airfield"
+		if pos.z >= -456.0:
+			return "Kiln Crown Lift Headhouse"
+		return "Kiln Crown Rim Walk"
 	if pos.y >= TOWN_Y - 1.5:
 		return "Kiln Shift Town · Tea Street & Baths"
 	if pos.y >= QUAY_Y + 1.2:

@@ -1186,7 +1186,7 @@ func _build_bay_flora_and_dressing() -> void:
 		Vector3(-15.7, BEACH_Y, 70.1), Vector3(-4.8, BEACH_Y, 56.8), Vector3(5.6, BEACH_Y, 56.4),
 		Vector3(16.2, BEACH_Y, 67.2), Vector3(17.1, BEACH_Y, 67.8), Vector3(29.0, BEACH_Y, 69.0),
 		Vector3(30.1, BEACH_Y, 68.4), Vector3(-1.75, DECK_Y, 44.0), Vector3(1.75, DECK_Y, 32.0),
-		Vector3(-5.2, DECK_Y, 12.0), Vector3(4.8, DECK_Y, 11.8), Vector3(-19.0, BEACH_Y, 76.0),
+		Vector3(-1.75, DECK_Y, 17.5), Vector3(4.8, DECK_Y, 11.8), Vector3(-19.0, BEACH_Y, 76.0),
 		Vector3(21.5, BEACH_Y, 76.5), Vector3(-8.0, BEACH_Y, 79.0), Vector3(6.5, BEACH_Y, 80.5),
 	]
 	var pmm := MultiMesh.new()

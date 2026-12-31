@@ -7,6 +7,7 @@ const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
+const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const WARNING_SECONDS := 48.0    ## Strictly >= 45 s bell warning before raid engages
@@ -300,6 +301,10 @@ func trigger_scout(save) -> Dictionary:
 func _has_crew(save, crew_id: String) -> bool:
 	if save == null:
 		return false
+	var away := BayVisitors.active_flight_pilot_ids(save)
+	var maint := BayVisitors.active_maint_crew_ids(save)
+	if away.has(crew_id) or maint.has(crew_id):
+		return false
 	for r in save.residents:
 		if str(r.get("id", "")) == crew_id:
 			return true
@@ -308,10 +313,15 @@ func _has_crew(save, crew_id: String) -> bool:
 func _gunner_count(save) -> int:
 	if save == null:
 		return 0
+	var away := BayVisitors.active_flight_pilot_ids(save)
+	var maint := BayVisitors.active_maint_crew_ids(save)
 	var c := 0
 	for r in save.residents:
+		var rid := str(r.get("id", ""))
+		if away.has(rid) or maint.has(rid):
+			continue
 		var job := str(r.get("job", ""))
-		if job == "gunner" or (job.is_empty() and str(r.get("id", "")) in ["crew_kip", "crew_ivo", "crew_nadia"]):
+		if job == "gunner" or (job.is_empty() and rid in ["crew_kip", "crew_ivo", "crew_nadia"]):
 			c += 1
 	return c
 

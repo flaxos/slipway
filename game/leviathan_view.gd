@@ -8,6 +8,7 @@ const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 const VOL_CONE_SHADER := preload("res://game/terrain/volumetric_cone.gdshader")
 
@@ -21,6 +22,9 @@ var _stern_lamps: Array[StandardMaterial3D] = []
 var _gun_turrets: Array[Node3D] = []
 var _hangar_crane: Node3D
 var _broadside_coils: Node3D
+var _deck_workshop: Node3D
+var _deck_workshop_light: OmniLight3D
+var _deck_workshop_label: Label3D
 var funnel_steam: Array[GPUParticles3D] = []
 var deck_crew: Array[Dictionary] = []
 var searchlight_beam: MeshInstance3D
@@ -285,6 +289,32 @@ func _build_carrier() -> void:
 			_cyl(_broadside_coils, 1.4, 1.6, 4.6, Vector3(side_c * 24.5, dy + 2.8, z_c), glow_amber, 10)
 			_cyl(_broadside_coils, 1.8, 1.8, 0.7, Vector3(side_c * 24.5, dy + 5.2, z_c), brass, 10)
 
+	# Sprint 08 · Onboard Sky-Workshop cabin mounted on starboard flight deck edge (runway x in [-16, +8.3] 100% unobstructed!)
+	_deck_workshop = KitVisuals.build_hero_prop("airship_deck_workshop")
+	if _deck_workshop == null:
+		_deck_workshop = Node3D.new()
+		_box(_deck_workshop, Vector3(5.6, 3.4, 8.8), Vector3(0.0, 1.7, 0.0), hull_slate)
+	_deck_workshop.name = "AirshipDeckWorkshopGLB"
+	_deck_workshop.position = Leviathan.WORKSHOP_LOCAL
+	add_child(_deck_workshop)
+	_deck_workshop_light = OmniLight3D.new()
+	_deck_workshop_light.light_color = Palette.AMBER_GLOW
+	_deck_workshop_light.light_energy = 2.4
+	_deck_workshop_light.omni_range = 16.0
+	_deck_workshop_light.position = Leviathan.WORKSHOP_LOCAL + Vector3(-2.6, 2.4, 0.0)
+	add_child(_deck_workshop_light)
+	_deck_workshop_label = Label3D.new()
+	_deck_workshop_label.name = "DeckWorkshopSign"
+	_deck_workshop_label.text = "ONBOARD SKY-WORKSHOP [F / K]\nLOAD & REFIT FINITE STORES"
+	_deck_workshop_label.font_size = 24
+	_deck_workshop_label.pixel_size = 0.011
+	_deck_workshop_label.outline_size = 8
+	_deck_workshop_label.outline_modulate = Color("#12191c")
+	_deck_workshop_label.modulate = Color("#ffe394")
+	_deck_workshop_label.position = Leviathan.WORKSHOP_LOCAL + Vector3(-3.0, 4.75, 0.0)
+	_deck_workshop_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	add_child(_deck_workshop_label)
+
 	# 5) 4 Giant Spinning Brass Turbo-Propulsor Nacelles + 4 Armored Deck Gun Sponsons
 	for side in [-1.0, 1.0]:
 		for z_eng in [-36.0, 52.0]:
@@ -387,6 +417,12 @@ func sync_atmosphere(day: float, gold: float, twi: float) -> void:
 		_steam_mat.set_shader_parameter("daylight", day)
 		_steam_mat.set_shader_parameter("golden", gold)
 		_steam_mat.set_shader_parameter("twilight", twi)
+
+func sync_workshop_visual(job_active: bool, status_text: String, clock: float) -> void:
+	if _deck_workshop_light != null:
+		_deck_workshop_light.light_energy = (3.8 + 1.1 * sin(clock * 11.0)) if job_active else 2.0
+	if _deck_workshop_label != null:
+		_deck_workshop_label.text = status_text if not status_text.is_empty() else "ONBOARD SKY-WORKSHOP [F / K]\nLOAD & REFIT FINITE STORES"
 
 func sync(carrier: Leviathan, clock: float, dt: float, fortress = null) -> void:
 	position = carrier.pos

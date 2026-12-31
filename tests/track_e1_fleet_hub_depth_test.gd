@@ -114,7 +114,10 @@ func run() -> void:
 	scene.save.trade_income = 220
 	scene.save.scrip = 200
 	scene.save.unlocked_blueprints.assign(["tavern_hall", "crew_bunkhouse", "hangar_slip", "market_hall", "warehouse_depot"])
-	scene.save.residents = [{"id": "crew_maren", "name": "Maren", "role": "Pilot & Rigger"}]
+	scene.save.residents = [
+		{"id": "crew_maren", "name": "Maren", "role": "Pilot & Rigger"},
+		{"id": "crew_tomas", "name": "Tomas", "role": "Express Pilot"},
+	]
 	for entry in [
 		["hangar_slip", FirstLightBay.CENTER + Vector3(18.0, FirstLightBay.BEACH_Y, 70.0), PI],
 		["warehouse_depot", FirstLightBay.CENTER + Vector3(26.0, FirstLightBay.BEACH_Y, 68.0), PI],

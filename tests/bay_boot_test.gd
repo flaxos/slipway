@@ -88,9 +88,9 @@ func run() -> void:
 	check(scene.pilot_walk.pos.distance_to(start_pos) < 3.0, "Aviator did not walk onto the water")
 
 	# 3. Walk the wharf to the T-head and board.
-	var target := FirstLightBay.CENTER + Vector3(0.0, 1.05, 9.5)
+	var target := FirstLightBay.CENTER + Vector3(4.5, 1.05, 9.5)
 	for i in 900:
-		if scene.near_craft():
+		if scene.near_craft() and not scene.near_skiff():
 			break
 		var to_t: Vector3 = target - scene.pilot_walk.pos
 		var want: float = atan2(to_t.x, -to_t.z)

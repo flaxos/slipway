@@ -408,6 +408,6 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		elif is_wrens:
 			_status_lbl.text = "Keys [1-6]: Silk Load · Plank Sale · Hangar Plans · Recruit · Paired Order Lock · Loom Service."
 		elif is_raft:
-			_status_lbl.text = "Keys [1-9]: Buy Reef Fish · Timber Sale · Rig Plans · Recruit · Lock Quote · Berth Vote · 2nd Pontoon · Kitchen Fish · Tender Spare."
+			_status_lbl.text = "Keys [1-0]: Rig Barter · Delivery · Plans · Recruit · Lock Quote · Ferry Vote · 2nd Pontoon · Kitchen Fish · Tender Spare · Tender Vote."
 		else:
 			_status_lbl.text = "Keys [1-5]: Cargo Load · Delivery Sale · Blueprint · Crew Recruit · Quote Lock."

@@ -11,6 +11,7 @@ const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const CLAIM_COST := {"planks": 2, "scrap": 2, "brass": 1}
+const OUTPOST_SHIFT_CAP := 6  ## Finite per-shift hopper stock per claimed Outpost (Sprint 08 conservation!)
 
 const SITES := [
 	{
@@ -284,9 +285,52 @@ func claim_site(site_id: String, save, free_author := false) -> Dictionary:
 			for k in CLAIM_COST:
 				save.resources[k] = int(save.resources[k]) - int(CLAIM_COST[k])
 		save.claimed_outposts.append(site_id)
+		save.outpost_stocks[site_id] = OUTPOST_SHIFT_CAP
 		sync_from_save(save)
-		return {"ok": true, "msg": "Claimed %s! Ready for long-span aerial cableway [R]!" % str(s["name"])}
+		return {"ok": true, "msg": "Claimed %s (%d shift lots ready)! String an aerial cableway [R] to First Light or Airship Mast!" % [str(s["name"]), OUTPOST_SHIFT_CAP]}
 	return {"ok": false, "reason": "Unknown outpost site"}
+
+static func ensure_outpost_stocks(save) -> void:
+	if save == null:
+		return
+	for sid_v in save.claimed_outposts:
+		var sid := str(sid_v)
+		if not save.outpost_stocks.has(sid):
+			save.outpost_stocks[sid] = OUTPOST_SHIFT_CAP
+
+static func restock_shift_outposts(save) -> int:
+	## Called on each 6-minute shift rollover: stationed Outpost Keepers refill finite hoppers up to OUTPOST_SHIFT_CAP.
+	if save == null:
+		return 0
+	var refilled := 0
+	for sid_v in save.claimed_outposts:
+		var sid := str(sid_v)
+		var cur := int(save.outpost_stocks.get(sid, 0))
+		if cur < OUTPOST_SHIFT_CAP:
+			save.outpost_stocks[sid] = OUTPOST_SHIFT_CAP
+			refilled += 1
+	return refilled
+
+static func remaining_units(site_id: String, save) -> int:
+	if save == null or not (site_id in save.claimed_outposts):
+		return 0
+	ensure_outpost_stocks(save)
+	return maxi(0, int(save.outpost_stocks.get(site_id, 0)))
+
+static func consume_one_unit(site_id: String, save, ep_yield: Dictionary, cycle_idx_map: Dictionary) -> String:
+	if save == null or not (site_id in save.claimed_outposts):
+		return ""
+	ensure_outpost_stocks(save)
+	var rem := int(save.outpost_stocks.get(site_id, 0))
+	if rem <= 0:
+		return ""
+	var y_units := FirstLightBay.pile_charge_units(ep_yield)
+	if y_units.is_empty():
+		return ""
+	var oi := int(cycle_idx_map.get(site_id, 0))
+	cycle_idx_map[site_id] = (oi + 1) % y_units.size()
+	save.outpost_stocks[site_id] = rem - 1
+	return y_units[oi % y_units.size()]
 
 func claimed_endpoints(save) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

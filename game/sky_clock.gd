@@ -23,9 +23,12 @@ func twilight_at(seconds: float) -> float:
 	var dusk_twi := smoothstep(17.20, 18.35, h) * (1.0 - smoothstep(19.45, 20.55, h))
 	return clampf(maxf(dawn_twi, dusk_twi), 0.0, 1.0)
 
-func mist_at(seconds: float) -> float:
+static func mist_level(seconds: float) -> float:
 	var step := fposmod(seconds, WEATHER_SECONDS)
 	return smoothstep(305.0, 345.0, step) * (1.0 - smoothstep(418.0, 472.0, step))
+
+func mist_at(seconds: float) -> float:
+	return mist_level(seconds)
 
 static func squall_level(seconds: float) -> float:
 	# Passing open-sea squall cell inside the 490..585s band (distinct from breeze & mist).

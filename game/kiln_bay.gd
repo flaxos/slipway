@@ -77,6 +77,7 @@ var casting_node: Node3D
 var casting_sign: Label3D
 var installed_pump_node: Node3D
 var tow_rope_mesh: MeshInstance3D
+var crown_lift_car: Node3D
 var _s5_state_driven := false
 
 static func _load_surface_tex(res_path: String) -> ImageTexture:
@@ -884,6 +885,71 @@ func make_crown_settlements() -> void:
 	var af_sign: Label3D = world.place_sign(af + Vector3(0.0, 16.0, -14.0), "KILN CROWN AIRFIELD")
 	af_sign.pixel_size = 0.032
 
+	# Sprint 07 · Walkable Crown Rim Promenade & Surveyed Cantilevered Kiln Crown Lift (x=1232, z=-440 -> -304.5: 0 ShoreContact.SOLIDS hits!)
+	var walk_mid := Vector3(1232.0, KilnLayout.CROWN_Y - 0.14, -481.0)
+	world.box(self, Vector3(9.0, 0.28, 80.0), walk_mid, Palette.TIMBER.darkened(0.08))
+	# Grounded riveted-iron trestle bents anchored solidly into the North Crown Mesa rock (y=107.5 @ -452, y=88.1 @ -440)!
+	for tz in [-452.0, -440.0]:
+		for sx in [-3.4, 3.4]:
+			world.box(self, Vector3(0.42, 28.0, 0.42), Vector3(1232.0 + float(sx), KilnLayout.CROWN_Y - 14.1, float(tz)), IRON)
+	for lz in range(-516, -444, 12):
+		for sx in [-4.2, 4.2]:
+			world.barrel(self, 0.10, 0.14, 2.4, Vector3(1232.0 + float(sx), KilnLayout.CROWN_Y + 1.2, float(lz)), IRON, 6)
+			world.box(self, Vector3(0.40, 0.44, 0.40), Vector3(1232.0 + float(sx), KilnLayout.CROWN_Y + 2.55, float(lz)), Palette.LANTERN, true)
+	var headhouse := KitVisuals.build_hero_prop("kiln_crown_lift_headhouse")
+	if headhouse != null:
+		headhouse.name = "KilnCrownLiftHeadhouseGLB"
+		headhouse.position = KilnLayout.CROWN_LIFT_TOP
+		add_child(headhouse)
+	else:
+		world.box(self, Vector3(5.6, 0.36, 5.2), KilnLayout.CROWN_LIFT_TOP - Vector3(0.0, 0.18, 0.0), Palette.TIMBER)
+	var top_sign: Label3D = world.place_sign(KilnLayout.CROWN_LIFT_TOP + Vector3(-4.25, 3.25, -2.55), "KILN CROWN LIFT [F / Z]\nDOWN TO SHIFT TOWN & ADA'S QUAY")
+	top_sign.font_size = 21
+	top_sign.pixel_size = 0.010
+	top_sign.outline_size = 8
+	top_sign.outline_modulate = Color("#12191c")
+	var top_lamp := OmniLight3D.new()
+	top_lamp.light_color = Palette.AMBER_GLOW
+	top_lamp.light_energy = 2.8
+	top_lamp.omni_range = 18.0
+	top_lamp.position = KilnLayout.CROWN_LIFT_TOP + Vector3(0.0, 3.6, -1.8)
+	add_child(top_lamp)
+	# Lower Lift Receiving Bay on dedicated East Lift Apron (1232, 10.0, -304.5 — 5+ m clear east of Tea Street Awning!)
+	var bot_p := KilnLayout.CROWN_LIFT_BOT
+	world.box(self, Vector3(7.6, 12.0, 9.6), Vector3(bot_p.x, KilnLayout.TOWN_Y - 6.0, bot_p.z), SOOT)
+	world.box(self, Vector3(7.6, 0.30, 9.6), Vector3(bot_p.x, KilnLayout.TOWN_Y - 0.12, bot_p.z), Palette.TIMBER)
+	for sx in [-2.1, 2.1]:
+		world.box(self, Vector3(0.24, 4.4, 0.24), bot_p + Vector3(float(sx), 2.2, -1.8), IRON)
+	world.box(self, Vector3(4.8, 0.24, 0.32), bot_p + Vector3(0.0, 4.35, -1.8), COPPER)
+	world.box(self, Vector3(0.45, 0.50, 0.45), bot_p + Vector3(0.0, 4.75, -1.8), Palette.LANTERN, true)
+	var bot_lamp := OmniLight3D.new()
+	bot_lamp.light_color = Palette.AMBER_GLOW
+	bot_lamp.light_energy = 2.6
+	bot_lamp.omni_range = 16.0
+	bot_lamp.position = bot_p + Vector3(0.0, 3.8, 1.4)
+	add_child(bot_lamp)
+	var bot_sign: Label3D = world.place_sign(bot_p + Vector3(0.0, 5.80, -1.8), "KILN CROWN LIFT [F / Z]\nUP TO CROWN AIRFIELD (112 m)")
+	bot_sign.font_size = 21
+	bot_sign.pixel_size = 0.010
+	bot_sign.outline_size = 8
+	bot_sign.outline_modulate = Color("#12191c")
+	# Twin steel hoist cables & animated counterweighted passenger/cargo lift car!
+	var lift_a := KilnLayout.CROWN_LIFT_TOP + Vector3(0.0, 3.8, 1.85)
+	var lift_b := bot_p + Vector3(0.0, 4.2, -1.6)
+	var lift_len := lift_a.distance_to(lift_b)
+	for cx in [-1.25, 1.25]:
+		var ca := lift_a + Vector3(float(cx), 0.0, 0.0)
+		var cb := lift_b + Vector3(float(cx), 0.0, 0.0)
+		var cab: MeshInstance3D = world.box(self, Vector3(0.11, 0.11, lift_len), ca.lerp(cb, 0.5), IRON)
+		cab.look_at(cb)
+	crown_lift_car = Node3D.new()
+	crown_lift_car.name = "KilnCrownLiftCar"
+	crown_lift_car.position = lift_b.lerp(lift_a, 0.45)
+	add_child(crown_lift_car)
+	world.box(crown_lift_car, Vector3(2.8, 0.24, 2.4), Vector3(0.0, -1.5, 0.0), Palette.TIMBER)
+	world.box(crown_lift_car, Vector3(2.9, 1.8, 2.5), Vector3(0.0, -0.5, 0.0), COPPER.darkened(0.12))
+	world.box(crown_lift_car, Vector3(0.55, 0.55, 0.55), Vector3(0.0, 0.75, 0.0), Palette.LANTERN, true)
+
 	# --- C. CLAIMABLE CLIFF-TOP BASE SITE on flat NW Harbor Headland Mesa (y = 96.2 m) ---
 	# Open timber survey marker & hut (upgraded dynamically in 3D by crown_bases_view.gd when built!).
 	var bpad := Vector3(845.0, 96.15, -455.0)
@@ -1209,6 +1275,10 @@ func sync_kiln_state(clock: float, pump_repaired: bool, ore_bins: int, fuel_dive
 		crown_rotors[ri].rotation.z = clock * (0.48 + float(ri) * 0.07)
 	if airfield_beacon != null:
 		airfield_beacon.rotation.y = clock * 1.35
+	if crown_lift_car != null:
+		var lift_a_s := KilnLayout.CROWN_LIFT_TOP + Vector3(0.0, 2.2, 1.85)
+		var lift_b_s := KilnLayout.CROWN_LIFT_BOT + Vector3(0.0, 2.5, -1.6)
+		crown_lift_car.position = lift_b_s.lerp(lift_a_s, 0.5 - 0.5 * cos(clock * 0.24))
 	if mouth_beacon != null:
 		mouth_beacon.rotation.y = clock * 1.10
 	mechanic.position = Region.KILN_SLIP + Vector3(10 + (3.2 * sin(clock * 0.76) if running else 0.0), 1.2, -20.0)

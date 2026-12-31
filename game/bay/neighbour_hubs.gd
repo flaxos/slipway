@@ -448,8 +448,8 @@ static func advance_hub_reviews(save, clock: float) -> Array[Dictionary]:
 						hs["tender_spares"] = mini(3, int(hs.get("tender_spares", 0)) + 1)
 					# Common kitchen larder draws strictly from finite Coral Atoll reef baskets when passes are clear!
 					var kitchen_cur := maxi(0, int(hs.get("reef_baskets", 0)) - 1)
-					if not rc_delayed and int(rc_fl.get("atoll_baskets", 0)) >= 1:
-						var take_b := mini(2 if ferry_on else 1, int(rc_fl.get("atoll_baskets", 0)))
+					if not rc_delayed and int(rc_fl.get("atoll_baskets", 0)) >= 1 and kitchen_cur < 6:
+						var take_b := mini(mini(2 if ferry_on else 1, int(rc_fl.get("atoll_baskets", 0))), 6 - kitchen_cur)
 						rc_fl["atoll_baskets"] = maxi(0, int(rc_fl.get("atoll_baskets", 0)) - take_b)
 						kitchen_cur = mini(6, kitchen_cur + take_b)
 					hs["reef_baskets"] = kitchen_cur

@@ -638,6 +638,34 @@ func evaluate_structural_support(piece: Resource, pos: Vector3, yaw: float, bay_
 func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dictionary:
 	if town_author:
 		return {"ok": true, "reason": ""}
+	# Sprint 07: NEVER allow removing the Twin Seaplane Hangar while a hull is in maintenance or an AI flight is airborne!
+	if bay_save != null:
+		var target_kit := ""
+		var hangar_count := 0
+		var mast_count := 0
+		for p_chk in placed:
+			var k_id := str(p_chk.get("kit_id", ""))
+			if k_id == "hangar_slip":
+				hangar_count += 1
+			elif k_id == "airship_mast":
+				mast_count += 1
+			if str(p_chk.get("id", "")) == pid:
+				target_kit = k_id
+		if target_kit == "hangar_slip" and hangar_count <= 1:
+			for h_k in bay_save.hull_states:
+				if bool((bay_save.hull_states[h_k] as Dictionary).get("in_maintenance", false)):
+					return {"ok": false, "reason": "Cannot remove Hangar while %s is up on the Maintenance Trestle!" % str(h_k).capitalize()}
+			for r_raw in bay_save.supply_routes:
+				if r_raw is Dictionary and not (str((r_raw as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
+					return {"ok": false, "reason": "Cannot remove Hangar while %s is out on an active AI flight!" % str((r_raw as Dictionary).get("craft_id", "aircraft")).capitalize()}
+		if target_kit == "airship_mast" and mast_count <= 1 and bay_save.sky_harbour_state is Dictionary and not (bay_save.sky_harbour_state as Dictionary).is_empty():
+			var shs: Dictionary = bay_save.sky_harbour_state
+			if str(shs.get("dock_state", "patrol")) != "patrol" or bool(bay_save.sky_harbour_docked):
+				return {"ok": false, "reason": "Cast off CSS Sovereign Dawn [K -> 1] before dismantling the Airship Mooring Mast!"}
+			if not (shs.get("pad_crates", []) as Array).is_empty() or not (shs.get("lift_out_queue", []) as Array).is_empty() or bool((shs.get("lift_in_transit", {}) as Dictionary).get("active", false)) or bool((shs.get("workshop_job", {}) as Dictionary).get("active", false)) or int(shs.get("pending_spools", 0)) > 0:
+				return {"ok": false, "reason": "Finish Onboard Sky-Workshop & clear Mast Ground Pad/Lift crates before dismantling the Airship Mooring Mast!"}
+			if bool((shs.get("active_contract", {}) as Dictionary).get("active", false)):
+				return {"ok": false, "reason": "Finish active Bulk Buyer contract before dismantling the Airship Mooring Mast!"}
 	var before := recompute_support(bay_save)
 	var after := recompute_support(bay_save, pid)
 	for p in placed:
@@ -649,6 +677,36 @@ func can_deconstruct(pid: String, bay_save = null, town_author := false) -> Dict
 			var nm: String = str(kp.display_name) if kp != null else str(p["kit_id"])
 			return {"ok": false, "reason": "Cannot remove — supports %s (remove it first or add a Piling Post)" % nm}
 	return {"ok": true, "reason": ""}
+
+func _overlaps_civic_structure(piece: Resource, pos: Vector3, bay_save) -> String:
+	if piece == null or bay_save == null or not (bay_save.civic_state is Dictionary) or (bay_save.civic_state as Dictionary).is_empty():
+		return ""
+	var cs: Dictionary = bay_save.civic_state
+	var fp_r: float = maxf(float(piece.footprint.x), float(piece.footprint.z)) * 0.5
+	var c := FirstLightBay.CENTER
+	# Lee-Side Interchange Pier footprint (x=+8.7..+18.3, z=26.3..32.7 & gangway x=+2.0..+9.0, z=28.1..30.9)
+	if str(cs.get("lee_build_state", "none")) in ["building", "built"]:
+		var lp := pos - c
+		if absf(lp.y - FirstLightBay.DECK_Y) < 4.0:
+			if lp.x + fp_r > 8.2 and lp.x - fp_r < 18.8 and lp.z + fp_r > 25.8 and lp.z - fp_r < 33.2:
+				return "Lee-Side Interchange Pier"
+			if lp.x + fp_r > 2.4 and lp.x - fp_r < 8.8 and lp.z + fp_r > 27.9 and lp.z - fp_r < 31.1:
+				return "Lee Interchange Gangway"
+	# Building / built Neighbourhood Civic Pavilions
+	var plot_coords := {
+		"west_promenade": [Vector3(-6.5, FirstLightBay.BEACH_Y, 72.5), Vector3(5.5, FirstLightBay.BEACH_Y, 72.5)],
+		"south_terrace": [Vector3(-17.5, FirstLightBay.BEACH_Y, 81.0), Vector3(18.5, FirstLightBay.BEACH_Y, 81.5)],
+	}
+	var cplots: Dictionary = cs.get("civic_plots", {}) as Dictionary
+	for pid in plot_coords:
+		var pd: Dictionary = cplots.get(pid, {}) as Dictionary
+		if not (str(pd.get("status", "unoffered")) in ["building", "built"]):
+			continue
+		var loc_v: Vector3 = (plot_coords[pid] as Array)[1 if bool(pd.get("use_alternate", false)) else 0]
+		var wpos := c + loc_v
+		if absf(pos.y - wpos.y) < 4.2 and Vector2(pos.x - wpos.x, pos.z - wpos.z).length() < (3.4 + fp_r):
+			return "Civic Market Pavilion"
+	return ""
 
 func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = [], bay_save = null) -> Dictionary:
 	if piece == null:
@@ -664,6 +722,9 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on complete deck or piling under complete deck)
 	if _overlaps_placed(piece, pos):
 		return {"ok": false, "reason": "Overlaps existing piece", "support": ""}
+	var civic_hit := _overlaps_civic_structure(piece, pos, bay_save)
+	if not civic_hit.is_empty():
+		return {"ok": false, "reason": "Overlaps %s" % civic_hit, "support": ""}
 	if not town_author:
 		var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 		if not bool(sup["ok"]):
@@ -680,6 +741,9 @@ func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save
 		return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
 	if _overlaps_placed(piece, pos):
 		return {"ok": false, "reason": "Overlaps existing piece", "support": ""}
+	var civic_hit := _overlaps_civic_structure(piece, pos, bay_save)
+	if not civic_hit.is_empty():
+		return {"ok": false, "reason": "Overlaps %s" % civic_hit, "support": ""}
 	var sup := evaluate_structural_support(piece, pos, 0.0, bay_save)
 	if not bool(sup["ok"]):
 		return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
