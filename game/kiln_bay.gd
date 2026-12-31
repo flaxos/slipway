@@ -2,6 +2,9 @@ extends "res://game/terrain/archipelago.gd"
 ## The caldera is open to the west. No geometry crosses the low-water channel.
 const Region = preload("res://game/region.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
+const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const OceanSwell = preload("res://game/ocean_swell.gd")
 const IRON := Color("#3c4b4a")
 const BRICK := Color("#a3614a")
 const SLATE := Color("#546a70")
@@ -59,6 +62,22 @@ var airfield_beacon: Node3D
 var mouth_beacon: Node3D
 var last_vent := -1
 var last_crane := -1
+# Sprint 05 · Living Caldera works, diagonal ore incline, fuel hulk, bathhouse steam & towed pump casting
+var s5_root := Node3D.new()
+var incline_skips: Array[Node3D] = []
+var incline_skip_lamps: Array[OmniLight3D] = []
+var incline_skip_beacons: Array[MeshInstance3D] = []
+var ore_bin_heaps: Array[MeshInstance3D] = []
+var ore_bins_sign: Label3D
+var bathhouse_steam: Array[Sprite3D] = []
+var still_steam: Array[Sprite3D] = []
+var hulk_drums: Array[MeshInstance3D] = []
+var fuel_hulk_sign: Label3D
+var casting_node: Node3D
+var casting_sign: Label3D
+var installed_pump_node: Node3D
+var tow_rope_mesh: MeshInstance3D
+var _s5_state_driven := false
 
 static func _load_surface_tex(res_path: String) -> ImageTexture:
 	var abs_path := ProjectSettings.globalize_path(res_path)
@@ -119,7 +138,7 @@ func _ready() -> void:
 		["Kiln NW-North Saddle Ridge", Vector3(982, -9, -495), Vector2(105, 86), 108.0, 0.7, 48, 20, 0.66, 0.36, PI * 0.50, 0.22],
 		["Kiln North Crown Mesa", Vector3(1148, -10, -545), Vector2(278, 162), 122.0, 2.4, 64, 26, 0.78, 0.32, PI * 0.56, 0.16],
 		["Kiln Quay Backing Crag", Vector3(1176, -6, -396), Vector2(92, 54), 78.0, 3.9, 44, 18, 0.58, 0.38, -999.0, 0.0],
-		["Kiln NE Caldera Col", Vector3(1390, -10, -460), Vector2(145, 118), 148.0, 1.3, 48, 22, 0.58, 0.40, -999.0, 0.0],
+		["Kiln NE Caldera Col", Vector3(1415, -10, -425), Vector2(135, 92), 144.0, 1.3, 48, 22, 0.58, 0.40, -999.0, 0.0],
 		["Kiln East Highland Mesa", Vector3(1455, -12, -295), Vector2(172, 165), 174.0, 4.1, 56, 24, 0.66, 0.36, PI, 0.18],
 		["Kiln East-SE Buttress Ridge", Vector3(1425, -11, -155), Vector2(145, 118), 152.0, 2.9, 48, 22, 0.60, 0.38, -999.0, 0.0],
 		["Kiln SE Rampart Mesa", Vector3(1290, -11, -55), Vector2(168, 122), 144.0, 5.2, 52, 22, 0.66, 0.36, -999.0, 0.0],
@@ -128,6 +147,17 @@ func _ready() -> void:
 		["Kiln NW Mouth Headland", Vector3(712, -5, -396), Vector2(72, 54), 66.0, 1.1, 40, 16, 0.56, 0.38, -999.0, 0.0],
 		["Kiln SW Mouth Headland", Vector3(708, -5, -126), Vector2(62, 46), 56.0, 5.6, 40, 16, 0.54, 0.38, -999.0, 0.0],
 		["Kiln South Arch Buttress", Vector3(885, -4, -148), Vector2(40, 32), 42.0, 2.2, 36, 14, 0.44, 0.40, -999.0, 0.0],
+		# Sprint 05 · Outer 1.9-2.2 km Volcanic Caldera Amphitheatre Ring & Broken Far Skyline
+		# Strictly surveyed outside West Cut, South High Slot (x=950..1020, z=+28..-217), Kiln Crown Airfield (z=-530) & 310m Carrier corridor (z=-780..-760 +/- 75m)!
+		["Kiln Outer NW Talus Shoulder", Vector3(940, -14, -1080), Vector2(220, 150), 228.0, 1.4, 36, 14, 0.52, 0.36, -999.0, 0.0],
+		["Kiln Outer NNE Caldera Wall", Vector3(1540, -16, -1090), Vector2(235, 165), 268.0, 2.8, 36, 14, 0.54, 0.34, -999.0, 0.0],
+		["Kiln Outer ENE Rim Peak", Vector3(2060, -18, -485), Vector2(190, 155), 285.0, 4.1, 36, 14, 0.48, 0.35, -999.0, 0.0],
+		["Kiln Far East Broken Skyline", Vector3(2120, -20, -245), Vector2(205, 210), 338.0, 0.6, 36, 14, 0.42, 0.32, -999.0, 0.0],
+		["Kiln Outer ESE Scarp", Vector3(1940, -18, 225), Vector2(210, 180), 286.0, 3.5, 36, 14, 0.50, 0.35, -999.0, 0.0],
+		["Kiln Outer SSE Rampart", Vector3(1500, -16, 560), Vector2(230, 165), 242.0, 5.1, 36, 14, 0.54, 0.36, -999.0, 0.0],
+		["Kiln Outer SW Talus Spur", Vector3(680, -12, 360), Vector2(155, 125), 158.0, 2.1, 32, 12, 0.56, 0.38, -999.0, 0.0],
+		["Kiln NE Lava Shelf", Vector3(1305, -6, -372), Vector2(44, 34), 54.0, 1.7, 24, 10, 0.62, 0.40, -999.0, 0.0],
+		["Kiln SE Remnant Cone", Vector3(1320, -5, -178), Vector2(36, 30), 62.0, 4.4, 24, 10, 0.44, 0.38, -999.0, 0.0],
 	]:
 		var m := mesa_landform(spec[0], spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], spec[7], spec[8], spec[9], spec[10])
 		m.material_override = _rock_mat
@@ -150,6 +180,7 @@ func _ready() -> void:
 	make_crown_settlements()
 	make_lashings()
 	make_ferry_homecoming()
+	_build_sprint05_kiln_works()
 	var hoist := Region.KILN_SLIP + Vector3(-7, 8.1, -7.4)
 	crane_block = fit_model("crane-block", hoist)
 	_apply_steel_to_model(crane_block)
@@ -158,8 +189,10 @@ func _ready() -> void:
 	fit_model("rail-cradle", Region.KILN_COVERED + Vector3(5.5, -0.52, -10))
 	for i in 6:
 		vent_steam.append(puff())
-	for i in 4:
-		exhaust.append(puff())
+	for i in 12:
+		var ep := puff()
+		ep.modulate = Color("#f6ede0")
+		exhaust.append(ep)
 	for i in 4:
 		ferry_smoke.append(puff())
 	sync(0.0)
@@ -179,18 +212,27 @@ func make_quays() -> void:
 	for x in range(-7, 25, 4):
 		world.box(self, Vector3(0.16, 0.10, 11.85), slip + Vector3(x, 1.23, -22), IRON)
 		world.barrel(self, 0.24, 0.34, 3.4, slip + Vector3(x, -0.24, -16.2), Palette.TIMBER, 8)
-	block(slip + Vector3(61, 5.1, -49), Vector3(34, 8.0, 21), SOOT)
-	var terrace := slip + Vector3(54, 8.42, -43.5)
-	for i in 9:
-		var step: Vector3 = terrace + Vector3(-i * 1.10, -i * 0.59, 1.9)
-		world.box(self, Vector3(1.22, 0.62, 3.55), step, Palette.TIMBER)
+	# Upper Shift Town retaining terrace shifted cleanly east of Ada's Works (X [1199, 1233], Z [-320.5, -299.5], top Y = 10.00 m!)
+	block(slip + Vector3(67, 5.1, -49), Vector3(34, 8.0, 21), SOOT)
+	# Exterior uphill stone-and-timber staircase ascending in open air from East Quay (1200.8, 4.30) -> Landing (1213.2, 10.00)!
+	for i in 10:
+		var t_st := float(i) / 9.0
+		var sx := lerpf(1201.0, 1211.2, t_st)
+		var sy := lerpf(KilnLayout.QUAY_Y + 0.25, KilnLayout.TOWN_Y - 0.15, t_st)
+		world.box(self, Vector3(1.25, 0.58, 3.6), Vector3(sx, sy, -297.2), Palette.TIMBER)
+	# Top landing bridge connecting exterior stair top (z=-297.2) cleanly onto Tea Street Promenade (z=-299.7)
+	world.box(self, Vector3(4.2, 0.42, 4.6), Vector3(1213.3, KilnLayout.TOWN_Y - 0.20, -297.6), Palette.TIMBER)
+	for rz in [-299.0, -295.4]:
+		var sr: MeshInstance3D = world.box(self, Vector3(11.8, 0.14, 0.14), Vector3(1206.1, (KilnLayout.QUAY_Y + KilnLayout.TOWN_Y) * 0.5 + 0.95, float(rz)), IRON)
+		sr.rotation.z = atan2(KilnLayout.TOWN_Y - KilnLayout.QUAY_Y, 10.8)
 	for i in 4:
 		var house := slip + Vector3(-25 + i * 16, 3.4, -41.0 - (i % 2) * 2)
 		building(house, Vector3(12.6, 5.2, 10.0), LIME if i % 3 != 0 else BRICK, SLATE)
 		for side in [-1, 1]:
 			world.box(self, Vector3(0.28, 1.45, 0.42), house + Vector3(side * 2.1, 2.10, 5.2), IRON)
+	# Two Upper Shift Houses seated cleanly along north back of terrace (Z [-319.5, -310.5]), leaving wide-open Tea Street Promenade in front!
 	for i in 2:
-		building(slip + Vector3(47 + i * 14, 9.1, -49), Vector3(12, 5.0, 9), LIME, COPPER)
+		building(slip + Vector3(56 + i * 16, 9.1, -54), Vector3(12, 5.0, 9), LIME, COPPER)
 	var works := slip + Vector3(37, 3.42, -37)
 	building(works, Vector3(25, 8.8, 15.3), BRICK, SLATE)
 	world.box(self, Vector3(7.2, 6.7, 0.22), works + Vector3(0, 3.45, 7.77), IRON)
@@ -220,8 +262,22 @@ func make_quays() -> void:
 		world.barrel(self, 0.17, 0.28, 4.6, lantern - Vector3.UP * 0.2, IRON, 8)
 		world.box(lit_windows, Vector3(0.65, 0.73, 0.65), lantern + Vector3.UP * 2.4, Palette.LANTERN, true)
 	mechanic = world.person(self, COPPER)
+	# Giant Copper Flywheel mounted on the WEST face of Ada's Engine House facing straight down the West Cut sightline!
+	# (HARBOUR.md:115: "The western cut frames a flywheel before the inner water opens.")
 	add_child(wheel)
-	wheel.position = works + Vector3(12, 4.1, 8.0)
+	wheel.position = works + Vector3(-13.4, 5.6, 1.5)
+	wheel.rotation.y = PI * 0.5
+	wheel.scale = Vector3.ONE * 2.05
+	world.box(self, Vector3(2.4, 7.6, 1.6), works + Vector3(-13.4, 3.8, 1.5), IRON)
+	var wheel_glow := OmniLight3D.new()
+	wheel_glow.light_color = Palette.LANTERN
+	wheel_glow.light_energy = 2.6
+	wheel_glow.omni_range = 28.0
+	wheel_glow.position = works + Vector3(-15.5, 6.2, 1.5)
+	lit_windows.add_child(wheel_glow)
+	# Bright glowing copper wheel-house & boiler stack beacons readable right through the West Cut when running!
+	world.box(lit_windows, Vector3(1.4, 1.4, 1.4), works + Vector3(-13.4, 11.2, 1.5), Palette.LANTERN, true)
+	world.box(lit_windows, Vector3(1.4, 1.4, 1.4), works + Vector3(8.1, 20.8, -4.1), Palette.LANTERN, true)
 	for i in 12:
 		var angle := TAU * i / 12.0
 		var spoke: MeshInstance3D = world.box(wheel, Vector3(0.24, 2.35, 0.30),
@@ -245,10 +301,10 @@ func make_quays() -> void:
 	var drop_arm: MeshInstance3D = world.box(self, Vector3(0.22, 7.6, 0.22), crane + Vector3(0, 12.1, 14.6), IRON)
 	drop_arm.material_override = crane_iron_mat
 	world.box(self, Vector3(0.55, 0.65, 0.65), crane + Vector3(0, 8.1, 14.6), Palette.LANTERN, true)
-	var sign: Label3D = world.place_sign(slip + Vector3(13, 8.0, -18.5), "KILN BAY · ENGINE QUAY")
-	sign.pixel_size = 0.037
-	ready_sign = world.place_sign(works + Vector3(2, 11.0, 8.0), "ADA’S WORKS · STEAM & TOW")
-	ready_sign.pixel_size = 0.030
+	var sign: Label3D = world.place_sign(slip + Vector3(13, 10.4, -25.0), "KILN BAY · ENGINE QUAY")
+	sign.pixel_size = 0.015
+	ready_sign = world.place_sign(works + Vector3(-2.5, 10.8, 6.5), "ADA’S WORKS · STEAM & TOW")
+	ready_sign.pixel_size = 0.013
 
 func make_guest_cradle() -> void:
 	# The private fleet cradle is east of, and clear of, the public steam slip.
@@ -928,6 +984,195 @@ static func south_open(clock: float) -> bool:
 	return hour >= 7.0 and hour < 18.0 and fposmod(clock, 90.0) < 60.0
 
 func sync(clock: float) -> void:
+	if _s5_state_driven:
+		return
+	sync_kiln_state(clock, true, 4, false, 4, "delivered", KilnLayout.CASTING_START_POS, Vector3.ZERO)
+
+func _build_sprint05_kiln_works() -> void:
+	## Sprint 05 · Walkable Dock-to-Quay ramp, diagonal lit Ore Incline & counterbalanced skips,
+	## marked 0..4 Ore Bins, Upwind Bathhouse & Tea Street terrace + condensate pipe,
+	## anchored Kiln Fuel Hulk + copper still & sealed drum stacks, and physical Lost Feed-Pump Casting!
+	s5_root.name = "KilnSprint05Works"
+	add_child(s5_root)
+
+	# 1. Walkable Timber Ramp connecting Lower Dock Apron (2.10m) <-> Engine Quay (4.30m)
+	var r_len := Vector2(8.0, KilnLayout.QUAY_Y - KilnLayout.DOCK_Y).length()
+	var r_ang := atan2(KilnLayout.QUAY_Y - KilnLayout.DOCK_Y, 8.0)
+	var ramp: MeshInstance3D = world.box(s5_root, Vector3(5.2, 0.30, r_len), Vector3(1168.5, (KilnLayout.DOCK_Y + KilnLayout.QUAY_Y) * 0.5 - 0.14, -284.0), Palette.TIMBER)
+	ramp.rotation.x = r_ang
+	for rx in [1166.0, 1171.0]:
+		var rail: MeshInstance3D = world.box(s5_root, Vector3(0.14, 0.14, r_len), Vector3(rx, (KilnLayout.DOCK_Y + KilnLayout.QUAY_Y) * 0.5 + 0.92, -284.0), IRON)
+		rail.rotation.x = r_ang
+
+	# 2. Diagonal Ore Incline Trestle + 2 Counterbalanced Lit Ore Skips (ORE_INCLINE_BOT -> ORE_INCLINE_TOP)
+	var inc_a := KilnLayout.ORE_INCLINE_BOT
+	var inc_b := KilnLayout.ORE_INCLINE_TOP
+	var inc_vec := inc_b - inc_a
+	var inc_len := inc_vec.length()
+	var inc_mid := inc_a.lerp(inc_b, 0.5)
+	var track_root := Node3D.new()
+	track_root.position = inc_mid
+	s5_root.add_child(track_root)
+	track_root.look_at(inc_b, Vector3.UP)
+	for rx in [-1.35, 1.35]:
+		world.box(track_root, Vector3(0.28, 0.32, inc_len), Vector3(rx, 0.0, 0.0), IRON)
+		world.box(track_root, Vector3(0.42, 0.52, inc_len), Vector3(rx, -0.45, 0.0), Palette.TIMBER)
+	for ti in 10:
+		var zt := lerpf(-inc_len * 0.45, inc_len * 0.45, float(ti) / 9.0)
+		world.box(track_root, Vector3(3.6, 0.24, 0.45), Vector3(0.0, -0.35, zt), Palette.TIMBER)
+	# Overhead incline haul drum & trestle headframe at top bench
+	world.box(s5_root, Vector3(5.6, 4.8, 4.8), inc_b + Vector3(0.0, 2.2, 0.0), IRON)
+	world.barrel(s5_root, 1.15, 1.15, 3.6, inc_b + Vector3(0.0, 2.6, 0.0), COPPER, 12).rotation.z = PI * 0.5
+	incline_skips.clear()
+	incline_skip_lamps.clear()
+	incline_skip_beacons.clear()
+	for si in 2:
+		var sk := Node3D.new()
+		sk.position = inc_a.lerp(inc_b, 0.15 + float(si) * 0.55) + Vector3(0.0, 0.45, 0.0)
+		sk.scale = Vector3.ONE * 1.95
+		s5_root.add_child(sk)
+		sk.look_at(inc_b + Vector3(0.0, 0.45, 0.0), Vector3.UP)
+		var sk_glb := KitVisuals.build_hero_prop("kiln_ore_incline_skip")
+		if sk_glb != null:
+			sk.add_child(sk_glb)
+		else:
+			world.box(sk, Vector3(2.2, 1.6, 3.2), Vector3(0.0, 0.9, 0.0), IRON)
+		var beacon_b: MeshInstance3D = world.box(sk, Vector3(1.85, 1.65, 1.85), Vector3(0.0, 2.35, -1.2), Palette.LANTERN, true)
+		var sl := OmniLight3D.new()
+		sl.light_color = Palette.LANTERN
+		sl.light_energy = 3.8
+		sl.omni_range = 34.0
+		sl.position = Vector3(0.0, 2.4, -1.5)
+		sk.add_child(sl)
+		incline_skips.append(sk)
+		incline_skip_lamps.append(sl)
+		incline_skip_beacons.append(beacon_b)
+
+	# 3. Marked Ore Bins Pad at Ada's Engine Quay (4 physical ore heaps mapped 1:1 to ore_bins 0..4!)
+	var bins_p := KilnLayout.ORE_BINS_POS
+	world.box(s5_root, Vector3(11.6, 0.36, 4.2), bins_p + Vector3(0.0, 0.18, 0.0), Palette.TIMBER)
+	ore_bin_heaps.clear()
+	for bi in 4:
+		var bx := -4.05 + float(bi) * 2.7
+		world.box(s5_root, Vector3(2.3, 0.92, 3.2), bins_p + Vector3(bx, 0.62, 0.0), IRON)
+		var heap: MeshInstance3D = world.box(s5_root, Vector3(1.85, 0.95, 2.55), bins_p + Vector3(bx, 1.15, 0.0), Color("#4a3734"))
+		ore_bin_heaps.append(heap)
+	ore_bins_sign = world.place_sign(bins_p + Vector3(-1.2, 2.05, 1.9), "ORE BINS · 2/4")
+	ore_bins_sign.pixel_size = 0.0115
+	# Warm quay lantern lighting the Ore Bins & Stone Quay Apron at dusk/night (keeps Quiet vs Repaired works contrast sharp!)
+	world.barrel(s5_root, 0.11, 0.14, 3.6, bins_p + Vector3(-6.2, 1.8, 2.2), IRON, 6)
+	world.box(s5_root, Vector3(0.38, 0.44, 0.38), bins_p + Vector3(-6.2, 3.7, 2.2), Palette.LANTERN, true)
+	var quay_lamp := OmniLight3D.new()
+	quay_lamp.light_color = Palette.LANTERN
+	quay_lamp.light_energy = 1.65
+	quay_lamp.omni_range = 19.0
+	quay_lamp.position = bins_p + Vector3(-5.8, 3.8, 2.8)
+	s5_root.add_child(quay_lamp)
+
+	# 4. Upwind Shift Housing, Bathhouse & Tea Street Terrace (y = 10.00m) + Grounded Condensate Pipe & Continuous Bathhouse Steam
+	var tea := Vector3(1221.0, KilnLayout.TOWN_Y, -310.3)
+	world.box(s5_root, Vector3(11.8, 0.22, 3.4), tea + Vector3(0.0, 3.55, 1.8), BRICK).rotation.x = 0.22
+	for tx in [-5.2, -1.7, 1.7, 5.2]:
+		world.barrel(s5_root, 0.10, 0.12, 3.4, tea + Vector3(tx, 1.7, 3.1), Palette.TIMBER, 8)
+		world.box(s5_root, Vector3(0.38, 0.48, 0.38), tea + Vector3(tx, 3.15, 3.1), Palette.LANTERN, true)
+	var tea_glow := OmniLight3D.new()
+	tea_glow.light_color = Palette.LANTERN
+	tea_glow.light_energy = 1.85
+	tea_glow.omni_range = 17.5
+	tea_glow.position = tea + Vector3(0.0, 3.2, 3.2)
+	s5_root.add_child(tea_glow)
+	# Warm lantern at Exterior Stair Top Landing lighting the Tea Street Promenade at dusk/night!
+	world.barrel(s5_root, 0.11, 0.14, 3.4, KilnLayout.STAIR_TOP_POS + Vector3(-1.4, 1.7, 1.2), IRON, 6)
+	world.box(s5_root, Vector3(0.38, 0.42, 0.38), KilnLayout.STAIR_TOP_POS + Vector3(-1.4, 3.5, 1.2), Palette.LANTERN, true)
+	var stair_lamp := OmniLight3D.new()
+	stair_lamp.light_color = Palette.LANTERN
+	stair_lamp.light_energy = 1.45
+	stair_lamp.omni_range = 16.5
+	stair_lamp.position = KilnLayout.STAIR_TOP_POS + Vector3(-1.0, 3.5, 1.6)
+	s5_root.add_child(stair_lamp)
+	var tea_sign: Label3D = world.place_sign(tea + Vector3(-1.6, 4.85, 3.2), "SHIFT BATHS & TEA STREET")
+	tea_sign.pixel_size = 0.011
+	# Bathhouse brick chimney anchored cleanly to Shift House i=0 roof + grounded vertical copper condensate pipe on Ada's east wall
+	var bp := KilnLayout.BATHHOUSE_POS
+	world.barrel(s5_root, 0.65, 0.92, 6.4, bp + Vector3(0.0, 3.2, 2.5), BRICK.darkened(0.18), 10)
+	world.barrel(s5_root, 0.20, 0.20, 6.8, Vector3(1198.8, KilnLayout.QUAY_Y + 3.4, -295.0), COPPER, 8)
+	world.barrel(s5_root, 1.35, 1.35, 3.2, Vector3(1198.8, KilnLayout.QUAY_Y + 1.6, -293.4), COPPER, 12)
+	bathhouse_steam.clear()
+	for _bsi in 4:
+		var bs_p: Sprite3D = puff()
+		bs_p.pixel_size = 0.14
+		bathhouse_steam.append(bs_p)
+
+	# 5. Anchored Kiln Fuel Hulk & Copper Ore-to-Fuel Still (FUEL_HULK_POS = (1092, 0.9, -291))
+	var hp := KilnLayout.FUEL_HULK_POS
+	var h_root := Node3D.new()
+	h_root.position = hp
+	s5_root.add_child(h_root)
+	block(hp + Vector3(0.0, -0.35, 0.0), Vector3(14.0, 1.8, 7.6), SOOT)
+	world.box(h_root, Vector3(14.4, 0.32, 7.8), Vector3(0.0, 0.72, 0.0), Palette.TIMBER)
+	var still_glb := KitVisuals.build_hero_prop("kiln_fuel_hulk_still")
+	if still_glb != null:
+		still_glb.position = Vector3(-1.8, 0.88, 0.0)
+		h_root.add_child(still_glb)
+	hulk_drums.clear()
+	for di in 8:
+		var drow := di / 4
+		var dcol := di % 4
+		var dm: MeshInstance3D = world.barrel(h_root, 0.36, 0.36, 1.05, Vector3(2.8 + float(dcol) * 0.95, 1.42, -1.2 + float(drow) * 2.1), Palette.VERMILION, 10)
+		hulk_drums.append(dm)
+	fuel_hulk_sign = world.place_sign(hp + Vector3(0.0, 7.2, 0.0), "KILN FUEL HULK · 2 DRUMS")
+	fuel_hulk_sign.pixel_size = 0.024
+	still_steam.clear()
+	for _ssi in 3:
+		still_steam.append(puff())
+
+	# 6. Physical Lost Feed-Pump Casting (roadstead recovery actor) + Dynamic Tow Rope + Installed Pump inside Works
+	casting_node = Node3D.new()
+	casting_node.name = "KilnLostFeedPumpCasting"
+	casting_node.position = KilnLayout.CASTING_START_POS
+	s5_root.add_child(casting_node)
+	var cast_glb := KitVisuals.build_hero_prop("kiln_feed_pump_casting")
+	if cast_glb != null:
+		casting_node.add_child(cast_glb)
+	else:
+		world.box(casting_node, Vector3(3.4, 1.6, 2.4), Vector3(0.0, 0.8, 0.0), COPPER)
+	var c_omni := OmniLight3D.new()
+	c_omni.light_color = Palette.LANTERN
+	c_omni.light_energy = 2.0
+	c_omni.omni_range = 16.0
+	c_omni.position = Vector3(1.5, 2.6, 0.0)
+	casting_node.add_child(c_omni)
+	casting_sign = world.place_sign(KilnLayout.CASTING_START_POS + Vector3(0.0, 4.6, 0.0), "LOST FEED-PUMP CASTING [Shift/F TOW]")
+	casting_sign.pixel_size = 0.025
+
+	# Installed feed-pump casting bolted into Ada's open Engine Quay apron once repaired!
+	installed_pump_node = Node3D.new()
+	installed_pump_node.position = Vector3(1176.5, KilnLayout.QUAY_Y, -289.2)
+	installed_pump_node.scale = Vector3.ONE * 0.88
+	installed_pump_node.visible = false
+	s5_root.add_child(installed_pump_node)
+	var inst_glb := KitVisuals.build_hero_prop("kiln_feed_pump_casting")
+	if inst_glb != null:
+		installed_pump_node.add_child(inst_glb)
+
+	# Dynamic taut brass-and-hemp tow cable visible whenever towing the casting!
+	var rope_m := CylinderMesh.new()
+	rope_m.top_radius = 0.09
+	rope_m.bottom_radius = 0.09
+	rope_m.height = 1.0
+	rope_m.radial_segments = 6
+	var rope_mat := StandardMaterial3D.new()
+	rope_mat.albedo_color = Color("#d89e48")
+	rope_mat.roughness = 0.65
+	tow_rope_mesh = MeshInstance3D.new()
+	tow_rope_mesh.mesh = rope_m
+	tow_rope_mesh.material_override = rope_mat
+	tow_rope_mesh.visible = false
+	s5_root.add_child(tow_rope_mesh)
+
+func sync_kiln_state(clock: float, pump_repaired: bool, ore_bins: int, fuel_divert: bool, fuel_hulk_drums: int, casting_state: String, casting_pos: Vector3, tow_anchor_pos: Vector3) -> void:
+	## Pure read-only visual consumer of committed Kiln Bay save state.
+	_s5_state_driven = true
 	high_beacon.visible = true
 	mast_hawsers.visible = false
 	covered_lenses.visible = true
@@ -945,11 +1190,11 @@ func sync(clock: float) -> void:
 		for lens in shoulder_lenses:
 			lens.material_override = world.mat(color, true)
 	cradle.visible = false
-	var running := true
-	var ferry_called := true
-	var ferry_prog := 1.0
+	var running := pump_repaired
+	var ferry_called := running
+	var ferry_prog := 1.0 if running else 0.0
 	if crane_block != null:
-		var crane_working := running and (night_lights.visible or (ferry_called and ferry_prog < 1.0))
+		var crane_working := running
 		var payout := 0.5 - 0.5 * cos(TAU * fposmod(clock + 2.0, 11.0) / 11.0) if crane_working else 0.0
 		var hoist := Region.KILN_SLIP + Vector3(-7, 8.1 - 2.1 * payout, -7.4)
 		var crane_head := Region.KILN_SLIP + Vector3(-7, 16.4, -7.4)
@@ -957,7 +1202,8 @@ func sync(clock: float) -> void:
 		crane_cable.position = crane_head.lerp(hoist, 0.5)
 		crane_cable.scale.y = crane_head.y - hoist.y
 	lit_windows.visible = running
-	ready_sign.visible = running
+	ready_sign.visible = true
+	ready_sign.text = "ADA’S WORKS · LIVE (4 ORE/SHIFT)" if running else "ADA’S WORKS · PUMP DOWN (QUIET SHIFT)"
 	wheel.rotation.z = clock * 1.14 if running else 0.0
 	for ri in crown_rotors.size():
 		crown_rotors[ri].rotation.z = clock * (0.48 + float(ri) * 0.07)
@@ -965,20 +1211,83 @@ func sync(clock: float) -> void:
 		airfield_beacon.rotation.y = clock * 1.35
 	if mouth_beacon != null:
 		mouth_beacon.rotation.y = clock * 1.10
-	mechanic.position = Region.KILN_SLIP + Vector3(10 + 3.2 * sin(clock * 0.76), 1.2, -20.0)
+	mechanic.position = Region.KILN_SLIP + Vector3(10 + (3.2 * sin(clock * 0.76) if running else 0.0), 1.2, -20.0)
 	mechanic.rotation.y = 1.50 if cos(clock * 0.76) > 0.0 else -1.50
 	tender_lamps.visible = running
 	var f := fposmod(maxf(clock, 0.0), 46.0)
-	var leg := smoothstep(6.0, 19.0, f) * (1.0 - smoothstep(24.0, 41.0, f))
+	var leg := smoothstep(6.0, 19.0, f) * (1.0 - smoothstep(24.0, 41.0, f)) if running else 0.0
 	tender.position = Region.KILN_TENDER + Vector3(57 * leg, sin(clock * 2.9) * 0.10, 31 * leg)
 	tender.rotation.y = 0.48 if f < 23.0 or f > 43.0 else PI + 0.48
-	sync_ferry(clock, running, ferry_called, ferry_prog)
+	sync_ferry(clock, true, ferry_called, ferry_prog)
 	rise(vent_steam, Region.KILN_VENT + Vector3.UP * 14.0, clock, 13.0)
+	# Quiet shift leaves ONLY gentle bathhouse steam; repaired works fires boiler stack + lit diagonal ore skips!
+	for bs in bathhouse_steam:
+		bs.visible = true
+	rise(bathhouse_steam, KilnLayout.BATHHOUSE_STEAM_POS, clock * 0.72, 2.2)
 	for steam in exhaust:
 		steam.visible = running
 	if running:
-		rise(exhaust, Region.KILN_SLIP + Vector3(45.1, 24.0, -41.1), clock, 3.7)
-	shift_audio(clock, running, true, false)
+		rise(exhaust, Region.KILN_SLIP + Vector3(45.1, 24.8, -41.1), clock * 1.15, 7.8)
+	# Diagonal ore incline skips travel smoothly up & down when pump is running, parked dark when quiet!
+	for si in incline_skips.size():
+		var phase := 0.5 - 0.5 * cos(clock * 0.28 + float(si) * PI) if running else (0.08 if si == 0 else 0.35)
+		var sp := KilnLayout.ORE_INCLINE_BOT.lerp(KilnLayout.ORE_INCLINE_TOP, phase) + Vector3(0.0, 0.45, 0.0)
+		incline_skips[si].position = sp
+		if si < incline_skip_lamps.size():
+			incline_skip_lamps[si].visible = running
+		if si < incline_skip_beacons.size():
+			incline_skip_beacons[si].visible = running
+	# Ore bin heaps (0..4) & Fuel Hulk drums + still steam
+	for bi in ore_bin_heaps.size():
+		ore_bin_heaps[bi].visible = (bi < ore_bins)
+	if ore_bins_sign != null:
+		ore_bins_sign.text = "ORE BINS · %d/4%s" % [ore_bins, " (STILL ON)" if fuel_divert else ""]
+	for di in hulk_drums.size():
+		hulk_drums[di].visible = (di < fuel_hulk_drums)
+	if fuel_hulk_sign != null:
+		fuel_hulk_sign.text = "KILN FUEL HULK · %d DRUMS%s" % [fuel_hulk_drums, " · STILL LIVE" if fuel_divert else ""]
+	for ss in still_steam:
+		ss.visible = fuel_divert
+	if fuel_divert:
+		rise(still_steam, KilnLayout.FUEL_HULK_POS + Vector3(-1.8, 5.8, 0.0), clock * 0.9, 2.0)
+	# Physical Lost Feed-Pump Casting & live tow rope!
+	var cast_vis := casting_state in ["floating", "towed"]
+	if casting_node != null:
+		casting_node.visible = cast_vis
+		if cast_vis:
+			var sw := OceanSwell.sample(Vector2(casting_pos.x, casting_pos.z), clock)
+			casting_node.position = Vector3(casting_pos.x, 0.9 + float(sw["height"]) * 0.55, casting_pos.z)
+			if casting_state == "towed" and tow_anchor_pos != Vector3.ZERO:
+				var to_v := tow_anchor_pos - casting_node.position
+				if Vector2(to_v.x, to_v.z).length() > 0.5:
+					casting_node.rotation.y = atan2(-to_v.z, to_v.x)
+	if casting_sign != null:
+		casting_sign.visible = cast_vis
+		if cast_vis:
+			casting_sign.position = casting_node.position + Vector3(0.0, 4.4, 0.0)
+			casting_sign.text = "TOWING FEED-PUMP -> ADA'S QUAY [Shift Release]" if casting_state == "towed" else "LOST FEED-PUMP CASTING [Shift/F TOW]"
+	if installed_pump_node != null:
+		installed_pump_node.visible = running
+	if tow_rope_mesh != null:
+		var show_rope := (casting_state == "towed" and tow_anchor_pos != Vector3.ZERO and casting_node != null)
+		tow_rope_mesh.visible = show_rope
+		if show_rope:
+			var p0 := tow_anchor_pos + Vector3(0.0, 0.65, 0.0)
+			var p1 := casting_node.position + Vector3(0.0, 0.9, 0.0)
+			var dv := p1 - p0
+			var dlen := dv.length()
+			if dlen > 0.25:
+				tow_rope_mesh.position = p0.lerp(p1, 0.5)
+				tow_rope_mesh.scale = Vector3(1.0, dlen, 1.0)
+				var up_dir := dv / dlen
+				var side_v := up_dir.cross(Vector3.UP)
+				if side_v.length_squared() < 0.001:
+					side_v = Vector3.RIGHT
+				else:
+					side_v = side_v.normalized()
+				var fwd_v := side_v.cross(up_dir).normalized()
+				tow_rope_mesh.basis = Basis(side_v, up_dir, fwd_v)
+	shift_audio(clock, running, running, false)
 
 func sync_ferry(clock: float, running: bool, ferry_called: bool, prog: float) -> void:
 	ferry_vessel.visible = running

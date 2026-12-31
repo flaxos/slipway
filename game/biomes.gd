@@ -150,7 +150,7 @@ static func landmark_spec(id: String) -> Dictionary:
 
 ## Spatial blend weights across the 4 grand regions (matches GPU water & rock shaders!).
 static func weights(pos: Vector3) -> Dictionary:
-	var w_caldera := smoothstep(980.0, 2150.0, pos.x)
+	var w_caldera := smoothstep(820.0, 1260.0, pos.x)
 	var w_pirate := smoothstep(980.0, 2150.0, -pos.x)
 	var w_citadel := smoothstep(1900.0, 3300.0, -pos.z)
 	# Citadel dominates far north even if east/west offset; east/west compete in mid latitudes.

@@ -376,6 +376,7 @@ func _run_zero_cheat_replay() -> void:
 	for _i in 2: tap(KEY_F)
 	check(steer_walk(c + Vector3(-26.0, FirstLightBay.BEACH_Y, 78.0), 540, true, 1.8), "Walked to West Salvaged Iron Plate")
 	tap(KEY_F)
+	check(steer_walk(c + Vector3(-31.0, FirstLightBay.BEACH_Y, 72.0), 360, true, 1.8), "Walked around Collapsed Shack")
 	check(steer_walk(c + Vector3(-28.0, FirstLightBay.BEACH_Y, 64.0), 540, true, 1.8), "Walked to West Driftwood Timber Stack")
 	for _i in 3: tap(KEY_F)
 	check(int(scene.save.resources["driftwood"]) >= 30 and int(scene.save.resources["scrap"]) >= 16 and int(scene.save.resources["rope"]) >= 6,

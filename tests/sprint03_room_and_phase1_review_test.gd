@@ -164,6 +164,7 @@ func _salvage_core_piles() -> void:
 	for p_spec in [
 		[c + Vector3(-4.0, FirstLightBay.BEACH_Y, 58.2), 1],   # bay_dw_beach (6 dw; leaves 3 full charges = 18 finite units for cable hauling!)
 		[c + Vector3(-26.8, FirstLightBay.BEACH_Y, 63.5), 3],  # bay_dw_west (18 dw, 6 rope)
+		[c + Vector3(-17.5, FirstLightBay.BEACH_Y, 72.0), 0],  # clear around solid CollapsedShack
 		[c + Vector3(-25.4, FirstLightBay.BEACH_Y, 77.4), 2],  # bay_sc_west (8 sc, 2 br)
 		[c + Vector3(-10.0, FirstLightBay.BEACH_Y, 81.2), 3],  # bay_dw_south (18 dw)
 		[c + Vector3(13.5, FirstLightBay.BEACH_Y, 73.5), 2],   # bay_sc_east (8 sc)
@@ -483,6 +484,12 @@ func _run_block3_society_edges_and_commuter() -> void:
 	scene.visitors.cycle_resident_job(0, scene.save, scene.bay_builder)
 
 	# 3C. Serve 2 consecutive shifts -> Commuter Nora offered -> Defer -> Keep Route -> Accept -> Frame-0 Cold Reload -> Next Shift!
+	# If B3B's shift jump landed inside the 490..585s coastal squall, advance to the next calm reef shift so Coral Atoll's finite circuit resumes cleanly!
+	if bool((scene.save.reef_circuit as Dictionary).get("missed_delivery", false)) or int((scene.save.reef_circuit as Dictionary).get("atoll_baskets", 0)) < 2:
+		scene.clock = maxf(scene.clock, float((scene.save.reef_circuit as Dictionary).get("last_reef_clock", 0.0)) + BayVisitors.SHIFT_SECONDS + 2.0)
+		if SkyClock.squall_level(scene.clock) > 0.15:
+			scene.clock += 100.0
+		step()
 	for _f in 2:
 		if scene.visitors.fish_seller_state != "docked":
 			scene.clock = maxf(scene.clock, float(scene.save.fish_seller_next_clock) + 1.0)
@@ -519,8 +526,10 @@ func _run_block3_society_edges_and_commuter() -> void:
 		"B3C: Cold reload preserved 4 residents & 4 crew avatars immediately on frame 0 (ZERO duplicates)")
 	check(scene.visitors.resident_ids_unique(scene.save) and scene.bay._cottage_awning_node.visible,
 		"B3C: Non-duplication invariant & lit awnings intact on cold reload")
-	# Next fish seller return -> settled household scales reef supply 2 -> 3!
-	scene.clock = maxf(scene.clock, float(scene.save.fish_seller_next_clock) + 2.0)
+	# Next calm reef shift return -> settled household scales finite Atoll reef supply 2 -> 3!
+	scene.clock = maxf(scene.clock, maxf(float(scene.save.fish_seller_next_clock) + 2.0, float((scene.save.reef_circuit as Dictionary).get("last_reef_clock", 0.0)) + BayVisitors.SHIFT_SECONDS + 2.0))
+	if SkyClock.squall_level(scene.clock) > 0.15:
+		scene.clock += 100.0
 	for _w in 720:
 		step()
 		if scene.visitors.fish_seller_state == "docked":
@@ -652,15 +661,21 @@ func _run_block5_phase1_review_and_ignore_comparison() -> void:
 	var wall_t0 := Time.get_ticks_msec()
 	var sim_t0: float = scene.clock
 
-	# 1. Start on untouched wharf -> salvage -> build Workbench + Fuel Dock -> craft -> hire Maren
+	# 1. Start on untouched wharf -> enable Peaceful Harbour via [F1] Settings (SPRINTS.md peaceful progression proof) -> salvage -> build Workbench + Fuel Dock -> craft -> hire Maren
 	check(scene.save.tier == "derelict_cove" and scene.bay_builder.placed.is_empty() and scene.save.scrip == 0,
 		"Phase I: Started on untouched First Light Wharf (0 pieces, 0 scrip)")
+	tap(KEY_F1)
+	scene.settings_panel.peaceful_button.emit_signal("pressed")
+	tap(KEY_F1)
+	check(scene.save.peaceful_harbour, "Phase I: Enabled Peaceful Harbour via [F1] Settings")
 	_salvage_core_piles()
 	_build_starter_wharf_and_hire_maren()
 
 	# 2. Build Bunkhouse + Lantern Tavern -> lived-in Tier 2 Seaplane Wharf + hire Tomas!
 	check(place_piece_at(c + Vector3(-18.0, FirstLightBay.BEACH_Y, 63.0), c + Vector3(-18.0, FirstLightBay.BEACH_Y, 68.0), "crew_bunkhouse"),
 		"Phase I: Built Crew Bunkhouse")
+	steer_walk(c + Vector3(-16.0, FirstLightBay.BEACH_Y, 59.5), 240, true, 1.2)
+	steer_walk(c + Vector3(16.0, FirstLightBay.BEACH_Y, 59.5), 420, true, 1.2)
 	check(place_piece_at(c + Vector3(16.0, FirstLightBay.BEACH_Y, 67.5), c + Vector3(16.0, FirstLightBay.BEACH_Y, 73.0), "tavern_hall"),
 		"Phase I: Built Slipway Lantern Tavern")
 	check(scene.save.tier == "seaplane_wharf", "Phase I: Reached Tier 2 Seaplane Wharf via normal controls")
@@ -694,7 +709,8 @@ func _run_block5_phase1_review_and_ignore_comparison() -> void:
 	check(scene.mode == "boat", "Phase I: Boarded Harbour Skiff")
 	sail_skiff_to(c + Vector3(-12.0, 0.0, -13.0), 1200, 9.0, false)
 	sail_skiff_to(Vector3(-140.0, 0.0, 260.0), 3200, 18.0, true)
-	sail_skiff_to(Vector3(-5.0, 0.0, 12.0), 3200, 6.0, true)
+	sail_skiff_to(Vector3(4.0, 0.0, 42.0), 3200, 12.0, true)
+	sail_skiff_to(Vector3(-2.5, 0.0, 12.0), 3200, 6.0, true)
 	tap(KEY_F)
 	check(scene.hub_open and scene.active_hub_id == "jacks", "Phase I: Docked at Barnacle Jack's Yard")
 	tap(KEY_2) # Sell fitting -> repairs Jack's washer!
@@ -703,6 +719,7 @@ func _run_block5_phase1_review_and_ignore_comparison() -> void:
 	tap(KEY_ESCAPE)
 	check(bool((scene.save.hub_states.get("jacks", {}) as Dictionary).get("washer_repaired", false)) and "warehouse_depot" in scene.save.unlocked_blueprints,
 		"Phase I: Repaired Jack's timber washer & bought Warehouse Depot plans")
+	sail_skiff_to(Vector3(4.0, 0.0, 42.0), 3200, 12.0, true)
 	sail_skiff_to(Vector3(-140.0, 0.0, 260.0), 3200, 22.0, true)
 	sail_skiff_to(c + Vector3(-12.0, 0.0, -13.0), 3200, 12.0, true)
 	sail_skiff_to(FirstLightBay.SKIFF_MOORING, 1400, 7.5, false)
@@ -740,9 +757,12 @@ func _run_block5_phase1_review_and_ignore_comparison() -> void:
 		step()
 		if not rigged_for_rain and bool(scene.sky_clock.forecast_at(scene.clock)["forecast_soon"]) and fposmod(scene.clock, SkyClock.WEATHER_SECONDS) >= 445.0:
 			rigged_for_rain = true
-			# React naturally to the amber rain warning pennant: string untouched bay_dw_east -> Workbench under Covered Pier!
-			steer_walk(c + Vector3(34.5, FirstLightBay.BEACH_Y, 71.5), 600, true, 1.8); tap(KEY_R)
-			steer_walk(c + Vector3(-10.0, FirstLightBay.BEACH_Y, 61.5), 720, true, 1.8); tap(KEY_R)
+			# React naturally to the amber rain warning pennant: walk clear along the shoreline promenade to bay_dw_east -> Workbench!
+			steer_walk(c + Vector3(24.0, FirstLightBay.BEACH_Y, 60.5), 420, true, 1.6)
+			steer_walk(c + Vector3(34.5, FirstLightBay.BEACH_Y, 71.5), 480, true, 1.8); tap(KEY_R)
+			steer_walk(c + Vector3(24.0, FirstLightBay.BEACH_Y, 60.5), 420, true, 1.6)
+			steer_walk(c + Vector3(0.0, FirstLightBay.BEACH_Y, 59.5), 420, true, 1.6)
+			steer_walk(c + Vector3(-10.0, FirstLightBay.BEACH_Y, 60.5), 420, true, 1.8); tap(KEY_R)
 			steer_walk(c + Vector3(0.0, FirstLightBay.BEACH_Y, 56.5), 360, true, 0.9)
 			steer_walk(c + Vector3(0.0, FirstLightBay.DECK_Y, 47.0), 360, true, 1.0)
 			face_toward(c + Vector3(2.2, FirstLightBay.DECK_Y + 1.4, 38.0))

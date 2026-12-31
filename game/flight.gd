@@ -177,10 +177,26 @@ func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, p
 		pos += motion
 	else:
 		var normal: Vector3 = hit["normal"]
-		pos += motion * float(hit["fraction"])
-		impact_speed = maxf(0.25, -normal.dot(velocity))
+		var frac := float(hit["fraction"])
+		pos += motion * frac
+		# On wet shoreline grounding (sloped beach/shoal), horizontalize the contact normal so
+		# head-on beaching arrests forward speed cleanly instead of ski-jumping upward off the sand!
+		var beach_grounding := wet and pos.y <= 1.65 and normal.y > 0.45
+		var eff_normal := normal
+		if beach_grounding:
+			var h_n := Vector3(normal.x, 0.0, normal.z)
+			if h_n.length_squared() > 0.0004:
+				eff_normal = h_n.normalized()
+			else:
+				var h_v := Vector3(velocity.x, 0.0, velocity.z)
+				eff_normal = -h_v.normalized() if h_v.length_squared() > 0.0004 else Vector3.FORWARD
+		if frac <= 0.001:
+			var push := Vector3(eff_normal.x, 0.0 if wet else eff_normal.y, eff_normal.z)
+			if push.length_squared() > 0.0001:
+				pos += push.normalized() * 0.06
+		impact_speed = maxf(0.25, -eff_normal.dot(velocity))
 		hard_strike = impact_speed >= 16.0
-		var slide := velocity.slide(normal)
+		var slide := velocity.slide(eff_normal)
 		var lateral := Vector2(slide.x, slide.z)
 		if hard_strike:
 			throttle = 0.0
@@ -188,6 +204,13 @@ func move_through_world(velocity: Vector3, dt: float, query_contact: Callable, p
 			roll = 0.0
 			speed = 0.0
 			vs = 0.0
+		elif beach_grounding:
+			speed = minf(speed, lateral.length() * 0.45)
+			vs = minf(vs, 0.0)
+			if speed > 1.2:
+				yaw = atan2(lateral.x, -lateral.y)
+			else:
+				yaw = previous_yaw
 		else:
 			speed = minf(speed, lateral.length() * 0.76)
 			vs = clampf(slide.y, -6.0, 6.0)

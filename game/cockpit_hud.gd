@@ -730,8 +730,9 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	var total := int(summary.get("total", 0))
 	var cranes_held := int(summary.get("cranes_held", 0))
 	var exposed_rain := int(summary.get("exposed_rain", 0))
+	var hand_crank := int(summary.get("hand_crank", 0))
 	var prev: Dictionary = summary.get("preview", {})
-	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and prev.is_empty() and crew_warns.is_empty():
+	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and prev.is_empty() and crew_warns.is_empty():
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -756,7 +757,7 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		]
 		logistics_badge.add_theme_color_override("font_color", Color("#5ce8d4") if ok_p else Color("#ff7566"))
 		return
-	if (idle > 0 or cranes_held > 0 or exposed_rain > 0) and not warn.is_empty():
+	if (idle > 0 or cranes_held > 0 or exposed_rain > 0 or hand_crank > 0) and not warn.is_empty():
 		logistics_badge.text = "⚠ %s" % warn
 		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	elif damaged > 0:

@@ -16,6 +16,8 @@ var lagoon
 var blocks: Dictionary = {}
 var traffic: Array[Node3D] = []
 var cottage_count := 0
+var silk_exchange_sign: Label3D
+var silk_demand_banner: MeshInstance3D
 
 func _ready() -> void:
 	lagoon = get_parent()
@@ -39,6 +41,7 @@ func _ready() -> void:
 		make_vessel(i)
 	make_sky_banks()
 	bake_blocks()
+	_build_silk_exchange()
 	update_traffic(0.0)
 
 func mark_block(at: Vector3, size: Vector3) -> void:
@@ -326,3 +329,25 @@ func make_sky_banks() -> void:
 func sign_at(at: Vector3, label: String) -> void:
 	var sign: Label3D = lagoon.place_sign(at, label)
 	sign.pixel_size = 0.056
+
+func _build_silk_exchange() -> void:
+	# Sprint 06 · Live Bellwater Silk Exchange awning & demand indicator visible from the water runway!
+	var ex_root := Node3D.new()
+	ex_root.name = "BellwaterSilkExchange"
+	ex_root.position = Vector3(-378.0, 2.2, -2350.0)
+	add_child(ex_root)
+	lagoon.box(ex_root, Vector3(9.0, 0.35, 14.0), Vector3(0.0, 4.4, 0.0), Color("#d99c42"))
+	silk_demand_banner = lagoon.box(ex_root, Vector3(0.35, 2.4, 11.5), Vector3(4.5, 5.8, 0.0), Palette.LANTERN, true)
+	silk_exchange_sign = lagoon.place_sign(Vector3(-362.0, 14.2, -2325.0), "BELLWATER SILK EXCHANGE\nHIGH DEMAND · 55s")
+	silk_exchange_sign.font_size = 36
+	silk_exchange_sign.pixel_size = 0.032
+	silk_exchange_sign.outline_size = 8
+	silk_exchange_sign.outline_modulate = Color("#12191c")
+	silk_exchange_sign.modulate = Color("#ffe599")
+
+func sync_bellwater_state(open_orders: int, quote_price: int, high_demand: bool) -> void:
+	if silk_demand_banner != null:
+		silk_demand_banner.visible = high_demand and open_orders > 0
+	if silk_exchange_sign != null:
+		var hd_txt := "HIGH DEMAND" if (high_demand and open_orders > 0) else "SILK EXCHANGE"
+		silk_exchange_sign.text = "BELLWATER SILK EXCHANGE\n%s · %ds (%d ORDERS)" % [hd_txt, quote_price, open_orders]

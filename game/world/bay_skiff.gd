@@ -24,6 +24,7 @@ var pitch := 0.0
 var seated := false
 var cargo_count := 0
 var has_regional_cargo := false
+var last_contact_speed := 0.0
 
 var seat_anchor: Node3D
 var _hull_root: Node3D
@@ -288,15 +289,26 @@ func tick(dt: float, power: float, turn: float, surge: bool, stop_motion: Callab
 	var steer_dir := -1.0 if speed < -0.6 else 1.0
 	yaw = wrapf(yaw + turn * TURN_RATE * steer_auth * steer_dir * dt, -PI, PI)
 
+	last_contact_speed = 0.0
 	var fwd := Vector3(sin(yaw), 0.0, -cos(yaw))
-	var cand := pos + fwd * speed * dt
+	var motion := fwd * speed * dt
+	var cand := pos + motion
 	if stop_motion.is_valid():
-		var hit: Dictionary = stop_motion.call(cand, Vector3(fwd.x * speed, 0.0, fwd.z * speed), 2.1, -0.25)
+		var hit: Dictionary = stop_motion.call(pos, motion, yaw)
 		if bool(hit.get("hit", false)):
-			var push: Vector3 = hit.get("pos", cand)
+			var push: Vector3 = hit.get("pos", pos)
+			var n: Vector3 = hit.get("normal", Vector3.ZERO)
+			var hn := Vector3(n.x, 0.0, n.z)
+			var into := -(fwd * speed).dot(hn.normalized()) if hn.length_squared() > 0.0001 else absf(speed)
+			last_contact_speed = maxf(0.0, into)
 			pos.x = push.x
 			pos.z = push.z
-			speed *= 0.25
+			# Keep glancing tangential velocity smoothly along curved shores/docks while arresting head-on beaching
+			var v_tan := sqrt(maxf(0.0, speed * speed - into * into))
+			var sign_s := 1.0 if speed >= 0.0 else -1.0
+			speed = sign_s * minf(absf(speed), v_tan) * exp(-dt * 2.2)
+			if absf(speed) < 0.25:
+				speed = 0.0
 		else:
 			pos.x = cand.x
 			pos.z = cand.z
@@ -350,7 +362,7 @@ func sync_parcel_manifest(items: Dictionary, mark: String) -> void:
 		return
 	var has_timber := int(items.get("driftwood", 0)) > 0 or int(items.get("planks", 0)) > 0
 	var has_rope := int(items.get("rope", 0)) > 0
-	var has_crate := cargo_count > 0 or int(items.get("fittings", 0)) > 0 or int(items.get("scrap", 0)) > 0 or int(items.get("brass", 0)) > 0 or int(items.get("caldera_silk", 0)) > 0 or int(items.get("volcanic_ore", 0)) > 0 or (items.is_empty() and has_regional_cargo)
+	var has_crate := cargo_count > 0 or int(items.get("fittings", 0)) > 0 or int(items.get("scrap", 0)) > 0 or int(items.get("brass", 0)) > 0 or int(items.get("caldera_silk", 0)) > 0 or int(items.get("volcanic_ore", 0)) > 0 or int(items.get("fuel_drums", 0)) > 0 or int(items.get("fish_baskets", 0)) > 0 or (items.is_empty() and has_regional_cargo)
 	if _parcel_box_vis != null:
 		_parcel_box_vis.visible = has_crate or (not has_timber and not has_rope and has_regional_cargo)
 		_parcel_box_vis.position = Vector3(-0.18, 0.0, 0.0) if (has_rope and has_crate) else Vector3.ZERO
@@ -364,10 +376,10 @@ func sync_parcel_manifest(items: Dictionary, mark: String) -> void:
 			_parcel_tag_lbl.text = "WRECK SALVAGE x%d" % cargo_count if cargo_count > 0 else ""
 		else:
 			var parts: Array[String] = []
-			for k in ["fittings", "rope", "driftwood", "planks", "caldera_silk", "volcanic_ore", "brass", "scrap"]:
+			for k in ["fittings", "rope", "driftwood", "planks", "caldera_silk", "volcanic_ore", "brass", "scrap", "fuel_drums", "fish_baskets"]:
 				var q := int(items.get(k, 0))
 				if q > 0:
-					var nm := "Fitting" if (q == 1 and k == "fittings") else ("Plank" if (q == 1 and k == "planks") else str(k).replace("_", " ").capitalize())
+					var nm := "Fitting" if (q == 1 and k == "fittings") else ("Plank" if (q == 1 and k == "planks") else ("Fuel Drum" if (q == 1 and k == "fuel_drums") else ("Fuel Drums" if k == "fuel_drums" else ("Fish Basket" if (q == 1 and k == "fish_baskets") else ("Fish Baskets" if k == "fish_baskets" else str(k).replace("_", " ").capitalize())))))
 					parts.append("%d %s" % [q, nm])
 			var hdr := "[%s]\n" % mark if not mark.is_empty() else ""
 			_parcel_tag_lbl.text = "%s%s" % [hdr, " + ".join(parts)]

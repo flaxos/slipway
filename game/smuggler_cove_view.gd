@@ -266,7 +266,7 @@ func _solid_cliff_box(sz: Vector3, pos: Vector3, rot := Vector3.ZERO) -> MeshIns
 	var mi := _b(self, sz, pos, _cel_cliff_mat, rot)
 	var shape := BoxShape3D.new()
 	shape.size = sz * 0.94
-	var body := Shore.solid(self, shape, pos, 0.0)
+	var body := Shore.solid(self, shape, pos, Shore.TERRAIN)
 	body.rotation = rot
 	return mi
 
@@ -584,6 +584,9 @@ func _build_blast_doors_and_subterranean_cave_airbase() -> void:
 		var sd: float = float(side_d)
 		var dock_x: float = cx + sd * 23.0
 		_b(cave_root, Vector3(12.0, 0.42, 198.0), Vector3(dock_x, 0.96, portal_z + 102.0), _wood_dark)
+		var d_sh := BoxShape3D.new()
+		d_sh.size = Vector3(12.0, 1.4, 198.0)
+		Shore.solid(cave_root, d_sh, Vector3(dock_x, 0.28, portal_z + 102.0))
 		for pl_k in 44:
 			var plz: float = portal_z + 6.0 + float(pl_k) * 4.4
 			_b(cave_root, Vector3(11.9, 0.09, 3.6), Vector3(dock_x, 1.18, plz), _wood_plank if pl_k % 2 == 0 else _wood_dark)
@@ -594,6 +597,9 @@ func _build_blast_doors_and_subterranean_cave_airbase() -> void:
 			_torus(cave_root, 0.28, 0.54, Vector3(edge_x - sd * 0.12, 0.65, b_z), tire_mat, Vector3(0, 0, PI * 0.5))
 		_c(cave_root, 0.36, 0.36, 188.0, Vector3(cx + sd * 27.2, 4.8, portal_z + 100.0), _rust_gantry, 10, Vector3(PI * 0.5, 0, 0))
 	_b(cave_root, Vector3(58.0, 0.46, 26.0), Vector3(cx, 0.98, portal_z + 188.0), _wood_plank)
+	var rear_d_sh := BoxShape3D.new()
+	rear_d_sh.size = Vector3(58.0, 1.4, 26.0)
+	Shore.solid(cave_root, rear_d_sh, Vector3(cx, 0.28, portal_z + 188.0))
 
 	for gc_i in 3:
 		var gz: float = portal_z + 44.0 + float(gc_i) * 42.0

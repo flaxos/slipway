@@ -54,7 +54,9 @@ Always use an isolated user-data folder so your real bay save is never touched:
              deep_logistics_economy_test deep_crew_navgraph_test deep_author_studio_test \
              deep_sandbox_wiring_test track_e1_fleet_hub_depth_test \
              track_e2_flagship_raid_stakes_test track_e3_sandbox_warship_craft_test \
-             sprint01_fitting_custody_test sprint02_hook_waits_test sprint03_room_and_phase1_review_test; do
+             sprint01_fitting_custody_test sprint02_hook_waits_test sprint03_room_and_phase1_review_test \
+             sprint04_cloth_from_wall_test sprint05_caldera_breathes_test \
+             sprint06_shared_crossing_and_phase2_review_test shore_traversal_and_clipping_test; do
       ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

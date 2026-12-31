@@ -16,6 +16,7 @@ const OceanSwell = preload("res://game/ocean_swell.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Slipway = preload("res://game/world/living_slipway.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
+const Contact = preload("res://game/shore_contact.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const METAL_NOR := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
@@ -389,6 +390,10 @@ void fragment() {
 		mi.scale = vsc
 		mi.rotation.y = float(idx) * 1.3
 		reef_root.add_child(mi)
+		var r_sh := CylinderShape3D.new()
+		r_sh.radius = maxf(vsc.x, vsc.z) * 0.85
+		r_sh.height = maxf(2.6, vsc.y * 1.35)
+		Contact.solid(reef_root, r_sh, Vector3(vp.x, vp.y + r_sh.height * 0.35, vp.z), Contact.TERRAIN)
 		if bool(vs["lava"]):
 			var lmat := _std(Color("#ff621f"), 0.28, 0.0, 3.6)
 			lava_veins.append(lmat)
@@ -414,6 +419,9 @@ void fragment() {
 		for pz in [-2.0, 2.0]:
 			_c(derrick_root, 0.21, 0.25, 4.5, Vector3(px, 1.15, pz), _wood_dark, 8)
 	_b(derrick_root, Vector3(4.8, 0.26, 4.8), Vector3(0, 2.22, 0), _wood_plank)
+	var der_sh := BoxShape3D.new()
+	der_sh.size = Vector3(4.8, 3.6, 4.8)
+	Contact.solid(derrick_root, der_sh, Vector3(0.0, 0.6, 0.0))
 	for dp in 7:
 		_b(derrick_root, Vector3(4.84, 0.08, 0.56), Vector3(0, 2.38, -2.1 + float(dp) * 0.70), _wood_plank if dp % 2 == 0 else _wood_dark)
 	for side in [-1.9, 1.9]:
@@ -562,6 +570,14 @@ func _build_living_floating_drydock() -> void:
 	# 17.2 x 20.4 m weathered timber pontoon raft with individual chunky relief planks, curb beams, blue oil drums & tire fenders!
 	_b(drydock_root, Vector3(17.2, 0.36, 20.4), Vector3(0.0, 0.88, 0.0), _wood_dark)
 	_b(drydock_root, Vector3(17.6, 0.32, 20.8), Vector3(0.0, 0.58, 0.0), _wood_dark)
+	# Static shore/boat/swim colliders for Floating Drydock raft & vertical copper boiler
+	var dd_sh := BoxShape3D.new()
+	dd_sh.size = Vector3(17.6, 1.8, 20.8)
+	Contact.solid(self, dd_sh, Vector3(-14.5, 0.24, 23.0))
+	var boil_sh := CylinderShape3D.new()
+	boil_sh.radius = 1.25
+	boil_sh.height = 4.5
+	Contact.solid(self, boil_sh, Vector3(-11.7, 3.35, 18.4))
 	for pl_i in 26:
 		var plz := -9.75 + float(pl_i) * 0.78
 		var p_h := 0.09 + float(pl_i % 3) * 0.015

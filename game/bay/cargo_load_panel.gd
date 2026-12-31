@@ -20,6 +20,7 @@ const PACK_ITEMS := [
 	{"id": "fittings", "key": "6", "label": "Brass Fittings"},
 	{"id": "caldera_silk", "key": "7", "label": "Caldera Silk"},
 	{"id": "volcanic_ore", "key": "8", "label": "Volcanic Ore"},
+	{"id": "fish_baskets", "key": "B", "label": "Fish Baskets"},
 ]
 
 var _title_lbl: Label
@@ -138,7 +139,7 @@ func sync_from(save, vehicle: String, craft_name: String, storage_cap: int) -> v
 		_manifest_lbl.text = "Aboard %s: EMPTY — pack export or barter goods below before casting off." % vname
 	else:
 		_manifest_lbl.text = "Aboard %s [%s]: %s" % [vname, mark if not mark.is_empty() else "SEALED PARCEL", manifest]
-	_storage_lbl.text = "Wharf Storage Cap: %d / commodity  ·  Home Stock: Wood %d · Planks %d · Rope %d · Fittings %d · Silk %d · Ore %d" % [
+	_storage_lbl.text = "Wharf Cap: %d  ·  Wood %d · Planks %d · Rope %d · Fittings %d · Silk %d · Ore %d · Fish %d" % [
 		storage_cap,
 		int(save.resources.get("driftwood", 0)),
 		int(save.resources.get("planks", 0)),
@@ -146,6 +147,7 @@ func sync_from(save, vehicle: String, craft_name: String, storage_cap: int) -> v
 		int(save.resources.get("fittings", 0)),
 		int(save.resources.get("caldera_silk", 0)),
 		int(save.resources.get("volcanic_ore", 0)),
+		int(save.fish_baskets),
 	]
 	var room := NeighbourHubs.VEHICLE_CARGO_CAP - units
 	var inbound_hid: String = save.vehicle_inbound_hub(vehicle)
@@ -154,7 +156,7 @@ func sync_from(save, vehicle: String, craft_name: String, storage_cap: int) -> v
 		var rid := str(spec["id"])
 		var btn: Button = _btns["pack:%s" % rid]
 		var ubtn: Button = _btns["unpack:%s" % rid]
-		var have := int(save.resources.get(rid, 0))
+		var have := int(save.fish_baskets) if rid == "fish_baskets" else int(save.resources.get(rid, 0))
 		var aboard_n := int(save.vehicle_items(vehicle).get(rid, 0))
 		var ok := have > 0 and can_pack_out
 		btn.text = "[%s] +1 %s  (Home %d · Aboard %d)" % [str(spec["key"]), str(spec["label"]), have, aboard_n]

@@ -92,6 +92,7 @@ func _ready() -> void:
 	_add_row(prov_row, "buy_fish_scrip", "[9] Buy Fish Basket (6 scrip)", true)
 	_add_row(prov_row, "barter_fish_wood", "[0] Barter Fish (2 Wood)", true)
 	_add_row(prov_row, "cook_meals", "[O] Cook Tavern Supper", true)
+	_add_row(prov_row, "barter_fuel_wood", "[P] Barter Fuel Drum (2 Wood)", true)
 
 	# Sprint 03 · Commuter Settlement Consent Box (only visible when commuter offer/route exists)
 	_commuter_box = VBoxContainer.new()
@@ -177,9 +178,10 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 	var shift_rem := maxi(0, ceili(float(save.shift_next_clock) - clk_now))
 	var fc_lbl := str(forecast.get("label", "Fair skies")) if not forecast.is_empty() else "Fair skies"
 	var hh_txt := " · Settled: %d" % (save.settled_households as Array).size() if not (save.settled_households as Array).is_empty() else ""
-	_society_lbl.text = "Shift #%d (%d:%02d left)  ·  Fish Baskets: %d  ·  Tavern Meals: %d  ·  Served Streak: %d%s  ·  Sky: %s" % [
+	_society_lbl.text = "Shift #%d (%d:%02d left)  ·  Fish: %d  ·  Meals: %d  ·  Fuel: %d drums (%d/12)  ·  Streak: %d%s  ·  Sky: %s" % [
 		int(save.shift_index), shift_rem / 60, shift_rem % 60,
-		int(save.fish_baskets), int(save.tavern_meals), int(save.served_shifts_streak), hh_txt, fc_lbl,
+		int(save.fish_baskets), int(save.tavern_meals), int(save.fuel_drums), int(save.capstan_charges),
+		int(save.served_shifts_streak), hh_txt, fc_lbl,
 	]
 
 	var live_trades: Array = visitors.active_trades(bay_builder)
@@ -224,6 +226,12 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 	if fish_docked:
 		b_scrip.text = "[9] Buy Fish (6s · %d left)" % int(save.fish_seller_stock)
 		b_wood.text = "[0] Barter Fish (2 Wood · %d left)" % int(save.fish_seller_stock)
+	elif bool((save.reef_circuit as Dictionary).get("missed_delivery", false)):
+		b_scrip.text = "[9] Fish Skiff HELD (Crosswind · Run Skiff to Atoll)"
+		b_wood.text = "[0] Fish Skiff HELD (Crosswind · Run Skiff to Atoll)"
+	elif int((save.reef_circuit as Dictionary).get("atoll_baskets", 0)) <= 0:
+		b_scrip.text = "[9] Atoll Reef Racks Empty (next catch on shift)"
+		b_wood.text = "[0] Atoll Reef Racks Empty (next catch on shift)"
 	else:
 		b_scrip.text = "[9] Fish Skiff away (~%ds)" % f_wait
 		b_wood.text = "[0] Fish Skiff away (~%ds)" % f_wait
@@ -235,6 +243,10 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 	var can_cook: bool = has_tav and int(save.fish_baskets) >= 1 and int(save.tavern_meals) <= 28
 	b_cook.text = "[O] Cook 4 Meals (1 Fish)" if has_tav else "[O] Build Tavern to Cook"
 	b_cook.add_theme_stylebox_override("normal", _plate_ok if can_cook else _plate_off)
+	var b_fuel: Button = _rows["barter_fuel_wood"]
+	var can_fuel: bool = (visitors.visitor_state == "docked") and int(save.resources.get("driftwood", 0)) >= BayVisitors.FUEL_BARTER_WOOD
+	b_fuel.text = "[P] Barter Fuel (2 Wood)" if visitors.visitor_state == "docked" else "[P] Wait for Trader"
+	b_fuel.add_theme_stylebox_override("normal", _plate_ok if can_fuel else _plate_off)
 
 	# Commuter settlement consent panel
 	var pc: Dictionary = save.pending_commuter

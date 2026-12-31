@@ -409,7 +409,7 @@ func _continue_trade_journey(scene) -> void:
 	var start: float = scene.clock
 	# Leave to the west of the T-head, then cross the shoals to Jack's pier.
 	_motor_to(scene, c + Vector3(-12, 0, -13))
-	_motor_to(scene, Vector3(-13, 0, 29))
+	_motor_to(scene, Vector3(-2.0, 0, 26))
 	_check("Trade at Barnacle Jack" in scene.cockpit_hud._last_pill_sig, "Dockside HUD offers the trade interaction")
 	_key(scene, KEY_F)
 	_check(scene.hub_open and scene.active_hub_id == "jacks", "F opens Barnacle Jack's dockside board from the skiff")
@@ -700,7 +700,7 @@ func _continue_sky_harbour(scene) -> void:
 	_key(scene, KEY_1)  # Load +2 Caldera Silk (free sample / cargo locker)
 	_check(scene.save.regional_loads == {"craft": "wrens"} and scene._regional_cargo_node.is_visible_in_tree(),
 		"Loaded +2 Caldera Silk onto Albatross and visible regional cargo bundle appeared")
-	var wrens_pay: int = scene.hubs.trade_payout("wrens", scene.clock)["payout"]
+	var wrens_pay: int = scene.hubs.trade_payout("wrens", scene.clock, scene.save)["payout"]
 	var scrip_before_wrens: int = scene.save.scrip
 	var inc_before_wrens: int = scene.save.trade_income
 	_key(scene, KEY_2)  # Sell 2 Planks for scrip
@@ -763,7 +763,7 @@ func _continue_sky_harbour(scene) -> void:
 	_taxi_to(resumed, Vector3(-1162.0, 0.9, -1362.0), 34.0, 5.2)
 	_key(resumed, KEY_F)
 	_check(resumed.hub_open and resumed.active_hub_id == "orlov", "F opens Port Orlov Citadel dockside board")
-	var orlov_pay: int = resumed.hubs.trade_payout("orlov", resumed.clock)["payout"]
+	var orlov_pay: int = resumed.hubs.trade_payout("orlov", resumed.clock, resumed.save)["payout"]
 	var scrip_pre_orlov: int = resumed.save.scrip
 	var inc_pre_orlov: int = resumed.save.trade_income
 	_key(resumed, KEY_2)  # Export 2 Caldera Silk (+48 or +65 boom scrip)
@@ -796,6 +796,7 @@ func _continue_sky_harbour(scene) -> void:
 	_takeoff_heading(resumed, -PI * 0.5, 118.0)  # Take off West cleanly out Kiln Caldera mouth
 	_fly_waypoint(resumed, c + Vector3(18.0, 112.0, -520.0), 80.0, 54.0, 4800)
 	await _land_on_runway(resumed, "first_light", 105.0)
+	_taxi_to(resumed, c + Vector3(24.0, 0.9, -12.0), 10.0, 4.0)
 	_taxi_to(resumed, c + Vector3(20.5, 0.9, 7.5), 5.0, 2.4)
 	_check(resumed.can_step_ashore(), "Albatross moored slowly enough alongside Wharf T-Head to step ashore")
 	_key(resumed, KEY_E)  # Step ashore BEFORE unloading to test Friction #2 on-foot unload!

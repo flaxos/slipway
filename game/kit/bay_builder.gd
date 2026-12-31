@@ -181,12 +181,34 @@ func _refresh_staged_node_visuals(root: Node3D, kit_id: String, delivered: Dicti
 			lbl.text = "SITE: %s (%d/%d)\nNeeds: %s" % [str(piece.display_name), total_deliv, total_cost, ", ".join(needs)]
 			lbl.modulate = Color("#ffd57a")
 
+func _attach_piece_collider(vis: Node3D, kit_id: String) -> void:
+	var piece := KitCatalog.get_piece(kit_id)
+	if piece == null or vis == null:
+		return
+	var fp: Vector3 = piece.footprint
+	if fp.x <= 0.1 or fp.z <= 0.1:
+		return
+	# Sub-deck hull/foundation collider: stops Skiff, Seaplane, and Swimmers cleanly at deck edges
+	# while staying 0.45 m below the on-foot torso capsule (floor_y + 0.42) so walking on decks never snags!
+	var sh := BoxShape3D.new()
+	if piece.has_tag("bridge"):
+		sh.size = Vector3(maxf(0.8, fp.x - 0.12), 0.36, maxf(0.8, fp.z - 0.12))
+		Contact.solid(vis, sh, Vector3(0.0, -0.22, 0.0))
+	elif piece.walkable_half == Vector2.ZERO:
+		# Non-walkable vertical posts/pylons block both boats and walkers cleanly
+		sh.size = Vector3(maxf(0.6, fp.x * 0.72), maxf(1.8, fp.y), maxf(0.6, fp.z * 0.72))
+		Contact.solid(vis, sh, Vector3(0.0, sh.size.y * 0.5 - 0.85, 0.0))
+	else:
+		sh.size = Vector3(maxf(0.8, fp.x - 0.10), 1.85, maxf(0.8, fp.z - 0.10))
+		Contact.solid(vis, sh, Vector3(0.0, -0.96, 0.0))
+
 func _spawn_entry(pid: String, kit_id: String, wpos: Vector3, wyaw: float, hp: int, state := "complete", delivered := {}, assembly_progress := 1.0) -> Dictionary:
 	var vis: Node3D
 	if state == "staged":
 		vis = _build_staged_node(kit_id, delivered, assembly_progress)
 	else:
 		vis = KitVisuals.build_piece_node(kit_id, false)
+		_attach_piece_collider(vis, kit_id)
 	vis.position = wpos
 	vis.rotation.y = -wyaw
 	add_child(vis)
@@ -446,7 +468,9 @@ func is_in_buildable_zone(pos: Vector3, bay_save = null) -> bool:
 
 ## Returns solid natural ground / plateau / wharf / outpost-pad elevation near `pos`, or -1000 if open water/air.
 func ground_support_y(pos: Vector3, bay_save = null) -> float:
-	var best := FirstLightBay.walkable_floor_near(pos, pos.y)
+	var best := FirstLightBay.walkable_floor_near(pos, pos.y, false)
+	if best < 0.35:
+		best = -1000.0
 	if _terrain_stamps != null and _terrain_stamps.has_method("walkable_floor_near"):
 		best = maxf(best, float(_terrain_stamps.call("walkable_floor_near", pos, pos.y)))
 	if _bay_outposts != null:
@@ -774,6 +798,7 @@ func assemble_site(pid: String, bay_save = null, amount := 1.0) -> Dictionary:
 		if old_n != null and is_instance_valid(old_n):
 			old_n.queue_free()
 		var vis := KitVisuals.build_piece_node(str(rec["kit_id"]), false)
+		_attach_piece_collider(vis, str(rec["kit_id"]))
 		vis.position = rec["pos"]
 		vis.rotation.y = -float(rec["yaw"])
 		add_child(vis)

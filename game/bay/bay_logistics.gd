@@ -18,6 +18,8 @@ const CRANE_SWING_RADIUS_M := 14.0 ## Slewing wharf crane reach from source/rela
 const CRANE_CYCLE_SECONDS := 2.4 ## Single slewing jib transfer cycle
 const COVERED_SHELTER_RADIUS_M := 10.5 ## Distance within which a completed Covered Pier shelters a davit/cable from rain!
 const RAIN_EXPOSED_SPEED_MULT := 0.68  ## Exposed crane/cable work slows down in rain; sheltered transfers stay at 1.0x!
+const CAPSTAN_CHARGES_PER_DRUM := 12   ## 1 sealed fuel drum powers 12 mechanical winch/crane transfers (Sprint 05)
+const HAND_CRANK_SPEED_MULT := 0.45    ## Hand-crank fallback speed when capstan boiler is out of fuel (never hard-locks!)
 const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay endpoints
 const MAX_OUTPOST_SPAN_M := 420.0 ## Long-span inter-island & cliff-top aerial cableways
 const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
@@ -532,6 +534,37 @@ func take_from_pad(site_eid: String) -> String:
 	sync_to_save()
 	return mat
 
+func _is_powered_kit(kit_id: String) -> bool:
+	return kit_id in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"]
+
+func _link_is_powered(l: Dictionary) -> bool:
+	var up_ep: Dictionary = endpoints.get(str(l.get("from_id", "")), {})
+	var dn_ep: Dictionary = endpoints.get(str(l.get("to_id", "")), {})
+	return _is_powered_kit(str(up_ep.get("kit_id", ""))) or _is_powered_kit(str(dn_ep.get("kit_id", "")))
+
+func _consume_capstan_token(save) -> bool:
+	## Sprint 05 · Reserve 1 powered transfer token at lift start (1 sealed drum = 12 powered transfers).
+	## Returns false if out of fuel, dropping cleanly to Hand-Crank Fallback (0.45x speed, never drops load).
+	if save == null:
+		return true
+	if int(save.capstan_charges) > 0:
+		save.capstan_charges = int(save.capstan_charges) - 1
+		return true
+	if int(save.fuel_drums) > 0:
+		save.fuel_drums = int(save.fuel_drums) - 1
+		save.capstan_charges = CAPSTAN_CHARGES_PER_DRUM - 1
+		return true
+	return false
+
+func _refund_capstan_token(save) -> void:
+	## Refund a reserved work token ONLY on a rollback before motion (progress <= 0.001).
+	if save == null:
+		return
+	save.capstan_charges = int(save.capstan_charges) + 1
+	if int(save.capstan_charges) > CAPSTAN_CHARGES_PER_DRUM:
+		save.capstan_charges = int(save.capstan_charges) - CAPSTAN_CHARGES_PER_DRUM
+		save.fuel_drums = mini(999, int(save.fuel_drums) + 1)
+
 func reclaim_piece_cargo(piece_id: String, save) -> Dictionary:
 	var reclaimed: Dictionary = {}
 	if save == null:
@@ -555,8 +588,11 @@ func reclaim_piece_cargo(piece_id: String, save) -> Dictionary:
 				delivered_total += 1
 				delivered_counts[rk2] = int(delivered_counts.get(rk2, 0)) + 1
 				reclaimed[rk2] = int(reclaimed.get(rk2, 0)) + 1
+				if bool(cs.get("powered_token", false)) and float(cs.get("swing_progress", 0.0)) <= 0.001:
+					_refund_capstan_token(save)
 				cs["suspended_load"] = ""
 				cs["swing_progress"] = 0.0
+				cs["powered_token"] = false
 				cs["status"] = "IDLE"
 	if not reclaimed.is_empty():
 		_sync_crane_and_pad_visuals()
@@ -592,8 +628,11 @@ func retrieve_suspended_load(crane_eid: String, save) -> Dictionary:
 	save.resources[rk] = mini(99999, int(save.resources[rk]) + 1)
 	delivered_total += 1
 	delivered_counts[rk] = int(delivered_counts.get(rk, 0)) + 1
+	if bool(cs.get("powered_token", false)) and float(cs.get("swing_progress", 0.0)) <= 0.001:
+		_refund_capstan_token(save)
 	cs["suspended_load"] = ""
 	cs["swing_progress"] = 0.0
+	cs["powered_token"] = false
 	cs["status"] = "IDLE"
 	_sync_crane_and_pad_visuals()
 	_sync_stockpile_visuals(save)
@@ -752,6 +791,7 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 					"source_eid": str(raw_cs.get("source_eid", "")),
 					"target_eid": str(raw_cs.get("target_eid", "")),
 					"swing_progress": sp_r,
+					"powered_token": bool(raw_cs.get("powered_token", false)) if not sl.is_empty() else false,
 					"status": ("PAD FULL · HOOK HELD" if sp_r >= 0.99 else "SWINGING") if not sl.is_empty() else "IDLE",
 				}
 				if not sl.is_empty():
@@ -773,6 +813,7 @@ func load_from_save(save, bay_node, bay_builder, bay_outposts = null) -> void:
 					"flow_forward": true,
 					"haul_res": "driftwood",
 					"carrying": cargo,
+					"powered_token": bool(raw_l.get("powered_token", false)) if not cargo.is_empty() else false,
 					"idle_reason": "",
 				})
 				if not cargo.is_empty():
@@ -795,6 +836,7 @@ func sync_to_save() -> void:
 			"to_id": str(l["to_id"]),
 			"progress": float(roundi(float(l.get("progress", 0.0)) * 1000.0)) / 1000.0,
 			"carrying": str(l.get("carrying", "")),
+			"powered_token": bool(l.get("powered_token", false)) if not str(l.get("carrying", "")).is_empty() else false,
 		})
 	_bay_save.rig_links = arr
 	var nb_out: Dictionary = {}
@@ -810,6 +852,7 @@ func sync_to_save() -> void:
 			"suspended_load": str(cs.get("suspended_load", "")),
 			"target_eid": str(cs.get("target_eid", "")),
 			"swing_progress": float(roundi(float(cs.get("swing_progress", 0.0)) * 1000.0)) / 1000.0,
+			"powered_token": bool(cs.get("powered_token", false)) if not str(cs.get("suspended_load", "")).is_empty() else false,
 		}
 	_bay_save.crane_states = cs_out
 
@@ -917,6 +960,7 @@ func add_link(id_a: String, id_b: String, save, free_author := false) -> Diction
 		"flow_forward": true,
 		"haul_res": "driftwood",
 		"carrying": "",
+		"powered_token": false,
 		"idle_reason": "",
 	}
 	links.append(link)
@@ -939,6 +983,8 @@ func unlink_nearest(world_pos: Vector3, reach: float, save, free_author := false
 			]
 			var carry_u := str(l.get("carrying", ""))
 			if not carry_u.is_empty():
+				if _link_is_powered(l) and bool(l.get("powered_token", false)) and float(l.get("progress", 0.0)) <= 0.001:
+					_refund_capstan_token(save)
 				if not free_author and save != null:
 					var rk_u := carry_u if save.resources.has(carry_u) else "driftwood"
 					save.resources[rk_u] = mini(99999, int(save.resources[rk_u]) + 1)
@@ -966,6 +1012,8 @@ func remove_links_for_piece(piece_id: String, save, free_author := false) -> int
 		if fid == target_p or tid == target_p or fid == target_s or tid == target_s:
 			var carry_r := str(l.get("carrying", ""))
 			if not carry_r.is_empty():
+				if _link_is_powered(l) and bool(l.get("powered_token", false)) and float(l.get("progress", 0.0)) <= 0.001:
+					_refund_capstan_token(save)
 				if not free_author and save != null:
 					var rk_r := carry_r if save.resources.has(carry_r) else "driftwood"
 					save.resources[rk_r] = mini(99999, int(save.resources[rk_r]) + 1)
@@ -1293,10 +1341,12 @@ func has_sheltered_active_transfer(builder) -> bool:
 	return false
 
 var _last_exposed_rain_cranes := 0
+var _last_hand_crank_cranes := 0
 
 func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, builder, rain_intensity := 0.0) -> int:
 	var held_count := 0
 	_last_exposed_rain_cranes = 0
+	_last_hand_crank_cranes = 0
 	var raining := rain_intensity > 0.25
 	for cid in crane_states:
 		if not endpoints.has(cid):
@@ -1364,11 +1414,13 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not pick_src.is_empty():
 				var sbuf2: Array = node_buffers[pick_src]
 				var mat := str(sbuf2.pop_front())
+				var tok_c := _consume_capstan_token(save)
 				cs["suspended_load"] = mat
 				cs["source_eid"] = pick_src
 				cs["target_eid"] = best_target
 				cs["swing_progress"] = 0.0
-				cs["status"] = "SWINGING"
+				cs["powered_token"] = tok_c
+				cs["status"] = "SWINGING" if tok_c else "HAND CRANK (NO FUEL)"
 		else:
 			var tid := str(cs.get("target_eid", ""))
 			if tid.is_empty() or not endpoints.has(tid):
@@ -1377,8 +1429,12 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 			if not tid.is_empty() and endpoints.has(tid):
 				var tp: Vector3 = endpoints[tid]["pos"]
 				var want_ang := atan2(tp.x - cpos.x, tp.z - cpos.z)
-				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m))
-				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m * rain_m) / CRANE_CYCLE_SECONDS
+				var is_pw_c := bool(cs.get("powered_token", false))
+				var cap_m := 1.0 if is_pw_c else HAND_CRANK_SPEED_MULT
+				if not is_pw_c:
+					_last_hand_crank_cranes += 1
+				cs["angle"] = lerp_angle(float(cs.get("angle", 0.0)), want_ang, minf(1.0, dt * 4.0 * staff_m * cap_m))
+				var next_sp := float(cs.get("swing_progress", 0.0)) + (dt * staff_m * dmg_m * rain_m * cap_m) / CRANE_CYCLE_SECONDS
 				if next_sp >= 1.0:
 					var tep: Dictionary = endpoints[tid]
 					var tr := str(tep.get("role", ""))
@@ -1388,6 +1444,7 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 							rain_transfer_events.append({"method": shelter_m, "mat": sl, "label": str(cep.get("label", "Crane"))})
 						cs["suspended_load"] = ""
 						cs["swing_progress"] = 0.0
+						cs["powered_token"] = false
 						cs["status"] = "DELIVERED"
 					elif tr == "site":
 						var res := _deliver_to_site_or_pad(sl, tid, tep, save, clock, builder)
@@ -1396,6 +1453,7 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 								rain_transfer_events.append({"method": shelter_m, "mat": sl, "label": str(cep.get("label", "Crane"))})
 							cs["suspended_load"] = ""
 							cs["swing_progress"] = 0.0
+							cs["powered_token"] = false
 							cs["status"] = "DELIVERED"
 						else:
 							cs["swing_progress"] = 1.0
@@ -1403,7 +1461,9 @@ func _step_cranes(dt: float, clock: float, save, stationed_map: Dictionary, buil
 							held_count += 1
 				else:
 					cs["swing_progress"] = next_sp
-					if raining and shelter_m.is_empty():
+					if not is_pw_c:
+						cs["status"] = "HAND CRANK (NO FUEL)"
+					elif raining and shelter_m.is_empty():
 						_last_exposed_rain_cranes += 1
 						cs["status"] = "SWINGING (WET 68%)"
 					else:
@@ -1431,9 +1491,9 @@ func _sync_crane_and_pad_visuals() -> void:
 		if cr != null and is_instance_valid(cr):
 			cr.visible = has_load
 		if lbl != null and is_instance_valid(lbl):
-			lbl.visible = has_load and (st.begins_with("PAD FULL") or st.begins_with("HOLDING"))
+			lbl.visible = has_load and (st.begins_with("PAD FULL") or st.begins_with("HOLDING") or st.begins_with("HAND CRANK"))
 			if lbl.visible:
-				lbl.text = "HOOK HELD: %s\n%s" % [sl.capitalize(), st]
+				lbl.text = "%s: %s" % [st, sl.capitalize()] if st.begins_with("HAND CRANK") else "HOOK HELD: %s\n%s" % [sl.capitalize(), st]
 	for seid in _pad_visuals:
 		var arr: Array = _pad_visuals[seid]
 		var buf_n := (node_buffers.get(seid, []) as Array).size()
@@ -1453,6 +1513,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	var starved_count := 0
 	var damaged_links := 0
 	var exposed_rain_links := 0
+	var hand_crank_links := 0
 	var first_idle_msg := ""
 
 	# 0. Public Tide-Catch Rack renewable wash-up cycle (deterministic & capped at TIDE_RACK_CAP = 6)
@@ -1548,26 +1609,48 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				if not rec_s.is_empty() and builder.site_accepts_resource(rec_s, peek_mat):
 					dn_can_accept = true
 
-			if carry.is_empty() and not up_buf.is_empty() and dn_can_accept:
-				carry = str(up_buf.pop_front())
-				l["carrying"] = carry
-				l["haul_res"] = carry
-				l["progress"] = 0.0
-
-			if not carry.is_empty():
+			var link_is_powered := _link_is_powered(l)
+			if carry.is_empty():
+				if not up_buf.is_empty() and dn_can_accept:
+					carry = str(up_buf.pop_front())
+					l["carrying"] = carry
+					l["haul_res"] = carry
+					l["progress"] = 0.0
+					var got_tok := _consume_capstan_token(save) if link_is_powered else false
+					l["powered_token"] = got_tok
+					hauling_now = true
+					if link_is_powered and not got_tok:
+						hand_crank_links += 1
+						l["status"] = "HAND CRANK (NO FUEL)"
+					else:
+						l["status"] = "HAULING"
+				elif not dn_is_depot and dn_buf.size() >= dn_cap:
+					l["status"] = "PAD FULL" if dn_is_site else "BUFFER FULL"
+					buffer_full_count += 1
+				else:
+					l["status"] = "STARVED"
+					starved_count += 1
+			else:
 				hauling_now = true
 				var up_hp: float = float(up_ep.get("hp_ratio", 1.0))
 				var dn_hp: float = float(dn_ep.get("hp_ratio", 1.0))
 				var is_dmg_slow: bool = (up_hp < 0.5 or dn_hp < 0.5)
 				var dmg_mult: float = 0.5 if is_dmg_slow else 1.0
+				var has_pw_tok := bool(l.get("powered_token", false))
+				var powered_boost := 1.0
+				if link_is_powered:
+					if has_pw_tok:
+						powered_boost = 1.35
+					else:
+						powered_boost = HAND_CRANK_SPEED_MULT
+						hand_crank_links += 1
 				if is_dmg_slow:
 					damaged_links += 1
 					l["status"] = "DAMAGED (50%)"
+				elif link_is_powered and not has_pw_tok:
+					l["status"] = "HAND CRANK (NO FUEL)"
 				else:
 					l["status"] = "HAULING"
-				var up_k := str(up_ep.get("kit_id", ""))
-				var dn_k := str(dn_ep.get("kit_id", ""))
-				var powered_boost := 1.35 if (up_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"] or dn_k in ["crane_davit", "cliff_cargo_lift", "brass_slip_winch"]) else 1.0
 				var staff_bonus := maxf(float(stationed_map.get(up_id, 0.0)), float(stationed_map.get(dn_id, 0.0)))
 				var up_sh := _endpoint_shelter_method(up_id, builder)
 				var dn_sh := _endpoint_shelter_method(dn_id, builder)
@@ -1588,6 +1671,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Depot"))})
 						l["carrying"] = ""
 						l["progress"] = 0.0
+						l["powered_token"] = false
 					elif dn_is_site:
 						var s_res := _deliver_to_site_or_pad(carry, dn_id, dn_ep, save, clock, builder)
 						if bool(s_res.get("ok", false)):
@@ -1595,6 +1679,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 								rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Site"))})
 							l["carrying"] = ""
 							l["progress"] = 0.0
+							l["powered_token"] = false
 						else:
 							l["progress"] = 0.99
 							l["status"] = "PAD FULL"
@@ -1606,19 +1691,13 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 							rain_transfer_events.append({"method": link_shelter, "mat": carry, "label": str(dn_ep.get("label", "Relay"))})
 						l["carrying"] = ""
 						l["progress"] = 0.0
+						l["powered_token"] = false
 					else:
 						l["progress"] = 0.99
 						l["status"] = "BUFFER FULL"
 						buffer_full_count += 1
 				else:
 					l["progress"] = next_p
-			else:
-				if not dn_is_depot and dn_buf.size() >= dn_cap:
-					l["status"] = "PAD FULL" if dn_is_site else "BUFFER FULL"
-					buffer_full_count += 1
-				else:
-					l["status"] = "STARVED"
-					starved_count += 1
 		else:
 			idle_count += 1
 			if first_idle_msg.is_empty():
@@ -1656,6 +1735,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!
 	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity)
 	exposed_rain_links += _last_exposed_rain_cranes
+	hand_crank_links += _last_hand_crank_cranes
 	_sync_crane_and_pad_visuals()
 	_sync_stockpile_visuals(save)
 
@@ -1701,6 +1781,8 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 		warn_parts.append("DAMAGED LINE (%d at 50%% speed — repair!)" % damaged_links)
 	if exposed_rain_links > 0:
 		warn_parts.append("WET LINE (%d exposed in rain · 68%% speed — cover pier or use cliff lift)" % exposed_rain_links)
+	if hand_crank_links > 0:
+		warn_parts.append("HAND CRANK (%d powered line/crane out of fuel · 45%% speed — barter fuel [T] or haul from Kiln Fuel Hulk)" % hand_crank_links)
 	var warn := " · ".join(warn_parts)
 	return {
 		"total": links.size(),
@@ -1708,6 +1790,9 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 		"idle": idle_count,
 		"damaged": damaged_links,
 		"exposed_rain": exposed_rain_links,
+		"hand_crank": hand_crank_links,
+		"fuel_drums": int(save.fuel_drums) if save != null else 0,
+		"capstan_charges": int(save.capstan_charges) if save != null else 0,
 		"rain_events": rain_transfer_events.duplicate(true),
 		"buffer_full": buffer_full_count,
 		"cranes_held": held_cranes,

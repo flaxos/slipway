@@ -25,6 +25,16 @@ const CAST := {
 		"skin": Color("#e8bfa0"),
 		"prop": "bandana",
 	},
+	"sora": {
+		"name": "Sora",
+		"role": "Master Weaver · Wren's High Loom",
+		"accent": Color("#f0b53e"),
+		"coat": Color("#9c3329"),
+		"hat": Color("#d49a38"),
+		"hair": Color("#2d2428"),
+		"skin": Color("#e6be9c"),
+		"prop": "bandana",
+	},
 	"iona": {
 		"name": "Iona Vale",
 		"role": "Chief Rigger · Sheltered Slip",
@@ -44,6 +54,16 @@ const CAST := {
 		"hair": Color("#2e2625"),
 		"skin": Color("#cf9a78"),
 		"prop": "visor",
+	},
+	"tessa": {
+		"name": "Tessa",
+		"role": "Harbormaster · Far Lantern Raft",
+		"accent": Color("#66c4b8"),
+		"coat": Color("#3b6e6c"),
+		"hat": Color("#c89342"),
+		"hair": Color("#4a3428"),
+		"skin": Color("#e0b692"),
+		"prop": "souwester",
 	},
 	"mara": {
 		"name": "Mara",

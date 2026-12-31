@@ -403,14 +403,18 @@ func repair_with_t1(save, bay_builder) -> Dictionary:
 			damaged += 1
 	if damaged == 0:
 		return {"ok": false, "reason": "All harbour structures are already at 100% HP"}
-	if int(save.resources.get("driftwood", 0)) < 1 or int(save.resources.get("scrap", 0)) < 1:
-		return {"ok": false, "reason": "Need 1 Driftwood + 1 Scrap (Tier-1 repair kit)"}
+	var fl_hs: Dictionary = save.hub_states.get("far_lantern", {})
+	var tender_aid := bool(fl_hs.get("second_pontoon", false)) or str(fl_hs.get("berth_priority", "")) == "tender"
+	var scrap_need := 0 if tender_aid else 1
+	if int(save.resources.get("driftwood", 0)) < 1 or int(save.resources.get("scrap", 0)) < scrap_need:
+		return {"ok": false, "reason": "Need 1 Driftwood (Repair Tender active)" if tender_aid else "Need 1 Driftwood + 1 Scrap (Tier-1 repair kit)"}
 	save.resources["driftwood"] = int(save.resources["driftwood"]) - 1
-	save.resources["scrap"] = int(save.resources["scrap"]) - 1
+	if scrap_need > 0:
+		save.resources["scrap"] = int(save.resources["scrap"]) - scrap_need
 	var count: int = bay_builder.repair_all(save)
 	sync_damage_visuals(bay_builder)
-	last_event_msg = "Mended %d damaged kit structure(s) to 100%% with Tier-1 materials!" % count
-	return {"ok": true, "repaired": count, "msg": last_event_msg}
+	last_event_msg = "Mended %d damaged kit structure(s) to 100%%%s!" % [count, " [Far Lantern Repair Tender discount: 1 Wood]" if tender_aid else " with Tier-1 materials"]
+	return {"ok": true, "repaired": count, "tender_aid": tender_aid, "msg": last_event_msg}
 
 func sync_damage_visuals(bay_builder) -> void:
 	if bay_builder == null:

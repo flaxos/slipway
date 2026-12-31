@@ -305,6 +305,15 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			# Rolling ribbed fuel drums & copper boiler chimney
 			_cyl(root, 0.32, 0.32, 0.85, Vector3(-1.1, 0.34, 1.15), roof, 10, Vector3(PI * 0.5, 0.35, 0))
 			_cyl(root, 0.32, 0.32, 0.85, Vector3(-0.1, 0.34, 1.35), copper, 10, Vector3(0, 0, PI * 0.5))
+			if not as_ghost:
+				var fuel_lbl := Label3D.new()
+				fuel_lbl.text = "STARTER FUEL RESERVE"
+				fuel_lbl.font_size = 24
+				fuel_lbl.pixel_size = 0.0065
+				fuel_lbl.modulate = Palette.BRASS_BRIGHT
+				fuel_lbl.position = Vector3(-0.6, 1.98, -0.7)
+				fuel_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				root.add_child(fuel_lbl)
 			_cyl(root, 0.09, 0.10, 2.8, Vector3(1.65, 1.4, 1.55), iron, 8)
 			_box(root, Vector3(0.34, 0.42, 0.34), Vector3(1.65, 2.88, 1.55), glow)
 
@@ -484,11 +493,14 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 	var sail := _mat("k_sail", Color("#b83226"), 0.86, 0.0, 0.0, -1)
 	var cream_sail := _mat("k_cream_sail", Color("#f2e5c6"), 0.88, 0.0, 0.0, -1)
 	var teal_hull := _mat("k_teal_hull", Color("#2d6964"), 0.72, 0.02, 0.0, -1)
+	var silk_gold := _mat("k_silk_gold", Color("#f0b84c"), 0.76, 0.0, 0.0, -1)
+	var plaster := _mat("k_plaster", Color("#e8dec8"), 0.86, 0.0, 0.0, -1)
 	return _build_hero_glb(glb_id, {
 		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "Iron": iron,
 		"Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
 		"Float": float_drum, "Coral": coral_glow, "CoralCrust": coral_crust,
 		"Sail": sail, "CreamSail": cream_sail, "TealHull": teal_hull,
+		"SilkGold": silk_gold, "Plaster": plaster,
 	})
 
 static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:

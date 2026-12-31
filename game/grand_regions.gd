@@ -7,6 +7,7 @@ extends "res://game/terrain/archipelago.gd"
 const Biomes = preload("res://game/biomes.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
+const Slipway = preload("res://game/world/living_slipway.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const SKY_HUBS := [
@@ -296,17 +297,13 @@ func _build_sunbreak_shoals() -> void:
 	var banner_red := _mat("banner_red", Color("#c94b38"), 0.86, 0.0, 0.0, true)
 	var banner_gold := _mat("banner_gold", Color("#e5b44c"), 0.86, 0.0, 0.0, true)
 
-	# Organic golden-yellow sandbar spit & green-topped coastal shoal west of Barnacle Jack's
-	# Clear of HOME (0,0.9,10), GANNET_SLIP (-11.5,0.9,-15.5) and north takeoff lane!
-	var beach_spit := SphereMesh.new()
-	beach_spit.radius = 1.0
-	beach_spit.height = 2.0
-	beach_spit.radial_segments = 28
-	beach_spit.rings = 14
-	_mesh_node(root, beach_spit, Vector3(-68.0, -3.5, 18.0), sand_mat, Vector3.ZERO, Vector3(54.0, 7.6, 44.0))
-	_mesh_node(root, beach_spit, Vector3(-52.0, -2.6, 28.0), sand_mat, Vector3.ZERO, Vector3(26.0, 4.4, 22.0))
-	_add_mesa(root, "SunbreakWestKnoll", Vector3(-78.0, -2.0, 24.0), 26.0, 22.0, 19.0, 0.4, 7101, -999.0, true)
-	_add_palm_cluster(root, Vector3(-62.0, 3.6, 14.0), 6, 7102)
+	# Organic golden-yellow sandbar spit & coastal beach west of Barnacle Jack's pontoons!
+	# Built from Slipway.sunbreak_west_beach_height() so visual sand, ConcavePolygonShape3D collider,
+	# and walkable/wading ground match to 0.00 m — zero sand poking through the floating wooden pontoons!
+	_build_sunbreak_west_beach(root, sand_mat)
+	_add_mesa(root, "SunbreakWestKnoll", Vector3(-78.0, -2.0, 24.0), 22.0, 19.0, 19.0, 0.4, 7101, -999.0, true)
+	var palm_y := maxf(1.5, Slipway.sunbreak_west_beach_height(-65.0, 15.0) - 0.15)
+	_add_palm_cluster(root, Vector3(-65.0, palm_y, 15.0), 6, 7102)
 	_add_windmill(root, Vector3(-76.0, 16.5, 23.0), 13.0, 6.2)
 
 	# Connected Wooden Pontoon Platform Homes & Rope Bridges extending west of Jack's dock!
@@ -318,28 +315,34 @@ func _build_sunbreak_shoals() -> void:
 	]
 	for idx in pontoons.size():
 		var spec: Dictionary = pontoons[idx]
+		var pp: Vector3 = spec["pos"]
 		var p_node := Node3D.new()
-		p_node.position = spec["pos"]
+		p_node.position = pp
 		root.add_child(p_node)
-		# Floating log-barge pontoon base + wooden cabin
+		# Floating log-barge pontoon base + wooden cabin + static shore/boat/swim colliders
 		_box(p_node, Vector3(11.6, 0.72, 10.6), Vector3(0, 0.0, 0), wood_deck)
 		_add_wooden_home(p_node, Vector3(0, 0.32, 0), float(spec["yaw"]), 1.0, str(spec["roof"]))
-		_sway_pontoons.append({"node": p_node, "base_y": float(spec["pos"].y), "phase": float(idx) * 1.65})
+		_solid_box(Vector3(11.6, 1.85, 10.6), Vector3(pp.x, 0.25, pp.z))
+		_solid_box(Vector3(6.4, 4.0, 5.8), Vector3(pp.x, 3.2, pp.z), Vector3(0.0, float(spec["yaw"]), 0.0))
+		_sway_pontoons.append({"node": p_node, "base_y": float(pp.y), "phase": float(idx) * 1.65})
 
-	# Rope bridges, plank gangways & hanging lantern pennant lines linking Jack's to the pontoon village!
+	# Rope bridges, plank gangways & hanging lantern pennant lines linking Jack's to the pontoon village & west beach!
 	var spans := [
-		[Vector3(-21.0, 1.1, 13.0), Vector3(-28.5, 1.1, 15.5)],
-		[Vector3(-38.0, 1.1, 12.0), Vector3(-43.0, 1.1, 9.0)],
-		[Vector3(-36.0, 1.1, 21.0), Vector3(-41.5, 1.1, 27.0)],
-		[Vector3(-48.0, 1.2, 11.0), Vector3(-54.0, 2.5, 15.0)],
+		[Vector3(-21.0, 1.15, 13.0), Vector3(-28.5, 1.15, 15.5)],
+		[Vector3(-38.0, 1.15, 12.0), Vector3(-43.0, 1.15, 9.0)],
+		[Vector3(-36.0, 1.15, 21.0), Vector3(-41.5, 1.15, 27.0)],
+		[Vector3(-48.0, 1.18, 11.0), Vector3(-56.5, 1.55, 16.5)],
 	]
 	for sp in spans:
 		var a: Vector3 = sp[0]
 		var b: Vector3 = sp[1]
 		var mid := (a + b) * 0.5
 		var seg := b - a
+		var flat_len := Vector2(seg.x, seg.z).length()
 		var yaw := atan2(seg.x, seg.z)
-		_box(root, Vector3(2.4, 0.24, seg.length() + 0.6), mid, wood_deck, Vector3(0, yaw, 0))
+		var pitch := -atan2(seg.y, maxf(flat_len, 0.1))
+		_box(root, Vector3(2.4, 0.24, seg.length() + 0.6), mid, wood_deck, Vector3(pitch, yaw, 0))
+		_solid_box(Vector3(2.4, 0.95, seg.length() + 0.4), mid + Vector3(0.0, -0.58, 0.0), Vector3(pitch, yaw, 0))
 		# Swaying hemp handrail ropes + overhead lantern string
 		var side := Vector3(cos(yaw), 0, -sin(yaw)) * 1.15
 		_rope_span(root, a + side + Vector3.UP * 1.2, b + side + Vector3.UP * 1.2, 0.35, 0.06, rope_mat, 5)
@@ -357,7 +360,17 @@ func _build_sunbreak_shoals() -> void:
 	sand_disc.bottom_radius = 126.0
 	sand_disc.height = 5.4
 	sand_disc.radial_segments = 28
-	_mesh_node(atoll, sand_disc, Vector3(0, 1.3, 0), sand_mat, Vector3.ZERO, Vector3(1.16, 1.0, 0.88))
+	var sand_disc_mi := _mesh_node(atoll, sand_disc, Vector3(0, 1.3, 0), sand_mat, Vector3.ZERO, Vector3(1.16, 1.0, 0.88))
+	var sb_col_pts := PackedVector3Array()
+	for si in 24:
+		var sa := TAU * float(si) / 24.0
+		sb_col_pts.append(Vector3(cos(sa) * 92.0 * 1.16, 4.0, sin(sa) * 92.0 * 0.88))
+		sb_col_pts.append(Vector3(cos(sa) * 116.0 * 1.16, -0.5, sin(sa) * 116.0 * 0.88))
+	var sb_sh := ConvexPolygonShape3D.new()
+	sb_sh.points = sb_col_pts
+	Contact.solid(atoll, sb_sh, Vector3.ZERO, Contact.TERRAIN)
+	_solid_box(Vector3(24.0, 2.0, 5.2), Biomes.SUNBREAK_SANDBAR + Vector3(-86.0, 0.3, -18.0))
+	var _unused_disc := sand_disc_mi
 	_add_mesa(atoll, "SunbreakSandbarCrest", Vector3(38.0, -2.0, 18.0), 46.0, 40.0, 54.0, 0.6, 7110, -999.0, true)
 	_add_palm_cluster(atoll, Vector3(-28.0, 3.8, -14.0), 8, 7111)
 	_add_palm_cluster(atoll, Vector3(12.0, 3.8, -42.0), 6, 7112)
@@ -381,6 +394,76 @@ func _build_sunbreak_shoals() -> void:
 	_add_crowd_walker(atoll, Vector3(-76.0, 1.1, -18.0), Vector3(-94.0, 1.1, -18.0), Color("#3c737c"), Color("#c99c4d"), 0.38, 1.5)
 	_add_crowd_walker(atoll, Vector3(-32.0, 3.8, -8.0), Vector3(-48.0, 3.8, 8.0), Color("#467a57"), Color("#4f3827"), 0.35, 2.7)
 
+func _build_sunbreak_west_beach(root: Node3D, sand_mat: Material) -> void:
+	var nx := 40
+	var nz := 36
+	var cx := Slipway.SUNBREAK_BEACH_CENTER.x
+	var cz := Slipway.SUNBREAK_BEACH_CENTER.y
+	var x0 := cx - 38.0
+	var x1 := cx + 38.0
+	var z0 := cz - 36.0
+	var z1 := cz + 36.0
+	var cols := nx + 1
+	var pts := PackedVector3Array()
+	var nrms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	pts.resize(cols * (nz + 1))
+	nrms.resize(cols * (nz + 1))
+	uvs.resize(cols * (nz + 1))
+	for iz in nz + 1:
+		var wz := lerpf(z0, z1, float(iz) / float(nz))
+		for ix in nx + 1:
+			var wx := lerpf(x0, x1, float(ix) / float(nx))
+			var idx := iz * cols + ix
+			pts[idx] = Vector3(wx, Slipway.sunbreak_west_beach_height(wx, wz), wz)
+			uvs[idx] = Vector2(wx * 0.08, wz * 0.08)
+	var eps := 0.45
+	for iz in nz + 1:
+		for ix in nx + 1:
+			var idx := iz * cols + ix
+			var p := pts[idx]
+			var hx := Slipway.sunbreak_west_beach_height(p.x + eps, p.z) - Slipway.sunbreak_west_beach_height(p.x - eps, p.z)
+			var hz := Slipway.sunbreak_west_beach_height(p.x, p.z + eps) - Slipway.sunbreak_west_beach_height(p.x, p.z - eps)
+			nrms[idx] = Vector3(-hx, 2.0 * eps, -hz).normalized()
+	var indices := PackedInt32Array()
+	for iz in nz:
+		for ix in nx:
+			var a := iz * cols + ix
+			var b := a + 1
+			var c := (iz + 1) * cols + ix
+			var d := c + 1
+			var max_y := maxf(maxf(pts[a].y, pts[b].y), maxf(pts[c].y, pts[d].y))
+			if max_y < -2.35:
+				continue
+			indices.append_array([a, b, c, b, d, c])
+	var col_faces := PackedVector3Array()
+	for iz in range(0, nz, 2):
+		for ix in range(0, nx, 2):
+			var a := iz * cols + ix
+			var b := a + 2
+			var c := (iz + 2) * cols + ix
+			var d := c + 2
+			var max_y := maxf(maxf(pts[a].y, pts[b].y), maxf(pts[c].y, pts[d].y))
+			if max_y >= -0.30:
+				col_faces.append_array([pts[a], pts[b], pts[c], pts[b], pts[d], pts[c]])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	arrays[Mesh.ARRAY_NORMAL] = nrms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi := MeshInstance3D.new()
+	mi.name = "SunbreakWestBeach"
+	mi.mesh = mesh
+	mi.material_override = sand_mat
+	root.add_child(mi)
+	var col_sh := ConcavePolygonShape3D.new()
+	col_sh.set_faces(col_faces)
+	col_sh.backface_collision = true
+	Contact.solid(mi, col_sh, Vector3.ZERO, Contact.TERRAIN)
+
 # ==============================================================================
 # 2) CALDERA HOT SPRINGS · Steaming Pools & Colossal SOLSTICE BALLOON SKY-HUB!
 # ==============================================================================
@@ -397,7 +480,7 @@ func _build_caldera_hot_springs() -> void:
 		["CalderaNorthEastPeak", Vector3(c.x + 410.0, -6.0, c.z - 420.0), 220.0, 210.0, 462.0, -0.35, 7202],
 		["CalderaEastBastion", Vector3(c.x + 580.0, -6.0, c.z + 90.0), 230.0, 240.0, 418.0, 0.45, 7203],
 		["CalderaSouthEastButtress", Vector3(c.x + 260.0, -6.0, c.z + 520.0), 210.0, 185.0, 385.0, -0.20, 7204],
-		["CalderaWestSentinel", Vector3(c.x - 620.0, -6.0, c.z - 280.0), 185.0, 165.0, 355.0, 0.60, 7205],
+		["CalderaWestSentinel", Vector3(c.x - 620.0, -6.0, c.z - 540.0), 185.0, 165.0, 355.0, 0.60, 7205],
 		["SulfurRimMesa", Vector3(Biomes.SULFUR_SPRING.x - 290.0, -6.0, Biomes.SULFUR_SPRING.z - 220.0), 175.0, 155.0, 330.0, 0.15, 7206],
 		["AmberRimMesa", Vector3(Biomes.AMBER_SPRING.x + 280.0, -6.0, Biomes.AMBER_SPRING.z + 240.0), 170.0, 160.0, 315.0, -0.45, 7207],
 	]

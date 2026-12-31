@@ -147,12 +147,12 @@ static func build_plateau(parent: Node3D, world_origin: Vector3, label: String, 
 	var top_y := local_pos.y + height
 	var w := half_xz.x * 2.0
 	var d := half_xz.y * 2.0
-	var rx := maxf(w, d) * 0.68
+	var rx := maxf(w, d) * 0.56
 	# Sculpted octagonal basalt cliff base + tapered terrace shoulder + bevelled meadow rim & bush clusters
-	_faceted_cylinder(n, rx * 0.92, rx * 1.12, height + 4.0, Vector3(0, height * 0.5 - 2.0, 0), rmat, 10, Vector3(0, 0.25, 0))
-	_faceted_cylinder(n, rx * 1.04, rx * 0.88, height * 0.42, Vector3(0, height * 0.72, 0), rmat, 10, Vector3(0, 0.65, 0))
-	var crown_shoulder := _faceted_cylinder(n, rx * 0.84, rx * 0.99, 1.4, Vector3(0, height - 0.68, 0), rmat, 12, Vector3(0, 0.25, 0))
-	crown_shoulder.scale = Vector3(w / (rx * 1.65), 1.0, d / (rx * 1.65))
+	_faceted_cylinder(n, rx * 0.94, rx * 1.08, height + 4.0, Vector3(0, height * 0.5 - 2.0, 0), rmat, 10, Vector3(0, 0.25, 0))
+	_faceted_cylinder(n, rx * 1.02, rx * 0.90, height * 0.42, Vector3(0, height * 0.72, 0), rmat, 10, Vector3(0, 0.65, 0))
+	var crown_shoulder := _faceted_cylinder(n, rx * 0.88, rx * 1.00, 1.4, Vector3(0, height - 0.68, 0), rmat, 12, Vector3(0, 0.25, 0))
+	crown_shoulder.scale = Vector3(w / (rx * 1.72), 1.0, d / (rx * 1.72))
 	add_rim_bushes(n, Vector3.ZERO, half_xz.x * 0.82, half_xz.y * 0.82, height - 0.05, moss_col, int(absf(local_pos.x * 13.0 + local_pos.z * 7.0)) + 17, 18)
 
 	var s := BoxShape3D.new()
@@ -237,7 +237,7 @@ static func build_sea_arch(parent: Node3D, label: String, local_pos: Vector3, sp
 		_faceted_cylinder(n, leg_w * 0.68, leg_w * 1.15, arch_height + 6.0, lp, rmat, 9, Vector3(0, sx * 0.4, -sx * 0.08))
 		_faceted_cylinder(n, leg_w * 0.52, leg_w * 0.85, arch_height * 0.65, Vector3(sx * (half_gap + leg_w * 0.45), arch_height * 0.32 - 2.0, 0.0), rmat, 8)
 		var lsh := BoxShape3D.new()
-		lsh.size = Vector3(leg_w, arch_height + 6.0, leg_d)
+		lsh.size = Vector3(leg_w * 1.45, arch_height + 6.0, leg_d * 1.25)
 		Contact.solid(n, lsh, lp, Contact.TERRAIN)
 
 	# Vaulted tapered arch crown with bevelled rock parapet & cliff bush clusters

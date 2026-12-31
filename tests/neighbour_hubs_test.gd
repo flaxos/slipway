@@ -125,9 +125,9 @@ func run() -> void:
 	tap(KEY_F)
 	tap(KEY_1)  # planks
 	tap(KEY_ESCAPE)
-	for _i in 6:
+	for _i in (scene.hubs.HUBS.size() + 1):
 		tap(KEY_N)
-	check(scene.hubs.compass_idx == 0, "N cycles cleanly through all 5 Neighbour Hubs back to First Light Bay")
+	check(scene.hubs.compass_idx == 0, "N cycles cleanly through all %d Neighbour Hubs back to First Light Bay" % scene.hubs.HUBS.size())
 
 	# 1. WREN'S GROTTO: Physically load 2 Planks at home, then Load Caldera Silk + Sell Planks (+26 scrip) + Unlock Hangar Slip!
 	check(scene.hubs.load_from_home(scene.save, "craft", {"planks": 2}, "wrens")["ok"], "Loaded 2 Planks into Albatross before Wren's run")

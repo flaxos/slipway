@@ -10,6 +10,7 @@ const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const Contact = preload("res://game/shore_contact.gd")
 
 const AVIATOR_GLB_PATH := "res://game/assets/aviator/aviator.glb"
 static var _aviator_tmpl: PackedScene = null
@@ -17,7 +18,7 @@ static var _aviator_checked := false
 
 const VISITOR_DOCK_POS := FirstLightBay.CENTER + Vector3(-16.5, 0.85, -4.0)
 const WHARF_HOME_ANCHOR := FirstLightBay.CENTER + Vector3(0.0, FirstLightBay.DECK_Y, 20.0)
-const FISH_SELLER_POS := FirstLightBay.CENTER + Vector3(11.5, 0.10, 52.6)
+const FISH_SELLER_POS := FirstLightBay.CENTER + Vector3(11.5, 0.12, 48.2)
 const FISH_STEPS_POS := FirstLightBay.CENTER + Vector3(11.5, FirstLightBay.BEACH_Y, 56.8)
 const VISITOR_BOARD_REACH_M := 8.5
 const SHIFT_SECONDS := 360.0
@@ -96,6 +97,7 @@ var fish_seller_state := "away"  ## "away" | "approaching" | "docked" | "departi
 var fish_seller_progress := 0.0
 var fish_seller_pos := FISH_SELLER_POS + Vector3(45.0, 0.0, -55.0)
 var _fish_skiff_root: Node3D
+var _fish_skiff_body: StaticBody3D
 var _fish_skiff_label: Label3D
 var _cached_bed_survey: Dictionary = {"total_beds": 0, "accessible_beds": 0, "blocked_beds": 0, "blocked_names": [], "bunk_positions": []}
 
@@ -142,6 +144,9 @@ func _build_fish_seller_skiff() -> void:
 	_fish_skiff_label.position = Vector3(0.0, 2.85, 0.0)
 	_fish_skiff_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_fish_skiff_root.add_child(_fish_skiff_label)
+	var fsh := BoxShape3D.new()
+	fsh.size = Vector3(2.15, 1.4, 5.95)
+	_fish_skiff_body = Contact.solid(_fish_skiff_root, fsh, Vector3(0.0, 0.45, -0.18), 0)
 	if _npr != null:
 		_npr.convert_subtree(_fish_skiff_root)
 
@@ -435,7 +440,9 @@ func near_fish_seller(foot_pos: Vector3) -> bool:
 		return false
 	if absf(foot_pos.y - FirstLightBay.BEACH_Y) > 2.6:
 		return false
-	return Vector2(foot_pos.x - FISH_STEPS_POS.x, foot_pos.z - FISH_STEPS_POS.z).length() <= 6.8
+	var d_steps := Vector2(foot_pos.x - FISH_STEPS_POS.x, foot_pos.z - FISH_STEPS_POS.z).length()
+	var d_skiff := Vector2(foot_pos.x - FISH_SELLER_POS.x, foot_pos.z - FISH_SELLER_POS.z).length()
+	return d_steps <= 7.2 or d_skiff <= 7.5
 
 func buy_fish_basket(save, use_barter := false, clock := -1.0) -> Dictionary:
 	if save == null:
@@ -483,6 +490,28 @@ func cook_tavern_meals(save, bay_builder) -> Dictionary:
 		"ok": true,
 		"meals": MEALS_PER_BASKET,
 		"msg": "Tavern galley cooked 1 Fish Basket -> +%d hot shift meals (%d ready)!" % [MEALS_PER_BASKET, save.tavern_meals],
+	}
+
+const FUEL_BARTER_WOOD := 2
+
+func barter_fuel_drum(save) -> Dictionary:
+	## Sprint 05 · Mara barters replacement sealed capstan fuel drums for Driftwood (prevents fuel soft-lock!).
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if visitor_state != "docked":
+		return {"ok": false, "reason": "Wait for a trader to dock at your Fuel Dock to barter fuel drums."}
+	if int(save.fuel_drums) >= 999:
+		return {"ok": false, "reason": "Fuel drum rack full (999/999)"}
+	if int(save.resources.get("driftwood", 0)) < FUEL_BARTER_WOOD:
+		return {"ok": false, "reason": "Need %d Driftwood to barter 1 Sealed Fuel Drum with %s." % [FUEL_BARTER_WOOD, current_captain_name().get_slice(" (", 0)]}
+	save.resources["driftwood"] = int(save.resources["driftwood"]) - FUEL_BARTER_WOOD
+	save.fuel_drums = mini(999, int(save.fuel_drums) + 1)
+	return {
+		"ok": true,
+		"fuel_drums": int(save.fuel_drums),
+		"msg": "Bartered %d Driftwood with %s -> +1 Sealed Fuel Drum (%d drums, %d/12 capstan tokens)." % [
+			FUEL_BARTER_WOOD, current_captain_name(), int(save.fuel_drums), int(save.capstan_charges),
+		],
 	}
 
 func resolve_commuter_offer(choice: String, save, bay_builder, bay_node = null) -> Dictionary:
@@ -1038,16 +1067,27 @@ func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 		return
 	var harbour_active: bool = bay_builder != null and int(bay_builder.completed_count()) >= 1
 	var away_pos := FISH_SELLER_POS + Vector3(48.0, 0.0, -58.0)
+	var rc: Dictionary = save.reef_circuit
+	var reef_delayed := bool(rc.get("missed_delivery", false))
 	if fish_seller_state == "away":
-		if harbour_active and clock >= float(save.fish_seller_next_clock):
+		if harbour_active and clock >= float(save.fish_seller_next_clock) and not reef_delayed:
 			if int(save.fish_seller_stock) <= 0:
 				var extra_ord := mini(2, (save.settled_households as Array).size())
-				save.fish_seller_stock = mini(4, 2 + extra_ord)
-			fish_seller_state = "approaching"
-			fish_seller_progress = 0.0
-			fish_seller_pos = away_pos
-			if _fish_skiff_root != null:
-				_fish_skiff_root.visible = true
+				var fl_hs: Dictionary = save.hub_states.get("far_lantern", {})
+				if bool(fl_hs.get("second_pontoon", false)) or str(fl_hs.get("berth_priority", "unassigned")) == "ferry":
+					extra_ord = mini(2, extra_ord + 1)
+				var want := mini(4, 2 + extra_ord)
+				var atoll_avail := maxi(0, int(rc.get("atoll_baskets", 4)))
+				var drawn := mini(want, atoll_avail)
+				rc["atoll_baskets"] = maxi(0, atoll_avail - drawn)
+				save.reef_circuit = rc
+				save.fish_seller_stock = drawn
+			if int(save.fish_seller_stock) > 0:
+				fish_seller_state = "approaching"
+				fish_seller_progress = 0.0
+				fish_seller_pos = away_pos
+				if _fish_skiff_root != null:
+					_fish_skiff_root.visible = true
 	elif fish_seller_state == "approaching":
 		fish_seller_progress = minf(1.0, fish_seller_progress + dt * 0.28)
 		fish_seller_pos = away_pos.lerp(FISH_SELLER_POS, fish_seller_progress)
@@ -1066,6 +1106,8 @@ func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 			fish_seller_state = "away"
 			if _fish_skiff_root != null:
 				_fish_skiff_root.visible = false
+	if _fish_skiff_body != null:
+		_fish_skiff_body.collision_layer = Contact.LAYER if (_fish_skiff_root != null and _fish_skiff_root.visible) else 0
 	if _fish_skiff_root != null and _fish_skiff_root.visible:
 		_fish_skiff_root.position = fish_seller_pos
 		var yaw_sk := -0.35 if fish_seller_state == "docked" else (0.65 if fish_seller_state == "departing" else -2.35)
@@ -1257,7 +1299,10 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 		save.served_shifts_streak = int(save.served_shifts_streak) + 1
 		save.missed_shifts_streak = 0
 		last_shift_summary = "Shift #%d served (%d crew fed, %d visitor portions · streak %d)." % [save.shift_index, meals_served, last_shift_visitor_meals, save.served_shifts_streak]
-		if int(save.served_shifts_streak) >= 2 and n_res < acc:
+		var fl_hs_c: Dictionary = save.hub_states.get("far_lantern", {})
+		var fl_ferry_on := bool(fl_hs_c.get("second_pontoon", false)) or str(fl_hs_c.get("berth_priority", "")) == "ferry"
+		var need_streak := 1 if fl_ferry_on else 2
+		if int(save.served_shifts_streak) >= need_streak and n_res < acc:
 			var cur_pc: Dictionary = save.pending_commuter
 			var cur_st := str(cur_pc.get("status", ""))
 			if cur_pc.is_empty() or cur_st == "deferred" or cur_st == "commuter_route":
@@ -1271,9 +1316,9 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 						"job": str(cand["job"]),
 						"status": "offered",
 					}
-					last_job_msg = "%s has worked 2 served shifts and asks to settle into a spare bunk! Open [T] to Accept, Defer, or Keep Commuter Route." % str(cand["name"])
+					last_job_msg = "%s arrived%s and asks to settle into a spare bunk! Open [T] to Accept, Defer, or Keep Commuter Route." % [str(cand["name"]), " via Far Lantern Public Ferry" if fl_ferry_on else " after 2 served shifts"]
 					last_radio_speaker = "nora" if str(cand["id"]) == "commuter_nora" else "porter_bram"
-					last_radio_line = "Two steady suppers and a warm bunk open — mind if I settle in above the slip? Check the Visitor Board [T]."
+					last_radio_line = ("Caught the Far Lantern Public Ferry over for supper — mind if I settle into a spare bunk above the slip? Check [T]." if fl_ferry_on else "Two steady suppers and a warm bunk open — mind if I settle in above the slip? Check the Visitor Board [T].")
 	elif n_res > 0:
 		save.served_shifts_streak = 0
 		save.missed_shifts_streak = int(save.missed_shifts_streak) + 1

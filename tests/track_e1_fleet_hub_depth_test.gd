@@ -204,26 +204,25 @@ func run() -> void:
 	check(int(scene.save.resources.get("caldera_silk", 0)) >= silk_before + 4,
 		"PROOF: Sovereign-6 Heavy Clipper AI pilot delivered 2x cargo (+4 Caldera Silk) in one flight")
 
-	# 5. Deterministic Rotating 180s Regional Port Boom (+35% trade-only scrip) on Map + HubPanel!
-	var b0 := NeighbourHubs.boom_hub_id(10.0)
-	var b1 := NeighbourHubs.boom_hub_id(190.0)
-	var b2 := NeighbourHubs.boom_hub_id(370.0)
-	var b3 := NeighbourHubs.boom_hub_id(550.0)
-	var b4 := NeighbourHubs.boom_hub_id(730.0)
-	check(b0 == "jacks" and b1 == "wrens" and b2 == "kiln" and b3 == "orlov" and b4 == "blackwater",
-		"PROOF: 180s Port Boom rotates deterministically across all 5 hubs (%s->%s->%s->%s->%s)" % [b0, b1, b2, b3, b4])
+	# 5. Sprint 06 Retired 180s Port Boom -> Stock-Curve HIGH DEMAND Signals + Alternative Buyer Economics!
+	check(NeighbourHubs.boom_hub_id(10.0) == "" and NeighbourHubs.boom_hub_id(555.0) == "",
+		"PROOF: Automatic 180s Port Boom rotation retired (real stock-curve demand signals active across all 7 hubs)")
 
-	# Set clock into Port Orlov Boom window (555 s) -> verify Map gold halo + HubPanel +35% payout (48 -> 65 scrip!)
-	scene.clock = 555.0
+	# Set Port Orlov into acute shortage (stock_pos = 1 -> 65 scrip HIGH DEMAND) & verify Map halo + HubPanel payout!
+	var ohs_d: Dictionary = NeighbourHubs.ensure_hub_state(scene.save, "orlov", scene.clock)
+	ohs_d["stock_pos"] = 1
+	ohs_d["open_orders"] = 2
+	ohs_d["budget"] = 220
 	step()
 	tap(KEY_M)
-	check(scene.map_open and str(scene.map_panel._canvas.data.get("boom_hub_id", "")) == "orlov",
-		"M Map plots active Port Orlov Boom halo")
+	var hd_map: Dictionary = scene.map_panel._canvas.data.get("high_demand_hubs", {})
+	check(scene.map_open and hd_map.has("orlov") and int(hd_map["orlov"]) == 65,
+		"M Map plots live Port Orlov HIGH DEMAND ring at 65 scrip shortage quote (got %s)" % str(hd_map.get("orlov", "none")))
 	await capture("e1-03-map-port-boom-orlov")
 	tap(KEY_M)
 
-	# Physically load 2 Caldera Silk aboard craft before flying to Port Orlov during Boom window!
-	check(bool(scene.hubs.load_from_home(scene.save, "craft", {"caldera_silk": 2}, "orlov")["ok"]), "Loaded 2 Caldera Silk aboard craft for Orlov Boom run")
+	# Physically load 2 Caldera Silk aboard craft before flying to Port Orlov under acute shortage!
+	check(bool(scene.hubs.load_from_home(scene.save, "craft", {"caldera_silk": 2}, "orlov")["ok"]), "Loaded 2 Caldera Silk aboard craft for Orlov shortage run")
 	var orlov_h: Dictionary = scene.hubs._by_id("orlov")
 	var op: Vector3 = orlov_h["pos"]
 	scene.mode = "craft"
@@ -233,12 +232,12 @@ func run() -> void:
 	scene.sim.wet = true
 	step()
 	tap(KEY_F)
-	check(scene.hub_open and scene.active_hub_id == "orlov", "Opened Port Orlov HubPanel during Boom window")
+	check(scene.hub_open and scene.active_hub_id == "orlov", "Opened Port Orlov HubPanel under HIGH DEMAND")
 	var scrip_pre: int = int(scene.save.scrip)
 	var inc_pre: int = int(scene.save.trade_income)
-	tap(KEY_2)  # Export 2 Caldera Silk -> 48 * 1.35 = 65 scrip!
+	tap(KEY_2)  # Export 2 Caldera Silk -> shortage quote = 65 scrip!
 	check(int(scene.save.scrip) == scrip_pre + 65 and int(scene.save.trade_income) == inc_pre + 65,
-		"PROOF: Port Orlov Boom paid exact +35%% bonus (65 vs 48 base) strictly backed by trade_income (got +%d)" % (int(scene.save.scrip) - scrip_pre))
+		"PROOF: Port Orlov HIGH DEMAND shortage paid exact stock-curve peak (65 vs 48 base) strictly backed by trade_income (got +%d)" % (int(scene.save.scrip) - scrip_pre))
 	check(int(scene.save.scrip) <= int(scene.save.trade_income), "Trade-only scrip invariant preserved")
 	await capture("e1-04-hub-panel-port-boom")
 	tap(KEY_ESCAPE)
