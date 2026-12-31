@@ -11,6 +11,7 @@ const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 
 const MIN_INCLINE_SPAN_M := 8.0
 const MAX_INCLINE_SPAN_M := 280.0
@@ -208,6 +209,7 @@ static func _credit_local_res(save, rsite: String, mat: String, qty := 1) -> boo
 static func can_add_incline(start_pid: String, end_pid: String, save, builder, player_pos := Vector3.ZERO, free_author := false) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	if start_pid.is_empty() or end_pid.is_empty() or start_pid == end_pid:
 		return {"ok": false, "reason": "Pick a second Funicular Terminal."}
 	var ra: Dictionary = builder.find_piece(start_pid)
@@ -318,6 +320,7 @@ static func find_incline(incline_id: String, save) -> Dictionary:
 func upgrade_incline(incline_id: String, save, builder, player_pos := Vector3.ZERO) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	var inc := find_incline(incline_id, save)
 	if inc.is_empty():
 		return {"ok": false, "reason": "Funicular incline not found."}
@@ -340,6 +343,7 @@ func upgrade_incline(incline_id: String, save, builder, player_pos := Vector3.ZE
 func repair_incline(incline_id: String, save, builder, player_pos := Vector3.ZERO) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	var inc := find_incline(incline_id, save)
 	if inc.is_empty():
 		return {"ok": false, "reason": "Funicular incline not found."}
@@ -358,6 +362,7 @@ func repair_incline(incline_id: String, save, builder, player_pos := Vector3.ZER
 static func upgrade_link_heavy(link_id: String, save, logistics, player_pos := Vector3.ZERO) -> Dictionary:
 	if save == null or logistics == null:
 		return {"ok": false, "reason": "No save/logistics context."}
+	BayEngineering.sync_frontier_sites(save)
 	var target_l: Dictionary = {}
 	for l in logistics.links:
 		if str(l.get("id", "")) == link_id:
@@ -425,6 +430,7 @@ static func pending_incline_items_by_site(save, pid: String, fallback_pos := Vec
 	var out: Dictionary = {}
 	if save == null or not (save.freight_routes is Dictionary):
 		return out
+	BayEngineering.sync_frontier_sites(save)
 	var fallback_rsite := BayEngineering.site_at_pos(fallback_pos) if fallback_pos != Vector3.ZERO else ""
 	for raw in (save.freight_routes as Dictionary).get("inclines", []):
 		if not (raw is Dictionary):
@@ -467,6 +473,7 @@ static func on_piece_removed_save(save, pid: String, pos := Vector3.ZERO, logist
 	var removed_ids: Array[String] = []
 	if save == null or not (save.freight_routes is Dictionary):
 		return removed_ids
+	BayEngineering.sync_frontier_sites(save)
 	var fr := ensure_save_state(save)
 	var fallback_rsite := BayEngineering.site_at_pos(pos) if pos != Vector3.ZERO else ""
 	var kept: Array = []
@@ -575,6 +582,8 @@ func nearest_interactable_prompt(world_pos: Vector3, save, builder, reach := 5.6
 	return {}
 
 func interact_piece(pid: String, save, builder, player_pos := Vector3.ZERO) -> Dictionary:
+	if save != null:
+		BayEngineering.sync_frontier_sites(save)
 	var inc := incline_for_piece(pid, save)
 	if inc.is_empty():
 		return {"ok": false, "reason": "Link two Funicular Terminals with [R] to lay an inclined rail."}
@@ -690,6 +699,7 @@ func _operator_near(pa: Vector3, pb: Vector3, visitors) -> bool:
 func step(dt: float, save, builder, power_net, logistics, visitors = null) -> void:
 	if save == null or builder == null:
 		return
+	BayEngineering.sync_frontier_sites(save)
 	var fr := ensure_save_state(save)
 	var inclines: Array = fr["inclines"]
 	var valid_inclines: Array = []
@@ -883,7 +893,11 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 				if delivered_ok:
 					inc["deliveries"] = int(inc.get("deliveries", 0)) + 1
 					total_incline_deliveries += 1
-					BayArchipelagoGrowth.record_freight(save, BayArchipelagoGrowth.district_for_pos(dst_pos), 1)
+					var dst_fsite := BayEngineering.site_at_pos(dst_pos)
+					if BayEngineering.is_frontier_site_id(dst_fsite):
+						FrontierContent.record_frontier_freight(save, BayEngineering.chunk_id_from_site(dst_fsite), 1)
+					else:
+						BayArchipelagoGrowth.record_freight(save, BayArchipelagoGrowth.district_for_pos(dst_pos), 1)
 					if not bool(inc.get("commissioned", false)):
 						inc["commissioned"] = true
 						BayEngineering.mark_commissioned(save, sp)
@@ -938,7 +952,7 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 							var rol = rnd.find_child("Rotor_Roller", true, false)
 							if rol is Node3D:
 								(rol as Node3D).rotation.x += spin_rate * 2.2 * dt
-		_sync_incline_visual(inc, pa, pb, dt, spin_rate)
+		_sync_incline_visual(inc, pa, pb, dt, spin_rate, ra, rb)
 
 	# Spin heavy_gantry_crane Rotor_Winch whenever actively slewing!
 	if logistics != null:
@@ -1136,9 +1150,11 @@ func _rebuild_incline_visual(inc: Dictionary, builder) -> void:
 		"label": lbl,
 		"tier": tier,
 		"basis": basis_track,
+		"start_pid": str(inc.get("start_pid", "")),
+		"end_pid": str(inc.get("end_pid", "")),
 	}
 
-func _sync_incline_visual(inc: Dictionary, pa: Vector3, pb: Vector3, dt: float, spin_rate: float) -> void:
+func _sync_incline_visual(inc: Dictionary, pa: Vector3, pb: Vector3, dt: float, spin_rate: float, ra := {}, rb := {}) -> void:
 	var iid := str(inc.get("id", ""))
 	if not _incline_visuals.has(iid) or int((_incline_visuals[iid] as Dictionary).get("tier", 0)) != int(inc.get("tier", 1)):
 		return
@@ -1146,6 +1162,13 @@ func _sync_incline_visual(inc: Dictionary, pa: Vector3, pb: Vector3, dt: float, 
 	var rt = vis.get("root")
 	if rt == null or not is_instance_valid(rt):
 		return
+	vis["start_pid"] = str(inc.get("start_pid", ""))
+	vis["end_pid"] = str(inc.get("end_pid", ""))
+	if not ra.is_empty() and not rb.is_empty():
+		var na: Node3D = ra.get("node") as Node3D
+		var nb: Node3D = rb.get("node") as Node3D
+		if na != null and is_instance_valid(na) and nb != null and is_instance_valid(nb):
+			(rt as Node3D).visible = na.visible and nb.visible
 	var p0 := pa + Vector3(0.0, 0.44, 0.0)
 	var p1 := pb + Vector3(0.0, 0.44, 0.0)
 	var span := p1 - p0
@@ -1207,6 +1230,28 @@ func _sync_incline_visual(inc: Dictionary, pa: Vector3, pb: Vector3, dt: float, 
 		]
 		var col := Color("#6df2c2") if bool(st.get("powered", false)) and not st_s.begins_with("WORN") and not st_s.begins_with("BUFFER") else (Palette.AMBER_GLOW if st_s.begins_with("WORN") or st_s.begins_with("BUFFER") or st_s.begins_with("HAND") else Color("#ff725e"))
 		lbl.modulate = col
+
+## FM-2: Hides/shows Frontier Funicular tracks, rolling stock & labels cleanly with evicted Frontier chunks!
+func sync_visual_visibility(builder) -> Dictionary:
+	var vis_by_pid: Dictionary = {}
+	if builder != null:
+		for p in builder.placed:
+			var nd: Node3D = p.get("node") as Node3D
+			vis_by_pid[str(p["id"])] = (nd != null and is_instance_valid(nd) and nd.visible)
+	var total_i := 0
+	var vis_i := 0
+	for iid in _incline_visuals:
+		var vis: Dictionary = _incline_visuals[iid] as Dictionary
+		var rt: Node3D = vis.get("root") as Node3D
+		if rt != null and is_instance_valid(rt):
+			var sp_v := str(vis.get("start_pid", ""))
+			var ep_v := str(vis.get("end_pid", ""))
+			var want_v := bool(vis_by_pid.get(sp_v, true)) and bool(vis_by_pid.get(ep_v, true))
+			rt.visible = want_v
+			total_i += 1
+			if want_v:
+				vis_i += 1
+	return {"total_inclines": total_i, "visible_inclines": vis_i}
 
 func ensure_visuals(save, builder) -> void:
 	if save == null or builder == null:

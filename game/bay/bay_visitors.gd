@@ -7,6 +7,9 @@ const BaySave = preload("res://game/bay/bay_save.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const PilotWalk = preload("res://game/pilot_walk.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayNavGraph = preload("res://game/bay/bay_nav_graph.gd")
@@ -326,6 +329,39 @@ func _apply_visitor_livery(col: Color) -> void:
 		elif m is StandardMaterial3D:
 			(m as StandardMaterial3D).albedo_color = col
 
+static func _is_inner_piece(rec: Dictionary) -> bool:
+	var p: Vector3 = rec.get("pos", Vector3.ZERO) as Vector3
+	return Vector2(p.x, p.z).length() < 4000.0
+
+static func _count_inner_with_tag(bay_builder, tag: String) -> int:
+	if bay_builder == null:
+		return 0
+	var c := 0
+	for rec in bay_builder.pieces_with_tag(tag):
+		if _is_inner_piece(rec):
+			c += 1
+	return c
+
+static func _inner_completed_count(bay_builder) -> int:
+	if bay_builder == null:
+		return 0
+	var c := 0
+	for rec in bay_builder.placed:
+		if str(rec.get("state", "complete")) == "complete" and _is_inner_piece(rec):
+			c += 1
+	return c
+
+## Returns {resident_id: true} for every resident currently posted to claimed Frontier Islands.
+static func active_pioneer_crew_ids(save) -> Dictionary:
+	var out: Dictionary = {}
+	if save == null or not (save.frontier_state is Dictionary):
+		return out
+	for raw_pid in ((save.frontier_state as Dictionary).get("pioneer_crew", []) as Array):
+		var s := str(raw_pid)
+		if not s.is_empty():
+			out[s] = true
+	return out
+
 func bed_survey(bay_builder) -> Dictionary:
 	var total_beds := 0
 	var acc_beds := 0
@@ -337,6 +373,8 @@ func bed_survey(bay_builder) -> Dictionary:
 	var use_nav: bool = nav_graph != null and not (nav_graph.nodes as Array).is_empty()
 	for rec in bay_builder.placed:
 		if str(rec.get("state", "complete")) != "complete":
+			continue
+		if not _is_inner_piece(rec):
 			continue
 		var kid := str(rec.get("kit_id", ""))
 		var beds := 0
@@ -382,6 +420,8 @@ func has_reachable_tavern(bay_builder) -> bool:
 		return false
 	var use_nav: bool = nav_graph != null and not (nav_graph.nodes as Array).is_empty()
 	for rec in bay_builder.pieces_with_tag("tavern"):
+		if not _is_inner_piece(rec):
+			continue
 		if not use_nav or nav_graph.is_reachable(WHARF_HOME_ANCHOR, rec["pos"] as Vector3):
 			return true
 	return false
@@ -676,15 +716,15 @@ func evaluate_tier(save, bay_builder, bay_node) -> String:
 	if save == null or bay_builder == null:
 		return "derelict_cove"
 	var want := "derelict_cove"
-	var has_infra: bool = (bay_builder.count_with_tag("workbench") + bay_builder.count_with_tag("fuel") + bay_builder.count_with_tag("dock") + bay_builder.count_with_tag("winch")) >= 1
-	if bay_builder.completed_count() >= 2 and has_infra:
+	var has_infra: bool = (_count_inner_with_tag(bay_builder, "workbench") + _count_inner_with_tag(bay_builder, "fuel") + _count_inner_with_tag(bay_builder, "dock") + _count_inner_with_tag(bay_builder, "winch")) >= 1
+	if _inner_completed_count(bay_builder) >= 2 and has_infra:
 		want = "fishing_slip"
-	if want == "fishing_slip" and bay_builder.count_with_tag("fuel") >= 1 and (bay_builder.count_with_tag("tavern") >= 1 or (bay_builder.count_with_tag("bunkhouse") >= 1 and save.trade_income > 0)):
+	if want == "fishing_slip" and _count_inner_with_tag(bay_builder, "fuel") >= 1 and (_count_inner_with_tag(bay_builder, "tavern") >= 1 or (_count_inner_with_tag(bay_builder, "bunkhouse") >= 1 and save.trade_income > 0)):
 		if not save.residents.is_empty():
 			want = "seaplane_wharf"
-	if want == "seaplane_wharf" and bay_builder.count_with_tag("hangar") >= 1 and (bay_builder.count_with_tag("market") >= 1 or bay_builder.count_with_tag("warehouse") >= 1):
+	if want == "seaplane_wharf" and _count_inner_with_tag(bay_builder, "hangar") >= 1 and (_count_inner_with_tag(bay_builder, "market") >= 1 or _count_inner_with_tag(bay_builder, "warehouse") >= 1):
 		want = "trading_port"
-	if want == "trading_port" and bay_builder.count_with_tag("airship_mast") >= 1:
+	if want == "trading_port" and _count_inner_with_tag(bay_builder, "airship_mast") >= 1:
 		want = "sky_harbour"
 	if _tier_rank(save.tier) > _tier_rank(want):
 		want = save.tier
@@ -1025,6 +1065,111 @@ static func _skycar_seat_fallback_pos(rid: String, save, bay_builder) -> Vector3
 					acc += seg_l
 	return FirstLightBay.FOOT_SPAWN
 
+## FM-2: Enlists an existing free resident onto the Pioneer Crew for claimed Frontier Islands (zero cloning, strict single-duty exclusivity!).
+static func assign_pioneer_resident(save, resident_id: String) -> Dictionary:
+	if save == null or resident_id.is_empty():
+		return {"ok": false, "reason": "No resident specified."}
+	if (save.frontier_claims as Array).is_empty():
+		return {"ok": false, "reason": "Claim a Frontier Island first before posting Pioneer Crew."}
+	var flying := active_flight_pilot_ids(save)
+	if flying.has(resident_id):
+		return {"ok": false, "reason": "Resident is away flying an AI route — relieve before Frontier posting."}
+	var maint := active_maint_crew_ids(save)
+	if maint.has(resident_id):
+		return {"ok": false, "reason": "Resident is on Hangar Maintenance duty — wait before Frontier posting."}
+	var sky_ops := active_skycar_operator_ids(save)
+	if sky_ops.has(resident_id):
+		return {"ok": false, "reason": "Resident is operating an active Skycar line — relieve before Frontier posting."}
+	var sky_pax := active_skycar_passenger_ids(save)
+	if sky_pax.has(resident_id):
+		return {"ok": false, "reason": "Resident is currently riding inside a Skycar cabin — wait until disembarked."}
+	for r_raw in save.residents:
+		if r_raw is Dictionary and str((r_raw as Dictionary).get("id", "")) == resident_id:
+			if not str((r_raw as Dictionary).get("carry_res", "")).is_empty():
+				return {"ok": false, "reason": "Resident is carrying salvage — let them deposit before Frontier posting."}
+			break
+	if not FrontierContent.add_pioneer_crew(save, resident_id):
+		return {"ok": false, "reason": "Unknown resident: %s" % resident_id}
+	return {"ok": true, "msg": "Posted %s to Frontier Pioneer Crew." % resident_id}
+
+static func _pioneer_spawn_pos(rid: String, save, bay_builder, sky_op_now: Dictionary, slot_i: int) -> Vector3:
+	if save == null:
+		return Vector3.ZERO
+	BayEngineering.sync_frontier_sites(save)
+	# 1. If operating a Frontier Skycar, spawn at that Skycar's exact Frontier Island dock apron!
+	if sky_op_now.has(rid) and bay_builder != null:
+		var ln_op: Dictionary = sky_op_now[rid]
+		var fsid := ""
+		for sk_k in ["station_a_pid", "station_b_pid"]:
+			var ra: Dictionary = bay_builder.find_piece(str(ln_op.get(sk_k, "")))
+			if not ra.is_empty():
+				var cand_fs := BayEngineering.site_at_pos(ra["pos"] as Vector3)
+				if BayEngineering.is_frontier_site_id(cand_fs):
+					fsid = cand_fs
+					break
+		if BayEngineering.is_frontier_site_id(fsid):
+			var fs := BayEngineering.site_by_id(fsid)
+			var ap: Vector3 = fs.get("ashore_pos", fs["dock_pos"])
+			return ap + Vector3(cos(float(slot_i) * 1.4) * 1.1, 0.0, sin(float(slot_i) * 1.4) * 1.1)
+	# 2. Check whether rid is listed in frontier_state.pioneer_crew
+	var pcrew: Array = (save.frontier_state as Dictionary).get("pioneer_crew", []) if save.frontier_state is Dictionary else []
+	if not (rid in pcrew) or (save.frontier_claims as Array).is_empty():
+		return Vector3.ZERO
+	# Prefer open/commissioned Frontier Skycar islands (distributing multiple commuters across active islands!), else any Frontier Skycar island, else first claim!
+	if bay_builder != null and save.skycar_lines is Array:
+		var open_fsites: Array[String] = []
+		var any_fsites: Array[String] = []
+		for l_raw in save.skycar_lines:
+			if l_raw is Dictionary:
+				var ld2: Dictionary = l_raw as Dictionary
+				var fsid2 := ""
+				for sk_k2 in ["station_a_pid", "station_b_pid"]:
+					var ra2: Dictionary = bay_builder.find_piece(str(ld2.get(sk_k2, "")))
+					if not ra2.is_empty():
+						var c_fs2 := BayEngineering.site_at_pos(ra2["pos"] as Vector3)
+						if BayEngineering.is_frontier_site_id(c_fs2):
+							fsid2 = c_fs2
+							break
+				if not fsid2.is_empty():
+					if not (fsid2 in any_fsites):
+						any_fsites.append(fsid2)
+					if bool(ld2.get("commissioned", false)) and bool(ld2.get("service_open", false)) and not (fsid2 in open_fsites):
+						open_fsites.append(fsid2)
+		var pool: Array[String] = open_fsites if not open_fsites.is_empty() else any_fsites
+		if not pool.is_empty():
+			var pick_fs := pool[slot_i % pool.size()]
+			var fs2 := BayEngineering.site_by_id(pick_fs)
+			if not fs2.is_empty():
+				var ap2: Vector3 = fs2.get("ashore_pos", fs2["dock_pos"])
+				return ap2 + Vector3(cos(float(slot_i) * 1.4) * 1.1, 0.0, sin(float(slot_i) * 1.4) * 1.1)
+	var first_cid := str(save.frontier_claims[0])
+	var fs0 := BayEngineering.site_by_id(BayEngineering.frontier_site_id(first_cid))
+	if not fs0.is_empty():
+		var ap0: Vector3 = fs0.get("ashore_pos", fs0["dock_pos"])
+		return ap0 + Vector3(cos(float(slot_i) * 1.4) * 1.1, 0.0, sin(float(slot_i) * 1.4) * 1.1)
+	return Vector3.ZERO
+
+## FM-2: Hides/shows Frontier Pioneer resident avatars cleanly when their Frontier chunk evicts/re-enters!
+func sync_pioneer_visibility(frontier_node) -> Dictionary:
+	var total_p := 0
+	var vis_p := 0
+	for cn in _crew_nodes:
+		var cp: Vector3 = cn.get("pos", Vector3.ZERO) as Vector3
+		if Vector2(cp.x, cp.z).length() < 4000.0:
+			cn["frontier_hidden"] = false
+			continue
+		total_p += 1
+		var ckey: Vector2i = ProcgenFrontier.chunk_coord(cp)
+		var want_vis: bool = frontier_node != null and (frontier_node.active_chunks is Dictionary) and bool((frontier_node.active_chunks as Dictionary).has(ckey))
+		cn["frontier_hidden"] = not want_vis
+		var rn: Node3D = cn.get("node") as Node3D
+		if rn != null and is_instance_valid(rn):
+			if str(cn.get("state", "")) != "FLYING_ROUTE":
+				rn.visible = want_vis
+		if want_vis:
+			vis_p += 1
+	return {"frontier_pioneers": total_p, "visible_pioneers": vis_p}
+
 func sync_residents(save, bay_builder, skycars = null) -> void:
 	if _crew_root == null:
 		return
@@ -1149,6 +1294,10 @@ func sync_residents(save, bay_builder, skycars = null) -> void:
 				spawn_pos = skycars.passenger_world_pos(rid_sync, save, bay_builder)
 			else:
 				spawn_pos = _skycar_seat_fallback_pos(rid_sync, save, bay_builder)
+		else:
+			var pio_pos := _pioneer_spawn_pos(rid_sync, save, bay_builder, sky_op_now, i)
+			if pio_pos != Vector3.ZERO:
+				spawn_pos = pio_pos
 		crate_m.visible = (not saved_carry.is_empty()) and (not is_flying) and (not is_maint) and (not is_sky_pax) and (not is_sky_op)
 		rig.visible = not is_flying
 		rig.position = spawn_pos
@@ -1210,10 +1359,10 @@ func sync_residents(save, bay_builder, skycars = null) -> void:
 func active_dock_pos(bay_builder) -> Vector3:
 	if bay_builder != null:
 		for tag in ["fuel", "tavern", "market"]:
-			var pcs: Array = bay_builder.pieces_with_tag(tag)
-			if not pcs.is_empty():
-				var rec: Dictionary = pcs[0]
+			for rec in bay_builder.pieces_with_tag(tag):
 				var p: Vector3 = rec["pos"]
+				if Vector2(p.x - FirstLightBay.CENTER.x, p.z - FirstLightBay.CENTER.z).length() > 350.0:
+					continue
 				# If built inland on First Light Beach (z > +38), moor off the sheltered west T-head in deep cove water!
 				if p.z > FirstLightBay.CENTER.z + 38.0:
 					return VISITOR_DOCK_POS
@@ -1227,8 +1376,8 @@ func active_trades(bay_builder = null) -> Array[Dictionary]:
 	var cap: Dictionary = VISITORS[visitor_idx % VISITORS.size()]
 	var demand_id := str(cap.get("demand_id", ""))
 	var demand_bonus := int(cap.get("demand_bonus", 0))
-	var has_market: bool = bay_builder != null and bay_builder.count_with_tag("market") >= 1
-	var has_wh: bool = bay_builder != null and bay_builder.count_with_tag("warehouse") >= 1
+	var has_market: bool = _count_inner_with_tag(bay_builder, "market") >= 1
+	var has_wh: bool = _count_inner_with_tag(bay_builder, "warehouse") >= 1
 	var out: Array[Dictionary] = []
 	for t in TRADES:
 		var tid := str(t["id"])
@@ -1252,7 +1401,7 @@ func active_trades(bay_builder = null) -> Array[Dictionary]:
 func _visitor_called(bay_builder) -> bool:
 	if bay_builder == null:
 		return false
-	return bay_builder.count_with_tag("fuel") >= 1 or bay_builder.count_with_tag("tavern") >= 1
+	return _count_inner_with_tag(bay_builder, "fuel") >= 1 or _count_inner_with_tag(bay_builder, "tavern") >= 1
 
 func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, logistics = null, forecast := {}, skycars = null) -> void:
 	last_job_msg = ""
@@ -1278,7 +1427,7 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 				cn_d["disembark_active"] = true
 				var rn_d: Node3D = cn_d.get("node") as Node3D
 				if rn_d != null and is_instance_valid(rn_d):
-					rn_d.visible = true
+					rn_d.visible = not bool(cn_d.get("frontier_hidden", false))
 				var has_carry := not str(cn_d.get("carry_res", "")).is_empty()
 				if bool(ev.get("completed_crossing", false)):
 					cn_d["skycar_rides"] = int(cn_d.get("skycar_rides", 0)) + 1
@@ -1439,8 +1588,16 @@ func _resident_bed_status(save) -> Array[Dictionary]:
 			})
 	var res_out: Array[Dictionary] = []
 	res_out.resize(save.residents.size())
+	var pioneers := active_pioneer_crew_ids(save)
+	# Pass 0: Frontier Pioneer crew live & provision on their claimed Frontier Hold (never consume First Light bunks or flag broken inner-Bay paths!)
+	for i in save.residents.size():
+		var rid_p := str((save.residents[i] as Dictionary).get("id", ""))
+		if pioneers.has(rid_p):
+			res_out[i] = {"has_bed": true, "bname": "Frontier Hold", "pioneer": true}
 	# Pass 1: Bind settled households directly to their assigned bunkhouse building_id if present!
 	for i in save.residents.size():
+		if not (res_out[i] as Dictionary).is_empty():
+			continue
 		var rid := str((save.residents[i] as Dictionary).get("id", ""))
 		var want_pid := str(hh_bldg.get(rid, ""))
 		if not want_pid.is_empty():
@@ -1523,6 +1680,7 @@ func _step_shift_clock(clock: float, save, bay_builder, bay_node) -> void:
 func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void:
 	BayOutposts.restock_shift_outposts(save)
 	BaySkyHarbour.restock_shift_buyers(save)
+	FrontierContent.restock_shift_frontier(save)
 	var n_res: int = (save.residents as Array).size()
 	var acc: int = int(_cached_bed_survey.get("accessible_beds", 0))
 	var blocked: int = int(_cached_bed_survey.get("blocked_beds", 0))
@@ -1536,15 +1694,17 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 			hh_extra_meals += 1
 	# Step A: Staffed Tavern kitchen transforms 1 Fish Basket -> 4 meals as needed!
 	var flying_at_shift := active_flight_pilot_ids(save)
+	var pioneers_at_shift := active_pioneer_crew_ids(save)
 	var home_res := 0
 	for r_h in save.residents:
-		if not flying_at_shift.has(str((r_h as Dictionary).get("id", ""))):
+		var rh_id := str((r_h as Dictionary).get("id", ""))
+		if not flying_at_shift.has(rh_id) and not pioneers_at_shift.has(rh_id):
 			home_res += 1
 	var meal_need := maxi(1, home_res + hh_extra_meals) if home_res > 0 else hh_extra_meals
 	while has_kitchen and int(save.tavern_meals) < meal_need and int(save.fish_baskets) >= 1 and int(save.tavern_meals) <= 32 - MEALS_PER_BASKET:
 		save.fish_baskets -= 1
 		save.tavern_meals = mini(32, int(save.tavern_meals) + MEALS_PER_BASKET)
-	# Step B: Protected first hand + meal allocation for grounded workers (away pilots don't eat at home supper!)
+	# Step B: Protected first hand + meal allocation for grounded home workers (away pilots & Frontier Pioneers self-provision on station!)
 	var b_status := _resident_bed_status(save)
 	var meals_served := 0
 	var uncovered := 0
@@ -1552,8 +1712,8 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 		var r: Dictionary = save.residents[i]
 		var has_bed: bool = bool((b_status[i] as Dictionary).get("has_bed", false)) if i < b_status.size() else (i < acc)
 		var cid_r := str(r.get("id", ""))
-		if flying_at_shift.has(cid_r):
-			# Away on active flight: never deduct a home Tavern meal or flag supper skipped while airborne!
+		if flying_at_shift.has(cid_r) or pioneers_at_shift.has(cid_r):
+			# Away on active flight or stationed on Frontier Hold: never deduct home Tavern meals or flag broken First Light bed path!
 			continue
 		var rmem: Dictionary = save.person_memory.get(cid_r, {})
 		if i == 0:
@@ -1628,7 +1788,7 @@ func _resolve_shift_rollover(clock: float, save, bay_builder, _bay_node) -> void
 					last_job_msg = "%s arrived%s and asks to settle into a spare bunk! Open [T] to Accept, Defer, or Keep Commuter Route." % [str(cand["name"]), " via Far Lantern Public Ferry" if fl_ferry_on else " after 2 served shifts"]
 					last_radio_speaker = "nora" if str(cand["id"]) == "commuter_nora" else "porter_bram"
 					last_radio_line = ("Caught the Far Lantern Public Ferry over for supper — mind if I settle into a spare bunk above the slip? Check [T]." if fl_ferry_on else "Two steady suppers and a warm bunk open — mind if I settle in above the slip? Check the Visitor Board [T].")
-	elif n_res > 0:
+	elif home_res > 0:
 		save.served_shifts_streak = 0
 		save.missed_shifts_streak = int(save.missed_shifts_streak) + 1
 		last_shift_summary = "Shift #%d short (%d uncovered · streak missed %d — no eviction)." % [save.shift_index, uncovered, save.missed_shifts_streak]
@@ -1741,6 +1901,7 @@ func _follow_path(cn: Dictionary, dt: float, speed: float, save = null, bay_buil
 func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array, exclude_kits: Array = []) -> Dictionary:
 	if bay_builder == null or nav_graph == null:
 		return {}
+	var from_frontier := Vector2(from_pos.x, from_pos.z).length() >= 4000.0
 	var best_rec := {}
 	var best_path: Array[Dictionary] = []
 	var best_len := 99999.0
@@ -1749,9 +1910,15 @@ func _nearest_reachable_piece(from_pos: Vector3, bay_builder, tags: Array, exclu
 		for rec in bay_builder.pieces_with_tag(t):
 			if not exclude_kits.is_empty() and str(rec.get("kit_id", "")) in exclude_kits:
 				continue
+			var rp_chk: Vector3 = rec["pos"]
+			var rec_frontier := Vector2(rp_chk.x, rp_chk.z).length() >= 4000.0
+			if rec_frontier != from_frontier:
+				continue
+			if from_frontier and rp_chk.distance_to(from_pos) > 450.0:
+				continue
 			if first_any.is_empty():
 				first_any = rec
-			var p: Array[Dictionary] = nav_graph.find_path(from_pos, rec["pos"] as Vector3)
+			var p: Array[Dictionary] = nav_graph.find_path(from_pos, rp_chk)
 			if not p.is_empty():
 				var d := float(p.size())
 				if d < best_len:
@@ -1764,6 +1931,9 @@ static func _mechanic_has_work(bay_builder) -> bool:
 	if bay_builder == null:
 		return false
 	for p in bay_builder.placed:
+		var pp: Vector3 = p.get("pos", Vector3.ZERO)
+		if Vector2(pp.x, pp.z).length() >= 4000.0:
+			continue
 		if str(p.get("state", "complete")) == "staged":
 			if bay_builder.site_materials_ready(p):
 				return true
@@ -1850,7 +2020,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			else:
 				cn["pos"] = seat_p
 		if rig_node != null and is_instance_valid(rig_node):
-			rig_node.visible = true
+			rig_node.visible = not bool(cn.get("frontier_hidden", false))
 			rig_node.position = cn["pos"]
 			rig_node.rotation.y = float(cn["yaw"])
 		_set_resident_clip(cn, "Idle_Loop", dt)
@@ -1881,7 +2051,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				cn["task"] = "Operating %s" % str(ln_op.get("name", "Skycar"))
 				clip = "Idle_Loop"
 		if rig_node != null and is_instance_valid(rig_node):
-			rig_node.visible = true
+			rig_node.visible = not bool(cn.get("frontier_hidden", false))
 			rig_node.position = cn["pos"]
 			rig_node.rotation.y = float(cn["yaw"])
 		_set_resident_clip(cn, clip, dt)
@@ -1911,12 +2081,12 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			if Vector2(d_vec.x, d_vec.z).length() > 0.05:
 				cn["yaw"] = atan2(d_vec.x, d_vec.z)
 			if rig_node != null and is_instance_valid(rig_node):
-				rig_node.visible = true
+				rig_node.visible = not bool(cn.get("frontier_hidden", false))
 				rig_node.position = cn["pos"]
 				rig_node.rotation.y = float(cn["yaw"])
 			_set_resident_clip(cn, "Walk_Loop", dt)
 			return
-	elif rig_node != null and is_instance_valid(rig_node) and not rig_node.visible:
+	elif rig_node != null and is_instance_valid(rig_node) and not rig_node.visible and not bool(cn.get("frontier_hidden", false)):
 		rig_node.visible = true
 		cn["pos"] = WHARF_HOME_ANCHOR + Vector3(0.0, 0.0, float(idx) * 1.4)
 		rig_node.position = cn["pos"]
@@ -1935,10 +2105,14 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 	var r_rec: Dictionary = save.residents[idx] if (save != null and idx < save.residents.size()) else {}
 	var is_short := bool(r_rec.get("short_shift", false)) or bool(cn.get("bed_blocked", false))
 	var spd_scale := 0.65 if is_short else 1.0
-	var raid_alarm := (raids != null and str(raids.state) in ["warning", "raid"])
+	var raid_alarm := (raids != null and str(raids.state) in ["warning", "raid"] and str(raids.target_frontier_cid).is_empty())
 
-	# Evening Supper Routine (last 40s of shift when Tavern is built & reachable, unless raid alarm or carrying salvage!)
-	var want_supper := (not raid_alarm) and str(cn.get("carry_res", "")).is_empty() and is_supper_window(clock, save) and has_reachable_tavern(bay_builder)
+	var on_frontier := Vector2(pos.x, pos.z).length() >= 4000.0
+	var pcrew_list: Array = (save.frontier_state as Dictionary).get("pioneer_crew", []) if (save != null and save.frontier_state is Dictionary) else []
+	var is_pioneer := on_frontier or (rid_ai in pcrew_list)
+
+	# Evening Supper Routine (last 40s of shift when Tavern is built & reachable within 350 m, unless raid alarm or carrying salvage!)
+	var want_supper := (not raid_alarm) and (not on_frontier) and str(cn.get("carry_res", "")).is_empty() and is_supper_window(clock, save) and has_reachable_tavern(bay_builder)
 	if want_supper:
 		var tav := nearest_reachable_tavern(pos, bay_builder)
 		if not tav.is_empty():
@@ -1975,7 +2149,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 
 	# Morning Home->Work commute (first MORNING_WALK_S after shift rollover when an accessible bunk exists -> walk via home bunk before work!)
 	var elapsed_shift := clock - (float(save.shift_next_clock) - SHIFT_SECONDS) if save != null else 999.0
-	if (not raid_alarm) and save != null and int(save.shift_index) > 0 and elapsed_shift >= 0.0 and elapsed_shift <= MORNING_WALK_S and int(cn.get("last_home_shift", -1)) != int(save.shift_index) and str(cn.get("carry_res", "")).is_empty():
+	if (not raid_alarm) and (not on_frontier) and save != null and int(save.shift_index) > 0 and elapsed_shift >= 0.0 and elapsed_shift <= MORNING_WALK_S and int(cn.get("last_home_shift", -1)) != int(save.shift_index) and str(cn.get("carry_res", "")).is_empty():
 		var bunk_list: Array = _cached_bed_survey.get("bunk_positions", [])
 		var home_pos := Vector3.ZERO
 		var home_lbl := ""
@@ -2019,20 +2193,29 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 
 	# Sprint MA-5 · Multi-modal Skycar Commute Routine: when an open Passenger Skycar connects wharf & terrace/remote housing,
 	# available commuters ride back and forth between home bunks, workplaces & Tavern/Market in real simulated time!
-	var mech_busy := (job == "mechanic" and _mechanic_has_work(bay_builder))
-	var rig_busy: bool = (job == "rigging" and bay_builder != null and (
-		not (bay_builder.pieces_with_tag("crane") as Array).is_empty()
-		or not (bay_builder.pieces_with_tag("winch") as Array).is_empty()
-		or not (bay_builder.pieces_with_tag("lift") as Array).is_empty()
-	))
+	var mech_busy := (not on_frontier) and (job == "mechanic" and _mechanic_has_work(bay_builder))
+	var rig_busy := false
+	if (not on_frontier) and job == "rigging" and bay_builder != null:
+		for rtag in ["crane", "winch", "lift"]:
+			for rrec in bay_builder.pieces_with_tag(rtag):
+				var rp_b: Vector3 = rrec["pos"]
+				if Vector2(rp_b.x, rp_b.z).length() < 4000.0:
+					rig_busy = true
+					break
+			if rig_busy:
+				break
 	var open_ln := {}
-	if (not raid_alarm) and (not mech_busy) and (not rig_busy) and skycars != null and save != null and str(cn.get("carry_res", "")).is_empty() and not (save.skycar_lines as Array).is_empty():
+	var local_raid_alarm := raid_alarm and not on_frontier
+	if (not local_raid_alarm) and (not mech_busy) and (not rig_busy) and skycars != null and save != null and str(cn.get("carry_res", "")).is_empty() and not (save.skycar_lines as Array).is_empty():
 		for l_raw in save.skycar_lines:
 			if l_raw is Dictionary and bool((l_raw as Dictionary).get("commissioned", false)) and bool((l_raw as Dictionary).get("service_open", false)):
-				open_ln = l_raw as Dictionary
-				break
+				var chk_ra: Dictionary = bay_builder.find_piece(str((l_raw as Dictionary).get("station_a_pid", ""))) if bay_builder != null else {}
+				if not chk_ra.is_empty() and (chk_ra["pos"] as Vector3).distance_to(pos) <= 450.0:
+					open_ln = l_raw as Dictionary
+					break
 	var can_commute := not open_ln.is_empty() and (
-		job == "gunner"
+		is_pioneer
+		or job == "gunner"
 		or bool(cn.get("commute_active", false))
 		or (job == "rigging" and not bool(cn.get("stationed", false)))
 		or (job == "mechanic" and str(cn.get("state", "")) == "IDLE")
@@ -2062,7 +2245,9 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 			if wait_c > 0.0:
 				cn["commute_wait"] = maxf(0.0, wait_c - dt)
 				cn["state"] = "SKYCAR_COMMUTE"
-				cn["task"] = "At %s between Skycar shifts" % ("Upper Terrace" if leg % 2 == 1 else "First Light Wharf")
+				var up_lbl := "Frontier Crown" if on_frontier else "Upper Terrace"
+				var lo_lbl := "Frontier Wharf" if on_frontier else "First Light Wharf"
+				cn["task"] = "At %s between Skycar shifts" % (up_lbl if leg % 2 == 1 else lo_lbl)
 				clip = "Idle_Loop"
 			else:
 				if pos.distance_to(goal_c) > 3.2:
@@ -2088,6 +2273,7 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 				crate_m.visible = false
 			var rig_sc: Node3D = cn["node"]
 			if rig_sc != null and is_instance_valid(rig_sc):
+				rig_sc.visible = not bool(cn.get("frontier_hidden", false))
 				rig_sc.position = cn["pos"]
 				rig_sc.rotation.y = float(cn["yaw"])
 			_set_resident_clip(cn, clip, dt)
@@ -2097,6 +2283,20 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		cn["state"] = "BLOCKED_CARRY" if not str(cn.get("carry_res", "")).is_empty() else "IDLE"
 		cn["path"] = []
 		cn["path_idx"] = 0
+
+	# FM-2: Frontier Pioneer crew stay on their Frontier Island during squall/maintenance standby (never attempt 5 km ocean walk!)
+	if on_frontier:
+		cn["state"] = "IDLE"
+		cn["task"] = "Standing by at Frontier Dock"
+		if crate_m != null:
+			crate_m.visible = false
+		var rig_f: Node3D = cn["node"]
+		if rig_f != null and is_instance_valid(rig_f):
+			rig_f.visible = not bool(cn.get("frontier_hidden", false))
+			rig_f.position = cn["pos"]
+			rig_f.rotation.y = float(cn["yaw"])
+		_set_resident_clip(cn, "Idle_Loop", dt)
+		return
 
 	# 1) BEACH SALVAGER: A* walk -> finite pile or Public Tide-Catch Rack -> extract 1 real unit (ZERO dup) -> carry to Depot!
 	if job == "salvage":
@@ -2222,6 +2422,9 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		var ready_site := {}
 		if bay_builder != null:
 			for p in bay_builder.placed:
+				var pp_m: Vector3 = p.get("pos", Vector3.ZERO) as Vector3
+				if Vector2(pp_m.x, pp_m.z).length() >= 4000.0:
+					continue
 				if str(p.get("state", "complete")) == "staged":
 					if ready_site.is_empty() and bay_builder.site_materials_ready(p):
 						ready_site = p
@@ -2411,9 +2614,15 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 
 	# 4) TURRET & LOOKOUT GUNNER: Sprints along A* to Flak Turret on Corsair raid alarm; warns if turret disconnected!
 	elif job == "gunner":
-		var alarm: bool = (raids != null and str(raids.state) in ["warning", "raid"])
+		var alarm: bool = (raids != null and str(raids.state) in ["warning", "raid"] and str(raids.target_frontier_cid).is_empty())
 		var tq := _nearest_reachable_piece(pos, bay_builder, ["turret", "lookout"])
-		var has_turret: bool = bay_builder != null and not bay_builder.pieces_with_tag("turret").is_empty()
+		var has_turret := false
+		if bay_builder != null:
+			for tr_i in bay_builder.pieces_with_tag("turret"):
+				var tr_p: Vector3 = tr_i["pos"] as Vector3
+				if Vector2(tr_p.x, tr_p.z).length() < 4000.0:
+					has_turret = true
+					break
 		var tur_only := _nearest_reachable_piece(pos, bay_builder, ["turret"]) if has_turret else {}
 		if has_turret and (tur_only["rec"] as Dictionary).is_empty():
 			cn["unreachable_msg"] = "No walkway to %s" % _piece_display_name(tur_only["any"])

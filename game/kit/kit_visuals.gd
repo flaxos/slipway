@@ -79,7 +79,7 @@ static func _mat(key: String, col: Color, rough := 0.80, metal := 0.0, glow := 0
 				m.normal_scale = 0.68
 			if mrgh != null:
 				m.roughness_texture = mrgh
-		elif use_atlas_quad in [0, 1]:
+		elif use_atlas_quad in [0, 1] or key.find("stone") >= 0:
 			var rnor := _get_tex(ROCK_NOR_PATH)
 			var rrgh := _get_tex(ROCK_ROUGH_PATH)
 			if rnor != null:
@@ -199,8 +199,8 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 	var float_drum := _mat("k_float", Color("#3b647d"), 0.54, 0.24, 0.0, 2, 0.42)
 	var coral_glow := _mat("k_coral", Color("#56f2d8"), 0.26, 0.0, 1.85)
 	var coral_crust := _mat("k_coral_crust", Color("#46b09c"), 0.82, 0.04, 0.0, 1, 0.44)
-	var stone := _mat("k_basalt_stone", Color("#585d63"), 0.88, 0.04, 0.0, 1, 0.32)
-	var stone_lt := _mat("k_mortar_stone", Color("#858276"), 0.86, 0.02, 0.0, 1, 0.34)
+	var stone := _mat("k_basalt_stone", Color("#585d63"), 0.88, 0.04, 0.0, -1, 0.32)
+	var stone_lt := _mat("k_mortar_stone", Color("#858276"), 0.86, 0.02, 0.0, -1, 0.34)
 	var soot_iron := _mat("k_soot_iron", Color("#32373c"), 0.62, 0.32, 0.0, 2, 0.38)
 	var leather_belt := _mat("k_leather_belt", Color("#6c3e24"), 0.78, 0.0, 0.0, 1, 0.40)
 	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)
@@ -533,8 +533,8 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 	var silk_gold := _mat("k_silk_gold", Color("#f0b84c"), 0.76, 0.0, 0.0, -1)
 	var plaster := _mat("k_plaster", Color("#e8dec8"), 0.86, 0.0, 0.0, -1)
 	var glow_red := _mat("k_glow_red", Color("#ff683a"), 0.30, 0.0, 2.0)
-	var stone := _mat("k_basalt_stone", Color("#585d63"), 0.88, 0.04, 0.0, 1, 0.32)
-	var stone_lt := _mat("k_mortar_stone", Color("#858276"), 0.86, 0.02, 0.0, 1, 0.34)
+	var stone := _mat("k_basalt_stone", Color("#585d63"), 0.88, 0.04, 0.0, -1, 0.32)
+	var stone_lt := _mat("k_mortar_stone", Color("#858276"), 0.86, 0.02, 0.0, -1, 0.34)
 	var soot_iron := _mat("k_soot_iron", Color("#32373c"), 0.62, 0.32, 0.0, 2, 0.38)
 	var leather_belt := _mat("k_leather_belt", Color("#6c3e24"), 0.78, 0.0, 0.0, 1, 0.40)
 	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)

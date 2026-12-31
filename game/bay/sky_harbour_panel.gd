@@ -8,6 +8,8 @@ signal close_requested()
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 
 const DEFAULT_STATUS := "Keys [1-0] Mast, Onboard Workshop, Funded Buyers, Berths & Pad | [C] Cancel Loading · Tip: Sheltered 1-lot Skiff beats Airship on low volume."
 
@@ -108,7 +110,14 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 		return
 	var st: Dictionary = BaySkyHarbour.ensure_state(save)
 	var berth_id: String = sky_harbour.active_berth_id(save)
-	var berth_name: String = str(BaySkyHarbour.BERTHS.get(berth_id, BaySkyHarbour.BERTHS["first_light"])["name"])
+	var binfo: Dictionary = sky_harbour.berth_info(berth_id, bay_builder, save)
+	var berth_name: String = str(binfo.get("name", berth_id))
+	var at_fr: bool = BaySkyHarbour.is_frontier_berth(berth_id)
+	var fsid: String = str(binfo.get("site_id", ""))
+	var fr_items: Dictionary = {}
+	if at_fr:
+		BayEngineering.sync_frontier_sites(save)
+		fr_items = BayEngineering.rack_items(save, fsid)
 	var windy: bool = BaySkyHarbour.is_wind_held(clock)
 	var dst_lbl := "MOORED (%s)" % berth_name if sky_harbour.dock_state == "docked" else (
 		"WIND HOLD (SQUALL)" if sky_harbour.dock_state == "wind_hold" else (
@@ -146,9 +155,9 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 	b1.add_theme_stylebox_override("normal", _plate_warn if windy else _plate_ok)
 
 	var at_fl := (berth_id == "first_light")
-	var ore_av := onb_ore + (int(save.resources.get("volcanic_ore", 0)) if at_fl else 0)
-	var scr_av := onb_scrap + (int(save.resources.get("scrap", 0)) if at_fl else 0)
-	var silk_av := onb_silk + (int(save.resources.get("caldera_silk", 0)) if at_fl else 0)
+	var ore_av := onb_ore + (int(save.resources.get("volcanic_ore", 0)) if at_fl else (int(fr_items.get("volcanic_ore", 0)) if at_fr else 0))
+	var scr_av := onb_scrap + (int(save.resources.get("scrap", 0)) if at_fl else (int(fr_items.get("scrap", 0)) if at_fr else 0))
+	var silk_av := onb_silk + (int(save.resources.get("caldera_silk", 0)) if at_fl else (int(fr_items.get("caldera_silk", 0)) if at_fr else 0))
 	var can_smelt := docked and not bool(job.get("active", false)) and ore_av >= 2 and scr_av >= 1
 	var b2 := _btns["sky_smelt_bulk"] as Button
 	b2.text = "[2] Sky-Foundry Refit (2 Ore + 1 Scrap -> 4 Fittings + 3 Planks via Lift) — %s" % ("Start Forge" if can_smelt else ("Need 2 Ore + 1 Scrap" if docked else "Moor first"))
@@ -165,6 +174,7 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 	var b_bud := int((st["bulk_buyers"].get(sel_bid, {}) as Dictionary).get("budget", 0))
 	var fee_s := "1 Drum" if int(save.fuel_drums) >= 1 else "%ds fee" % BaySkyHarbour.AIRSHIP_DISPATCH_FEE
 	var crane_tag := " [+25%]" if "hangar_crane" in save.carrier_upgrades else ""
+	var fr_mult_tag := (" [FR %d%%]" % roundi(FrontierContent.frontier_trade_multiplier(int(binfo.get("level", 0))) * 100.0)) if at_fr else ""
 	var b4 := _btns["start_charter"] as Button
 	if bool(ac.get("active", false)):
 		b4.text = "[4] Bulk Buyer Active: %s (%s · %d%%) — [C] Cancel while loading" % [str(ac.get("buyer_name", "")), str(ac.get("stage", "")).to_upper(), roundi(float(ac.get("progress", 0.0)) * 100.0)]
@@ -172,10 +182,10 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 	else:
 		var can_buy := docked and b_bud >= pay_now and (int(save.fuel_drums) >= 1 or int(save.scrip) >= BaySkyHarbour.AIRSHIP_DISPATCH_FEE)
 		for ik in (bspec["items"] as Dictionary):
-			var hv := int(stores.get(ik, 0)) + (int(save.resources.get(ik, 0)) if at_fl else 0)
+			var hv := int(stores.get(ik, 0)) + (int(save.resources.get(ik, 0)) if at_fl else (int(fr_items.get(ik, 0)) if at_fr else 0))
 			if hv < int((bspec["items"] as Dictionary)[ik]):
 				can_buy = false
-		b4.text = "[4] Bulk Buyer %s (%s -> +%ds%s · %s · Budget %ds)%s" % [str(bspec["short"]), str(bspec["lot_label"]), pay_now, crane_tag, fee_s, b_bud, " [BUDGET SPENT]" if b_bud < pay_now else (" [WIND HOLD]" if windy else "")]
+		b4.text = "[4] Bulk Buyer %s (%s -> +%ds%s%s · %s · Budget %ds)%s" % [str(bspec["short"]), str(bspec["lot_label"]), pay_now, crane_tag, fr_mult_tag, fee_s, b_bud, " [BUDGET SPENT]" if b_bud < pay_now else (" [WIND HOLD]" if windy else "")]
 		b4.add_theme_stylebox_override("normal", _plate_warn if (can_buy and windy) else (_plate_ok if can_buy else _plate_off))
 
 	var b5 := _btns["board_carrier"] as Button
@@ -204,16 +214,19 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 
 	var b0 := _btns["pad_or_load"] as Button
 	if pad_n > 0:
-		b0.text = "[0] Collect Ground Pad Crate (+1 %s -> Yard · %d/%d on pad)" % [str((st["pad_crates"] as Array)[0]).capitalize(), pad_n, BaySkyHarbour.PAD_CAP]
+		var pad_dst := "Frontier Rack" if at_fr else "Yard"
+		b0.text = "[0] Collect Ground Pad Crate (+1 %s -> %s · %d/%d on pad)" % [str((st["pad_crates"] as Array)[0]).capitalize(), pad_dst, pad_n, BaySkyHarbour.PAD_CAP]
 		b0.add_theme_stylebox_override("normal", _plate_warn if pad_n >= BaySkyHarbour.PAD_CAP else _plate_ok)
 	else:
 		var next_hoist := ""
+		var pool_d: Dictionary = fr_items if at_fr else save.resources
 		for hk in BaySkyHarbour.HOISTABLE_MATS:
-			if int(save.resources.get(hk, 0)) >= 1:
+			if int(pool_d.get(hk, 0)) >= 1:
 				next_hoist = str(hk)
 				break
+		var src_lbl := "Frontier Rack" if at_fr else "Yard"
 		if not next_hoist.is_empty():
-			b0.text = "[0] Hoist +1 Yard %s into Onboard Sky-Workshop Stores" % next_hoist.capitalize().replace("_", " ")
+			b0.text = "[0] Hoist +1 %s %s up 48 m Lift -> Onboard Stores" % [src_lbl, next_hoist.capitalize().replace("_", " ")]
 		else:
-			b0.text = "[0] Hoist Yard Stores Aboard — No Yard Stock Available"
-		b0.add_theme_stylebox_override("normal", _plate_ok if (docked and at_fl and not next_hoist.is_empty()) else _plate_off)
+			b0.text = "[0] Hoist %s Stores Aboard — No Local Stock Available" % src_lbl
+		b0.add_theme_stylebox_override("normal", _plate_ok if (docked and (at_fl or at_fr) and not next_hoist.is_empty()) else _plate_off)

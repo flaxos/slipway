@@ -10,6 +10,8 @@ const Palette = preload("res://game/palette.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const WreckField = preload("res://game/world/wreck_field.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 const VOL_CONE_SHADER := preload("res://game/terrain/volumetric_cone.gdshader")
 const SILK_SHADER := preload("res://game/terrain/stitched_silk.gdshader")
@@ -455,7 +457,9 @@ func sync_atmosphere(day: float, gold: float, twi: float) -> void:
 			gl.light_energy = 1.28 * dusk_boost
 
 func _spawn_festoon(a: Vector3, b: Vector3) -> void:
+	var mid := (a + b) * 0.5
 	var f := Node3D.new()
+	f.position = mid
 	_fx_root.add_child(f)
 	var wire_m := CylinderMesh.new()
 	wire_m.top_radius = 0.025
@@ -473,7 +477,7 @@ func _spawn_festoon(a: Vector3, b: Vector3) -> void:
 		var w := MeshInstance3D.new()
 		w.mesh = wire_m
 		w.material_override = _rope_mat
-		w.position = (p0 + p1) * 0.5
+		w.position = (p0 + p1) * 0.5 - mid
 		var dir := p1 - p0
 		var l := dir.length()
 		if l > 0.01:
@@ -486,7 +490,7 @@ func _spawn_festoon(a: Vector3, b: Vector3) -> void:
 			var bulb := MeshInstance3D.new()
 			bulb.mesh = bulb_m
 			bulb.material_override = _lantern_mat
-			bulb.position = p0 - Vector3.UP * 0.16
+			bulb.position = p0 - mid - Vector3.UP * 0.16
 			f.add_child(bulb)
 	lantern_festoons.append(f)
 
@@ -551,6 +555,17 @@ func _pick_nearest(cur: Dictionary, pos: Vector3, focus_pos: Vector3, intensity:
 		return {"active": true, "pos": pos, "intensity": intensity, "pitch": pitch, "_dist": d}
 	return cur
 
+## FM-2: Hides/restores Frontier ambience lights, weld arcs, steam stacks & festoons in sync with ProcgenFrontier.active_chunks!
+func sync_frontier_fx_visibility(frontier_node) -> void:
+	if _fx_root == null or not is_instance_valid(_fx_root):
+		return
+	for ch in _fx_root.get_children():
+		if ch is Node3D:
+			var cp: Vector3 = (ch as Node3D).position
+			if Vector2(cp.x, cp.z).length() >= 4000.0:
+				var ckey: Vector2i = ProcgenFrontier.chunk_coord(cp)
+				(ch as Node3D).visible = frontier_node != null and (frontier_node.active_chunks is Dictionary) and bool((frontier_node.active_chunks as Dictionary).has(ckey))
+
 func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, freight, skycars, growth, sky_clock, clock: float, focus_pos: Vector3, save = null) -> void:
 	## Sprint MA-6 · Binds all 7 spatial mechanical audio beds to the nearest genuinely running machinery!
 	if audio == null or not audio.has_method("sync_mechanical_audio"):
@@ -570,6 +585,9 @@ func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, f
 		var pstat: Dictionary = power_net.node_status
 		for rec in bay_builder.placed:
 			if str(rec.get("state", "complete")) != "complete":
+				continue
+			var r_nd: Node3D = rec.get("node") as Node3D
+			if r_nd != null and is_instance_valid(r_nd) and not r_nd.visible:
 				continue
 			var pid := str(rec.get("id", ""))
 			var kid := str(rec.get("kit_id", ""))
@@ -600,19 +618,25 @@ func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, f
 				if ind_run:
 					sources["mech_gears"] = _pick_nearest(sources["mech_gears"], pos + Vector3(0.0, 1.5, 0.0), focus_pos, 0.82, 1.08 if kid == "machine_workshop" else 0.96)
 
-	# 2. Regional Waterfall Flumes activate waterwheel splash audio when visiting Wren's or Kiln waterfalls!
+	# 2. Regional Waterfall Flumes & Frontier Caldera Geothermal Vents activate waterwheel splash audio when visiting!
 	if growth != null and growth.has_method("active_flume_positions"):
 		for fpos in growth.active_flume_positions():
 			if (fpos as Vector3).distance_to(focus_pos) <= 155.0:
 				sources["mech_waterwheel"] = _pick_nearest(sources["mech_waterwheel"], (fpos as Vector3) + Vector3(0.0, 1.8, 0.0), focus_pos, 0.72, 1.08)
+	for gpos in BayEngineering.frontier_geothermal_sites():
+		if gpos.distance_to(focus_pos) <= 155.0:
+			sources["mech_waterwheel"] = _pick_nearest(sources["mech_waterwheel"], gpos + Vector3(0.0, 1.8, 0.0), focus_pos, 0.78, 1.12)
 
-	# 3. Active cableways (ONLY genuinely hauling/moving trolleys — never idle/jammed/halted lines!) & freight incline funiculars
+	# 3. Active cableways (ONLY genuinely hauling/moving & visible trolleys — never evicted/idle/jammed lines!) & freight incline funiculars
 	if logistics != null:
 		for ln in logistics.links:
 			var ln_id := str((ln as Dictionary).get("id", ""))
 			if bool(logistics.hauling_link_ids.get(ln_id, false)):
 				if logistics._link_nodes.has(ln_id):
 					var vn: Dictionary = logistics._link_nodes[ln_id]
+					var vrt: Node3D = vn.get("root") as Node3D
+					if vrt != null and is_instance_valid(vrt) and not vrt.visible:
+						continue
 					var lpos := ((vn.get("p0", Vector3.ZERO) as Vector3) + (vn.get("p1", Vector3.ZERO) as Vector3)) * 0.5
 					sources["mech_cable"] = _pick_nearest(sources["mech_cable"], lpos, focus_pos, 0.78, 1.0)
 	if freight != null:
@@ -623,6 +647,9 @@ func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, f
 				var cpos := Vector3.ZERO
 				if freight._incline_visuals.has(inc_id):
 					var iv: Dictionary = freight._incline_visuals[inc_id]
+					var irt: Node3D = iv.get("root") as Node3D
+					if irt != null and is_instance_valid(irt) and not irt.visible:
+						continue
 					var carts: Array = iv.get("carts", []) as Array
 					if not carts.is_empty():
 						var cnode: Node3D = (carts[0] as Dictionary).get("node") as Node3D
@@ -632,7 +659,7 @@ func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, f
 				if has_pos:
 					sources["mech_cable"] = _pick_nearest(sources["mech_cable"], cpos, focus_pos, 0.88, 0.92)
 
-	# 4. Active Passenger Skycars (exact schema: service_open, test_run_active, or moving cabin in_transit/recalling!)
+	# 4. Active Passenger Skycars (exact schema: service_open, test_run_active, or moving cabin; strictly skip hidden/evicted Frontier lines!)
 	if skycars != null and save != null:
 		for lraw in (save.skycar_lines as Array):
 			if not (lraw is Dictionary):
@@ -649,17 +676,27 @@ func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, f
 			if c_active:
 				var has_sc_pos := false
 				var c_pos := Vector3.ZERO
+				var evicted_sc := false
 				if skycars._line_visuals.has(lid):
 					var lv: Dictionary = skycars._line_visuals[lid] as Dictionary
-					var cabs: Array = lv.get("cabins", []) as Array
-					if not cabs.is_empty():
-						var croot: Node3D = (cabs[0] as Dictionary).get("root") as Node3D
-						if croot != null and is_instance_valid(croot):
-							c_pos = croot.global_position
-							has_sc_pos = true
+					var lrt: Node3D = lv.get("root") as Node3D
+					if lrt != null and is_instance_valid(lrt) and not lrt.visible:
+						evicted_sc = true
+					if not evicted_sc:
+						var cabs: Array = lv.get("cabins", []) as Array
+						if not cabs.is_empty():
+							var croot: Node3D = (cabs[0] as Dictionary).get("root") as Node3D
+							if croot != null and is_instance_valid(croot):
+								c_pos = croot.global_position
+								has_sc_pos = true
+				if evicted_sc:
+					continue
 				if not has_sc_pos and bay_builder != null:
 					var srec: Dictionary = bay_builder.find_piece(str(ld.get("station_a_pid", "")))
 					if not srec.is_empty():
+						var snd: Node3D = srec.get("node") as Node3D
+						if snd != null and is_instance_valid(snd) and not snd.visible:
+							continue
 						c_pos = (srec["pos"] as Vector3) + Vector3(0.0, 3.8, 0.0)
 						has_sc_pos = true
 				if has_sc_pos:

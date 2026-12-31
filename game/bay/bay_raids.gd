@@ -8,6 +8,9 @@ const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const STEAM_PUFF_SHADER := preload("res://game/shaders/steam_puff.gdshader")
 
 const WARNING_SECONDS := 48.0    ## Strictly >= 45 s bell warning before raid engages
@@ -17,6 +20,7 @@ const TURRET_DPS := 24.0
 const PLAYER_GUN_DAMAGE := 32.0
 
 var state := "calm"     ## "calm" | "warning" | "raid"
+var target_frontier_cid := ""  ## "" = First Light Bay, non-empty = targeted claimed Frontier Hold chunk_id
 var warning_left := 0.0
 var raid_timer := 0.0
 var next_scout_timer := 180.0
@@ -283,12 +287,27 @@ func sync_atmosphere(day: float, gold: float, twi: float) -> void:
 		_vfx_mat.set_shader_parameter("golden", gold)
 		_vfx_mat.set_shader_parameter("twilight", twi)
 
+func _raid_center(save = null) -> Vector3:
+	if target_frontier_cid.is_empty():
+		return FirstLightBay.CENTER
+	var spec := ProcgenFrontier.describe_chunk_id(target_frontier_cid)
+	if not spec.is_empty():
+		return spec["dock_pos"] as Vector3
+	return FirstLightBay.CENTER
+
+func _raid_target_label() -> String:
+	if target_frontier_cid.is_empty():
+		return "First Light Bay"
+	var fspec := BayEngineering.build_frontier_site_spec(target_frontier_cid)
+	return "%s Frontier Hold" % str(fspec.get("short", target_frontier_cid))
+
 func trigger_scout(save) -> Dictionary:
 	if save != null and bool(save.peaceful_harbour):
 		clear_active("Peaceful Harbour enabled — raids disabled.")
 		return {"ok": false, "reason": "Peaceful Harbour enabled"}
 	if state != "calm":
 		return {"ok": false, "reason": "Scout/raid already active"}
+	target_frontier_cid = ""
 	var gunners := _gunner_count(save)
 	var extra := 12.0 if (gunners > 0 or _has_crew(save, "crew_kip")) else 0.0
 	state = "warning"
@@ -298,6 +317,36 @@ func trigger_scout(save) -> Dictionary:
 	last_event_msg = "Corsair Scout spotted! Harbour bell rings %.0fs before assault." % warning_left
 	return {"ok": true, "warning_seconds": warning_left, "msg": last_event_msg}
 
+## FM-3: Telegraphed Frontier Corsair Raid launched by uncleared Pirate Havens within 2 chunks of a wealthy Frontier Hold.
+func trigger_frontier_scout(chunk_id: String, save, bay_builder) -> Dictionary:
+	if save == null:
+		return {"ok": false, "reason": "No save"}
+	if bool(save.peaceful_harbour):
+		clear_active("Peaceful Harbour enabled — raids disabled.")
+		return {"ok": false, "reason": "Peaceful Harbour enabled"}
+	if state != "calm":
+		return {"ok": false, "reason": "Scout/raid already active"}
+	if chunk_id.is_empty() or not (chunk_id in save.frontier_claims):
+		return {"ok": false, "reason": "Frontier Island is not claimed"}
+	var havens := FrontierContent.nearby_uncleared_havens(chunk_id, save)
+	if havens.is_empty():
+		return {"ok": false, "pacified": true, "reason": "All Pirate Havens within 2 chunks cleared — Frontier Hold pacified!"}
+	var rec := FrontierContent.ensure_settlement(save, chunk_id)
+	var f_pieces := FrontierContent.count_frontier_pieces(chunk_id, bay_builder)
+	var wealthy := int(rec.get("level", 0)) >= 1 or bool(rec.get("mast_built", false)) or f_pieces >= 2
+	if not wealthy:
+		return {"ok": false, "reason": "Frontier Camp has not drawn Corsair attention yet (grow Lv 1+ or build 2+ structures)"}
+	target_frontier_cid = chunk_id
+	state = "warning"
+	warning_left = WARNING_SECONDS
+	if _scout_node != null:
+		_scout_node.visible = true
+		_scout_node.position = _raid_center(save) + Vector3(195.0, 42.0, -45.0)
+	last_event_msg = "⚠ FRONTIER CORSAIR SCOUT from Haven %s! %.0fs warning over %s — Flak [B] / Tribute [U] / Intercept [Ctrl]!" % [
+		havens[0], warning_left, _raid_target_label(),
+	]
+	return {"ok": true, "warning_seconds": warning_left, "haven_id": havens[0], "target_frontier_cid": chunk_id, "msg": last_event_msg}
+
 func _has_crew(save, crew_id: String) -> bool:
 	if save == null:
 		return false
@@ -305,7 +354,8 @@ func _has_crew(save, crew_id: String) -> bool:
 	var maint := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
-	if away.has(crew_id) or maint.has(crew_id) or sky_ops.has(crew_id) or sky_pax.has(crew_id):
+	var pioneers := BayVisitors.active_pioneer_crew_ids(save)
+	if away.has(crew_id) or maint.has(crew_id) or sky_ops.has(crew_id) or sky_pax.has(crew_id) or pioneers.has(crew_id):
 		return false
 	for r in save.residents:
 		if str(r.get("id", "")) == crew_id:
@@ -319,10 +369,11 @@ func _gunner_count(save) -> int:
 	var maint := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
+	var pioneers := BayVisitors.active_pioneer_crew_ids(save)
 	var c := 0
 	for r in save.residents:
 		var rid := str(r.get("id", ""))
-		if away.has(rid) or maint.has(rid) or sky_ops.has(rid) or sky_pax.has(rid):
+		if away.has(rid) or maint.has(rid) or sky_ops.has(rid) or sky_pax.has(rid) or pioneers.has(rid):
 			continue
 		var job := str(r.get("job", ""))
 		if job == "gunner" or (job.is_empty() and rid in ["crew_kip", "crew_ivo", "crew_nadia"]):
@@ -345,12 +396,18 @@ func _spawn_raid_wave(save, bay_builder) -> void:
 	state = "raid"
 	raid_timer = 0.0
 	_damage_cd = 2.5
-	var count: int = raid_wave_size(save, bay_builder)
+	var center := _raid_center(save)
+	var count := 1
+	if target_frontier_cid.is_empty():
+		count = raid_wave_size(save, bay_builder)
+	else:
+		var rec := FrontierContent.ensure_settlement(save, target_frontier_cid)
+		count = clampi(1 + int(rec.get("level", 0)), 1, 3)
 	var spread := 0.34
 	for i in count:
 		var kind := "skiff" if i % 2 == 0 else "floatplane"
 		var angle := -spread * 0.5 * float(count - 1) + float(i) * spread
-		var start_p := FirstLightBay.CENTER + Vector3(sin(angle) * 185.0, 0.2 if kind == "skiff" else 22.0, -cos(angle) * 185.0)
+		var start_p := center + Vector3(sin(angle) * 185.0, 0.2 if kind == "skiff" else 22.0, -cos(angle) * 185.0)
 		var r_props: Array[Node3D] = []
 		var mesh := _build_raider_mesh(kind, r_props)
 		mesh.position = start_p
@@ -368,7 +425,7 @@ func _spawn_raid_wave(save, bay_builder) -> void:
 		})
 	if _scout_node != null:
 		_scout_node.visible = false
-	last_event_msg = "CORSAIR RAID! %d raider%s closing on First Light Bay!" % [count, "s" if count > 1 else ""]
+	last_event_msg = "CORSAIR RAID! %d raider%s closing on %s!" % [count, "s" if count > 1 else "", _raid_target_label()]
 
 func _clear_raiders() -> void:
 	for r in raiders:
@@ -379,6 +436,7 @@ func _clear_raiders() -> void:
 
 func clear_active(msg := "") -> void:
 	state = "calm"
+	target_frontier_cid = ""
 	warning_left = 0.0
 	raid_timer = 0.0
 	_clear_raiders()
@@ -397,6 +455,16 @@ func negotiate_tribute(save) -> Dictionary:
 		total_tributes += 1
 		clear_active("Paid 15 scrip Corsair tribute — raiders withdrew peacefully.")
 		return {"ok": true, "msg": last_event_msg}
+	if not target_frontier_cid.is_empty():
+		var fsid_t := BayEngineering.frontier_site_id(target_frontier_cid)
+		BayEngineering.sync_frontier_sites(save)
+		var rk_t := BayEngineering.rack_items(save, fsid_t)
+		if int(rk_t.get("driftwood", 0)) >= 3 and int(rk_t.get("scrap", 0)) >= 2:
+			if BayEngineering.debit_rack(save, fsid_t, {"driftwood": 3, "scrap": 2}):
+				total_tributes += 1
+				clear_active("Paid local 3 Driftwood + 2 Scrap Frontier tribute — raiders withdrew peacefully.")
+				return {"ok": true, "msg": last_event_msg}
+		return {"ok": false, "reason": "Need 15 scrip (or 3 Driftwood + 2 Scrap in local Frontier Staging Rack) for Tribute"}
 	if int(save.resources.get("driftwood", 0)) >= 3 and int(save.resources.get("scrap", 0)) >= 2:
 		save.resources["driftwood"] = int(save.resources["driftwood"]) - 3
 		save.resources["scrap"] = int(save.resources["scrap"]) - 2
@@ -405,12 +473,50 @@ func negotiate_tribute(save) -> Dictionary:
 		return {"ok": true, "msg": last_event_msg}
 	return {"ok": false, "reason": "Need 15 scrip (or 3 Driftwood + 2 Scrap) for Tribute"}
 
-func repair_with_t1(save, bay_builder) -> Dictionary:
+func repair_with_t1(save, bay_builder, focus_pos := FirstLightBay.CENTER) -> Dictionary:
 	if save == null or bay_builder == null:
 		return {"ok": false, "reason": "Nothing to repair"}
+	BayEngineering.sync_frontier_sites(save)
+	var fsid := BayEngineering.site_at_pos(focus_pos)
+	if BayEngineering.is_frontier_site_id(fsid):
+		var fcid := BayEngineering.chunk_id_from_site(fsid)
+		var rec := FrontierContent.ensure_settlement(save, fcid)
+		var was_blockaded := bool(rec.get("raid_blockaded", false))
+		var dmg_list: Array[Dictionary] = []
+		for p in bay_builder.placed:
+			if str(p.get("state", "complete")) != "complete":
+				continue
+			if not FrontierContent.piece_matches_frontier_chunk(p["pos"] as Vector3, fcid):
+				continue
+			var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
+			if kp != null and int(p.get("hp", kp.max_hp)) < kp.max_hp:
+				dmg_list.append(p)
+		if dmg_list.is_empty() and not was_blockaded:
+			return {"ok": false, "reason": "All structures at %s are at 100%% HP and unblocked" % fcid}
+		var rack := BayEngineering.rack_items(save, fsid)
+		if int(rack.get("driftwood", 0)) < 1 or int(rack.get("scrap", 0)) < 1:
+			return {"ok": false, "reason": "Need 1 Driftwood + 1 Scrap in local Frontier Staging Rack (Tier-1 Frontier repair kit)"}
+		if not BayEngineering.debit_rack(save, fsid, {"driftwood": 1, "scrap": 1}):
+			return {"ok": false, "reason": "Local Frontier Staging Rack lacks 1 Driftwood + 1 Scrap"}
+		for dp in dmg_list:
+			var kp_f: Resource = KitCatalog.get_piece(str(dp["kit_id"]))
+			if kp_f != null:
+				dp["hp"] = kp_f.max_hp
+		rec["raid_blockaded"] = false
+		bay_builder.sync_to_save(save)
+		sync_damage_visuals(bay_builder)
+		var fshort := str(BayEngineering.build_frontier_site_spec(fcid).get("short", fcid))
+		last_event_msg = "Mended %d Frontier structure(s) at %s with local Tier-1 kit%s!" % [
+			dmg_list.size(), fshort, " & cleared Corsair blockade — shift convoys resumed" if was_blockaded else "",
+		]
+		return {"ok": true, "repaired": dmg_list.size(), "frontier_cid": fcid, "blockade_cleared": was_blockaded, "msg": last_event_msg}
+
 	var damaged := 0
 	for p in bay_builder.placed:
 		if str(p.get("state", "complete")) != "complete":
+			continue
+		var ppos: Vector3 = p["pos"] as Vector3
+		if Vector2(ppos.x, ppos.z).length() >= 4000.0:
 			continue
 		var kp: Resource = KitCatalog.get_piece(str(p["kit_id"]))
 		if kp != null and int(p.get("hp", kp.max_hp)) < kp.max_hp:
@@ -425,7 +531,18 @@ func repair_with_t1(save, bay_builder) -> Dictionary:
 	save.resources["driftwood"] = int(save.resources["driftwood"]) - 1
 	if scrap_need > 0:
 		save.resources["scrap"] = int(save.resources["scrap"]) - scrap_need
-	var count: int = bay_builder.repair_all(save)
+	var count := 0
+	for p2 in bay_builder.placed:
+		if str(p2.get("state", "complete")) != "complete":
+			continue
+		var ppos2: Vector3 = p2["pos"] as Vector3
+		if Vector2(ppos2.x, ppos2.z).length() >= 4000.0:
+			continue
+		var kp2: Resource = KitCatalog.get_piece(str(p2["kit_id"]))
+		if kp2 != null and int(p2.get("hp", kp2.max_hp)) < kp2.max_hp:
+			p2["hp"] = kp2.max_hp
+			count += 1
+	bay_builder.sync_to_save(save)
 	sync_damage_visuals(bay_builder)
 	last_event_msg = "Mended %d damaged kit structure(s) to 100%%%s!" % [count, " [Far Lantern Repair Tender discount: 1 Wood]" if tender_aid else " with Tier-1 materials"]
 	return {"ok": true, "repaired": count, "tender_aid": tender_aid, "msg": last_event_msg}
@@ -536,11 +653,25 @@ func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBa
 			if next_scout_timer <= 0.0:
 				trigger_scout(save)
 				next_scout_timer = RAID_COOLDOWN
+		elif save != null and not save.frontier_claims.is_empty() and Vector2(player_pos.x, player_pos.z).length() >= 4000.0:
+			BayEngineering.sync_frontier_sites(save)
+			var fsid_near := BayEngineering.site_at_pos(player_pos)
+			if BayEngineering.is_frontier_site_id(fsid_near):
+				var fcid_near := BayEngineering.chunk_id_from_site(fsid_near)
+				if not FrontierContent.nearby_uncleared_havens(fcid_near, save).is_empty():
+					var frec := FrontierContent.ensure_settlement(save, fcid_near)
+					var f_wealthy := int(frec.get("level", 0)) >= 1 or bool(frec.get("mast_built", false)) or FrontierContent.count_frontier_pieces(fcid_near, bay_builder) >= 2
+					if f_wealthy:
+						next_scout_timer -= dt
+						if next_scout_timer <= 0.0:
+							trigger_frontier_scout(fcid_near, save, bay_builder)
+							next_scout_timer = RAID_COOLDOWN
 	elif state == "warning":
 		warning_left = maxf(0.0, warning_left - dt)
+		var center_w := _raid_center(save)
 		if _scout_node != null and _scout_node.visible:
 			var sc_ang := clock * 0.42
-			_scout_node.position = FirstLightBay.CENTER + Vector3(cos(sc_ang) * 195.0, 42.0 + sin(clock * 1.1) * 3.0, sin(sc_ang) * 195.0 - 45.0)
+			_scout_node.position = center_w + Vector3(cos(sc_ang) * 195.0, 42.0 + sin(clock * 1.1) * 3.0, sin(sc_ang) * 195.0 - 45.0)
 			_scout_node.rotation = Vector3(0.0, -sc_ang, 0.28)
 			for sp in _scout_props:
 				sp.rotation.z += dt * 36.0
@@ -548,7 +679,8 @@ func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBa
 			_spawn_raid_wave(save, bay_builder)
 	elif state == "raid":
 		raid_timer += dt
-		var target_bay := FirstLightBay.CENTER + Vector3(0.0, 1.0, 32.0)
+		var center_r := _raid_center(save)
+		var target_bay := (FirstLightBay.CENTER + Vector3(0.0, 1.0, 32.0)) if target_frontier_cid.is_empty() else (center_r + Vector3(0.0, 1.0, 0.0))
 		for i in range(raiders.size() - 1, -1, -1):
 			var r: Dictionary = raiders[i]
 			var p: Vector3 = r["pos"]
@@ -573,9 +705,9 @@ func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBa
 				if rp is Node3D and is_instance_valid(rp):
 					(rp as Node3D).rotation.z += dt * 38.0
 
-		# 1. Automated Flak Watch Turrets engage incoming raiders! (Boosted +35% per assigned Gunner!)
+		# 1. Automated Flak Watch Turrets within 250 m engage incoming raiders! (First Light Gunners boost First Light turrets only!)
 		var turrets: Array[Dictionary] = bay_builder.pieces_with_tag("turret") if bay_builder != null else []
-		var gunner_mult := 1.0 + 0.35 * float(_gunner_count(save))
+		var gunner_mult := (1.0 + 0.35 * float(_gunner_count(save))) if target_frontier_cid.is_empty() else 1.0
 		_fire_cd -= dt
 		if _fire_cd <= 0.0 and not turrets.is_empty() and not raiders.is_empty():
 			_fire_cd = 0.45
@@ -599,34 +731,52 @@ func step(dt: float, clock: float, save, bay_builder, player_pos := FirstLightBa
 						raiders.remove_at(0)
 			if raiders.is_empty():
 				total_repelled += 1
-				clear_active("Flak Watch Turrets splashed all Corsair raiders!")
+				var rep_lbl := _raid_target_label()
+				clear_active("Flak Watch Turrets splashed all Corsair raiders at %s!" % rep_lbl)
 				return
 
-		# 2. Uncontested raiders bombard built structures after reaching cove (hp >= 25 retained for rebuild!)
+		# 2. Uncontested raiders bombard built structures at the targeted site (hp >= 35 retained; Frontier hit also sets raid_blockaded!)
 		_damage_cd -= dt
-		if _damage_cd <= 0.0 and bay_builder != null and not bay_builder.placed.is_empty() and not raiders.is_empty():
+		if _damage_cd <= 0.0 and bay_builder != null and not raiders.is_empty():
 			_damage_cd = 2.6
 			var damaged_any := false
+			var raider_in_range := false
+			var is_fr_raid := not target_frontier_cid.is_empty()
 			for r in raiders:
 				var rp: Vector3 = r["pos"]
 				if rp.distance_to(target_bay) <= 95.0:
+					raider_in_range = true
 					for p in bay_builder.placed:
 						if str(p.get("state", "complete")) != "complete":
 							continue
+						var pp_v: Vector3 = p["pos"] as Vector3
+						if is_fr_raid:
+							if not FrontierContent.piece_matches_frontier_chunk(pp_v, target_frontier_cid):
+								continue
+						else:
+							if Vector2(pp_v.x, pp_v.z).length() >= 4000.0:
+								continue
 						var kp_p: Resource = KitCatalog.get_piece(str(p["kit_id"]))
 						if kp_p == null:
 							continue
 						var cur_hp := int(p.get("hp", kp_p.max_hp))
 						if cur_hp > 35:
 							p["hp"] = maxi(35, cur_hp - 40)
-							_spawn_tracer(rp + Vector3.UP * 1.4, (p["pos"] as Vector3) + Vector3.UP * 1.0)
+							_spawn_tracer(rp + Vector3.UP * 1.4, pp_v + Vector3.UP * 1.0)
 							damaged_any = true
 							break
-			if damaged_any:
-				total_raids_hit += 1
+			if damaged_any or (is_fr_raid and raider_in_range and save != null):
+				if damaged_any:
+					total_raids_hit += 1
+				if is_fr_raid and save != null:
+					var f_rec := FrontierContent.ensure_settlement(save, target_frontier_cid)
+					if not f_rec.is_empty():
+						f_rec["raid_blockaded"] = true
+					last_event_msg = "%s hit! Machinery damaged & Frontier convoys BLOCKADED — repair with local Tier-1 kit [F]!" % _raid_target_label()
+				else:
+					last_event_msg = "Harbour structures hit! Craft [1+1] Tier-1 Driftwood+Scrap Repair or defend!"
 				sync_damage_visuals(bay_builder)
 				bay_builder.sync_to_save(save)
-				last_event_msg = "Harbour structures hit! Craft [1+1] Tier-1 Driftwood+Scrap Repair or defend!"
 
 		if raid_timer >= 24.0:
 			clear_active("Corsair raiders broke off and withdrew seaward.")
@@ -644,10 +794,14 @@ func damaged_count(bay_builder) -> int:
 	return c
 
 func hud_summary(bay_builder, save) -> Dictionary:
+	var f_sum := FrontierContent.hud_summary(save)
 	return {
 		"state": state,
 		"warning_left": warning_left,
 		"raiders": raiders.size(),
 		"damaged": damaged_count(bay_builder),
 		"peaceful": bool(save.peaceful_harbour) if save != null else false,
+		"target_frontier_cid": target_frontier_cid,
+		"target_label": _raid_target_label(),
+		"blockaded_frontier": int(f_sum.get("blockaded", 0)),
 	}

@@ -169,9 +169,17 @@ func _run() -> void:
 		scene.frontier_content._pois[test_cid] = {"id": test_cid, "kind": "outpost", "pos": test_poi_pos}
 	_check(not scene.bay_builder.is_in_buildable_zone(test_poi_pos, scene.save), "Unclaimed Frontier Island >4.8km rejected for building")
 	scene.save.frontier_claims.append(test_cid)
+	scene.frontier_content.sync_from_save(scene.save)
 	_check(scene.bay_builder.is_in_buildable_zone(test_poi_pos, scene.save), "Claimed Frontier Island >4.8km unlocked for Kit building")
+	# FM-1: Claimed Frontier Islands strictly require physical Frontier Staging Rack custody (no home-warehouse teleport!)
+	var f_sid := "frontier:" + test_cid
+	var unstaged_f: Dictionary = scene.bay_builder.place_piece("watch_lantern_shack", test_poi_pos, 0.0, false, scene.save)
+	_check(unstaged_f.is_empty(), "Unstaged Frontier build rejected until materials are staged into local Frontier Rack")
+	const BayEngD1 = preload("res://game/bay/bay_engineering.gd")
+	BayEngD1.deposit_crate_to_rack(scene.save, f_sid, "scrap", 2)
+	BayEngD1.deposit_crate_to_rack(scene.save, f_sid, "driftwood", 4)
 	var f_shack: Dictionary = scene.bay_builder.place_piece("watch_lantern_shack", test_poi_pos, 0.0, false, scene.save)
-	_check(not f_shack.is_empty(), "Placed Watch Lantern Shack directly on claimed Frontier Island >4.8km away")
+	_check(not f_shack.is_empty(), "Placed Watch Lantern Shack directly on claimed Frontier Island >4.8km away from local Frontier Staging Rack")
 
 	# Claim Thermal Vent Outpost & build a real Crane + Watch Shack on its remote plateau!
 	var cl_v: Dictionary = scene.outposts.claim_site("outpost_thermal_vent", scene.save, false)

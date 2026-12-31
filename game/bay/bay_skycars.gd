@@ -16,6 +16,7 @@ const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const NavBeacons = preload("res://game/world/nav_beacons.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 
 const MIN_SPAN_M := 14.0
 const MAX_SPAN_M := 360.0
@@ -231,7 +232,10 @@ static func _debit_local(save, rsite: String, bill: Dictionary) -> bool:
 static func _site_label(pos: Vector3) -> String:
 	var rs := BayEngineering.site_at_pos(pos)
 	if not rs.is_empty():
-		return str(BayEngineering.site_by_id(rs).get("short", rs))
+		var sh := str(BayEngineering.site_by_id(rs).get("short", rs))
+		if BayEngineering.is_frontier_site_id(rs):
+			return "%s Crown" % sh if pos.y >= 12.0 else "%s Wharf" % sh
+		return sh
 	if pos.y >= FirstLightBay.LOOKOUT_Y - 1.5:
 		return "Cliff Terrace"
 	return "First Light Quay"
@@ -293,6 +297,7 @@ static func query_line_power(line: Dictionary, power_net) -> Dictionary:
 static func can_add_line(station_a_pid: String, station_b_pid: String, save, builder, nav_graph, player_pos := Vector3.ZERO, free_author := false) -> Dictionary:
 	if save == null or builder == null:
 		return {"ok": false, "reason": "No save/builder context."}
+	BayEngineering.sync_frontier_sites(save)
 	if station_a_pid.is_empty() or station_b_pid.is_empty() or station_a_pid == station_b_pid:
 		return {"ok": false, "reason": "Select two distinct Skycar Drive Stations."}
 	var ra: Dictionary = builder.find_piece(station_a_pid)
@@ -370,6 +375,7 @@ static func can_add_line(station_a_pid: String, station_b_pid: String, save, bui
 				return clr2
 
 	# 5. Material check with origin custody
+	BayEngineering.sync_frontier_sites(save)
 	var rsite := _local_site_for_action(pa, pb, player_pos)
 	if not free_author and not _can_debit_local(save, rsite, LINE_BUILD_COST):
 		var loc_nm := ("%s Staging Rack" % str(BayEngineering.site_by_id(rsite).get("short", rsite))) if not rsite.is_empty() else "First Light stores"
@@ -477,10 +483,21 @@ func assign_operator(line_id: String, resident_id: String, save, builder, nav_gr
 	if not cur_op.is_empty() and (resident_id.is_empty() or resident_id == cur_op):
 		return {"ok": false, "reason": "%s is already staffed by %s (press [Shift+F] to relieve)." % [str(line["name"]), _resident_name(save, cur_op)]}
 
+	BayEngineering.sync_frontier_sites(save)
+	var fsite_op := ""
+	var ra_op: Dictionary = builder.find_piece(str(line["station_a_pid"])) if builder != null else {}
+	var rb_op: Dictionary = builder.find_piece(str(line["station_b_pid"])) if builder != null else {}
+	if not ra_op.is_empty():
+		fsite_op = BayEngineering.site_at_pos(ra_op["pos"] as Vector3)
+	if fsite_op.is_empty() and not rb_op.is_empty():
+		fsite_op = BayEngineering.site_at_pos(rb_op["pos"] as Vector3)
+	var is_frontier_line := BayEngineering.is_frontier_site_id(fsite_op)
+
 	var flying := BayVisitors.active_flight_pilot_ids(save)
 	var maint := BayVisitors.active_maint_crew_ids(save)
 	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
 	var sky_pass := BayVisitors.active_skycar_passenger_ids(save)
+	var pioneers := BayVisitors.active_pioneer_crew_ids(save)
 
 	var chosen := resident_id
 	if not chosen.is_empty():
@@ -494,12 +511,16 @@ func assign_operator(line_id: String, resident_id: String, save, builder, nav_gr
 			return {"ok": false, "reason": "%s is already operating another Skycar line!" % _resident_name(save, chosen)}
 		if sky_pass.has(chosen):
 			return {"ok": false, "reason": "%s is currently riding inside a Skycar cabin — wait until disembarked!" % _resident_name(save, chosen)}
+		if not is_frontier_line and pioneers.has(chosen):
+			return {"ok": false, "reason": "%s is stationed on a Frontier Hold — cannot staff an inner-Bay Skycar!" % _resident_name(save, chosen)}
 	else:
 		for r_raw in save.residents:
 			if not (r_raw is Dictionary):
 				continue
 			var rid := str((r_raw as Dictionary).get("id", ""))
 			if rid.is_empty() or flying.has(rid) or maint.has(rid) or sky_ops.has(rid) or sky_pass.has(rid):
+				continue
+			if not is_frontier_line and pioneers.has(rid):
 				continue
 			chosen = rid
 			break
@@ -508,14 +529,19 @@ func assign_operator(line_id: String, resident_id: String, save, builder, nav_gr
 
 	# Verify operator can physically reach at least one Drive Station by footpath (never via unstaffed skycar!)
 	if nav_graph != null and builder != null:
-		var ra: Dictionary = builder.find_piece(str(line["station_a_pid"]))
-		var rb: Dictionary = builder.find_piece(str(line["station_b_pid"]))
-		var reach_a: bool = not ra.is_empty() and not nav_graph.find_path(BayVisitors.WHARF_HOME_ANCHOR, ra["pos"] as Vector3, true, false).is_empty()
-		var reach_b: bool = not rb.is_empty() and not nav_graph.find_path(BayVisitors.WHARF_HOME_ANCHOR, rb["pos"] as Vector3, true, false).is_empty()
+		var op_home := BayVisitors.WHARF_HOME_ANCHOR
+		if is_frontier_line:
+			var fspec_op := BayEngineering.site_by_id(fsite_op)
+			op_home = fspec_op.get("ashore_pos", fspec_op.get("dock_pos", BayVisitors.WHARF_HOME_ANCHOR)) as Vector3
+		var reach_a: bool = not ra_op.is_empty() and not nav_graph.find_path(op_home, ra_op["pos"] as Vector3, true, false).is_empty()
+		var reach_b: bool = not rb_op.is_empty() and not nav_graph.find_path(op_home, rb_op["pos"] as Vector3, true, false).is_empty()
 		if not reach_a and not reach_b:
-			return {"ok": false, "reason": "No footpath from Old Wharf to either Skycar Drive Station — operator cannot reach controls!"}
+			var home_lbl := "Frontier Dock" if is_frontier_line else "Old Wharf"
+			return {"ok": false, "reason": "No footpath from %s to either Skycar Drive Station — operator cannot reach controls!" % home_lbl}
 
 	line["operator_id"] = chosen
+	if is_frontier_line:
+		FrontierContent.add_pioneer_crew(save, chosen)
 	nav_dirty = true
 	return {"ok": true, "operator_id": chosen, "msg": "Assigned %s as dedicated operator of %s!" % [_resident_name(save, chosen), str(line["name"])]}
 
@@ -538,7 +564,8 @@ func relieve_operator(line_id: String, save) -> Dictionary:
 			held_pax += (cab.get("passengers", []) as Array).size()
 	line["closed_reason"] = "OPERATOR RELIEVED · BRAKE HELD" if held_pax > 0 else "ASSIGN OPERATOR [F]"
 	nav_dirty = true
-	return {"ok": true, "msg": "Relieved %s from %s — cabins safely held; crew member returned to wharf pool." % [nm, str(line["name"])]}
+	var pool_txt := "standing by on Frontier Hold" if BayVisitors.active_pioneer_crew_ids(save).has(cur_op) else "returned to wharf pool"
+	return {"ok": true, "msg": "Relieved %s from %s — cabins safely held; crew member %s." % [nm, str(line["name"]), pool_txt]}
 
 func engage_hand_crank_evac(line_id: String, save) -> Dictionary:
 	var line := _line_by_id(save, line_id)
@@ -706,6 +733,7 @@ static func pending_skycar_items_by_site(save, pid: String) -> Dictionary:
 static func on_piece_removed_save(save, pid: String, refund := true) -> bool:
 	if save == null or pid.is_empty() or not (save.skycar_lines is Array):
 		return false
+	BayEngineering.sync_frontier_sites(save)
 	var lines: Array = save.skycar_lines
 	var removed_any := false
 	for i in range(lines.size() - 1, -1, -1):
@@ -872,6 +900,7 @@ func interact_piece(pid: String, save, builder, power_net, nav_graph, clock: flo
 func step(dt: float, clock: float, sky_clock, save, builder, power_net, nav_graph = null) -> void:
 	if save == null or builder == null:
 		return
+	BayEngineering.sync_frontier_sites(save)
 	_anim_clock += maxf(0.0, dt)
 	last_event_msg = ""
 	var lines := ensure_save_state(save)
@@ -1134,7 +1163,11 @@ func _disembark_cabin(ln: Dictionary, cab: Dictionary, docked_a: bool, ra: Dicti
 			save.scrip = int(save.scrip) + COMMUTER_FARE_SCRIP
 			save.trade_income = int(save.trade_income) + COMMUTER_FARE_SCRIP
 			save.record_receipt("first_light", "Skycar Commuter Fare", {"commuter_fare": 1}, COMMUTER_FARE_SCRIP, clock)
-			BayArchipelagoGrowth.record_commute(save, BayArchipelagoGrowth.district_for_pos(dpos), 1)
+			var fsite_cm := BayEngineering.site_at_pos(dpos)
+			if BayEngineering.is_frontier_site_id(fsite_cm):
+				FrontierContent.record_frontier_commute(save, BayEngineering.chunk_id_from_site(fsite_cm), 1)
+			else:
+				BayArchipelagoGrowth.record_commute(save, BayArchipelagoGrowth.district_for_pos(dpos), 1)
 	pax.clear()
 	cab["dwell"] = 0.0
 
@@ -1169,6 +1202,26 @@ static func _resident_name(save, rid: String) -> String:
 # ------------------------------------------------------------------
 # 3D Cableway, Cabins, Rotors & Diegetic Station Signboards
 # ------------------------------------------------------------------
+## FM-2: Hides/restores Frontier Skycar cables, cabins & labels in lockstep with evicted Frontier chunks!
+func sync_visual_visibility(builder) -> Dictionary:
+	var vis_by_pid: Dictionary = {}
+	if builder != null:
+		for p in builder.placed:
+			var nd: Node3D = p.get("node") as Node3D
+			vis_by_pid[str(p["id"])] = (nd != null and is_instance_valid(nd) and nd.visible)
+	var total_s := 0
+	var vis_s := 0
+	for lid in _line_visuals:
+		var v: Dictionary = _line_visuals[lid] as Dictionary
+		var rt: Node3D = v.get("root") as Node3D
+		if rt != null and is_instance_valid(rt):
+			var want_v := bool(vis_by_pid.get(str(v.get("station_a_pid", "")), true)) and bool(vis_by_pid.get(str(v.get("station_b_pid", "")), true))
+			rt.visible = want_v
+			total_s += 1
+			if want_v:
+				vis_s += 1
+	return {"total_skycars": total_s, "visible_skycars": vis_s}
+
 func ensure_visuals(save, builder) -> void:
 	if save == null or builder == null:
 		return
@@ -1293,6 +1346,8 @@ func _build_line_visual(ln: Dictionary, builder) -> void:
 		"label_b": lbl_b,
 		"jewel_a": jewel_a,
 		"jewel_b": jewel_b,
+		"station_a_pid": str(ln["station_a_pid"]),
+		"station_b_pid": str(ln["station_b_pid"]),
 	}
 
 static func _make_station_label(parent: Node3D, pos: Vector3) -> Label3D:
@@ -1342,6 +1397,11 @@ func _update_line_visuals(ln: Dictionary, pts: Array[Vector3], ra: Dictionary, r
 	if not _line_visuals.has(lid):
 		return
 	var vis: Dictionary = _line_visuals[lid]
+	var rt_ln: Node3D = vis.get("root") as Node3D
+	var na_vis: Node3D = ra.get("node") as Node3D
+	var nb_vis: Node3D = rb.get("node") as Node3D
+	if rt_ln != null and is_instance_valid(rt_ln) and na_vis != null and is_instance_valid(na_vis) and nb_vis != null and is_instance_valid(nb_vis):
+		rt_ln.visible = na_vis.visible and nb_vis.visible
 	var cab_vis: Array = vis["cabins"]
 	var cabins: Array = ln.get("cabins", []) as Array
 	for ci in mini(cab_vis.size(), cabins.size()):

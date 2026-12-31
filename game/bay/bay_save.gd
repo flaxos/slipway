@@ -14,6 +14,8 @@ const BayPower = preload("res://game/bay/bay_power.gd")
 const BayIndustry = preload("res://game/bay/bay_industry.gd")
 const BaySkycars = preload("res://game/bay/bay_skycars.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
+const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
+const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
@@ -40,7 +42,7 @@ const PLACE_RAFT_METHODS := ["", "ferry", "tender", "second_pontoon"]
 const TWO_WAKES_STATES := ["unseen", "active", "complete"]
 const TWO_WAKES_METHODS := ["", "water_lane", "crown_strip"]
 const WORKSHOP_BAY_STATES := ["unseen", "active", "complete"]
-const WORKSHOP_BAY_METHODS := ["", "first_light_mast", "kiln_crown_mast", "orlov_berth"]
+const WORKSHOP_BAY_METHODS := ["", "first_light_mast", "kiln_crown_mast", "orlov_berth", "frontier_mast"]
 const LAST_FERRY_STATES := ["unseen", "active", "declined", "complete"]
 const LAST_FERRY_METHODS := ["", "evening_berth", "lee_interchange"]
 const CIVIC_PLOT_IDS := ["west_promenade", "south_terrace"]
@@ -62,7 +64,7 @@ const RAFT_PRIORITIES := ["unassigned", "ferry", "tender"]
 const CASTING_STATES := ["floating", "towed", "delivered", "stored_stock"]
 const CAPSTAN_CHARGES_PER_DRUM := 12
 const SHIFT_SECONDS := 360.0
-const WORLD_LIMIT := 12000.0
+const WORLD_LIMIT := 48000.0
 
 var clock := 150.0
 var mode := "foot"          # "foot", "boat", or "craft"
@@ -143,6 +145,7 @@ var industry_stations: Dictionary = {}   # MA-3 industrial manufacturing station
 var freight_routes: Dictionary = {"inclines": [], "commissioned_links": []}  # MA-4 player-built funicular inclines & commissioned freight links
 var skycar_lines: Array = []             # MA-5 earned aerial passenger skycars & commuter lines
 var archipelago_growth: Dictionary = BayArchipelagoGrowth.empty_growth_state()  # MA-6 regional district growth (levels 0..3, stalls, freight, commutes)
+var frontier_state: Dictionary = FrontierContent.empty_frontier_state()        # FM-1..FM-3 Frontier mechanical settlements, finite shift convoys, pioneer crew & charters
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -220,12 +223,35 @@ func record() -> Dictionary:
 			"freight_routes": freight_routes.duplicate(true),
 			"skycar_lines": skycar_lines.duplicate(true),
 			"archipelago_growth": archipelago_growth.duplicate(true),
+			"frontier_state": frontier_state.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
 
 static func _is_num(v: Variant) -> bool:
 	return typeof(v) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(v))
+
+static func _has_complete_frontier_mast_in_pieces(cid: String, pieces_val: Array) -> bool:
+	if cid.is_empty():
+		return false
+	for p_m in pieces_val:
+		if p_m is Dictionary and str((p_m as Dictionary).get("kit_id", "")) == "airship_mast" and str((p_m as Dictionary).get("state", "complete")) == "complete":
+			var pos_m: Variant = _vec3((p_m as Dictionary).get("pos"))
+			if pos_m != null and FrontierContent.piece_matches_frontier_chunk(pos_m as Vector3, cid):
+				return true
+	return false
+
+static func _is_valid_sky_berth(berth_id: String, fc_val: Array, pieces_val: Array) -> bool:
+	if berth_id in SKY_BERTHS:
+		return true
+	if berth_id.begins_with("frontier:"):
+		var fcid := berth_id.trim_prefix("frontier:")
+		if not (fcid in fc_val):
+			return false
+		if not bool(ProcgenFrontier.parse_chunk_id(fcid).get("ok", false)):
+			return false
+		return _has_complete_frontier_mast_in_pieces(fcid, pieces_val)
+	return false
 
 static func _is_whole(v: Variant) -> bool:
 	return _is_num(v) and float(v) == floorf(float(v))
@@ -509,6 +535,16 @@ func restore(data: Variant) -> bool:
 		if not _is_whole(b["shift_index"]) or int(b["shift_index"]) < 0 or int(b["shift_index"]) > 99999:
 			return false
 		sh_idx_pre = int(b["shift_index"])
+	# FM-1 · Validate frontier_claims early so rig_links, staging_racks, freight_routes, skycar_lines & frontier_state share exact claim locks!
+	var fc_val: Array[String] = []
+	if b.has("frontier_claims"):
+		if not b["frontier_claims"] is Array:
+			return false
+		for raw_fc in b["frontier_claims"]:
+			if not raw_fc is String or str(raw_fc).is_empty():
+				return false
+			if not (str(raw_fc) in fc_val):
+				fc_val.append(str(raw_fc))
 	var agrowth_val: Dictionary = BayArchipelagoGrowth.empty_growth_state()
 	if b.has("archipelago_growth"):
 		var raw_ag: Variant = b["archipelago_growth"]
@@ -962,7 +998,7 @@ func restore(data: Variant) -> bool:
 				if not ld["heavy_paid_site"] is String:
 					return false
 				hps_v = str(ld["heavy_paid_site"])
-				if not hps_v.is_empty() and not (hps_v in BayEngineering.valid_site_ids()):
+				if not hps_v.is_empty() and not BayEngineering.is_valid_site_id_for_claims(hps_v, fc_val):
 					return false
 			var ufs_v := false
 			if ld.has("upgraded_from_spool"):
@@ -1071,14 +1107,6 @@ func restore(data: Variant) -> bool:
 			if not raw_op is String or str(raw_op).is_empty():
 				return false
 			op_val.append(str(raw_op))
-	var fc_val: Array[String] = []
-	if b.has("frontier_claims"):
-		if not b["frontier_claims"] is Array:
-			return false
-		for raw_fc in b["frontier_claims"]:
-			if not raw_fc is String or str(raw_fc).is_empty():
-				return false
-			fc_val.append(str(raw_fc))
 	var fw_val: Array[String] = []
 	if b.has("frontier_wrecks_looted"):
 		if not b["frontier_wrecks_looted"] is Array:
@@ -1755,7 +1783,7 @@ func restore(data: Variant) -> bool:
 		var shsd: Dictionary = raw_shs
 		if not shsd.is_empty():
 			var sh_berth: Variant = shsd.get("berth_id", "first_light")
-			if not sh_berth is String or not str(sh_berth) in SKY_BERTHS:
+			if not sh_berth is String or not _is_valid_sky_berth(str(sh_berth), fc_val, pieces_val):
 				return false
 			var sh_dock: Variant = shsd.get("dock_state", "patrol")
 			if not sh_dock is String or not str(sh_dock) in SKY_DOCK_STATES:
@@ -1929,7 +1957,7 @@ func restore(data: Variant) -> bool:
 				if not ac_op is String:
 					return false
 				var ac_br: Variant = acd.get("berth_id", "first_light")
-				if not ac_br is String or not str(ac_br) in SKY_BERTHS:
+				if not ac_br is String or not _is_valid_sky_berth(str(ac_br), fc_val, pieces_val):
 					return false
 				if bool(acd.get("active", false)) and (str(ac_bid).is_empty() or ac_items.is_empty() or int(acd.get("gross", 0)) <= 0 or str(ac_st) == "idle"):
 					return false
@@ -2176,14 +2204,13 @@ func restore(data: Variant) -> bool:
 				"challenges_completed": int(csd.get("challenges_completed", 0)),
 				"active_challenge": act_ch_clean,
 			}
-	# MA-1 · Strict validation of remote staging_racks, proven_blueprints & commissioned_pieces (additive, lossless on legacy v1 saves)
+	# MA-1 / FM-1 · Strict validation of remote & claimed Frontier staging_racks, proven_blueprints & commissioned_pieces (additive, lossless on legacy v1 saves)
 	var sracks_val: Dictionary = {}
 	if b.has("staging_racks"):
 		if not b["staging_racks"] is Dictionary:
 			return false
-		var valid_sites := BayEngineering.valid_site_ids()
 		for rsid in (b["staging_racks"] as Dictionary):
-			if not rsid is String or not (str(rsid) in valid_sites):
+			if not rsid is String or not BayEngineering.is_valid_site_id_for_claims(str(rsid), fc_val):
 				return false
 			var rkd: Variant = (b["staging_racks"] as Dictionary)[rsid]
 			if not rkd is Dictionary:
@@ -2197,7 +2224,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var dspent_v: Variant = rk_dict.get("deposit_spent", 0)
 			var site_spec := BayEngineering.site_by_id(str(rsid))
-			var max_dc := int(site_spec.get("deposit_charges", 12))
+			var max_dc := 24 if BayEngineering.is_frontier_site_id(str(rsid)) else int(site_spec.get("deposit_charges", 12))
 			if not _is_whole(dspent_v) or int(dspent_v) < 0 or int(dspent_v) > max_dc:
 				return false
 			var ritems_v: Variant = rk_dict.get("items", {})
@@ -2453,7 +2480,6 @@ func restore(data: Variant) -> bool:
 				return false
 			var seen_iids: Dictionary = {}
 			var seen_ipairs: Dictionary = {}
-			var valid_rsites := BayEngineering.valid_site_ids()
 			for raw_inc in (frd["inclines"] as Array):
 				if not raw_inc is Dictionary:
 					return false
@@ -2496,14 +2522,14 @@ func restore(data: Variant) -> bool:
 					if not ind["paid_site"] is String:
 						return false
 					ps_v = str(ind["paid_site"])
-					if not ps_v.is_empty() and not (ps_v in valid_rsites):
+					if not ps_v.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ps_v, fc_val):
 						return false
 				var ups_v := ""
 				if ind.has("upgrade_paid_site"):
 					if not ind["upgrade_paid_site"] is String:
 						return false
 					ups_v = str(ind["upgrade_paid_site"])
-					if not ups_v.is_empty() and not (ups_v in valid_rsites):
+					if not ups_v.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ups_v, fc_val):
 						return false
 				var fa_v := false
 				if ind.has("free_author"):
@@ -2595,7 +2621,6 @@ func restore(data: Variant) -> bool:
 		var seen_sl_ops: Dictionary = {}
 		var seen_sl_pax: Dictionary = {}
 		var total_sl_fares := 0
-		var valid_rsites_sc := BayEngineering.valid_site_ids()
 		for raw_sl in (b["skycar_lines"] as Array):
 			if not raw_sl is Dictionary:
 				return false
@@ -2673,7 +2698,7 @@ func restore(data: Variant) -> bool:
 				if not sld["paid_site"] is String:
 					return false
 				ps_sc = str(sld["paid_site"])
-				if not ps_sc.is_empty() and not (ps_sc in valid_rsites_sc):
+				if not ps_sc.is_empty() and not BayEngineering.is_valid_site_id_for_claims(ps_sc, fc_val):
 					return false
 			var fa_sc := false
 			if sld.has("free_author"):
@@ -2765,6 +2790,169 @@ func restore(data: Variant) -> bool:
 				return false
 		if total_sl_fares > comp_gross_val + skycar_fare_rcpt_sum:
 			return false
+	# FM-1..FM-3 · Strict validation of additive frontier_state (lossless default when omitted on Phase IV / MA-7 v1 saves)
+	var fstate_val: Dictionary = FrontierContent.empty_frontier_state()
+	if b.has("frontier_state"):
+		var raw_fs: Variant = b["frontier_state"]
+		if not raw_fs is Dictionary:
+			return false
+		var fsd: Dictionary = raw_fs as Dictionary
+		if not fsd.is_empty():
+			var res_ids_all: Dictionary = {}
+			for r_ev in res_val:
+				res_ids_all[str((r_ev as Dictionary).get("id", ""))] = true
+			var sets_clean: Dictionary = {}
+			if fsd.has("settlements"):
+				if not fsd["settlements"] is Dictionary:
+					return false
+				for cid_k in (fsd["settlements"] as Dictionary):
+					if not cid_k is String or not (str(cid_k) in fc_val):
+						return false
+					if not bool(ProcgenFrontier.parse_chunk_id(str(cid_k)).get("ok", false)):
+						return false
+					var sd_v: Variant = (fsd["settlements"] as Dictionary)[cid_k]
+					if not sd_v is Dictionary:
+						return false
+					var sd: Dictionary = sd_v as Dictionary
+					var cspec := ProcgenFrontier.describe_chunk_id(str(cid_k))
+					if cspec.is_empty():
+						return false
+					var bid_v: Variant = sd.get("biome_id", "")
+					if not bid_v is String or str(bid_v) != str(cspec["biome_id"]):
+						return false
+					var dp_v: Variant = _vec3(sd.get("dock_pos"))
+					var cp_v: Variant = _vec3(sd.get("crown_pos"))
+					if dp_v == null or cp_v == null:
+						return false
+					var exp_dp: Vector3 = cspec["dock_pos"]
+					var exp_cp: Vector3 = ProcgenFrontier.crown_surface(cspec).get("pos", Vector3.ZERO)
+					if (dp_v as Vector3).distance_to(exp_dp) > 0.25 or (cp_v as Vector3).distance_to(exp_cp) > 0.25:
+						return false
+					var lvl_v: Variant = sd.get("level", 0)
+					var srv_v: Variant = sd.get("served_shifts", 0)
+					var ft_v: Variant = sd.get("freight_tons", 0)
+					var cm_v: Variant = sd.get("commutes", 0)
+					var cs_v: Variant = sd.get("convoy_stock", 0)
+					var vc_v: Variant = sd.get("vein_charges", 14)
+					var lss_v: Variant = sd.get("last_served_shift", -1)
+					if not _is_whole(lvl_v) or int(lvl_v) < 0 or int(lvl_v) > 3:
+						return false
+					if not _is_whole(srv_v) or int(srv_v) < 0 or int(srv_v) > sh_idx_val + 1:
+						return false
+					if not _is_whole(lss_v) or int(lss_v) < -1 or int(lss_v) > sh_idx_val:
+						return false
+					if not _is_whole(ft_v) or int(ft_v) < 0 or int(ft_v) > 99999:
+						return false
+					if not _is_whole(cm_v) or int(cm_v) < 0 or int(cm_v) > 99999:
+						return false
+					if int(srv_v) == 0:
+						if int(lss_v) != -1 or int(ft_v) != 0 or int(cm_v) != 0:
+							return false
+					else:
+						if int(lss_v) < 0 or int(srv_v) > int(lss_v) + 1 or (int(ft_v) + int(cm_v)) < int(srv_v):
+							return false
+					var max_cs := mini(FrontierContent.MAX_SHIFT_CONVOY_STOCK, FrontierContent.BASE_SHIFT_CONVOY_STOCK + int(lvl_v) * 2)
+					var max_v := mini(24, 14 + int(lvl_v) * 3)
+					if not _is_whole(cs_v) or int(cs_v) < 0 or int(cs_v) > max_cs:
+						return false
+					if not _is_whole(vc_v) or int(vc_v) < 0 or int(vc_v) > max_v:
+						return false
+					var fsid_chk := BayEngineering.frontier_site_id(str(cid_k))
+					if sracks_val.has(fsid_chk):
+						var d_sp := int((sracks_val[fsid_chk] as Dictionary).get("deposit_spent", 0))
+						if d_sp > max_v or int(vc_v) != maxi(0, max_v - d_sp):
+							return false
+					elif int(vc_v) != max_v:
+						return false
+					if typeof(sd.get("raid_blockaded", false)) != TYPE_BOOL or typeof(sd.get("mast_built", false)) != TYPE_BOOL:
+						return false
+					var has_fm := _has_complete_frontier_mast_in_pieces(str(cid_k), pieces_val)
+					if bool(sd.get("mast_built", false)) != has_fm:
+						return false
+					var clean_s := {
+						"biome_id": str(bid_v),
+						"dock_pos": [(dp_v as Vector3).x, (dp_v as Vector3).y, (dp_v as Vector3).z],
+						"crown_pos": [(cp_v as Vector3).x, (cp_v as Vector3).y, (cp_v as Vector3).z],
+						"level": int(lvl_v),
+						"served_shifts": int(srv_v),
+						"freight_tons": int(ft_v),
+						"commutes": int(cm_v),
+						"convoy_stock": int(cs_v),
+						"vein_charges": int(vc_v),
+						"raid_blockaded": bool(sd.get("raid_blockaded", false)),
+						"mast_built": bool(sd.get("mast_built", false)),
+						"last_served_shift": int(lss_v),
+					}
+					if int(lvl_v) != FrontierContent.compute_settlement_level(clean_s):
+						return false
+					sets_clean[str(cid_k)] = clean_s
+			var pcrew_clean: Array = []
+			if fsd.has("pioneer_crew"):
+				if not fsd["pioneer_crew"] is Array:
+					return false
+				if not (fsd["pioneer_crew"] as Array).is_empty() and fc_val.is_empty():
+					return false
+				var active_fl_pc: Dictionary = {}
+				for sr_pc in sr_val:
+					if sr_pc is Dictionary and not (str((sr_pc as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
+						var pid_pc := str((sr_pc as Dictionary).get("pilot_id", ""))
+						if not pid_pc.is_empty():
+							active_fl_pc[pid_pc] = true
+				var ev_pc := str(civic_val.get("evening_pilot_id", ""))
+				if not ev_pc.is_empty() and float(civic_val.get("evening_duty_left_s", 0.0)) > 0.0:
+					active_fl_pc[ev_pc] = true
+				var active_mt_pc: Dictionary = {}
+				for hk_pc in hs_hull_val:
+					var hd_pc: Dictionary = hs_hull_val[hk_pc] as Dictionary
+					if bool(hd_pc.get("in_maintenance", false)):
+						var mc_pc := str(hd_pc.get("maint_crew_id", ""))
+						if not mc_pc.is_empty():
+							active_mt_pc[mc_pc] = true
+				var ppos_by_id: Dictionary = {}
+				for p_pc in pieces_val:
+					if p_pc is Dictionary:
+						var p_arr: Array = (p_pc as Dictionary).get("pos", [0.0, 0.0, 0.0]) as Array
+						if p_arr.size() >= 3:
+							ppos_by_id[str((p_pc as Dictionary).get("id", ""))] = Vector2(float(p_arr[0]), float(p_arr[2])).length()
+				var inner_sc_crew: Dictionary = {}
+				for sl_pc in slines_val:
+					if sl_pc is Dictionary:
+						var sl_d: Dictionary = sl_pc as Dictionary
+						var ra_r := float(ppos_by_id.get(str(sl_d.get("station_a_pid", "")), 0.0))
+						var rb_r := float(ppos_by_id.get(str(sl_d.get("station_b_pid", "")), 0.0))
+						if ra_r < 4000.0 and rb_r < 4000.0:
+							var sop := str(sl_d.get("operator_id", ""))
+							if not sop.is_empty():
+								inner_sc_crew[sop] = true
+							for cb_pc in (sl_d.get("cabins", []) as Array):
+								if cb_pc is Dictionary:
+									for px_pc in ((cb_pc as Dictionary).get("passengers", []) as Array):
+										inner_sc_crew[str(px_pc)] = true
+				var seen_pc: Dictionary = {}
+				for raw_pc in (fsd["pioneer_crew"] as Array):
+					if not raw_pc is String or str(raw_pc).is_empty() or seen_pc.has(str(raw_pc)) or not res_ids_all.has(str(raw_pc)):
+						return false
+					if active_fl_pc.has(str(raw_pc)) or active_mt_pc.has(str(raw_pc)) or inner_sc_crew.has(str(raw_pc)):
+						return false
+					seen_pc[str(raw_pc)] = true
+					pcrew_clean.append(str(raw_pc))
+			var fch_v: Variant = fsd.get("frontier_charters_completed", 0)
+			if not _is_whole(fch_v) or int(fch_v) < 0 or int(fch_v) > 99999:
+				return false
+			var total_sh_charters := int(sh_state_val.get("charters_completed", 0))
+			if int(fch_v) > 0 and (fc_val.is_empty() or int(fch_v) > total_sh_charters):
+				return false
+			fstate_val = {
+				"settlements": sets_clean,
+				"pioneer_crew": pcrew_clean,
+				"frontier_charters_completed": int(fch_v),
+			}
+	for rsid_c in sracks_val:
+		if BayEngineering.is_frontier_site_id(str(rsid_c)):
+			var cid_c := BayEngineering.chunk_id_from_site(str(rsid_c))
+			if not (fstate_val["settlements"] as Dictionary).has(cid_c):
+				if int((sracks_val[rsid_c] as Dictionary).get("deposit_spent", 0)) > 14:
+					return false
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -2841,6 +3029,7 @@ func restore(data: Variant) -> bool:
 	freight_routes = froutes_val
 	skycar_lines = slines_val
 	archipelago_growth = agrowth_val
+	frontier_state = fstate_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

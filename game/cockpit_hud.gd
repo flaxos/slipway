@@ -739,6 +739,9 @@ func update_raid_hud(summary: Dictionary) -> void:
 	var st := str(summary.get("state", "calm"))
 	var dmg := int(summary.get("damaged", 0))
 	var peace := bool(summary.get("peaceful", false))
+	var f_cid := str(summary.get("target_frontier_cid", ""))
+	var t_lbl := str(summary.get("target_label", "First Light Bay"))
+	var f_blk := int(summary.get("blockaded_frontier", 0))
 	if peace:
 		raid_badge.visible = true
 		raid_badge.text = "☮ PEACEFUL HARBOUR  ·  Raids disabled ([F1] Settings)%s" % (" · %d damaged" % dmg if dmg > 0 else "")
@@ -746,12 +749,18 @@ func update_raid_hud(summary: Dictionary) -> void:
 		return
 	if st == "warning":
 		raid_badge.visible = true
-		raid_badge.text = "🔔 RAID BELL WARNING: %ds  ·  [B] Flak Turret / [U] Tribute / Launch" % ceili(float(summary.get("warning_left", 0.0)))
+		var hdr := ("RAID (%s)" % t_lbl) if not f_cid.is_empty() else "RAID BELL WARNING"
+		raid_badge.text = "🔔 %s: %ds · [B] Flak / [U] Tribute" % [hdr, ceili(float(summary.get("warning_left", 0.0)))]
 		raid_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	elif st == "raid":
 		raid_badge.visible = true
-		raid_badge.text = "⚔ UNDER RAID: %d Raider(s) closing!  ·  [U] Tribute · Flak / [Ctrl] Fire" % int(summary.get("raiders", 1))
+		var hdr_r := ("RAID (%s)" % t_lbl) if not f_cid.is_empty() else "UNDER RAID"
+		raid_badge.text = "⚔ %s: %d · [U] Tribute / Flak / [Ctrl]" % [hdr_r, int(summary.get("raiders", 1))]
 		raid_badge.add_theme_color_override("font_color", Color("#ff7566"))
+	elif f_blk > 0:
+		raid_badge.visible = true
+		raid_badge.text = "⚠ %d FR BLOCKADED (%d dmg) · Repair [F] (1Dw+1Sc)" % [f_blk, dmg]
+		raid_badge.add_theme_color_override("font_color", Color("#ff8a65"))
 	elif dmg > 0:
 		raid_badge.visible = true
 		raid_badge.text = "🔧 %d DAMAGED KIT · Hammer [1]+[F] or Workbench [5] (1 Dw + 1 Sc)" % dmg

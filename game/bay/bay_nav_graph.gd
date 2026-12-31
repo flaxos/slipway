@@ -107,6 +107,51 @@ func rebuild(bay_node, bay_builder, save = null) -> void:
 			for oz in [-rhalf.y * 0.6, 0.0, rhalf.y * 0.6]:
 				if absf(ox) > 0.1 or absf(oz) > 0.1:
 					_add_node(rsp + Vector3(ox, 0.0, oz), "plateau", rname, "")
+	# 4c. FM-2 Claimed Frontier Islands (coastal Wharf apron, Caldera Geothermal bench & high Crown Plateau)
+	if save != null:
+		BayEngineering.sync_frontier_sites(save)
+	for fs in BayEngineering.all_sites():
+		if not bool(fs.get("is_frontier", false)):
+			continue
+		var fsid := str(fs["id"])
+		var fname := str(fs["name"])
+		var dp: Vector3 = fs["dock_pos"]
+		var ap: Vector3 = fs.get("ashore_pos", dp)
+		var ph: Vector2 = fs["pad_half"]
+		_add_node(dp, "plateau", fname + " Wharf", "")
+		_add_node(ap, "plateau", fname + " Wharf", "")
+		_add_node(BayEngineering.rack_world_pos(fsid), "plateau", fname + " Wharf", "")
+		var dx_f := -ph.x + 2.0
+		while dx_f <= ph.x - 1.5:
+			var dz_f := -ph.y + 2.0
+			while dz_f <= ph.y - 1.5:
+				if (dx_f / ph.x) * (dx_f / ph.x) + (dz_f / ph.y) * (dz_f / ph.y) <= 0.96:
+					_add_node(dp + Vector3(dx_f, 0.0, dz_f), "plateau", fname + " Wharf", "")
+				dz_f += 5.2
+			dx_f += 5.2
+		var gp: Vector3 = fs.get("geothermal_pos", Vector3.ZERO)
+		if gp != Vector3.ZERO:
+			_add_node(gp, "plateau", fname + " Geothermal", "")
+			for gox in [-4.5, 0.0, 4.5]:
+				for goz in [-4.5, 0.0, 4.5]:
+					if absf(gox) > 0.1 or absf(goz) > 0.1:
+						_add_node(gp + Vector3(gox, 0.0, goz), "plateau", fname + " Geothermal", "")
+		var cp: Vector3 = fs["crown_pos"]
+		var ch: Vector2 = fs["crown_half"]
+		var c_yaw := float(fs.get("crown_yaw", 0.0))
+		var c_shape := str(fs.get("crown_shape", "ellipse"))
+		var c_basis := Basis(Vector3.UP, -c_yaw)
+		_add_node(cp, "plateau", fname + " Crown", "")
+		_add_node(BayEngineering.deposit_world_pos(fsid), "salvage", str(fs["deposit_label"]), "")
+		var cx_f := -ch.x + 2.0
+		while cx_f <= ch.x - 1.5:
+			var cz_f := -ch.y + 2.0
+			while cz_f <= ch.y - 1.5:
+				var ok_pt := ((cx_f / ch.x) * (cx_f / ch.x) + (cz_f / ch.y) * (cz_f / ch.y) <= 0.94) if c_shape == "ellipse" else true
+				if ok_pt:
+					_add_node(cp + c_basis * Vector3(cx_f, 0.0, cz_f), "plateau", fname + " Crown", "")
+				cz_f += 5.2
+			cx_f += 5.2
 
 	# 5. Placed walkable KitPieces (wharf_deck, walkway_ramp, rope_bridge, stairs_flight, cliff_cargo_lift, buildings)
 	var lift_pieces: Array[Dictionary] = []
