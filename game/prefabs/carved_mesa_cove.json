@@ -1,0 +1,17 @@
+{
+	"prefab": "carved_mesa_cove",
+	"version": 2,
+	"description": "Smuggler's carved sea-cave mesa flanked by twin sea stacks with quay crane, tavern & cliff beacon.",
+	"stamps": [
+		{"kind": "carved_mesa", "offset": [0.0, 0.0, 18.0], "yaw": 0.0, "scale_w": 1.0, "scale_h": 1.0},
+		{"kind": "sea_stack", "offset": [-28.0, 0.0, 4.0], "yaw": 0.4, "scale_w": 0.9, "scale_h": 1.1},
+		{"kind": "sea_stack", "offset": [28.0, 0.0, 2.0], "yaw": -0.3, "scale_w": 0.85, "scale_h": 0.95}
+	],
+	"pieces": [
+		{"kit_id": "wharf_deck", "offset": [0.0, 1.05, -6.0], "yaw": 0.0},
+		{"kit_id": "wharf_deck", "offset": [4.0, 1.05, -6.0], "yaw": 0.0},
+		{"kit_id": "crane_davit", "offset": [4.0, 1.05, -7.2], "yaw": 0.4},
+		{"kit_id": "tavern_hall", "offset": [-5.2, 1.05, -4.5], "yaw": 0.15},
+		{"kit_id": "outpost_beacon", "offset": [0.0, 18.0, 18.0], "yaw": 0.0}
+	]
+}

@@ -1,0 +1,13 @@
+{
+	"prefab": "cliffside_watch_bastion",
+	"version": 2,
+	"description": "Elevated basalt plateau bastion crowned with Watch Lantern Shack, Flak Watch Turret & Outpost Signal Mast.",
+	"stamps": [
+		{"kind": "plateau", "offset": [0.0, 0.0, 0.0], "yaw": 0.0, "scale_w": 1.0, "scale_h": 1.0}
+	],
+	"pieces": [
+		{"kit_id": "watch_lantern_shack", "offset": [-3.2, 12.0, 1.0], "yaw": 0.0},
+		{"kit_id": "flak_turret_dock", "offset": [4.2, 12.0, -3.5], "yaw": 0.0},
+		{"kit_id": "outpost_beacon", "offset": [3.5, 12.0, 4.2], "yaw": 0.0}
+	]
+}

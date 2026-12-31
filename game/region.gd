@@ -76,3 +76,18 @@ const KILN_MAST := Vector3(1120, 120, -246)
 const KILN_COVERED := Vector3(1226, 0.9, -268)
 const KILN_COVERED_ID := "kiln_covered_slip"
 const KILN_GAUGE := Vector3(1071, 0.9, -304)
+
+# Port Orlov crowns a sheer basalt crescent on the open NW rim, well clear of Bellwater Ranges and Far Lantern.
+const ORLOV_ID := "port_orlov"
+const ORLOV_SLIP := Vector3(-1180.0, 0.9, -1380.0)
+const ORLOV_APPROACH := Vector3(-1045.0, 0.9, -1245.0)
+const ORLOV_MAST := Vector3(-1192.0, 118.0, -1434.0)
+
+# Dedicated deep-water buoy outside Wren's cove for mooring Sovereign-6 (or the displaced small boat).
+const LAGOON_BUOY := Vector3(36.0, 0.9, -296.0)
+
+# Dedicated racing pontoon slip north of The Bent Prop Tavern for Gannet Mk.II Skimmer (clear of Jack's runway).
+const GANNET_SLIP := Vector3(-11.5, 0.9, -15.5)
+
+# Dynamic tow/recovery mooring ID tracking the player's anchored Wayfarer Mobile Outpost Barge.
+const WAYFARER_ID := "wayfarer"

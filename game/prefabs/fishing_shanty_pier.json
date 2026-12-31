@@ -1,0 +1,14 @@
+{
+	"prefab": "fishing_shanty_pier",
+	"version": 2,
+	"description": "Coastal timber fishing pier with covered slip, slewing crane, watch shack & rigging pylon.",
+	"stamps": [],
+	"pieces": [
+		{"kit_id": "wharf_deck", "offset": [0.0, 0.0, 0.0], "yaw": 0.0},
+		{"kit_id": "wharf_deck", "offset": [0.0, 0.0, -4.0], "yaw": 0.0},
+		{"kit_id": "covered_pier", "offset": [4.0, 0.0, -4.0], "yaw": 0.0},
+		{"kit_id": "crane_davit", "offset": [0.0, 0.0, -4.8], "yaw": 0.45},
+		{"kit_id": "pylon_post", "offset": [-2.2, 0.0, -1.5], "yaw": 0.0},
+		{"kit_id": "watch_lantern_shack", "offset": [-3.8, 0.0, 3.2], "yaw": 0.12}
+	]
+}

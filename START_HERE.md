@@ -1,80 +1,63 @@
-# Slipway & Spire — The Crown Run and Lanterns in the Kettle
+# Slipway & Spire — start here
 
-Play the first cargo-and-salvage chapter:
+Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot) spanning Phases A, B, and C: build your home cove in First Light Bay from a derelict slipway to a Tier-5 Sky Harbour docking `310 m CSS Sovereign Dawn`, rig inter-island cableways & outposts, trade across 4 regional biomes, and chart the seeded procedural Frontier beyond the Storm Wall. See [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md) for the locked decisions and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md) for the full sprint roadmap. The archived pilot-adventure build lives at git tag `v-pilot-adventure-final`.
+
+## Play
 
     ~/games/slipway-and-spire/play.sh
+    ./play.sh --low             # Compatibility Low preset (OpenGL, skips Forward+ outlines/LUTs)
+    ./play.sh -- --no-save      # disposable session: nothing is read from or written to your bay save
 
-At Barnacle Jack’s, **F** loads the cargo. Hold **W** to add throttle and **S** to reduce it; throttle stays where you leave it. **↑/↓** pitches, **A/D** turns and **Space** runs the steam boost. **C** switches to a wide postcard camera. **R** calls a tow to Jack’s with stowed cargo intact. A pod on the line stays afloat where you left it. Cliffs and major harbour structures stop the hull or a wingtip on contact. A light scrape keeps some forward motion. After a hard strike, turn clear or press **R**.
+You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside. Follow the wharf inland for driftwood and boiler scrap. Use **B**, then **8** for the Shipwright Workbench or **9** for the Fuel Dock. Aim near the existing wharf or on the beach, then press **F** or click when the preview turns mint. When the trader docks, mill driftwood into planks at the workbench and open the trade board with **T**.
 
-1. **Crown Relay:** steer by the waypoint and let the heavier Albatross build speed before pitching up. Fly past the relay at **8–58 m** on the altimeter and use **F** when offered. The relay pays and gives you a lift regulator.
-2. **Wren’s Grotto:** turn towards the Grotto, ease off the throttle, splash down and coast below about **43 km/h**. **F** fits the regulator. Open **J** for Wren’s peaceful salvage briefing and press **Enter** to accept. **F** at the slip also accepts. Depart early or press **T** while nearly stopped at Wren’s to wait for the opening.
-3. **Boiling Kettle:** follow the amber buoy, land and slow below **43 km/h** within **18 m** of the pod. **F** attaches the grapple. Press **F** again to reel in, **E** to stow once reeled and below **22 km/h**, or **G** to release. You can tow the pod home on the water or take off with it stowed. A missed tide opens again, and a dropped pod stays afloat. Use **F** at Wren’s to unload, light the mast and call in a visitor. **B** lets the mechanic catch your line at the slip.
-4. **Courier:** dispatch one lot from the Grotto. The repaired lift handles the uphill leg. The courier continues on the game clock while you fly.
-5. **Lampwick charters:** at the repaired Grotto, choose **1** for sheltered mail (260 kg, up to 65 scrip, land in the inlet) or **2** for crane pumps (610 kg, up to 130, stronger crosswind above the shelf). Late freight earns less, but you can still bring it in. New offers are available 20 seconds after settlement. Bank a westward correction when the HUD shows an eastward drift.
+Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bunkhouse plans (**4**, 15 scrip). The Fuel Dock has the first crew berth. At the workbench, lay rope with **2** and wind cable spools with **4**. Press **R** at a salvage bollard and again at the workbench to rig a haul line, with a Rigging Winch Pylon (**B**, **6**) if you want Maren to staff an intermediate station. Watch the crates arrive, then mill the timber at the bench. A resident and a Tavern, or a resident and a Bunkhouse after a trade, advance a Fishing Slip with a Fuel Dock to Seaplane Wharf.
 
-To try Lanterns from the restored lift or jump to the Lampwick choices with a disposable session:
+| Where | Keys |
+|---|---|
+| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (**RMB** orbit, **MMB / Shift+RMB** pan, **Wheel** zoom, **Q/E** or **Shift+Wheel** 90° rot, **Alt** free place, **LMB/F** place, **X** cursor refund, **C** recenter cam, **PgUp/PgDn** elev, **Tab** page, **B/Esc** exit), **R** rig cableway, **T** Visitors & Crew Job Board (**6–8** assign jobs), **G** Fleet Hangar, **K** Sky Harbour Mast, **H** Carrier Helm (aboard Sovereign Dawn), **1/2/3/Q** tool belt, **F9** Free-Fly World & Town Studio (**RMB/Arrows** look, **MMB** pan, **Wheel** dolly, Kit, Terrain Stamps, JSON v2 Prefabs), **E** board Skiff / Aircraft |
+| Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **F** salvage/claim/trade, **R** aerial cable anchor, **E** board Albatross / step ashore |
+| Flying | **W/S** throttle, **↑/↓** pitch, **A/D** bank and turn, **Ctrl** nose guns (Corsairs, Frontier Havens & The Ironhook), **Shift** Multi-Purpose Harpoon (The Ironhook balloons/vault, Corsair tether, long-range wreck grapple & aerial rig anchor), **H** take Carrier Helm (on deck), **F** salvage/wreck/trade/claim, **R** aerial cable anchor, **N** cycle compass hubs, **U** pirate tribute |
+| Carrier Helm (`CSS Sovereign Dawn`) | **W/S** throttle, **A/D** rudder, **↑/↓** altitude (`160–450 m`), **Space / Ctrl** 6-Gun Brass Broadside Salvo (Truce-locked in Sunbreak Shoals), **E** launch parked seaplane from deck, **H** step out onto flight deck |
+| Afloat / On Carrier Deck | Taxi alongside a dock, or land on **CSS Sovereign Dawn** deck (`50 m` moored or airborne), slow down and press **E** to step ashore |
+| Anywhere | **M** Interactive Bay & Claims Map (**1–9** or click to pin compass), **F1** controls, axes, `Peaceful Harbour` toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
 
-    ./play.sh -- --lanterns-preview
-    ./play.sh -- --lampwick-preview
+Your bay saves to `user://slipway-bay-v1.json` when you salvage from the beach, board, step ashore, land, build, claim sites, every few seconds, and on a normal window close. Corrupted files are rejected untouched. Control preferences live separately in `user://slipway-controls-v1.json`.
 
-Both previews start at the Grotto and leave your normal logbook untouched.
+## Tests
 
-Your logbook saves the track, cargo and chapter on actions, periodically, and on a normal window close. Time stops when the game exits. Use `./play.sh -- --no-save` for a clean practice run that leaves the existing logbook untouched.
+Replay the first trader from a new disposable save:
 
-## Verified and still open
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd
 
-    godot --headless --path . --script tests/flight_test.gd
-    godot --headless --path . --script tests/career_test.gd
-    godot --headless --path . --script tests/charter_test.gd
-    ./play.sh --headless --script tests/sky_clock_test.gd
-    ./play.sh --headless --script tests/lanterns_test.gd -- --lanterns-preview
-    godot --path . --script tests/render_smoke.gd
+Continue that replay through recruitment, cable hauling, the Seaplane Wharf, and cold reload:
 
-The flight test covers unloaded/loaded takeoff, splashdown and steam. The career test flies a loaded Crown approach with the same flight model, then drives the other port interactions through exact approach fixtures. It cold-reloads several times and checks that a missed tide, pod custody, repairs and courier payment are preserved. Those fixtures do not substitute for a full hands-on flight or landing at each port.
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --working-harbour
 
-[ART_DIRECTION.md](docs/ART_DIRECTION.md) records the locked palette. [GDD_CHECKPOINT.md](docs/GDD_CHECKPOINT.md) compares this build with the original design briefs.
-The broader airship, grapple, salvage and combat sequence is in [ADVENTURE_ROADMAP.md](docs/ADVENTURE_ROADMAP.md). Try `./play.sh -- --dusk-preview` or `./play.sh -- --night-preview` for isolated lighting previews.
+Continue through Barnacle Jack's skiff trade, mid-sea cold reload, and building the Harbour Supply Warehouse:
 
-Campaign decisions and execution: [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md), [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md).
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --trade-journey
 
-[Harbours and fleet](docs/HARBOURS_AND_FLEET.md) maps named craft, dock and hangar parking, and the volcanic and floating settlements.
+Play the full zero-cheat Tier 0 → Tier 5 flying loop from the new-game wharf spawn through Wren's Grotto, Port Orlov, Kiln Bay (along the lantern runways with zero shore contacts), Hangar + Market Hall (`Trading Port`), Moth commission + live AI supply pilots, North Sea-Stack Outpost claim + inter-island cableway, and mooring/boarding 310 m `CSS Sovereign Dawn` (`Sky Harbour`) with mid-flight and final cold reloads:
 
-The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records the Lanterns replay, native capture and remaining evidence.
+    XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/first_trader_test.gd -- --sky-harbour
 
-[Starter archipelago chart notes](docs/STARTER_ARCHIPELAGO.md) describe the marked water lanes and Needlehaven public slip. Set down between the markers, slow below **29 km/h**, and press **H** to top up steam and make Needlehaven your tow destination.
+Always use an isolated user-data folder so your real bay save is never touched:
 
-## Fly north to Bellwater
+    export XDG_DATA_HOME=$(mktemp -d)
+    for t in flight_test reusable_tech_test bay_boot_test npr_pipeline_test g2_sea_sky_test aviator_traversal_test \
+             kit_build_test build_camera_and_snap_test nav_beacons_test salvage_workbench_test rigging_logistics_test visitors_residents_test \
+             raids_defense_test g3_bay_showcase_test terrain_stamps_test neighbour_hubs_test \
+             trading_port_fleet_test outposts_rigging_test sky_harbour_test g4_regional_art_test \
+             procgen_frontier_test frontier_content_test scale_perf_g5_test gfx_uplift_g6_test \
+             gfx_uplift_g7_test gfx_uplift_g8_test gfx_uplift_g9_test gfx_uplift_g10_test \
+             roadmap_systems_r11_test campaign_loop_metrics_test deep_structural_build_test \
+             deep_logistics_economy_test deep_crew_navgraph_test deep_author_studio_test \
+             deep_sandbox_wiring_test track_e1_fleet_hub_depth_test \
+             track_e2_flagship_raid_stakes_test track_e3_sandbox_warship_craft_test; do
+      ./play.sh --headless --script tests/${t}.gd || exit 1
+    done
+    # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):
+    ./play.sh --audio-driver Dummy --resolution 1280x720 --disable-vsync --script tests/bay_benchmark.gd -- --smoke
+    ./play.sh --low --audio-driver Dummy --resolution 1280x720 --disable-vsync --script tests/bay_benchmark.gd -- --low --smoke
 
-`./play.sh -- --basin-preview` starts on the basin approach in a disposable session. In a normal game, finish the Kettle salvage and head north from Lampwick. **N** shows the Bellwater bearing and **V** picks up the packet from Lampwick’s water desk. Use **V** again at Bellwater and at Lampwick to finish the round trip. The [Bellwater chart](docs/BELLWATER_BASIN.md) lists the approach and the public slip.
-
-## Night Watch at Wren’s
-
-`./play.sh -- --rescue-preview` starts at Wren’s after Lanterns. Stop afloat and press **J** for the shared job board. Choose **3** for the sheltered lee or **4** for the exposed reach. After bringing Iona home, use **B** at her lit slip for service and **K** there to switch between Albatross and Moth. See [Night Watch](docs/NIGHT_WATCH.md) for route and parking controls.
-
-## Crown Passage in Cormorant
-
-`./play.sh -- --airship-preview` starts on the Crown’s trapeze approach in an isolated session. After Night Watch in normal play, use **O** to chart the carrier and **Y** to catch the rig from astern. **U** casts off or makes fast, **M** changes the mast bearing, and **L** launches your flying boat once the carrier is steady and underway. At Wren’s mast, **B** lowers the boat to Iona’s slip. [Crown Passage controls](docs/CROWN_PASSAGE.md) cover the full sequence.
-
-## Last Light Escort
-
-`./play.sh -- --escort-preview` starts at Iona’s slip with Cormorant moored and the offer waiting. Open **J**, read **6**, then pick **3** for the north lee or **4** for the open reach. Board with **Y**, cast off with **U**, and rally Plover with **F** at the amber lamp. **P** sounds the reserve whistle and **X** breaks off to Wren’s. [Last Light Escort](docs/LAST_LIGHT_ESCORT.md) covers the crossing and debrief.
-
-## Far Lantern and the outer chart
-
-`./play.sh -- --survey-preview` starts at Wren’s with the peaceful outer survey offer. Open **J**, then **7**, and choose **3** for Iona’s lee lamps or **4** for Plover’s pilot launch. **Z** exchanges the folio at the raft quay and logs the return at Iona’s slip. After the first chart, the same board offers repeat surveys and drift-gauge salvage. See [Far Lantern](docs/FAR_LANTERN.md).
-
-## Kiln Bay and Brindle’s engine
-
-`./play.sh -- --kiln-preview` offers a disposable start at Wren’s after the outer chart. Open **J**, then **8** for Ada’s briefing and **8** again to accept. Fly east to the sheltered caldera, grapple the floating engine with **F**, and tow it to Ada’s quay. [Kiln Bay controls and approach](docs/KILN_BAY.md).
-
-## Send a boat to Kiln Bay
-
-`./play.sh -- --fleet-preview` starts at Wren’s with Moth ready to ferry and Kiln Bay restored. Open **K** at Iona’s slip and press **3** to send Moth with Nell. Fly the east pilot lights in Albatross and look for Moth at the guest cradle. At Ada’s public slip, **K**, then **1** swaps boats. [Crew ferry controls and logbook behavior](docs/KILN_FLEET_TRANSFER.md).
-
-## Send a boat back to Wren’s
-
-`./play.sh -- --return-ferry-preview` starts at Kiln Bay with Moth tied up. Open **K** at Ada’s public slip. Press **3** for Wren’s water cradle or **4** for the cliff hangar. Follow the westbound chart in Albatross and land well east of Wren’s before taxiing to Iona. [Return ferry controls](docs/KILN_FLEET_TRANSFER.md#send-a-boat-back-to-wrens).
-
-## Kiln Bay · The Night Shift
-
-Run `./play.sh -- --fleet-preview` for a disposable start at Iona’s slip after Brindle’s restoration. Open **J → 8 → 1** in Albatross. Follow the west pilot lights to Ada’s quay, hand off with **F**, then reopen **J → 8** to choose Mara’s sheltered or exposed recovery. Return her signed folio to Iona to open the covered slip, repeat freight and tow work, Moth’s gauge dispatch and Cormorant’s bulk run to the high mast. [Night Shift routes, controls and benchmark](docs/KILN_BAY.md#the-night-shift).
+The [campaign ledger](docs/CAMPAIGN_LEDGER.md) records every sprint's files, results, native evidence and deferred human playtests. Imported and generated assets are listed in [ASSET_LICENCES.md](docs/ASSET_LICENCES.md).

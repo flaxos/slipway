@@ -1,0 +1,28 @@
+# Asset licence ledger
+
+Every imported or generated asset is listed here. Agents may import from the **pre-approved sources** without asking; anything else needs a stated reason and approval first.
+
+## Pre-approved sources (24 Dec 2026)
+
+| Source | Use | Licence |
+|---|---|---|
+| Poly Haven (polyhaven.com) | PBR textures, normal/roughness maps, HDRIs | CC0 |
+| Quaternius (quaternius.com) | Character bases, rigs, animation sets, props | CC0 |
+| Kenney (kenney.nl) | Props, animation sets, UI icons | CC0 |
+| Project Blender pipeline (`art/`) | Scripted kit pieces, aircraft, buildings | Original (project) |
+| AI image generation (Nano Banana via image-generator) | Concept sheets, hand-painted texture atlases, decals | Original (project), generated |
+
+Rules: download at the smallest resolution that works (1K maps by default), keep originals out of `game/` unless they're used at runtime, and record placeholders so they can be replaced before a showcase capture.
+
+## Imported assets
+
+| Asset | Source / generator | Author | Licence | Import path | Placeholder? |
+|---|---|---|---|---|---|
+| Seaside rock normal + roughness (1K) | Poly Haven `seaside_rock` | Poly Haven | CC0 | `game/assets/textures/polyhaven/seaside_rock_*` | No |
+| Rusty metal sheet normal + roughness (1K) | Poly Haven `rusty_metal_sheet` | Poly Haven | CC0 | `game/assets/textures/polyhaven/rusty_metal_sheet_*` | No |
+| Albatross, Moth, Gannet, Sovereign aircraft | Project Blender pipeline | Project | Original | `game/assets/aircraft/*.glb` | No |
+| Wren's Grotto and Kiln expansion models | Project Blender pipeline | Project | Original | `game/assets/wrens-grotto/`, `game/assets/kiln-expansion/` | No |
+| Universal Animation Library (Godot Standard humanoid base rig + 46 animations) | Quaternius (`J-Ponzo/gltf-universal-animation-library`) | Quaternius | CC0 | `art/aviator/quaternius/AnimationLibrary_Godot_Standard.gltf` (source only) | No |
+| Stylized Aviator character + bespoke Ghibli outfit & 21 clips | Project Blender pipeline (`art/aviator/build.py`) + Quaternius base rig | Project / Quaternius | CC0 + Original | `game/assets/aviator/aviator.glb` | No |
+| Hand-painted Kit Texture Atlas (planks, rope, riveted brass, terracotta) | Nano Banana (`image-generator`) | Project (generated) | Original (generated) | `game/assets/textures/kit_atlas_painted.png` | No |
+| Bevelled Hero Kit Landmark GLBs (`21/21` KitPieces: `tavern_hall` two-story, `hangar_slip`, `warehouse_depot`, `flak_turret_dock`, `airship_mast`, `crane_davit`, `fuel_pump_dock`, `workbench_shed`, `market_hall`, `watch_lantern_shack`, `brass_slip_winch`, `piling_post`, `wharf_deck`, `walkway_ramp`, `rope_bridge`, `stairs_flight`, `pylon_post`, `covered_pier`, `cliff_cargo_lift`, `crew_bunkhouse`, `outpost_beacon`) + 4 Hero Props (`wreck_relic_engine`, `corsair_gunboat`, `fishing_skiff`, `cable_trolley`) | Project Blender pipeline (`art/kit-buildings/build.py`) | Project | Original | `game/assets/kit/*.glb` | No |

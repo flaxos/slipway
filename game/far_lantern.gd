@@ -1,8 +1,6 @@
 extends "res://game/terrain/archipelago.gd"
 ## Far Lantern is a fixed civic raft harbour, with an open water guest berth.
 const Region = preload("res://game/region.gd")
-const Survey = preload("res://game/outer_survey.gd")
-const Service = preload("res://game/grotto_service.gd")
 const TIMBER := Color("#836652")
 const COPPER := Color("#ba775c")
 const GREEN := Color("#668e86")
@@ -56,7 +54,7 @@ func _ready() -> void:
 	var desk := chart_deck + Vector3(2, 0.81, 6.1)
 	world.box(self, Vector3(5.0, 1.55, 1.7), desk, TIMBER)
 	world.box(self, Vector3(3.6, 0.06, 1.42), desk + Vector3.UP * 0.8, Palette.SAIL)
-	quay_crew = world.rescue_view.person(self, GREEN)
+	quay_crew = world.person(self, GREEN)
 	crew_origin = chart_deck + Vector3(1, 0.03, 8.1)
 	var crane := berth + Vector3(-29, 2.5, -28)
 	world.box(self, Vector3(19, 0.9, 1.1), crane + Vector3(6, 17, 0), OCHRE)
@@ -88,7 +86,7 @@ func _ready() -> void:
 	label.reparent(gauge)
 	label.position = Vector3.UP * 3
 	add_child(home_chart)
-	home_chart.position = Service.STAFF_SLIP + Vector3(8, 0.28, -8.0)
+	home_chart.position = Vector3(129.0, 0.9, -322.0) + Vector3(8, 0.28, -8.0)
 	world.box(home_chart, Vector3(5.3, 2.8, 0.45), Vector3.UP * 3.6, TIMBER)
 	world.box(home_chart, Vector3(4.7, 2.2, 0.12), Vector3(0, 3.6, 0.29), Palette.SAIL)
 	for mark in [Vector2(-1.4, 0.16), Vector2(-0.65, -0.18), Vector2(0.10, 0.05), Vector2(1.15, -0.36), Vector2(1.6, -0.48)]:
@@ -99,7 +97,7 @@ func _ready() -> void:
 	var title: Label3D = world.place_sign(home_chart.position + Vector3(0, 5.5, 0), "THE OUTER CHART · WREN’S")
 	title.reparent(home_chart, true)
 	title.pixel_size = 0.025
-	sync(Survey.new(), 0.0)
+	sync(0.0)
 
 func solid_box(parent: Node3D, size: Vector3, at: Vector3, tint: Color) -> void:
 	world.box(parent, size, at, tint)
@@ -148,15 +146,15 @@ func beacon(parent: Node3D, at: Vector3, color: Color) -> void:
 	world.barrel(parent, 0.15, 0.25, 2.1, at + Vector3.UP * 1.55, color)
 	world.barrel(parent, 0.4, 0.47, 0.52, at + Vector3.UP * 2.72, color, 8).material_override = world.mat(color, true)
 
-func sync(run: Survey, clock: float) -> void:
+## Far Lantern is an ambient NPC raft hub after the harbour-builder pivot (no survey job state).
+func sync(clock: float) -> void:
 	quay_crew.position = crew_origin + Vector3(3.6 * sin(clock * 0.46), 0, 0)
 	quay_crew.rotation.y = PI / 2 if cos(clock * 0.46) > 0 else -PI / 2
-	home_chart.visible = run.finished()
-	var ready := run.crew_ready(clock)
-	approach_lamps.visible = (ready and run.crew == Survey.Crew.IONA) or run.home_watch == Survey.Crew.IONA
-	watch.visible = run.crew == Survey.Crew.PLOVER or run.home_watch == Survey.Crew.PLOVER
-	var duration := clampf((run.ready_at - clock) / Survey.OPEN_TIME, 0.0, 1.0) if run.crew == Survey.Crew.PLOVER else 0.0
+	home_chart.visible = false
+	approach_lamps.visible = true
+	watch.visible = true
+	var duration := 0.5 + 0.5 * sin(clock * 0.05)
 	watch.position = Region.RAFT_ENTRY.lerp(Region.RAFT_REACH, duration) + Vector3(0, sin(clock * 3.0) * 0.16, -13)
 	watch.rotation.y = 0.19 * sin(clock)
-	gauge.visible = run.job == Survey.Job.SALVAGE and run.stage == Survey.Stage.OUTBOUND and ready
+	gauge.visible = false
 	gauge.position = Region.RAFT_FLOAT + Vector3.UP * sin(clock * 3.0) * 0.17

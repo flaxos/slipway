@@ -1,0 +1,824 @@
+extends Node3D
+## First Light Bay: the player's derelict home cove (harbour-builder pivot, sprint S0).
+## A north-facing horseshoe of basalt mesas with a sea-cave nook in the back cliff, a sand beach,
+## a rotting timber wharf with a T-head, a collapsed shack and fuel shed, a beached skiff, a leaning
+## derelict crane, drowned pilings, and piles of driftwood and scrap waiting to be salvaged (P3).
+## Everything is authored in local metres around CENTER; walkable surfaces are exposed as rectangles
+## so the on-foot controller can stand on the beach and wharf but never wander into the sea.
+
+const Archipelago = preload("res://game/terrain/archipelago.gd")
+const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
+const LivingWorld = preload("res://game/living_world.gd")
+const Contact = preload("res://game/shore_contact.gd")
+const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+
+const CENTER := Vector3(-320.0, 0.0, 620.0)
+## Battered seaplane moors on the east side of the wharf's T-head, nose out to sea (yaw 0 = north).
+const MOORING := CENTER + Vector3(15.2, 0.9, 9.5)
+const MOORING_YAW := 0.0
+## Weathered utility Harbour Skiff moors on the sheltered west flank of the wharf.
+const SKIFF_MOORING := CENTER + Vector3(-5.2, 0.0, 17.5)
+const SKIFF_MOORING_YAW := 0.0
+## New saves start on foot at the head of the wharf, facing the beach salvage.
+const FOOT_SPAWN := CENTER + Vector3(-0.6, 1.05, 31.0)
+const FOOT_SPAWN_YAW := PI
+const SALVAGE_CHARGES := 4
+const BEACH_Y := 1.25
+const DECK_Y := 1.05
+const LOOKOUT_Y := 10.6
+## Walkable surfaces in local XZ: [min_x, max_x, min_z, max_z, floor_y, name, is_ellipse].
+const SURFACES := [
+	[-42.0, 42.0, 56.0, 88.0, BEACH_Y, "First Light Beach", true],
+	[-2.2, 2.2, 8.0, 57.5, DECK_Y, "Old Wharf", false],
+	[-6.5, 6.5, 5.5, 13.5, DECK_Y, "Wharf T-Head", false],
+	[7.5, 16.5, 85.4, 92.8, LOOKOUT_Y, "Cliff Lookout", false],
+]
+
+## Physical ladders and cargo rope nets: world-space specs queried by PilotWalk.
+const CLIMBABLES := [
+	{
+		"id": "wharf_sea_ladder",
+		"kind": "ladder",
+		"label": "Wharf Sea Ladder",
+		"pos": CENTER + Vector3(-6.62, 0.0, 9.5),
+		"facing_yaw": -PI * 0.5,
+		"bottom_y": -0.35,
+		"top_y": DECK_Y,
+		"top_exit": CENTER + Vector3(-5.3, DECK_Y, 9.5),
+		"bottom_exit": CENTER + Vector3(-7.7, -0.35, 9.5),
+		"reach": 2.4,
+	},
+	{
+		"id": "cliff_rope_net",
+		"kind": "net",
+		"label": "Cliff Cargo Net",
+		"pos": CENTER + Vector3(12.0, 0.0, 84.95),
+		"facing_yaw": PI,
+		"bottom_y": BEACH_Y,
+		"top_y": LOOKOUT_Y,
+		"top_exit": CENTER + Vector3(12.0, LOOKOUT_Y, 86.4),
+		"bottom_exit": CENTER + Vector3(12.0, BEACH_Y, 83.2),
+		"reach": 2.8,
+	},
+]
+
+var salvage_piles: Array[Node3D] = []
+var salvage_nodes: Array[Dictionary] = []
+var carry_crates: Array[Dictionary] = []
+
+## Starter snap sockets around Old Wharf, Wharf T-Head, and First Light Beach plots (Sprint P2).
+const STARTER_SOCKETS := [
+	{"offset": Vector3(-6.5, DECK_Y, 11.5), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(6.5, DECK_Y, 11.5), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(0.0, DECK_Y, 5.5), "dir": Vector3(0.0, 0.0, -1.0), "accepts": ["dock", "walkway", "piling"]},
+	{"offset": Vector3(-2.2, DECK_Y, 24.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(2.2, DECK_Y, 24.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(-2.2, DECK_Y, 36.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(2.2, DECK_Y, 36.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "bridge", "piling"]},
+	{"offset": Vector3(-2.2, DECK_Y, 48.0), "dir": Vector3(-1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "piling"]},
+	{"offset": Vector3(2.2, DECK_Y, 48.0), "dir": Vector3(1.0, 0.0, 0.0), "accepts": ["dock", "walkway", "piling"]},
+	{"offset": Vector3(0.0, DECK_Y, 52.0), "dir": Vector3(0.0, 0.0, 1.0), "accepts": ["dock", "walkway"]},
+	{"offset": Vector3(-10.0, BEACH_Y, 64.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": ["workbench", "building", "shelter", "rig_mount"]},
+	{"offset": Vector3(10.0, BEACH_Y, 64.0), "dir": Vector3(0.0, 1.0, 0.0), "accepts": ["workbench", "building", "shelter", "rig_mount"]},
+]
+var _builder: Node3D
+var _timber: ShaderMaterial
+var _timber_dark: ShaderMaterial
+var _rust: Material
+var _sand: Material
+var _glass_dead: StandardMaterial3D
+var _glass_lit: StandardMaterial3D
+var _rope: StandardMaterial3D
+var _wharf_lanterns: Array[MeshInstance3D] = []
+var _tier1_group: Node3D
+var _tier2_group: Node3D
+var _tier3_group: Node3D
+var _tier4_group: Node3D
+var _active_tier := "derelict_cove"
+
+static var extra_surfaces: Array = []   ## Dynamically stamped clifftop / terrace walkable rectangles (W1+)
+static var extra_sockets: Array = []    ## Dynamically stamped clifftop / terrace build sockets (W1+)
+
+static func _inside_surface(lp: Vector3, s: Array) -> bool:
+	if lp.x < float(s[0]) or lp.x > float(s[1]) or lp.z < float(s[2]) or lp.z > float(s[3]):
+		return false
+	if s.size() > 6 and bool(s[6]):
+		var cx := (float(s[0]) + float(s[1])) * 0.5
+		var cz := (float(s[2]) + float(s[3])) * 0.5
+		var rx := (float(s[1]) - float(s[0])) * 0.5
+		var rz := (float(s[3]) - float(s[2])) * 0.5
+		var nx := (lp.x - cx) / maxf(rx, 0.1)
+		var nz := (lp.z - cz) / maxf(rz, 0.1)
+		return nx * nx + nz * nz <= 1.0
+	return true
+
+## Returns the floor height of the walkable surface under `world_pos`, or -1000 when off every surface.
+static func walkable_floor(world_pos: Vector3) -> float:
+	var lp := world_pos - CENTER
+	var best := -1000.0
+	for s in SURFACES:
+		if _inside_surface(lp, s):
+			best = maxf(best, float(s[4]))
+	for s in extra_surfaces:
+		if _inside_surface(lp, s):
+			best = maxf(best, float(s[4]))
+	return best
+
+static func surface_name(world_pos: Vector3) -> String:
+	var lp := world_pos - CENTER
+	for s in SURFACES:
+		if _inside_surface(lp, s):
+			return str(s[5])
+	for s in extra_surfaces:
+		if _inside_surface(lp, s):
+			return str(s[5])
+	return ""
+
+## Closest walkable point to a craft afloat nearby (for stepping ashore), or an empty dictionary.
+static func nearest_step_ashore(craft_pos: Vector3, reach := 16.0) -> Dictionary:
+	var best := {}
+	var best_d := reach
+	for s in SURFACES:
+		if float(s[4]) > 3.0:
+			continue
+		var lp := craft_pos - CENTER
+		var cx := clampf(lp.x, float(s[0]) + 0.6, float(s[1]) - 0.6)
+		var cz := clampf(lp.z, float(s[2]) + 0.6, float(s[3]) - 0.6)
+		var p := CENTER + Vector3(cx, float(s[4]), cz)
+		var d := Vector2(p.x - craft_pos.x, p.z - craft_pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = {"pos": p, "name": str(s[5]), "distance": d}
+	return best
+
+## Returns true when wading off the sandy shorefront (never off narrow wharf planks) should enter water swim.
+static func beach_swim_exit(world_pos: Vector3) -> bool:
+	var lp := world_pos - CENTER
+	# Front curve of First Light Beach meets open cove water around z ~ 56..63, outside Old Wharf width.
+	return absf(lp.x) >= 4.2 and absf(lp.x) <= 44.0 and lp.z >= 49.0 and lp.z <= 63.0
+
+## Checks if a floor height matches current player altitude so standing on the ground beneath Lookout doesn't snap up onto the 10.6m deck.
+static func walkable_floor_near(world_pos: Vector3, player_y: float) -> float:
+	var lp := world_pos - CENTER
+	var best := -1000.0
+	for arr in [SURFACES, extra_surfaces]:
+		for s in arr:
+			var sy := float(s[4])
+			if absf(sy - player_y) > 3.2:
+				continue
+			if _inside_surface(lp, s):
+				best = maxf(best, sy)
+	return best
+
+## Nearest climbable ladder/net within reach at bottom or top platform.
+static func nearest_climbable(world_pos: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := 999.0
+	for c in CLIMBABLES:
+		var p: Vector3 = c["pos"]
+		var by := float(c["bottom_y"])
+		var ty := float(c["top_y"])
+		if world_pos.y < by - 1.4 or world_pos.y > ty + 1.6:
+			continue
+		var d := Vector2(world_pos.x - p.x, world_pos.z - p.z).length()
+		if d <= float(c["reach"]) and d < best_d:
+			best_d = d
+			best = c
+	return best
+
+func _ready() -> void:
+	name = "FirstLightBay"
+	position = CENTER
+	_timber = LivingWorld.make_timber_material(Color("#6b5340"), 0.74)
+	_timber_dark = LivingWorld.make_timber_material(Color("#4a3a2c"), 0.86)
+	_rust = _make_rust()
+	_sand = _make_sand()
+	_glass_dead = _std(Color("#3a4146"), 0.35)
+	_glass_lit = StandardMaterial3D.new()
+	_glass_lit.albedo_color = Color("#ffd479")
+	_glass_lit.emission_enabled = true
+	_glass_lit.emission = Color("#ffb347")
+	_glass_lit.emission_energy_multiplier = 2.0
+	_rope = _std(Color("#8a7350"), 0.92)
+	_build_landmass()
+	_build_beach()
+	_build_wharf()
+	_build_ruins()
+	_build_salvage_piles()
+	_build_drowned_pilings()
+	_build_sea_ladder()
+	_build_cliff_lookout_and_net()
+	_build_carry_crates()
+	_build_sign()
+	_build_bay_flora_and_dressing()
+	_build_tier_props()
+	set_tier_state("derelict_cove")
+
+func _make_sand() -> Material:
+	var nor := Archipelago._load_shared_tex("res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg")
+	var rgh := Archipelago._load_shared_tex("res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg")
+	if nor != null and rgh != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = preload("res://game/shaders/coastal_sand.gdshader")
+		sm.set_shader_parameter("sand_normal", nor)
+		sm.set_shader_parameter("sand_roughness", rgh)
+		return sm
+	return _std(Color("#d9c08c"), 0.95)
+
+func _std(col: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	return m
+
+func _make_rust() -> Material:
+	var nor := Archipelago._load_shared_tex("res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg")
+	var rgh := Archipelago._load_shared_tex("res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg")
+	if nor != null and rgh != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = preload("res://game/terrain/weathered_metal.gdshader")
+		sm.set_shader_parameter("metal_normal", nor)
+		sm.set_shader_parameter("metal_roughness", rgh)
+		sm.set_shader_parameter("base_tint", Color("#7a4a30"))
+		sm.set_shader_parameter("patina_tint", Color("#3d2a1e"))
+		sm.set_shader_parameter("base_metallic", 0.45)
+		sm.set_shader_parameter("base_roughness", 0.62)
+		sm.set_shader_parameter("panel_scale", 0.6)
+		sm.set_shader_parameter("patina_amount", 0.55)
+		return sm
+	return _std(Color("#7a4a30"), 0.7, 0.3)
+
+func _box(parent: Node3D, sz: Vector3, pos: Vector3, m: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var bm := BoxMesh.new()
+	bm.size = sz
+	var mi := MeshInstance3D.new()
+	mi.mesh = bm
+	mi.material_override = m
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+func _cyl(parent: Node3D, rt: float, rb: float, h: float, pos: Vector3, m: Material, sides := 8, rot := Vector3.ZERO) -> MeshInstance3D:
+	var cm := CylinderMesh.new()
+	cm.top_radius = rt
+	cm.bottom_radius = rb
+	cm.height = h
+	cm.radial_segments = sides
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = m
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+func _solid(sz: Vector3, pos: Vector3) -> void:
+	var shape := BoxShape3D.new()
+	shape.size = sz
+	Contact.solid(self, shape, pos)
+
+# ------------------------------------------------------------------------------------------------
+func _build_landmass() -> void:
+	extra_surfaces.clear()
+	extra_sockets.clear()
+	_builder = Archipelago.new()
+	_builder.build_default = false
+	_builder.name = "BayLandforms"
+	add_child(_builder)
+	var rock := Archipelago.shared_rock_material()
+	# Towering sculpted headlands & multi-stepped cove cliffs framing First Light Bay (W1).
+	_builder.mesa_landform("West Headland", Vector3(-136.0, -4.0, 18.0), Vector2(54.0, 76.0), 74.0, 0.9, 48, 20, 0.74, 0.36).material_override = rock
+	_builder.mesa_landform("East Headland", Vector3(138.0, -4.0, 8.0), Vector2(52.0, 72.0), 88.0, 3.1, 48, 20, 0.70, 0.34).material_override = rock
+	_builder.mesa_landform("Back Cliff", Vector3(0.0, -5.0, 152.0), Vector2(134.0, 48.0), 112.0, 1.7, 56, 22, 0.72, 0.34, -PI * 0.5, 0.32).material_override = rock
+
+	# W1 TerrainStamp Showcase: dramatic Sea Arch fly-through gate + faceted Sea Stacks guarding harbor mouth
+	TerrainStamp.build_sea_arch(self, "FirstLightArch", Vector3(92.0, 0.0, -108.0), 36.0, 28.0, 0.35, rock)
+	TerrainStamp.build_sea_stack(_builder, self, "MouthStackWest", Vector3(-80.0, -3.0, -62.0), 10.5, 38.0, 4.4, rock)
+	TerrainStamp.build_sea_stack(_builder, self, "MouthStackEast", Vector3(88.0, -3.0, -54.0), 8.5, 30.0, 2.2, rock)
+
+	# Carved smuggler sea-cave nook along West Cove cliff base (facing East into cove water!)
+	TerrainStamp.build_cave_mesa(self, "WestCoveGrotto", Vector3(-68.0, 0.0, 16.0), Vector2(16.0, 14.0), 26.0, PI * 0.5, rock)
+
+	# W1 Buildable Cliff Plateaus: expand Lookout Shelf at y=10.6 m AND stamp high East/West Outpost Plateaus (y=24 m)!
+	var shelf: Dictionary = TerrainStamp.build_cliff_shelf(self, "First Light Bluff Terrace", Vector3(13.5, 0.0, 92.5), Vector2(9.0, 7.5), LOOKOUT_Y, rock, true)
+	extra_surfaces.append(shelf["surface"])
+	for sk in shelf["sockets"]:
+		extra_sockets.append(sk)
+
+	var west_plat: Dictionary = TerrainStamp.build_plateau(self, CENTER, "West Overlook Plateau", Vector3(-62.0, 0.0, 82.0), Vector2(11.0, 10.0), 24.0, rock, Palette.SAGE, true)
+	extra_surfaces.append(west_plat["surface"])
+	for sk in west_plat["sockets"]:
+		extra_sockets.append(sk)
+
+	var east_plat: Dictionary = TerrainStamp.build_plateau(self, CENTER, "East Bluff Plateau", Vector3(64.0, 0.0, 76.0), Vector2(11.0, 10.0), 24.0, rock, Palette.SAGE, true)
+	extra_surfaces.append(east_plat["surface"])
+	for sk in east_plat["sockets"]:
+		extra_sockets.append(sk)
+
+func _build_beach() -> void:
+	var shelf := SphereMesh.new()
+	shelf.radius = 1.0
+	shelf.height = 2.0
+	shelf.radial_segments = 32
+	shelf.rings = 12
+	var sand := MeshInstance3D.new()
+	sand.name = "BeachSand"
+	sand.mesh = shelf
+	sand.material_override = _sand
+	sand.position = Vector3(0.0, -2.55, 72.0)
+	sand.scale = Vector3(68.0, 3.80, 29.0)
+	add_child(sand)
+	# Curved flat walkable sand terrace seated cleanly inside the sand dome (no overhanging rectangle corners).
+	var cap := _cyl(self, 1.0, 1.06, 0.45, Vector3(0.0, BEACH_Y - 0.22, 72.0), _sand, 32)
+	cap.scale = Vector3(44.0, 1.0, 16.5)
+	_solid(Vector3(74.0, 3.0, 26.0), Vector3(0.0, -0.3, 72.0))
+
+func _build_wharf() -> void:
+	var wharf := Node3D.new()
+	wharf.name = "OldWharf"
+	add_child(wharf)
+	# Pilings: some sound, some snapped or leaning.
+	for zi in 12:
+		var z := 52.0 - float(zi) * 4.0
+		for sx in [-1.9, 1.9]:
+			var snapped := (zi * 3 + int(sx > 0.0)) % 5 == 0
+			var h := 1.2 if snapped else 4.2
+			var lean := Vector3(0.06 * sin(float(zi) + sx), 0.0, 0.05 * cos(float(zi) * 1.7))
+			_cyl(wharf, 0.22, 0.27, h, Vector3(float(sx), DECK_Y - 2.2 + h * 0.5, z), _timber_dark, 7, lean)
+	# Deck planks extending cleanly onto First Light Beach (z = 57.0..8.0) with rustic gaps.
+	for pi in 50:
+		var z := 57.0 - float(pi) * 1.0
+		if pi % 9 == 4 or pi % 13 == 7:
+			continue
+		var warp := 0.03 * sin(float(pi) * 1.9)
+		_box(wharf, Vector3(4.2, 0.12, 0.86), Vector3(0.0, DECK_Y - 0.06, z), _timber if pi % 3 else _timber_dark, Vector3(warp, 0.0, warp * 0.6))
+	# Stringers keep the deck visually continuous onto beach & over missing boards.
+	for sx in [-1.6, 0.0, 1.6]:
+		_box(wharf, Vector3(0.22, 0.22, 49.5), Vector3(float(sx), DECK_Y - 0.24, 32.5), _timber_dark)
+	# T-head landing stage.
+	for pi in 8:
+		_box(wharf, Vector3(13.0, 0.12, 0.9), Vector3(0.0, DECK_Y - 0.06, 6.0 + float(pi) * 1.0), _timber if pi % 2 else _timber_dark)
+	for corner in [Vector3(-6.2, 0, 5.8), Vector3(6.2, 0, 5.8), Vector3(-6.2, 0, 13.2), Vector3(6.2, 0, 13.2)]:
+		_cyl(wharf, 0.26, 0.3, 4.6, corner + Vector3(0, DECK_Y - 0.1, 0), _timber_dark, 7)
+		_cyl(wharf, 0.3, 0.3, 0.3, corner + Vector3(0, DECK_Y + 2.15, 0), _rope, 10)
+	# Dead harbour lanterns along the wharf (P5 relights them on Tier 1+).
+	_wharf_lanterns.clear()
+	for z in [46.0, 34.0, 22.0, 12.0]:
+		_cyl(wharf, 0.07, 0.09, 2.6, Vector3(1.95, DECK_Y + 1.3, z), _rust, 6)
+		_wharf_lanterns.append(_box(wharf, Vector3(0.32, 0.42, 0.32), Vector3(1.95, DECK_Y + 2.75, z), _glass_dead))
+		_box(wharf, Vector3(0.42, 0.06, 0.42), Vector3(1.95, DECK_Y + 3.0, z), _rust)
+	# Mooring cleats and a frayed line trailing into the water.
+	for z in [10.5, 7.5]:
+		_box(wharf, Vector3(0.5, 0.16, 0.18), Vector3(6.0, DECK_Y + 0.08, z), _rust)
+	_cyl(wharf, 0.05, 0.05, 6.5, Vector3(8.6, DECK_Y - 0.4, 9.0), _rope, 6, Vector3(0, 0, PI * 0.5 - 0.18))
+	# Aircraft solids: pilings and deck stop hulls and wingtips (wharf runs z = 6..52).
+	_solid(Vector3(4.6, 3.0, 46.0), Vector3(0.0, -0.2, 29.0))
+	_solid(Vector3(13.6, 3.0, 8.6), Vector3(0.0, -0.2, 9.6))
+	# Leaning derelict lattice crane at the T-head.
+	var crane := Node3D.new()
+	crane.position = Vector3(-4.6, DECK_Y, 8.0)
+	crane.rotation = Vector3(0.0, 0.6, 0.07)
+	wharf.add_child(crane)
+	for c in [Vector3(-0.6, 0, -0.6), Vector3(0.6, 0, -0.6), Vector3(-0.6, 0, 0.6), Vector3(0.6, 0, 0.6)]:
+		_box(crane, Vector3(0.14, 7.5, 0.14), c + Vector3(0, 3.75, 0), _rust)
+	for y in [1.5, 3.0, 4.5, 6.0]:
+		_box(crane, Vector3(1.3, 0.1, 0.1), Vector3(0, y, -0.6), _rust, Vector3(0, 0, 0.6))
+		_box(crane, Vector3(1.3, 0.1, 0.1), Vector3(0, y, 0.6), _rust, Vector3(0, 0, -0.6))
+	_box(crane, Vector3(0.24, 0.24, 9.0), Vector3(0, 7.6, -3.6), _rust, Vector3(0.22, 0, 0))
+	_cyl(crane, 0.025, 0.025, 4.2, Vector3(0, 6.6, -7.6), _rope, 5)
+	_box(crane, Vector3(0.5, 0.35, 0.5), Vector3(0, 4.4, -7.6), _rust)
+
+func _build_ruins() -> void:
+	# Collapsed beach shack: three standing walls, a fallen gable and a sagging roof.
+	var shack := Node3D.new()
+	shack.name = "CollapsedShack"
+	shack.position = Vector3(-24.0, BEACH_Y, 72.0)
+	shack.rotation.y = 0.22
+	add_child(shack)
+	_box(shack, Vector3(7.2, 0.3, 6.0), Vector3(0, 0.15, 0), _timber_dark)
+	_box(shack, Vector3(7.0, 3.0, 0.22), Vector3(0, 1.65, 2.9), _timber)
+	_box(shack, Vector3(0.22, 3.0, 5.6), Vector3(-3.45, 1.65, 0.1), _timber)
+	_box(shack, Vector3(0.22, 1.7, 5.6), Vector3(3.45, 1.0, 0.1), _timber, Vector3(0, 0, -0.18))
+	_box(shack, Vector3(7.6, 0.18, 4.2), Vector3(-0.4, 2.7, 1.2), _timber_dark, Vector3(-0.42, 0, 0.12))
+	_box(shack, Vector3(4.2, 0.18, 3.6), Vector3(1.6, 0.9, -2.0), _timber_dark, Vector3(0.9, 0.3, 0.2))
+	_box(shack, Vector3(1.1, 1.0, 0.1), Vector3(-1.4, 1.9, 3.02), _glass_dead)
+	_solid(Vector3(7.4, 3.2, 6.2), shack.position + Vector3(0, 1.4, 0))
+	# Rusted fuel shed with a punctured tank (the first thing a trader seaplane will need: P5).
+	var shed := Node3D.new()
+	shed.name = "RustedFuelShed"
+	shed.position = Vector3(24.0, BEACH_Y, 66.0)
+	shed.rotation.y = -0.35
+	add_child(shed)
+	_cyl(shed, 1.5, 1.5, 4.8, Vector3(0, 1.6, 0), _rust, 14, Vector3(0, 0, PI * 0.5))
+	for x in [-1.6, 1.6]:
+		_box(shed, Vector3(0.3, 0.9, 2.6), Vector3(x, 0.45, 0), _timber_dark)
+	_box(shed, Vector3(0.6, 0.5, 0.06), Vector3(0.8, 2.2, 1.46), _std(Color("#1c1a18"), 0.9))
+	_cyl(shed, 0.08, 0.08, 6.0, Vector3(-2.2, 0.35, 3.8), _rust, 6, Vector3(PI * 0.5, 0.5, 0))
+	# Beached, half-swamped wooden coastal sailboat canted dramatically on the starter beach!
+	var skiff := Node3D.new()
+	skiff.name = "BeachedSkiff"
+	skiff.position = Vector3(36.0, 0.72, 53.0)
+	skiff.rotation = Vector3(0.10, -0.85, 0.32)
+	add_child(skiff)
+	var bskiff_glb := KitVisuals.build_hero_prop("fishing_skiff")
+	if bskiff_glb != null:
+		bskiff_glb.name = "BeachedSkiffGLB"
+		bskiff_glb.scale = Vector3.ONE * 0.88
+		skiff.add_child(bskiff_glb)
+	else:
+		var hull := SphereMesh.new()
+		hull.radius = 1.0
+		hull.height = 2.0
+		var hmi := MeshInstance3D.new()
+		hmi.mesh = hull
+		hmi.material_override = _timber
+		hmi.scale = Vector3(1.1, 0.55, 3.0)
+		skiff.add_child(hmi)
+		_box(skiff, Vector3(1.9, 0.08, 0.3), Vector3(0, 0.4, 0.6), _timber_dark)
+		_box(skiff, Vector3(0.8, 0.5, 0.06), Vector3(0.7, 0.1, -1.4), _std(Color("#1a1612"), 0.9), Vector3(0, 0.4, 0))
+	# Washed-up crates and a half-buried anchor.
+	for i in 5:
+		var c := _box(self, Vector3(0.9, 0.7, 0.8), Vector3(8.0 + float(i) * 2.3, BEACH_Y + 0.3 + float(i % 2) * 0.1, 58.0 + sin(float(i)) * 2.0), _timber_dark)
+		c.rotation = Vector3(0.1 * float(i % 3), float(i) * 0.7, 0.18 * float(i % 2))
+	_box(self, Vector3(0.2, 2.2, 0.2), Vector3(-40.0, BEACH_Y + 0.6, 58.0), _rust, Vector3(0.5, 0.2, 0.3))
+	_box(self, Vector3(1.8, 0.2, 0.2), Vector3(-40.3, BEACH_Y - 0.1, 58.5), _rust, Vector3(0.5, 0.2, 0.3))
+
+func _build_salvage_piles() -> void:
+	# Visible salvage waiting for hands-on collection (P2-P4: driftwood, scrap, rope, planks).
+	salvage_nodes.clear()
+	var crags := Archipelago.shared_crag_meshes()
+	var specs := [
+		{"id": "bay_dw_beach", "kind": "driftwood", "label": "Washed Driftwood", "pos": Vector3(-4.0, BEACH_Y, 59.0), "yield": {"driftwood": 6}},
+		{"id": "bay_dw_west", "kind": "driftwood", "label": "Driftwood Timber Stack", "pos": Vector3(-28.0, BEACH_Y, 64.0), "yield": {"driftwood": 6, "rope": 2}},
+		{"id": "bay_dw_south", "kind": "driftwood", "label": "Driftwood Beam Pile", "pos": Vector3(-10.0, BEACH_Y, 82.0), "yield": {"driftwood": 6}},
+		{"id": "bay_dw_east", "kind": "driftwood", "label": "East Cove Driftwood", "pos": Vector3(36.0, BEACH_Y, 72.0), "yield": {"driftwood": 5, "rope": 2}},
+		{"id": "bay_sc_east", "kind": "scrap", "label": "Rusted Boiler Scrap", "pos": Vector3(14.0, BEACH_Y, 74.0), "yield": {"scrap": 4}},
+		{"id": "bay_sc_west", "kind": "scrap", "label": "Salvaged Iron Plate", "pos": Vector3(-26.0, BEACH_Y, 78.0), "yield": {"scrap": 4, "brass": 1}},
+	]
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var pile := Node3D.new()
+		pile.name = "Salvage_%s_%d" % [spec["kind"], i]
+		pile.position = spec["pos"]
+		pile.set_meta("salvage_kind", spec["kind"])
+		add_child(pile)
+		salvage_piles.append(pile)
+		salvage_nodes.append({
+			"id": str(spec["id"]),
+			"kind": str(spec["kind"]),
+			"label": str(spec["label"]),
+			"world_pos": CENTER + (spec["pos"] as Vector3),
+			"yield": (spec["yield"] as Dictionary).duplicate(),
+			"charges": SALVAGE_CHARGES,
+			"max_charges": SALVAGE_CHARGES,
+			"cooldown": 0.0,
+			"node": pile,
+		})
+		if str(spec["kind"]) == "driftwood":
+			for j in 6:
+				var a := float(j) * 1.1 + float(i)
+				_cyl(pile, 0.16 + 0.04 * float(j % 3), 0.2, 2.6 + float(j % 4) * 0.7, Vector3(cos(a) * 0.6, 0.25 + float(j / 3) * 0.32, sin(a) * 0.5), _std(Color("#9a8a74").lerp(Color("#c9bba2"), float(j) / 6.0), 0.95), 6, Vector3(PI * 0.5, a, 0.1))
+		else:
+			var heap := MeshInstance3D.new()
+			heap.mesh = crags[i % crags.size()]
+			heap.material_override = _rust
+			heap.scale = Vector3(1.6, 0.8, 1.3)
+			heap.position = Vector3(0, 0.35, 0)
+			pile.add_child(heap)
+			for j in 4:
+				_box(pile, Vector3(1.2, 0.06, 0.7), Vector3(sin(float(j) * 2.0) * 0.9, 0.5 + float(j) * 0.12, cos(float(j) * 1.4) * 0.8), _rust, Vector3(0.4 * float(j), float(j), 0.2))
+
+func sync_salvage_pile(pile: Dictionary) -> void:
+	var node: Node3D = pile["node"]
+	var remaining := int(pile["charges"])
+	node.scale = Vector3.ONE * (0.35 + 0.65 * float(remaining) / float(pile["max_charges"]))
+	node.visible = remaining > 0
+
+func _build_drowned_pilings() -> void:
+	# Rows of drowned pilings show where a bigger harbour once stood (room for the player's new docks).
+	for i in 18:
+		var row := i / 6
+		var x := -36.0 + float(i % 6) * 6.5 + float(row) * 1.5
+		var z := 34.0 - float(row) * 10.0
+		var h := 1.2 + float((i * 7) % 5) * 0.45
+		_cyl(self, 0.24, 0.3, h, Vector3(x, h * 0.5 - 0.4, z), _timber_dark, 7, Vector3(0.08 * sin(float(i)), 0, 0.1 * cos(float(i) * 1.3)))
+
+func _build_sign() -> void:
+	var post := Node3D.new()
+	post.position = Vector3(-3.4, BEACH_Y, 54.0)
+	post.rotation.y = PI
+	add_child(post)
+	_cyl(post, 0.1, 0.12, 3.2, Vector3(0, 1.6, 0), _timber_dark, 6)
+	_box(post, Vector3(3.6, 0.9, 0.12), Vector3(0, 2.8, 0), _timber, Vector3(0, 0, -0.06))
+	var label := Label3D.new()
+	label.text = "FIRST LIGHT BAY"
+	label.font_size = 64
+	label.pixel_size = 0.0075
+	label.outline_size = 6
+	label.modulate = Palette.SAIL
+	label.outline_modulate = Color(Palette.INK, 0.9)
+	label.position = Vector3(0, 2.82, 0.08)
+	label.rotation.z = -0.06
+	post.add_child(label)
+
+func _build_bay_flora_and_dressing() -> void:
+	# 1) Stylized Mediterranean Ghibli umbrella pines perched along First Light Bay's cove cliffs & ridges (1 MultiMesh).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.22; trunk.bottom_radius = 0.36; trunk.height = 4.6; trunk.radial_segments = 7
+	var t_arr := trunk.get_mesh_arrays()
+	var t_v: PackedVector3Array = t_arr[Mesh.ARRAY_VERTEX]
+	var t_n: PackedVector3Array = t_arr[Mesh.ARRAY_NORMAL]
+	var t_i: PackedInt32Array = t_arr[Mesh.ARRAY_INDEX]
+	for idx in t_i:
+		st.set_color(Color("#5d412c"))
+		st.set_normal(t_n[idx])
+		# Extend root base -1.6 m below origin so trees seated on cliff edges never float!
+		st.add_vertex(t_v[idx] + Vector3(0.0, 0.7, 0.0))
+	var canopy_tiers := [
+		[Vector3(-0.6, 2.3, 0.35), Vector3(1.6, 0.85, 1.5), Color("#335c38")],
+		[Vector3(0.55, 2.5, -0.35), Vector3(1.5, 0.82, 1.45), Color("#3c6b3f")],
+		[Vector3(0.0, 3.2, 0.0), Vector3(2.35, 1.02, 2.25), Color("#477c45")],
+		[Vector3(-0.7, 3.7, 0.4), Vector3(1.85, 0.88, 1.75), Color("#588f4c")],
+		[Vector3(0.65, 3.8, -0.3), Vector3(1.75, 0.84, 1.65), Color("#67a052")],
+		[Vector3(0.0, 4.3, 0.0), Vector3(1.35, 0.68, 1.35), Color("#78b05c")],
+	]
+	for tier in canopy_tiers:
+		var sp := SphereMesh.new()
+		sp.radius = 1.0; sp.height = 1.7; sp.radial_segments = 8; sp.rings = 4
+		var s_arr := sp.get_mesh_arrays()
+		var s_v: PackedVector3Array = s_arr[Mesh.ARRAY_VERTEX]
+		var s_n: PackedVector3Array = s_arr[Mesh.ARRAY_NORMAL]
+		var s_i: PackedInt32Array = s_arr[Mesh.ARRAY_INDEX]
+		var off: Vector3 = tier[0] as Vector3
+		var sc: Vector3 = tier[1] as Vector3
+		var col: Color = tier[2] as Color
+		for idx in s_i:
+			var v := Vector3(s_v[idx].x * sc.x, s_v[idx].y * sc.y, s_v[idx].z * sc.z) + off
+			var g := clampf(0.76 + (s_v[idx].y + 0.8) * 0.22, 0.62, 1.16)
+			st.set_color(Color(col.r * g, col.g * g, col.b * g, 1.0))
+			st.set_normal(s_n[idx])
+			st.add_vertex(v)
+	var pine_mesh := st.commit()
+
+	var tree_spots := [
+		# Grounded cleanly on beach rear fringe (y = BEACH_Y - 0.1), Lookout/Overlook plateaus (y = 10.6 / 24.0), and Headland/Back-Cliff rims!
+		Vector3(-42.0, BEACH_Y - 0.1, 79.0), Vector3(-35.0, BEACH_Y - 0.1, 82.0), Vector3(-28.0, BEACH_Y - 0.1, 84.5),
+		Vector3(-18.0, BEACH_Y - 0.1, 85.5), Vector3(-6.0, BEACH_Y - 0.1, 86.0), Vector3(3.0, BEACH_Y - 0.1, 85.5),
+		Vector3(24.0, BEACH_Y - 0.1, 84.0), Vector3(33.0, BEACH_Y - 0.1, 81.5), Vector3(41.0, BEACH_Y - 0.1, 78.0),
+		Vector3(20.5, LOOKOUT_Y - 0.1, 95.5), Vector3(7.5, LOOKOUT_Y - 0.1, 96.5),
+		Vector3(-56.0, 23.8, 86.0), Vector3(-68.0, 23.8, 81.0), Vector3(-60.0, 23.8, 76.0),
+		Vector3(58.0, 23.8, 78.0), Vector3(70.0, 23.8, 77.0), Vector3(63.0, 23.8, 70.0),
+		Vector3(-106.0, 69.5, 10.0), Vector3(-118.0, 69.8, 32.0), Vector3(-128.0, 69.8, -14.0),
+		Vector3(-142.0, 69.8, 18.0), Vector3(-114.0, 69.5, -24.0),
+		Vector3(108.0, 83.5, 14.0), Vector3(122.0, 83.8, -16.0), Vector3(134.0, 83.8, 28.0),
+		Vector3(148.0, 83.8, 4.0), Vector3(118.0, 83.5, 42.0),
+		Vector3(-76.0, 106.5, 148.0), Vector3(-42.0, 106.8, 152.0), Vector3(-8.0, 106.8, 154.0),
+		Vector3(26.0, 106.8, 152.0), Vector3(60.0, 106.8, 148.0), Vector3(92.0, 106.5, 142.0),
+		Vector3(-68.0, 25.8, 18.0),
+	]
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = pine_mesh
+	mm.instance_count = tree_spots.size()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 251227
+	for i in tree_spots.size():
+		var p: Vector3 = tree_spots[i]
+		var sc := rng.randf_range(0.92, 1.75)
+		var tilt := Vector3(rng.randf_range(-0.08, 0.08), rng.randf_range(0.0, TAU), rng.randf_range(-0.08, 0.08))
+		var b := Basis.from_euler(tilt).scaled(Vector3(sc * rng.randf_range(0.9, 1.25), sc, sc * rng.randf_range(0.9, 1.25)))
+		mm.set_instance_transform(i, Transform3D(b, p))
+		var tint := rng.randf_range(0.84, 1.14)
+		mm.set_instance_color(i, Color(tint * 0.96, tint, tint * 0.92, 1.0))
+
+	var tmat := StandardMaterial3D.new()
+	tmat.vertex_color_use_as_albedo = true
+	tmat.roughness = 0.88
+	var pines := MultiMeshInstance3D.new()
+	pines.name = "BayCoastalPines"
+	pines.multimesh = mm
+	pines.material_override = tmat
+	pines.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(pines)
+
+	# 2) Weathered waterfront boulders & cargo barrels dotting the upper cove sand fringe (1 MultiMesh).
+	var b_st := SurfaceTool.new()
+	b_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b_cyl := CylinderMesh.new()
+	b_cyl.top_radius = 0.34; b_cyl.bottom_radius = 0.36; b_cyl.height = 0.88; b_cyl.radial_segments = 10
+	var b_arr := b_cyl.get_mesh_arrays()
+	var bv: PackedVector3Array = b_arr[Mesh.ARRAY_VERTEX]
+	var bn: PackedVector3Array = b_arr[Mesh.ARRAY_NORMAL]
+	var bi: PackedInt32Array = b_arr[Mesh.ARRAY_INDEX]
+	for idx in bi:
+		b_st.set_color(Color("#8c5636"))
+		b_st.set_normal(bn[idx])
+		b_st.add_vertex(bv[idx] + Vector3(0.0, 0.44, 0.0))
+	var barrel_mesh := b_st.commit()
+
+	var prop_spots := [
+		Vector3(-34.0, BEACH_Y, 66.0), Vector3(-33.1, BEACH_Y, 66.8), Vector3(-16.5, BEACH_Y, 69.5),
+		Vector3(-15.7, BEACH_Y, 70.1), Vector3(-4.8, BEACH_Y, 56.8), Vector3(5.6, BEACH_Y, 56.4),
+		Vector3(16.2, BEACH_Y, 67.2), Vector3(17.1, BEACH_Y, 67.8), Vector3(29.0, BEACH_Y, 69.0),
+		Vector3(30.1, BEACH_Y, 68.4), Vector3(-2.6, DECK_Y, 44.0), Vector3(2.4, DECK_Y, 32.0),
+		Vector3(-5.2, DECK_Y, 12.0), Vector3(4.8, DECK_Y, 11.8), Vector3(-19.0, BEACH_Y, 76.0),
+		Vector3(21.5, BEACH_Y, 76.5), Vector3(-8.0, BEACH_Y, 79.0), Vector3(6.5, BEACH_Y, 80.5),
+	]
+	var pmm := MultiMesh.new()
+	pmm.transform_format = MultiMesh.TRANSFORM_3D
+	pmm.use_colors = true
+	pmm.mesh = barrel_mesh
+	pmm.instance_count = prop_spots.size()
+	for i in prop_spots.size():
+		var pp: Vector3 = prop_spots[i]
+		var tilted := (i % 4 == 1)
+		var rot := Vector3(PI * 0.5, rng.randf_range(0.0, TAU), 0.0) if tilted else Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
+		var y_off := -0.10 if tilted else 0.0
+		var b := Basis.from_euler(rot).scaled(Vector3.ONE * rng.randf_range(0.88, 1.18))
+		pmm.set_instance_transform(i, Transform3D(b, pp + Vector3(0.0, y_off, 0.0)))
+		var pcol := Color("#9e5c36") if i % 3 == 0 else (Color("#48697c") if i % 3 == 1 else Color("#73533a"))
+		pmm.set_instance_color(i, pcol)
+
+	var pmat := StandardMaterial3D.new()
+	pmat.vertex_color_use_as_albedo = true
+	pmat.roughness = 0.72
+	var props := MultiMeshInstance3D.new()
+	props.name = "BayHarbourProps"
+	props.multimesh = pmm
+	props.material_override = pmat
+	add_child(props)
+
+func _build_tier_props() -> void:
+	_tier1_group = Node3D.new()
+	_tier1_group.name = "Tier1FishingSlip"
+	_tier1_group.visible = false
+	add_child(_tier1_group)
+	# Sculpted Blender wooden fishing skiff moored along west slip + hanging amber oil lantern on sign!
+	var hull_m := _std(Color("#c94a36"), 0.72)
+	var dory_glb := KitVisuals.build_hero_prop("fishing_skiff")
+	if dory_glb != null:
+		dory_glb.name = "Tier1FishingSkiffGLB"
+		dory_glb.position = Vector3(-9.8, 0.05, 29.0)
+		dory_glb.rotation.y = 0.14
+		dory_glb.scale = Vector3.ONE * 1.05
+		_tier1_group.add_child(dory_glb)
+	else:
+		var hull := SphereMesh.new()
+		hull.radius = 1.0
+		hull.height = 2.0
+		var dory := MeshInstance3D.new()
+		dory.mesh = hull
+		dory.material_override = hull_m
+		dory.scale = Vector3(1.25, 0.62, 3.6)
+		dory.position = Vector3(-9.8, 0.15, 29.0)
+		dory.rotation.y = 0.14
+		_tier1_group.add_child(dory)
+		_box(_tier1_group, Vector3(1.85, 0.12, 3.2), Vector3(-9.8, 0.52, 29.0), _timber, Vector3(0, 0.14, 0))
+	_box(_tier1_group, Vector3(0.32, 0.38, 0.32), Vector3(-3.4, BEACH_Y + 3.5, 54.0), _glass_lit)
+
+	_tier2_group = Node3D.new()
+	_tier2_group.name = "Tier2SeaplaneWharf"
+	_tier2_group.visible = false
+	add_child(_tier2_group)
+	# Fairway golden channel beacons welcoming incoming seaplanes + Wharf pennant flag + festoons!
+	for bx in [-18.0, 20.0]:
+		for bz in [-26.0, -56.0]:
+			_cyl(_tier2_group, 0.48, 0.65, 1.1, Vector3(bx, 0.25, bz), _rust, 8)
+			_cyl(_tier2_group, 0.14, 0.16, 1.9, Vector3(bx, 1.5, bz), hull_m, 6)
+			_box(_tier2_group, Vector3(0.45, 0.50, 0.45), Vector3(bx, 2.55, bz), _glass_lit)
+	# Tall Wharf T-Head brass pennant mast + string of festoon lanterns overhead
+	_cyl(_tier2_group, 0.08, 0.12, 7.6, Vector3(5.6, DECK_Y + 3.8, 6.2), _timber, 7)
+	_box(_tier2_group, Vector3(2.4, 0.85, 0.06), Vector3(6.8, DECK_Y + 7.0, 6.2), _std(Palette.VERMILION, 0.8))
+	for zi in 7:
+		var zf := 12.0 + float(zi) * 6.0
+		_box(_tier2_group, Vector3(0.24, 0.28, 0.24), Vector3(-1.85, DECK_Y + 3.1, zf), _glass_lit)
+
+	_tier3_group = Node3D.new()
+	_tier3_group.name = "Tier3TradingPort"
+	_tier3_group.visible = false
+	add_child(_tier3_group)
+	# Moored Archipelago Cargo Barge + twin harbor entrance Lighthouse Beacons + Merchant Pennants!
+	var barge := _box(_tier3_group, Vector3(5.2, 1.8, 13.5), Vector3(26.0, 0.45, -10.0), _timber, Vector3(0, -0.22, 0))
+	_box(barge, Vector3(3.8, 1.4, 7.0), Vector3(0, 1.3, 1.0), _std(Palette.SAIL, 0.85))
+	_box(barge, Vector3(1.6, 1.4, 1.8), Vector3(0, 1.6, -4.2), _std(Palette.VERMILION, 0.8))
+	_box(barge, Vector3(0.36, 0.42, 0.36), Vector3(0, 2.75, -4.2), _glass_lit)
+	for lx in [-32.0, 32.0]:
+		_cyl(_tier3_group, 0.65, 0.95, 5.5, Vector3(lx, 2.5, -52.0), _rust, 8)
+		_box(_tier3_group, Vector3(0.75, 0.95, 0.75), Vector3(lx, 5.7, -52.0), _glass_lit)
+
+	_tier4_group = Node3D.new()
+	_tier4_group.name = "Tier5SkyHarbour"
+	_tier4_group.visible = false
+	add_child(_tier4_group)
+	# Twin illuminated Sky-Approach Channel Pylons & Admiralty Pennant Masts along Lookout Ridge
+	for cx in [-46.0, 46.0]:
+		_cyl(_tier4_group, 0.55, 0.92, 16.0, Vector3(cx, 7.6, -98.0), _rust, 8)
+		_box(_tier4_group, Vector3(1.1, 1.2, 1.1), Vector3(cx, 16.2, -98.0), _glass_lit)
+		_box(_tier4_group, Vector3(0.18, 0.9, 3.2), Vector3(cx, 14.5, -96.2), _std(Palette.VERMILION, 0.8))
+	for px in [8.2, 15.8]:
+		_cyl(_tier4_group, 0.14, 0.16, 4.5, Vector3(px, LOOKOUT_Y + 2.2, 91.5), _timber_dark, 6)
+		_box(_tier4_group, Vector3(0.10, 0.75, 1.9), Vector3(px, LOOKOUT_Y + 4.1, 90.4), _std(Palette.VERMILION, 0.8))
+
+func set_tier_state(tier: String) -> void:
+	_active_tier = tier
+	var lit := tier != "derelict_cove"
+	var lmat: Material = _glass_lit if lit else _glass_dead
+	for m in _wharf_lanterns:
+		if m != null and is_instance_valid(m):
+			m.material_override = lmat
+	if _tier1_group != null:
+		_tier1_group.visible = lit
+	if _tier2_group != null:
+		_tier2_group.visible = tier in ["seaplane_wharf", "trading_port", "sky_harbour"]
+	if _tier3_group != null:
+		_tier3_group.visible = tier in ["trading_port", "sky_harbour"]
+	if _tier4_group != null:
+		_tier4_group.visible = (tier == "sky_harbour")
+
+func _build_sea_ladder() -> void:
+	# Rusted iron & oak Sea Ladder bolted to west side of Wharf T-Head down into swim water.
+	var lad := Node3D.new()
+	lad.name = "WharfSeaLadder"
+	lad.position = Vector3(-6.55, 0.0, 9.5)
+	add_child(lad)
+	for sz in [-0.32, 0.32]:
+		_cyl(lad, 0.045, 0.045, 2.45, Vector3(-0.08, 0.55, sz), _rust, 6)
+		_box(lad, Vector3(0.32, 0.06, 0.06), Vector3(0.08, DECK_Y + 0.72, sz), _rust)
+	for ri in 7:
+		var ry := -0.30 + float(ri) * 0.32
+		_cyl(lad, 0.032, 0.032, 0.68, Vector3(-0.08, ry, 0.0), _timber, 6, Vector3(PI * 0.5, 0.0, 0.0))
+
+func _build_cliff_lookout_and_net() -> void:
+	# Elevated cliffside timber Lookout Deck + hempen Cargo Rope Net rising from First Light Beach.
+	var tower := Node3D.new()
+	tower.name = "CliffLookoutDeck"
+	add_child(tower)
+	# Heavy timber stilt posts anchored into the slope at rear edge of First Light Beach.
+	for cx in [7.8, 12.0, 16.2]:
+		for cz in [85.6, 89.2, 92.6]:
+			_cyl(tower, 0.24, 0.29, LOOKOUT_Y + 2.2, Vector3(cx, (LOOKOUT_Y - 1.2) * 0.5, cz), _timber_dark, 7)
+	# Cross-bracing X-timbers for industrial Ghibli rigging character.
+	for cx in [7.8, 16.2]:
+		_box(tower, Vector3(0.18, 9.8, 0.18), Vector3(cx, LOOKOUT_Y * 0.5, 89.0), _timber, Vector3(0.62, 0.0, 0.0))
+		_box(tower, Vector3(0.18, 9.8, 0.18), Vector3(cx, LOOKOUT_Y * 0.5, 89.0), _timber, Vector3(-0.62, 0.0, 0.0))
+	# Lookout platform deck (x: 7.5..16.5, z: 85.4..92.8, y: LOOKOUT_Y)
+	for pi in 8:
+		_box(tower, Vector3(9.2, 0.22, 0.88), Vector3(12.0, LOOKOUT_Y - 0.11, 85.8 + float(pi) * 0.96), _timber if pi % 2 == 0 else _timber_dark)
+	# Perimeter railings leaving center cargo-net opening (x: 10.6..13.4 at z = 85.5) clear!
+	for rx in [7.7, 10.5, 13.5, 16.3]:
+		_box(tower, Vector3(0.16, 1.05, 0.16), Vector3(rx, LOOKOUT_Y + 0.52, 85.55), _timber_dark)
+	_box(tower, Vector3(2.9, 0.10, 0.12), Vector3(9.1, LOOKOUT_Y + 0.98, 85.55), _timber)
+	_box(tower, Vector3(2.9, 0.10, 0.12), Vector3(14.9, LOOKOUT_Y + 0.98, 85.55), _timber)
+	# Small weatherproof pulley davit & warm brass watch lantern on top corner of Lookout.
+	_cyl(tower, 0.09, 0.11, 2.8, Vector3(15.6, LOOKOUT_Y + 1.4, 86.2), _rust, 8)
+	var watch_glow := _std(Palette.AMBER_GLOW, 0.35, 0.0)
+	watch_glow.emission_enabled = true
+	watch_glow.emission = Palette.AMBER_GLOW
+	watch_glow.emission_energy_multiplier = 2.0
+	_box(tower, Vector3(0.32, 0.40, 0.32), Vector3(15.6, LOOKOUT_Y + 2.65, 86.2), watch_glow)
+	# Woven Cargo Rope Net running from beach up to LOOKOUT_Y at x = 12.0, z = 85.2
+	var net := Node3D.new()
+	net.name = "CliffCargoNet"
+	net.position = Vector3(12.0, 0.0, 85.18)
+	add_child(net)
+	for vx in [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25]:
+		_cyl(net, 0.042, 0.045, LOOKOUT_Y - BEACH_Y + 0.8, Vector3(vx, (LOOKOUT_Y + BEACH_Y) * 0.5, 0.0), _rope, 6)
+	var rungs := 16
+	for ri in rungs + 1:
+		var ry := BEACH_Y + 0.2 + (LOOKOUT_Y - BEACH_Y) * (float(ri) / float(rungs))
+		_cyl(net, 0.040, 0.040, 2.65, Vector3(0.0, ry, 0.0), _rope, 6, Vector3(0.0, 0.0, PI * 0.5))
+	# Aircraft solid for main lookout pilings
+	_solid(Vector3(9.4, LOOKOUT_Y, 7.6), Vector3(12.0, LOOKOUT_Y * 0.5, 89.2))
+
+func _build_carry_crates() -> void:
+	carry_crates.clear()
+	var specs := [
+		{"id": "wharf_crate", "label": "Timber Supply Crate", "pos": Vector3(3.8, DECK_Y, 10.2), "col": Color("#8b633c")},
+		{"id": "beach_crate", "label": "Copper Salvage Crate", "pos": Vector3(-8.5, BEACH_Y, 64.5), "col": Color("#7c4e36")},
+		{"id": "lookout_crate", "label": "Lantern Oil Crate", "pos": Vector3(14.0, LOOKOUT_Y, 89.2), "col": Color("#5d6a49")},
+	]
+	for sp in specs:
+		var cr := Node3D.new()
+		cr.name = str(sp["id"])
+		cr.position = sp["pos"]
+		add_child(cr)
+		var wood := _std(sp["col"], 0.78)
+		_box(cr, Vector3(0.76, 0.64, 0.76), Vector3(0, 0.32, 0), wood)
+		_box(cr, Vector3(0.80, 0.09, 0.80), Vector3(0, 0.60, 0), _rust)
+		_box(cr, Vector3(0.80, 0.09, 0.80), Vector3(0, 0.06, 0), _rust)
+		for cx in [-0.36, 0.36]:
+			for cz in [-0.36, 0.36]:
+				_box(cr, Vector3(0.08, 0.66, 0.08), Vector3(cx, 0.33, cz), _rust)
+		carry_crates.append({
+			"id": str(sp["id"]),
+			"label": str(sp["label"]),
+			"node": cr,
+			"world_pos": CENTER + (sp["pos"] as Vector3),
+			"held": false,
+		})

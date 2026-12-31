@@ -1,4 +1,39 @@
 # Slipway & Spire — creative direction
+
+## 24 December 2026 pivot: harbour-builder adventure (supersedes everything below)
+
+Approved in the 24 December 2026 interview. Where this section conflicts with the older sections (working pilot's adventure, mission board, Lifelines as the core loop, R1–R7 and V1–V2 payouts), **this section wins**. The final pilot-adventure build is archived at git tag `v-pilot-adventure-final`.
+
+**What game this is.** You arrive on foot at a derelict bay with one battered seaplane. You salvage, build and rig a waterfront that people want to dock at. What you build decides who comes; who comes decides what you can build next; and pirates notice when the bay grows rich. Flying boats and airships are tools (hauling, scouting, defence), not the whole game. "Cozy" means the vibe only (Porco Rosso / TaleSpin warmth), never a mechanic: no postcards for points, no scrip for errands, no A-to-B job board.
+
+**Core loop.** Salvage (on foot, by skiff, by plane) → workbench (planks, rope, fittings) → build (snap docks, place prefabs) → visitors arrive (a fuel dock brings seaplanes, a tavern brings aviators) → residents take jobs (crane, salvage, turrets, supply runs) → the harbour tiers up (blueprints, bigger craft, outposts) → wealth draws raids → repair and build more. Rigging (cableways, pulleys, lifts) carries real resources from harvest sites to the workbench and building sites.
+
+| # | Locked decision | Practical translation |
+|---|---|---|
+| 1 | Harbour-builder adventure | Three pillars: building, on-foot play and flight. |
+| 2 | Build to attract | Each built function attracts specific visitors (fuel dock → seaplanes, tavern → aviators and crew, mooring mast → airships). Visitors bring trade, recruits and blueprints. |
+| 3 | Hands-on, then rigged | Early resources are collected by hand (driftwood, scrap, brass grappled by plane). Later, every cableway, pulley or lift carries real crates between harvest nodes, the workbench and stockpiles. **A rope that moves nothing is a design bug.** |
+| 4 | Hybrid snap kit, built on foot | Pilings, docks, walkways, stairs and rope bridges snap piece by piece. Buildings are authored prefabs that snap onto sockets and flat plots. A pull-back build camera helps with placement. |
+| 5 | Hard strip of the old missions | The job board, charters, regatta, postcards, chart pins and chapter missions are deleted. The reusable tech is kept: flight model, aircraft, airships, carrier decks, on-foot walk, terrain-grounded rigging, harpoon and combat, shaders, and the authored towns and bays. |
+| 6 | One home bay plus living neighbours | First Light Bay is yours. Barnacle Jack's, Kiln Bay, Wren's, Port Orlov and the Blackwater cave stay authored NPC hubs for trade, recruits and blueprints. Outpost sites can be claimed later and rigged to home. |
+| 7 | Telegraphed, wealth-scaled raids | Scouts on the horizon → bell warning → raiders hit docks, lines and moored craft. Defend from the plane, from turrets you built, or by paying tribute. Damage is repairable and never a wipe. A **Peaceful Harbour** setting turns raids off. |
+| 8 | Fly for what the bay lacks | Wreck-field brass, caldera thermal silk, cliff timber, volcanic ore and relic parts need aircraft. Bigger craft carry bigger loads. Airships become a mobile workshop and bulk freighter that docks at your mast. |
+| 9 | Rich third-person traversal | Walk, sprint, jump, ladders and nets, swim, zip-lines and lifts, carry crates (slower), seamless boarding of boats, planes and decks, and a tool belt (hammer, hook, lantern). A rigged, animated character replaces the box pilot. |
+| 10 | One kit, three users | A `KitPiece` resource (mesh, sockets, footprint, cost, function tags) drives player build mode, a dev Town Author mode and later procgen. Terrain Stamps (sea stacks, mesas with caves, cliff shelves, build plateaus) do the same for landmass. |
+| 11 | Authored heart, procedural frontier | The hand-made archipelago is the core. A seeded, streamed frontier past the Storm Wall comes late, after the builder loop exists. |
+| 12 | Forward+ NPR renderer | Vulkan Forward+ with the RTX 3060 as the target: toon lighting, screen-space ink outlines, volumetric fog and god rays, painterly clouds, a Gerstner ocean, GPU particles. Compatibility survives as a simpler Low preset. |
+| 13 | Pre-approved CC0 assets | See [ASSET_LICENCES.md](ASSET_LICENCES.md). |
+| 14 | Autonomous agents | Human playtests are optional and never block. Automated loop metrics stand in for the fun gate. |
+| 15 | Clean save | `user://slipway-bay-v1.json` with a strict validator. The old `first-light-career.json` is left on disk and no longer read. |
+| 16 | Interleaved graphics | Global pipeline sprints come first; each gameplay sprint then ships its own final-look art. |
+| 17 | Harbour tiers | Derelict Cove → Fishing Slip → Seaplane Wharf → Trading Port → Sky Harbour. Each tier needs built functions plus resident visitors. Scrip exists only as the trade currency with visitors. |
+| 18 | Visible residents | Recruits take jobs at buildings you placed and you watch them work (crane, beach salvage, repairs, turrets, supply flights). Jobs are assigned on a crew board with no micro-management. |
+
+**Visual north star.** The two concept videos (24 Dec 2026 audits): Ghibli cel shading with ink outlines, amber-and-violet dusk over turquoise swells, swaying pontoons, venting steam, blue welding sparks, string-lantern taverns, massive dirigibles against kilometre-high cliffs, cumulonimbus seas, crisp cartoon spray, lantern-lit cave bases.
+
+---
+
+# Superseded direction (history)
 **Approved in the 20 December 2026 interactive design session.** This adds decisions to the five original briefs and takes precedence where they conflict. It doesn't replace their ideas or claim their features are built.
 
 ## Portfolio you can visit
@@ -43,3 +78,36 @@ At harbour: hear a short character beat, read local wind/tide and choose a job, 
 6. Expand the same missions and places into a campaign and dynamic work board: new geography, fleet dispatch using the same cargo/clock, meaningful crew choices, stronger weather variation, a mix of authored and quiet play. Do not build a second world sim behind the first.
 
 These are phases, not same-sized sprints. Codex is to split each into finished player outcomes, prerequisites, targeted tests and a demo. Aesthetic reviews are alongside implementation, not a parallel branch that never reaches play.
+
+## 21 December 2026 pivot: Feel, Clarity & Loop before more geography
+
+Playtest review after Kiln Bay confirmed that the campaign spine, berths and 20 automated suites outran moment-to-moment play feel. Before adding another port, four player-facing gaps take priority:
+
+1. **Legible controls and cockpit HUD first (P1).** No player should have to stumble onto `F` or memorize 32 hotkeys. Unify in-world interactions under `F` (retaining legacy shortcuts), surface high-contrast contextual action pills and live approach coaching, draw a diegetic docking/pass ring at the active target, replace the top-left text wall with compact flight instruments and a compass tape, tame floating uppercase 3D labels, and make harbour/fleet boards clickable as well as keyboard-driven.
+2. **Tactile flight, hero silhouettes and warm sound (P2).** Make the 60 seconds between docks feel alive: real banking into turns, expressive step-planing and touchdown feel, gentle swells, modeled Blender hero airframes for Albatross and Moth, cleaner water shading without tiled glints, and ambient harbour/wind/prop audio.
+3. **A real scrip and stakes loop (P3).** Earned scrip must buy tangible things at Jack’s and Wren’s (Pre-Surge Relics, hull fittings, liveries and workshop upgrades from the fleet brief), paired with light repair/bonus-fare stakes so route and cargo choices pay into the next flight.
+4. **Faces, radio beats and one unforgettable harbour evening (P4).** Replace 4.5-second HUD flashes with styled character radio/dock cards and visible arrival beats—starting with Wren’s and paying off at Kiln Bay with Mara’s ferry waiting outside the caldera while the recovery slip is cold, winch and walkway coming alive, and crew present on return visits.
+
+## 22 December 2026 Grand Archipelago Reboot (supersedes compact-lagoon, single-palette & passive-sky locks)
+
+Following hands-on playtest alignment (`/grill-me` interview), the project now expands from a compact pastel courier lagoon into a **grand, warm, slightly-fantasy sky-and-sea adventure sandbox** while keeping earlier chapters playable and logbooks cleanly migrated:
+
+1. **Epic Multi-Kilometre Scale & 4 Distinct Regions on a Live Spatial Biome Engine (R1).** Expand the playable ocean and sightlines across **3–8 km** regional voyages and **250–580 m** towering cliffs & cloud decks. Replace the single locked pastel palette with an engine-driven spatial biome system smoothly blending sky, sun warmth, clouds, fog, ocean depth, yellow sand beaches, shoreline surf foam, stratified sandstone/basalt/slate cliffs, and ambience across four contrasting regions:
+   - **Sunbreak Shoals (Center/South):** Vivid azure blue sky, sparkling emerald-turquoise water, yellow-gold sand beaches, lush terraced green headlands, and swaying rope-strung wooden pontoon homes.
+   - **Caldera Hot Springs (East):** Warm golden-ochre geothermal sky, glowing turquoise-mineral hot springs venting towering steam plumes, 450 m basalt walls, and colossal stitched **thermal-lift balloons** holding multi-tier wooden sky-platforms & moored airships overhead.
+   - **Red-Arch Pirate Reef (West):** Sun-baked terracotta & ochre sandstone sea arches (220–360 m), deep cobalt water, shipwreck spires, hidden sea-cave pirate coves, and active Red-Pennant Corsair lanes.
+   - **Cloud-Deck Citadel (North):** Crisp alpine sapphire sky above a billowing cloud sea (`260–320 m`), 500–580 m slate-and-brass fortress spires, storm-indigo deep water, and colossal carrier airship trade lanes.
+2. **Hands-On Aerial Rigging & Contraption Building (R2).** Move beyond menu-only A-to-B fetch loops with tactile 3D engineering: place wooden pontoon decks, cliff pylons, pulley sheaves, counterweight lifts, and deployable hot-spring lift balloons, then **string live ropes, cables, and steam-lines** (in Rigging View *or* by flying a cable from A to B with your plane/harpoon) so pulley lifts, cableways, and sky-docks visibly run and draw in living towns and moored ships.
+3. **Colossal Landable Moving Carrier Airships & Hybrid On-Foot Deck Walk (R3).** Scale flagship carriers to **260–380 m** with real landable moving flight decks & belly hangar cradles (extending `ON RUNWAY` wheel physics to moving decks), captaining a carrier flagship, and hopping out **on foot** onto wooden pontoon villages, hot-spring balloon sky-hubs, and cruising airship decks.
+4. **Guns, Gunners, Pirates & Multi-Purpose Harpoons (R4).** Safe neutral harbours & Sunbreak Shoals remain protected by Slipway Truce flak/bell-buoy rings while outer regions (*Red-Arch Pirate Reef*, *Cloud-Deck Citadel*) feature live roaming Corsair raiders, gunboats, and Charter convoys. Equip manual nose guns, hired AI/manual dorsal & deck gunners, and a multi-purpose **Harpoon Launcher** for combat tethering, mid-air cargo snatching, cable cutting, and cliff anchor-bolting.
+5. **Burnished Brass & Sunlit-Epic UI/Atmosphere (R1).** Retire the soft rounded pastel interface in favour of slim **riveted dark-iron & burnished brass bezels**, amber analog dials, parchment/blueprint maps, crisp ink typography, billowing cloud decks, surf foam, and subtle fantasy touches (*Porco Rosso / Treasure Planet / Sea of Thieves* warmth).
+
+## 23 December 2026 UAT lock: **Lifelines** is the core loop (supersedes loose rigging-for-scrip)
+
+UAT after R7 found the build was a list of systems without a reason to play: steam made no sense, rigging anchors floated in mid-air, and there was no objective. Decisions locked in the follow-up interview:
+
+1. **Lifelines core loop.** Stranded island communities each have a need. The pilot hauls cable, seats anchors on real terrain, and rigs a lifeline (fuel line, cliff lift, moorings) that physically reconnects them. Completion is judged from the live rigging graph, pays once, visibly wakes the island (lamps, villagers, goods riding the line), and grants a gift that helps reach the next island. The chart and cue line always state the next lifeline.
+2. **Remove the boost meter entirely.** No steam resource and no Space boost in flight. Green-Throttle becomes full-throttle overdrive and the Piezo core becomes +8% thrust. Space stays for hop, broadside and deck fire. The `steam` save field remains only for logbook compatibility.
+3. **Rigging is grounded and physical.** Anchors drop to the ground. Pylons and pulleys bolt into rock (cliff faces allowed); lifts and beacon towers need a ledge (≤44°); pontoons need open water. Tidal sand and open water are refused, each with a stated reason. Cables have a span limit and must clear terrain. Cable spools are weighted cargo (4 in the aircraft, 10 on the carrier), loaded at Jack's Rigging Yard and later at restored islands.
+4. **Keep the existing systems available** (carrier trade, turrets, raids, Ironhook, broadsides). They are not removed. Later slices fold them into the loop as opt-in threats and tools.
+5. **First slice = 3 islands**, each polished before and after: Kiln Bay Fuel Line, Wren's Cliff Lift, Far Lantern Moorings.

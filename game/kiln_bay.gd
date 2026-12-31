@@ -1,14 +1,16 @@
 extends "res://game/terrain/archipelago.gd"
 ## The caldera is open to the west. No geometry crosses the low-water channel.
 const Region = preload("res://game/region.gd")
-const Career = preload("res://game/career.gd")
-const Kiln = preload("res://game/kiln_recovery.gd")
+const SkyClock = preload("res://game/sky_clock.gd")
 const IRON := Color("#3c4b4a")
 const BRICK := Color("#a3614a")
 const SLATE := Color("#546a70")
 const LIME := Color("#c6ad86")
 const COPPER := Color("#98b09b")
 const SOOT := Color("#555453")
+const FERRY_HOLD := Vector3(736, 0.9, -206)
+const FERRY_BERTH := Vector3(1123, 0.9, -277.5)
+const FERRY_WALKWAY := Vector3(1123, 1.05, -285.5)
 
 var world
 var cradle := Node3D.new()
@@ -19,6 +21,15 @@ var wheel := Node3D.new()
 var mechanic := Node3D.new()
 var exhaust: Array[Sprite3D] = []
 var vent_steam: Array[Sprite3D] = []
+var ferry_smoke: Array[Sprite3D] = []
+var ferry_vessel := Node3D.new()
+var ferry_lamps := Node3D.new()
+var ferry_gangplank := Node3D.new()
+var ferry_walkway_lights := Node3D.new()
+var ferry_crew: Array[Node3D] = []
+var ferry_path: Curve3D
+var ferry_sign: Label3D
+var walkway_sign: Label3D
 var engine_eye := Node3D.new()
 var ready_sign: Label3D
 var shoulder_lenses: Array[MeshInstance3D] = []
@@ -34,31 +45,100 @@ var vent_audio: AudioStreamPlayer3D
 var crane_audio: AudioStreamPlayer3D
 var crane_block: Node3D
 var crane_cable: MeshInstance3D
+const ROCK_NORMAL_PATH := "res://game/assets/textures/polyhaven/seaside_rock_nor_gl_1k.jpg"
+const ROCK_ROUGH_PATH := "res://game/assets/textures/polyhaven/seaside_rock_rough_1k.jpg"
+const STEEL_NORMAL_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_nor_gl_1k.jpg"
+const STEEL_ROUGH_PATH := "res://game/assets/textures/polyhaven/rusty_metal_sheet_rough_1k.jpg"
+var _steel_normal_tex: ImageTexture
+var _steel_rough_tex: ImageTexture
+var _rock_mat: ShaderMaterial
+var _masonry_mat: ShaderMaterial
+var _crag_meshes: Array[ArrayMesh] = []
+var crown_rotors: Array[Node3D] = []
+var airfield_beacon: Node3D
+var mouth_beacon: Node3D
 var last_vent := -1
 var last_crane := -1
 
+static func _load_surface_tex(res_path: String) -> ImageTexture:
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
+		return null
+	var img := Image.new()
+	if img.load(abs_path) != OK:
+		return null
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _steel_material(tint: Color, metallic_val := 0.42, normal_val := 6.5, uv_val := 0.42) -> Material:
+	if _steel_normal_tex != null and _steel_rough_tex != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = preload("res://game/terrain/kiln_steel.gdshader")
+		sm.set_shader_parameter("steel_normal", _steel_normal_tex)
+		sm.set_shader_parameter("steel_roughness", _steel_rough_tex)
+		sm.set_shader_parameter("base_tint", tint)
+		sm.set_shader_parameter("patina_tint", tint.lerp(BRICK.darkened(0.22), 0.55))
+		sm.set_shader_parameter("base_metallic", metallic_val)
+		sm.set_shader_parameter("normal_strength", normal_val)
+		sm.set_shader_parameter("uv_scale", uv_val)
+		return sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	m.metallic = metallic_val
+	m.roughness = 0.88
+	return m
+
+func _apply_steel_to_model(root: Node) -> void:
+	if root == null or _steel_normal_tex == null or _steel_rough_tex == null:
+		return
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var base := mi.get_active_material(s) as StandardMaterial3D
+			if base == null or base.emission_enabled:
+				continue
+			mi.set_surface_override_material(s, _steel_material(base.albedo_color, maxf(base.metallic, 0.36), 6.0, 0.65))
+
 func _ready() -> void:
 	world = get_parent()
+	_rock_mat = shared_rock_material()
+	_masonry_mat = shared_masonry_material()
+	_steel_normal_tex = _load_surface_tex(STEEL_NORMAL_PATH)
+	_steel_rough_tex = _load_surface_tex(STEEL_ROUGH_PATH)
+	_crag_meshes = shared_crag_meshes()
+
+	# Massive interlocking volcanic earth-and-basalt horseshoe caldera with craggy buttresses,
+	# stepped terraces, sheltered coastal coves, carved sea-cave nooks, and wide flat buildable
+	# Crown mesa plateaus up top (supporting a town, hilltop airfield, airship terminal, lighthouse,
+	# and open base sites). All west mouth, Cormorant high-mast, and Moth South Shoulder corridors stay clear.
 	for spec in [
-		[Vector3(824, -7, -391), Vector2(89, 82), 142.0, 2.9],
-		[Vector3(952, -10, -456), Vector2(123, 112), 219.0, 4.8],
-		[Vector3(1091, -13, -482), Vector2(147, 126), 278.0, 2.0],
-		[Vector3(1233, -15, -457), Vector2(154, 121), 322.0, 4.4],
-		[Vector3(1369, -12, -342), Vector2(165, 150), 341.0, 1.5],
-		[Vector3(1354, -11, -151), Vector2(164, 121), 259.0, 3.8],
-		[Vector3(1212, -13, -73), Vector2(141, 111), 203.0, 5.5],
-		[Vector3(1055, -9, -49), Vector2(137, 108), 163.0, 3.3],
-		[Vector3(889, -7, -107), Vector2(95, 85), 111.0, 1.6],
-		[Vector3(771, -3, -148), Vector2(28, 23), 52.0, 5.8],
-		[Vector3(713, -4, -382), Vector2(37, 26), 70.0, 1.1],
-		[Vector3(1226, -6, -343), Vector2(76, 38), 74.0, 5.4],
+		# [name, center, radii, height, phase, sides, layers, plateau_ratio, shelf_t, nook_angle, nook_depth]
+		["Kiln NW Base Mesa", Vector3(845, -8, -455), Vector2(142, 98), 104.0, 1.8, 56, 22, 0.72, 0.34, PI * 0.45, 0.14],
+		["Kiln NW-North Saddle Ridge", Vector3(982, -9, -495), Vector2(105, 86), 108.0, 0.7, 48, 20, 0.66, 0.36, PI * 0.50, 0.22],
+		["Kiln North Crown Mesa", Vector3(1148, -10, -545), Vector2(278, 162), 122.0, 2.4, 64, 26, 0.78, 0.32, PI * 0.56, 0.16],
+		["Kiln Quay Backing Crag", Vector3(1176, -6, -396), Vector2(92, 54), 78.0, 3.9, 44, 18, 0.58, 0.38, -999.0, 0.0],
+		["Kiln NE Caldera Col", Vector3(1390, -10, -460), Vector2(145, 118), 148.0, 1.3, 48, 22, 0.58, 0.40, -999.0, 0.0],
+		["Kiln East Highland Mesa", Vector3(1455, -12, -295), Vector2(172, 165), 174.0, 4.1, 56, 24, 0.66, 0.36, PI, 0.18],
+		["Kiln East-SE Buttress Ridge", Vector3(1425, -11, -155), Vector2(145, 118), 152.0, 2.9, 48, 22, 0.60, 0.38, -999.0, 0.0],
+		["Kiln SE Rampart Mesa", Vector3(1290, -11, -55), Vector2(168, 122), 144.0, 5.2, 52, 22, 0.66, 0.36, -999.0, 0.0],
+		["Kiln South Shoulder Saddle", Vector3(1065, -9, -12), Vector2(185, 108), 96.0, 3.3, 56, 22, 0.72, 0.36, -999.0, 0.0],
+		["Kiln SW Lighthouse Mesa", Vector3(818, -8, -72), Vector2(126, 92), 108.0, 0.9, 52, 22, 0.68, 0.35, -PI * 0.42, 0.14],
+		["Kiln NW Mouth Headland", Vector3(712, -5, -396), Vector2(72, 54), 66.0, 1.1, 40, 16, 0.56, 0.38, -999.0, 0.0],
+		["Kiln SW Mouth Headland", Vector3(708, -5, -126), Vector2(62, 46), 56.0, 5.6, 40, 16, 0.54, 0.38, -999.0, 0.0],
+		["Kiln South Arch Buttress", Vector3(885, -4, -148), Vector2(40, 32), 42.0, 2.2, 36, 14, 0.44, 0.40, -999.0, 0.0],
 	]:
-		landform("Kiln caldera wall", spec[0], spec[1], spec[2], spec[3], 48, 24)
-	var rock := ShaderMaterial.new()
-	rock.shader = preload("res://game/terrain/bellwater_stone.gdshader")
-	for child in get_children():
-		if child is MeshInstance3D:
-			child.material_override = rock
+		var m := mesa_landform(spec[0], spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], spec[7], spec[8], spec[9], spec[10])
+		m.material_override = _rock_mat
+	# Sculpted volcanic boulder clusters & rocky headland crags adding nooks along the coastline
+	for stack_spec in [
+		[0, Vector3(772, 8.0, -342), Vector3(18.0, 16.0, 15.0), Vector3(0.0, 0.6, 0.05)],
+		[2, Vector3(786, 4.0, -334), Vector3(11.0, 9.5, 10.0), Vector3(0.1, 2.1, 0.0)],
+		[1, Vector3(1148, 10.0, -148), Vector3(22.0, 20.0, 18.0), Vector3(0.0, 1.3, -0.06)],
+		[3, Vector3(1168, 5.0, -162), Vector3(13.0, 11.0, 12.0), Vector3(0.05, 3.0, 0.0)],
+	]:
+		_crag(self, stack_spec[0], stack_spec[1], stack_spec[2], stack_spec[3])
 	make_quays()
 	make_guest_cradle()
 	make_load_and_launch()
@@ -66,22 +146,30 @@ func _ready() -> void:
 	make_approach_marks()
 	make_shift_dock()
 	make_high_mast()
+	make_sea_caves()
+	make_crown_settlements()
 	make_lashings()
+	make_ferry_homecoming()
 	var hoist := Region.KILN_SLIP + Vector3(-7, 8.1, -7.4)
 	crane_block = fit_model("crane-block", hoist)
+	_apply_steel_to_model(crane_block)
 	crane_cable = world.box(self, Vector3(0.095, 1, 0.095), hoist + Vector3.UP * 4.0, IRON)
+	crane_cable.material_override = _steel_material(IRON, 0.45, 5.5, 0.55)
 	fit_model("rail-cradle", Region.KILN_COVERED + Vector3(5.5, -0.52, -10))
 	for i in 6:
 		vent_steam.append(puff())
 	for i in 4:
 		exhaust.append(puff())
-	sync(Kiln.new(), 0.0)
+	for i in 4:
+		ferry_smoke.append(puff())
+	sync(0.0)
 
-func block(at: Vector3, size: Vector3, tint: Color) -> void:
-	world.box(self, size, at, tint)
+func block(at: Vector3, size: Vector3, tint: Color) -> MeshInstance3D:
+	var mesh_node: MeshInstance3D = world.box(self, size, at, tint)
 	var shape := BoxShape3D.new()
 	shape.size = size
 	Contact.solid(self, shape, at)
+	return mesh_node
 
 func make_quays() -> void:
 	var slip := Region.KILN_SLIP
@@ -131,12 +219,7 @@ func make_quays() -> void:
 		var lantern := slip + Vector3(x, 3.25, -14)
 		world.barrel(self, 0.17, 0.28, 4.6, lantern - Vector3.UP * 0.2, IRON, 8)
 		world.box(lit_windows, Vector3(0.65, 0.73, 0.65), lantern + Vector3.UP * 2.4, Palette.LANTERN, true)
-	add_child(mechanic)
-	for x in [-0.19, 0.19]:
-		world.box(mechanic, Vector3(0.26, 0.66, 0.33), Vector3(x, 0.34, 0), IRON)
-	world.barrel(mechanic, 0.29, 0.40, 0.76, Vector3.UP * 0.95, COPPER, 9)
-	world.barrel(mechanic, 0.21, 0.24, 0.41, Vector3.UP * 1.48, LIME, 9)
-	world.barrel(mechanic, 0.22, 0.34, 0.18, Vector3.UP * 1.73, BRICK, 10)
+	mechanic = world.person(self, COPPER)
 	add_child(wheel)
 	wheel.position = works + Vector3(12, 4.1, 8.0)
 	for i in 12:
@@ -148,13 +231,19 @@ func make_quays() -> void:
 			Vector3(-sin(angle), cos(angle), 0) * 2.27, COPPER)
 		rim.rotation.z = angle
 	var crane := slip + Vector3(-7, 0.95, -22)
+	var crane_iron_mat := _steel_material(IRON, 0.46, 6.8, 0.42)
+	var crane_brick_mat := _steel_material(BRICK, 0.24, 5.8, 0.36)
 	for x in [-2.0, 2.0]:
-		block(crane + Vector3(x, 8.1, 0), Vector3(0.75, 16.6, 1.3), IRON)
-	world.box(self, Vector3(4.9, 0.62, 21), crane + Vector3(0, 16.2, 5), BRICK)
+		var leg := block(crane + Vector3(x, 8.1, 0), Vector3(0.75, 16.6, 1.3), IRON)
+		leg.material_override = crane_iron_mat
+	var boom: MeshInstance3D = world.box(self, Vector3(4.9, 0.62, 21), crane + Vector3(0, 16.2, 5), BRICK)
+	boom.material_override = crane_brick_mat
 	for d in [-1, 1]:
 		var brace: MeshInstance3D = world.box(self, Vector3(0.38, 5.9, 0.44), crane + Vector3(0, 11.3, 0), IRON)
 		brace.rotation.z = d * 0.66
-	world.box(self, Vector3(0.22, 7.6, 0.22), crane + Vector3(0, 12.1, 14.6), IRON)
+		brace.material_override = crane_iron_mat
+	var drop_arm: MeshInstance3D = world.box(self, Vector3(0.22, 7.6, 0.22), crane + Vector3(0, 12.1, 14.6), IRON)
+	drop_arm.material_override = crane_iron_mat
 	world.box(self, Vector3(0.55, 0.65, 0.65), crane + Vector3(0, 8.1, 14.6), Palette.LANTERN, true)
 	var sign: Label3D = world.place_sign(slip + Vector3(13, 8.0, -18.5), "KILN BAY · ENGINE QUAY")
 	sign.pixel_size = 0.037
@@ -234,14 +323,25 @@ func make_pilot_lights() -> void:
 			world.box(self, Vector3(0.85, 0.68, 0.85), point + Vector3.UP * 3.88, tint, true)
 
 func make_approach_marks() -> void:
-	# Suspended pilot lights mark the air corridor; the lower gate stays lit.
+	# Grounded stone-and-iron lighthouse-style signal towers flanking Moth's South Shoulder corridor
+	# (rooted solidly into the South Shoulder Saddle slope with warm bands so nothing floats in mid-air).
+	var iron_mat := _steel_material(IRON, 0.45, 6.2, 0.48)
 	for side in [-1.0, 1.0]:
-		var marker := Region.KILN_SOUTH_SLOT + Vector3(side * 35.0, -17.0, 8.0)
-		var beacon: MeshInstance3D = world.barrel(self, 0.8, 1.35, 3.4, marker, IRON, 12)
-		beacon.rotation.z = side * 0.12
-		var lens: MeshInstance3D = world.box(self, Vector3(2.3, 1.6, 2.3), marker + Vector3.UP * 1.7, Palette.LANTERN, true)
+		var s: float = float(side)
+		var marker := Region.KILN_SOUTH_SLOT + Vector3(s * 35.0, -17.0, 8.0)
+		# Stepped stone masonry base plinth descending deep into the rocky cliff flank
+		var plinth: MeshInstance3D = world.barrel(self, 3.0, 6.2, 92.0, Vector3(marker.x, 54.0, marker.z), SOOT, 10)
+		plinth.material_override = _masonry_mat
+		world.barrel(self, 3.8, 3.8, 2.6, Vector3(marker.x, 100.5, marker.z), LIME.darkened(0.12), 10)
+		# Cream & brick banded signal tower upper shaft + copper lantern gallery at exact marker height
+		world.barrel(self, 1.8, 2.8, 27.0, Vector3(marker.x, 115.0, marker.z), LIME, 10)
+		world.barrel(self, 2.25, 2.55, 5.2, Vector3(marker.x, 112.0, marker.z), BRICK, 10)
+		world.barrel(self, 1.95, 2.15, 4.6, Vector3(marker.x, 122.0, marker.z), BRICK, 10)
+		world.barrel(self, 2.8, 2.8, 1.4, marker + Vector3.DOWN * 2.4, COPPER, 10)
+		var beacon: MeshInstance3D = world.barrel(self, 1.0, 1.55, 3.4, marker, IRON, 12)
+		beacon.material_override = iron_mat
+		var lens: MeshInstance3D = world.box(self, Vector3(2.4, 1.8, 2.4), marker + Vector3.UP * 1.7, Palette.LANTERN, true)
 		shoulder_lenses.append(lens)
-		world.barrel(self, 0.48, 0.55, 6.0, marker + Vector3.DOWN * 4.5, IRON, 8)
 	shoulder_board = world.place_sign(Region.KILN_SOUTH_SLOT + Vector3(0, -13, 12), "")
 	shoulder_board.pixel_size = 0.044
 	# The rollout marks sit well south of the engine cradle's tow path.
@@ -312,18 +412,165 @@ func make_lashings() -> void:
 		spill.omni_range = 7.0
 		spill.light_color = Palette.LANTERN
 		spill.light_energy = 1.2
-	lashings_crew = world.rescue_view.person(self, COPPER)
+	lashings_crew = world.person(self, COPPER)
 	var plate: Label3D = world.place_sign(Vector3(1046, 8.5, -319), "THE LASHINGS")
 	plate.pixel_size = 0.031
 
+func make_ferry_homecoming() -> void:
+	# Lit timber ferry walkway flush along the west stone quay face (clear of KILN_SLIP & KILN_GAUGE).
+	var deck := FERRY_WALKWAY
+	world.box(self, Vector3(26.0, 0.45, 6.0), deck + Vector3(0, 0.72, 0), Palette.TIMBER)
+	for x in range(-12, 13, 4):
+		world.barrel(self, 0.22, 0.30, 3.1, deck + Vector3(x, -0.45, 2.75), Palette.TIMBER, 8)
+		world.box(self, Vector3(0.16, 0.08, 5.85), deck + Vector3(x, 0.98, 0), IRON)
+		# Brass bollard posts along the ferry face
+		world.barrel(self, 0.14, 0.18, 0.56, deck + Vector3(x, 1.20, 2.45), IRON, 8)
+	add_child(ferry_walkway_lights)
+	for x in [-10.5, -3.5, 3.5, 10.5]:
+		var post := deck + Vector3(x, 2.45, 2.25)
+		world.barrel(self, 0.10, 0.14, 3.3, post - Vector3.UP * 0.2, IRON, 8)
+		world.box(ferry_walkway_lights, Vector3(0.46, 0.58, 0.46), post + Vector3.UP * 1.65, Palette.LANTERN, true)
+		var glow := OmniLight3D.new()
+		ferry_walkway_lights.add_child(glow)
+		glow.position = post + Vector3.UP * 1.45
+		glow.light_color = Palette.LANTERN
+		glow.light_energy = 1.65
+		glow.omni_range = 13.5
+	# Festoon string of warm lanterns connecting the walkway posts
+	for i in 12:
+		var t := float(i) / 11.0
+		var x := lerpf(-10.5, 10.5, t)
+		var sag := sin(fposmod(t * 3.0, 1.0) * PI) * 0.48
+		world.box(ferry_walkway_lights, Vector3(0.24, 0.28, 0.24), deck + Vector3(x, 3.92 - sag, 2.25), Palette.LANTERN, true)
+	walkway_sign = world.place_sign(deck + Vector3(0, 5.2, 2.1), "FERRY WALKWAY")
+	walkway_sign.pixel_size = 0.025
+
+	# Mara's harbour ferry "Cinder Bell": slate hull, cream promenade cabin, vermilion funnel & gangplank.
+	add_child(ferry_vessel)
+	ferry_vessel.add_child(ferry_lamps)
+	var hull_shape := SphereMesh.new()
+	hull_shape.radial_segments = 20
+	hull_shape.rings = 10
+	var hull: MeshInstance3D = world.mesh(ferry_vessel, hull_shape, Vector3(0, 0.15, 0), SLATE.darkened(0.20))
+	hull.scale = Vector3(2.65, 1.55, 9.2)
+	world.box(ferry_vessel, Vector3(4.9, 0.26, 15.6), Vector3(0, 0.95, 0), Palette.SAIL)
+	world.box(ferry_vessel, Vector3(5.05, 0.14, 15.8), Vector3(0, 0.72, 0), BRICK)
+	# Lower passenger saloon & upper bridge wheelhouse
+	world.box(ferry_vessel, Vector3(3.85, 2.05, 9.4), Vector3(0, 2.08, 0.35), Palette.SAIL.darkened(0.06))
+	world.box(ferry_vessel, Vector3(4.25, 0.24, 10.4), Vector3(0, 3.22, 0.35), BRICK)
+	world.box(ferry_vessel, Vector3(2.75, 1.55, 3.6), Vector3(0, 4.05, -1.75), Palette.SAIL)
+	world.box(ferry_vessel, Vector3(3.15, 0.22, 4.05), Vector3(0, 4.92, -1.75), SLATE)
+	# Brass-collared steam funnel
+	world.barrel(ferry_vessel, 0.56, 0.64, 3.2, Vector3(0, 4.75, 1.85), Palette.VERMILION, 12)
+	world.barrel(ferry_vessel, 0.62, 0.62, 0.42, Vector3(0, 5.75, 1.85), Color("#cfa04e"), 12)
+	world.barrel(ferry_vessel, 0.58, 0.58, 0.46, Vector3(0, 6.22, 1.85), IRON, 12)
+	# Masthead signal lantern
+	world.barrel(ferry_vessel, 0.09, 0.13, 3.8, Vector3(0, 6.55, -2.65), Palette.TIMBER, 8)
+	world.box(ferry_lamps, Vector3(0.54, 0.66, 0.54), Vector3(0, 8.45, -2.65), Palette.LANTERN, true)
+	var mast_glow := OmniLight3D.new()
+	ferry_lamps.add_child(mast_glow)
+	mast_glow.position = Vector3(0, 8.2, -2.65)
+	mast_glow.light_color = Palette.LANTERN
+	mast_glow.light_energy = 1.9
+	mast_glow.omni_range = 18.0
+	# Glowing saloon and wheelhouse windows
+	for side in [-1.0, 1.0]:
+		for z in [-2.6, -0.4, 1.8, 3.8]:
+			world.box(ferry_lamps, Vector3(0.14, 0.92, 1.28), Vector3(side * 1.96, 2.25, z), Palette.LANTERN, true)
+		world.box(ferry_lamps, Vector3(0.14, 0.72, 2.2), Vector3(side * 1.40, 4.15, -1.75), Palette.LANTERN, true)
+	world.box(ferry_lamps, Vector3(2.1, 0.72, 0.14), Vector3(0, 4.15, -3.56), Palette.LANTERN, true)
+	var cabin_glow := OmniLight3D.new()
+	ferry_lamps.add_child(cabin_glow)
+	cabin_glow.position = Vector3(0, 2.6, 0.5)
+	cabin_glow.light_color = Palette.LANTERN
+	cabin_glow.light_energy = 1.4
+	cabin_glow.omni_range = 14.0
+
+	# Animated timber gangplank hinged on the port side (faces north toward walkway when moored facing east)
+	ferry_vessel.add_child(ferry_gangplank)
+	ferry_gangplank.position = Vector3(-2.35, 1.05, 0.8)
+	world.box(ferry_gangplank, Vector3(4.3, 0.18, 1.45), Vector3(-2.15, 0.0, 0.0), Palette.TIMBER)
+	for z in [-0.66, 0.66]:
+		world.box(ferry_gangplank, Vector3(4.3, 0.09, 0.09), Vector3(-2.15, 0.78, z), Color("#cfa04e"))
+	ferry_sign = world.place_sign(FERRY_HOLD + Vector3(0, 9.8, 0), "CINDER BELL · HOLDING OUTSIDE")
+	ferry_sign.pixel_size = 0.026
+
+	# Mara (ferry skipper) + 3 ferry crew/passengers who step onto the lit walkway on arrival.
+	var coats := [Color("#2c586b"), Palette.VERMILION, Palette.SAGE, Color("#cfa04e")]
+	for i in coats.size():
+		var member: Node3D = world.person(self, coats[i])
+		if i == 0:
+			# Mara carries a warm harbour lantern on the walkway
+			world.box(member, Vector3(0.24, 0.34, 0.24), Vector3(0.36, 0.96, 0.18), Palette.LANTERN, true)
+		member.hide()
+		ferry_crew.append(member)
+
+	# Smooth navigable curve from outside the caldera mouth into the lit ferry walkway.
+	ferry_path = Curve3D.new()
+	ferry_path.bake_interval = 3.0
+	var pts := PackedVector3Array([
+		FERRY_HOLD,
+		Vector3(828, 0.9, -238),
+		Vector3(924, 0.9, -248),
+		Vector3(1038, 0.9, -258),
+		Vector3(1098, 0.9, -274),
+		FERRY_BERTH,
+	])
+	for i in pts.size():
+		if i == 0 or i == pts.size() - 1:
+			ferry_path.add_point(pts[i])
+		else:
+			var prev := pts[i] - pts[i - 1]
+			var nxt := pts[i + 1] - pts[i]
+			var tan_v := (prev.normalized() + nxt.normalized()).normalized()
+			var reach := minf(prev.length(), nxt.length()) * 0.24
+			ferry_path.add_point(pts[i], -tan_v * reach, tan_v * reach)
+
+func _crag(parent: Node3D, idx: int, pos: Vector3, scale_v: Vector3, rot_v := Vector3.ZERO, mat: Material = null) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _crag_meshes[posmod(idx, _crag_meshes.size())]
+	mi.position = pos
+	mi.scale = scale_v
+	mi.rotation = rot_v
+	mi.material_override = mat if mat != null else _rock_mat
+	parent.add_child(mi)
+	return mi
+
 func make_high_mast() -> void:
-	# The mast stands 56 m off the centerline, outside the carrier sweep.
+	# Monumental Stone-and-Iron Airship Mooring Tower & Arched Masonry Viaduct.
+	# Stands 56 m north of Cormorant's KILN_MAST centerline (z = -302 -> -468), completely clear of the carrier sweep.
 	var stem := Region.KILN_MAST + Vector3(10, 0, -56)
-	for h in [22.0, 55.0, 88.0]:
-		for side in [-1.0, 1.0]:
-			block(Vector3(stem.x + side * 4.0, h, stem.z), Vector3(1.25, 34.0, 1.25), IRON)
-		world.box(self, Vector3(10.0, 2.8, 4.0), Vector3(stem.x, h + 14.0, stem.z), COPPER)
-	world.box(self, Vector3(9.2, 2.3, 15.0), stem + Vector3(0, -2.5, 5.0), BRICK)
+	var iron_mat := _steel_material(IRON, 0.46, 6.4, 0.45)
+	var brick_mat := _steel_material(BRICK, 0.24, 5.4, 0.38)
+
+	# 1. Grounded Airship Mooring Pylon Tower tucked cleanly behind Ada's Quay houses (z = -321)
+	# with cantilevered iron-and-brick docking apron reaching exact KILN_MAST stem (z = -302).
+	var pylon_z := stem.z - 19.0
+	for b_spec in [
+		[0, Vector3(stem.x, 2.6, pylon_z - 2.0), Vector3(11.0, 7.0, 10.5), Vector3(0.0, 0.4, 0.0)],
+		[2, Vector3(stem.x - 6.2, 1.8, pylon_z - 3.5), Vector3(7.2, 5.2, 6.8), Vector3(0.1, 1.4, 0.0)],
+	]:
+		_crag(self, b_spec[0], b_spec[1], b_spec[2], b_spec[3])
+	# Tapered battered stone masonry lower shaft (100% clear behind Ada's quay & houses!)
+	var base_tower: MeshInstance3D = world.barrel(self, 5.4, 7.8, 88.0, Vector3(stem.x, 44.0, pylon_z), SOOT, 10)
+	base_tower.material_override = _masonry_mat
+	var tower_col := BoxShape3D.new()
+	tower_col.size = Vector3(10.8, 118.0, 11.0)
+	Contact.solid(self, tower_col, Vector3(stem.x, 59.0, pylon_z))
+	# Stone gallery ring & riveted steel cantilevered airship mooring belfry (y = 88 -> 118 m)
+	world.barrel(self, 6.6, 6.6, 3.2, Vector3(stem.x, 88.0, pylon_z), LIME.darkened(0.20), 10)
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		var col_m: MeshInstance3D = world.box(self, Vector3(1.6, 30.0, 1.6), Vector3(stem.x + s * 4.0, 103.0, pylon_z), IRON)
+		col_m.material_override = iron_mat
+		# Diagonal iron knee-braces supporting the cantilevered airship apron out to stem.z = -302
+		var strut: MeshInstance3D = world.box(self, Vector3(1.1, 1.2, 26.0), Vector3(stem.x + s * 3.8, 104.5, pylon_z + 10.5), IRON)
+		strut.rotation.x = -0.68
+		strut.material_override = iron_mat
+	world.box(self, Vector3(11.4, 2.8, 11.4), Vector3(stem.x, 103.0, pylon_z), COPPER)
+	# Brick airship docking apron cantilevered smoothly off the viaduct head + glowing crown beacon
+	var apron: MeshInstance3D = world.box(self, Vector3(11.6, 2.8, 28.0), Vector3(stem.x, stem.y - 2.5, stem.z - 5.0), BRICK)
+	apron.material_override = brick_mat
 	high_beacon = world.box(self, Vector3(2.6, 2.6, 2.6), stem + Vector3.UP * 0.9, Palette.LANTERN, true)
 	mast_hawsers = Node3D.new()
 	add_child(mast_hawsers)
@@ -331,6 +578,300 @@ func make_high_mast() -> void:
 		var start := stem + Vector3(0, -2.0, 3.0)
 		var rope: MeshInstance3D = world.box(mast_hawsers, Vector3(0.19, 0.19, start.distance_to(end)), start.lerp(end, 0.5), Palette.TIMBER)
 		rope.look_at(end)
+
+	# 2. Arched Stone Masonry Airship Viaduct connecting Mooring Pylon (z = -321) -> Crown Town Terminal (z = -468)
+	var v_deck := Vector3(stem.x, 111.8, -394.5)
+	var deck_m: MeshInstance3D = world.box(self, Vector3(13.0, 2.6, 152.0), v_deck, SOOT)
+	deck_m.material_override = _masonry_mat
+	# Dark slate carriageway & dressed cream stone parapet walls (ZERO grass on road!)
+	world.box(self, Vector3(9.4, 0.28, 150.0), v_deck + Vector3(0.0, 1.38, 0.0), SLATE.darkened(0.28))
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		world.box(self, Vector3(0.75, 1.45, 151.0), v_deck + Vector3(s * 6.0, 1.9, 0.0), LIME.darkened(0.16))
+	# Heavy battered stone piers & sculpted masonry arch spandrels stepping cleanly into the cliff terraces
+	var pier_zs := [pylon_z, -358.0, -396.0, -434.0, -468.0]
+	for pi in pier_zs.size():
+		var pz: float = float(pier_zs[pi])
+		if pi > 0:
+			# Battered lower pier footing + tapered masonry shaft + stone capital (reaches deep below water & hill slopes)
+			var pier_base: MeshInstance3D = world.box(self, Vector3(12.4, 72.0, 11.0), Vector3(stem.x, 14.0, pz), SOOT)
+			pier_base.material_override = _masonry_mat
+			var pier_mid: MeshInstance3D = world.box(self, Vector3(9.8, 66.0, 8.0), Vector3(stem.x, 76.0, pz), SOOT)
+			pier_mid.material_override = _masonry_mat
+			world.box(self, Vector3(12.8, 3.0, 11.4), Vector3(stem.x, 108.8, pz), LIME.darkened(0.22))
+			if pi == 1:
+				_crag(self, 3, Vector3(stem.x, 2.4, pz), Vector3(10.2, 6.8, 9.6), Vector3(0.0, 0.8, 0.0))
+			for side in [-1.0, 1.0]:
+				var s: float = float(side)
+				world.barrel(self, 0.14, 0.20, 3.2, Vector3(stem.x + s * 6.0, 114.2, pz), IRON, 6)
+				world.box(self, Vector3(0.62, 0.68, 0.62), Vector3(stem.x + s * 6.0, 116.1, pz), Palette.LANTERN, true)
+		# Sculpted Roman/Ghibli masonry arch spandrels spanning every viaduct bay
+		if pi < pier_zs.size() - 1:
+			var next_z: float = float(pier_zs[pi + 1])
+			var mid_z := (pz + next_z) * 0.5
+			var bay_len := absf(next_z - pz)
+			var crown_ring: MeshInstance3D = world.box(self, Vector3(9.8, 3.6, bay_len * 0.42), Vector3(stem.x, 108.6, mid_z), SOOT)
+			crown_ring.material_override = _masonry_mat
+			for dir in [-1.0, 1.0]:
+				var d: float = float(dir)
+				var h1: MeshInstance3D = world.box(self, Vector3(9.4, 5.2, bay_len * 0.36), Vector3(stem.x, 102.5, mid_z + d * bay_len * 0.26), SOOT)
+				h1.rotation.x = d * 0.48
+				h1.material_override = _masonry_mat
+				var h2: MeshInstance3D = world.box(self, Vector3(9.0, 5.6, bay_len * 0.28), Vector3(stem.x, 91.5, mid_z + d * bay_len * 0.39), SOOT)
+				h2.rotation.x = d * 1.08
+				h2.material_override = _masonry_mat
+
+func _build_cave_portal(where: Vector3, heading_y: float, width: float, height: float, depth: float, caption: String) -> void:
+	# Organic rock-carved basalt sea-cave grotto blended seamlessly into the cliff flank
+	# (collision tucked strictly inside solid rock on Contact.LAYER so water mooring inside stays safe).
+	var cave := Node3D.new()
+	cave.position = where
+	cave.rotation.y = heading_y
+	add_child(cave)
+	var half_w := width * 0.5
+
+	# Sculpted horseshoe arch of 11 overlapping irregular volcanic crags framing a wide, inviting cave mouth
+	var arch_count := 11
+	for i in arch_count:
+		var t := float(i) / float(arch_count - 1)
+		var ang := lerpf(PI, 0.0, t)
+		var rx := cos(ang) * (half_w + 8.2)
+		var ry := sin(ang) * (height + 7.0)
+		var crag_s := Vector3(
+			lerpf(7.8, 9.5, sin(t * PI)),
+			lerpf(8.8, 6.2, sin(t * PI)),
+			lerpf(11.5, 14.5, sin(t * PI))
+		)
+		_crag(cave, i, Vector3(rx, ry, -depth * 0.16 - sin(t * PI) * 2.0), crag_s, Vector3(0.08 * sin(float(i)), float(i) * 0.7, ang - PI * 0.5))
+		# Secondary deeper recessed rock shoulder blending back seamlessly into the main mesa wall
+		_crag(cave, i + 2, Vector3(rx * 1.16, ry * 1.14 + 2.5, -depth * 0.38), crag_s * Vector3(1.20, 1.15, 1.35), Vector3(-0.1, float(i) * 1.1, (ang - PI * 0.5) * 0.6))
+
+	# Additional rugged coastal boulders flanking both outer mouth corners (leaving the centre boat channel wide open!)
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		_crag(cave, 0 if s < 0.0 else 3, Vector3(s * (half_w + 11.5), 4.2, 2.0), Vector3(8.0, 6.8, 7.6), Vector3(0.0, s * 0.9, 0.12))
+		_crag(cave, 2 if s < 0.0 else 1, Vector3(s * (half_w + 9.2), 12.0, -4.5), Vector3(7.6, 8.2, 10.0), Vector3(0.06, s * 1.6, -s * 0.18))
+		# Hidden solid colliders strictly inside the rocky side walls on Contact.LAYER
+		var side_col := BoxShape3D.new()
+		side_col.size = Vector3(6.5, height + 6.0, depth * 0.85)
+		Contact.solid(cave, side_col, Vector3(s * (half_w + 4.2), height * 0.45, -depth * 0.40), Contact.LAYER)
+		# Interior rustic timber boat-dock catwalks & glowing amber cove lanterns
+		world.box(cave, Vector3(2.4, 0.45, depth * 0.72), Vector3(s * (half_w - 1.6), 1.35, -depth * 0.44), Palette.TIMBER)
+		for lz in [-2.8, -depth * 0.42, -depth * 0.74]:
+			var zpos: float = float(lz)
+			world.barrel(cave, 0.12, 0.16, 2.8, Vector3(s * (half_w - 1.6), 2.8, zpos), IRON, 6)
+			world.box(cave, Vector3(0.55, 0.65, 0.55), Vector3(s * (half_w - 1.6), 4.4, zpos), Palette.LANTERN, true)
+
+	# Hidden solid roof brow collider on Contact.LAYER + dark curved cavern interior vault
+	var roof_col := BoxShape3D.new()
+	roof_col.size = Vector3(width + 12.0, 7.0, depth * 0.85)
+	Contact.solid(cave, roof_col, Vector3(0.0, height + 3.5, -depth * 0.40), Contact.LAYER)
+	var back_col := BoxShape3D.new()
+	back_col.size = Vector3(width + 6.0, height + 6.0, 5.0)
+	Contact.solid(cave, back_col, Vector3(0.0, height * 0.5, -depth * 0.90), Contact.LAYER)
+	var dark_mat: Material = world.mat(Color("#10191c"))
+	for i in 5:
+		var ang := lerpf(PI * 0.92, PI * 0.08, float(i) / 4.0)
+		var liner: MeshInstance3D = world.box(cave, Vector3(width * 0.46, 3.5, depth * 0.86),
+			Vector3(cos(ang) * (half_w + 1.2), sin(ang) * (height + 0.8), -depth * 0.46), Color("#10191c"))
+		liner.rotation.z = ang - PI * 0.5
+		liner.material_override = dark_mat
+	world.box(cave, Vector3(width + 6.0, height + 6.0, 4.5), Vector3(0.0, height * 0.45, -depth * 0.88), Color("#0d1518"))
+	var glow := OmniLight3D.new()
+	glow.light_color = Palette.LANTERN
+	glow.light_energy = 3.2
+	glow.omni_range = width * 1.55
+	glow.position = Vector3(0.0, height * 0.52, -depth * 0.44)
+	cave.add_child(glow)
+	# Overhead iron-caged grotto mouth lantern
+	world.barrel(cave, 0.12, 0.12, 2.2, Vector3(0.0, height + 0.5, 1.2), IRON, 6)
+	world.box(cave, Vector3(0.85, 0.95, 0.85), Vector3(0.0, height - 0.8, 1.2), Palette.LANTERN, true)
+	if not caption.is_empty():
+		var csign: Label3D = world.place_sign(where + Vector3(0.0, height + 9.5, 0.0), caption)
+		csign.pixel_size = 0.024
+
+func make_sea_caves() -> void:
+	# 1. North Caldera Sea-Cave Boat Grotto deeply embedded into Grand North Mesa behind The Lashings
+	_build_cave_portal(Vector3(1048.0, 0.0, -378.0), 0.0, 26.0, 17.5, 36.0, "CALDERA GROTTO CAVE")
+	# 2. East Harbour Fuel Vault Cavern embedded into East Highland Mesa behind Ada's Covered Slip
+	_build_cave_portal(Vector3(1284.0, 0.0, -292.0), -PI * 0.5, 22.0, 15.5, 32.0, "EAST FUEL CAVERN")
+	# Copper Brim-Naphtha storage tanks gleaming inside the East Fuel Cavern mouth
+	for z_off in [-4.5, 4.5]:
+		var zf: float = float(z_off)
+		var tk: MeshInstance3D = world.barrel(self, 1.8, 1.8, 9.0, Vector3(1296.0, 3.1, -292.0 + zf), BRICK, 12)
+		tk.rotation.z = PI * 0.5
+	# 3. Natural Volcanic Sea-Arch springing organically from Kiln South Arch Buttress (885, -148)
+	# across a sheltered turquoise cove channel to a craggy seaward basalt stack (888, -190) — angled so you
+	# see open blue water & the vermilion cove buoy gleaming right through its curved stone arch!
+	var arch_root := Node3D.new()
+	arch_root.position = Vector3(894.0, 0.0, -174.0)
+	arch_root.rotation.y = 0.18
+	add_child(arch_root)
+	# Sculpt 11 overlapping organic crag segments forming a genuine weathered stone sea-arch
+	var span_half := 20.0
+	var arch_h := 26.0
+	for i in 11:
+		var t := float(i) / 10.0
+		var ang := lerpf(PI, 0.0, t)
+		var pz := cos(ang) * span_half
+		var py := sin(ang) * arch_h
+		var thickness := lerpf(7.6, 4.4, sin(t * PI))
+		var width_x := lerpf(8.8, 6.0, sin(t * PI))
+		_crag(arch_root, i, Vector3(0.0, py, pz), Vector3(width_x, thickness * 1.08, thickness), Vector3(ang - PI * 0.5, float(i) * 0.85, 0.08 * sin(float(i))))
+	# Extra rugged outer sea-stack crag & boulders anchoring the seaward leg cleanly in the waves
+	_crag(arch_root, 2, Vector3(1.5, 6.0, -span_half - 2.5), Vector3(9.5, 11.5, 9.0), Vector3(0.0, 1.1, 0.1))
+	_crag(arch_root, 0, Vector3(-2.5, 2.2, -span_half - 6.8), Vector3(6.8, 5.5, 6.2), Vector3(0.1, 2.3, 0.0))
+	# Hidden solid colliders on Contact.LAYER strictly inside the natural rock piers & arch crown
+	for end_z in [-span_half, span_half]:
+		var pcol := BoxShape3D.new()
+		pcol.size = Vector3(10.0, 21.0, 9.5)
+		Contact.solid(arch_root, pcol, Vector3(0.0, 10.0, float(end_z)), Contact.LAYER)
+	var scol := BoxShape3D.new()
+	scol.size = Vector3(9.0, 6.5, span_half * 2.1)
+	Contact.solid(arch_root, scol, Vector3(0.0, arch_h + 1.0, 0.0), Contact.LAYER)
+	# Glowing vermilion cove buoy tucked beneath the curved basalt sea-arch
+	world.barrel(arch_root, 0.65, 0.85, 1.2, Vector3(0.0, 0.4, 0.0), Palette.VERMILION, 8)
+	world.box(arch_root, Vector3(0.52, 0.58, 0.52), Vector3(0.0, 1.8, 0.0), Palette.LANTERN, true)
+
+func make_crown_settlements() -> void:
+	# --- A. KILN CROWN TOWN on the massive flat Grand North Mesa plateau (y = 112.0 m) ---
+	# Every terrace, house, windmill, and runway corner sits 100% INSIDE the flat meadow footprint!
+	var y_top := 112.0
+	# Grounded stone retaining terrace & rim promenade (retaining apron descends 26 m into cliff earth!)
+	var apron_wall: MeshInstance3D = world.box(self, Vector3(144.0, 26.0, 20.0), Vector3(1120.0, y_top - 12.2, -468.0), SOOT)
+	apron_wall.material_override = _masonry_mat
+	world.box(self, Vector3(146.0, 1.6, 18.0), Vector3(1120.0, y_top + 0.6, -468.0), LIME.darkened(0.22))
+	for px in range(1056, 1188, 22):
+		world.barrel(self, 0.16, 0.22, 3.8, Vector3(float(px), y_top + 3.2, -460.2), IRON, 6)
+		world.box(self, Vector3(0.65, 0.72, 0.65), Vector3(float(px), y_top + 5.4, -460.2), Palette.LANTERN, true)
+
+	# Airship Terminal Hall anchoring the north arrival plaza of the Crown Viaduct
+	building(Vector3(1130.0, y_top + 0.8, -482.0), Vector3(24.0, 9.5, 16.0), LIME, BRICK)
+	world.box(self, Vector3(8.5, 3.8, 0.2), Vector3(1130.0, y_top + 5.0, -473.9), Palette.LANTERN, true)
+	var term_sign: Label3D = world.place_sign(Vector3(1130.0, y_top + 14.5, -474.0), "KILN CROWN TOWN · AIRSHIP TERMINAL")
+	term_sign.pixel_size = 0.036
+
+	# Clustered cliff-top town blocks (16 sunlit terracotta & cream houses deep inside the flat green plateau)
+	var town_specs := [
+		[Vector3(1042, y_top + 0.4, -488), Vector3(14, 6.8, 11), LIME, BRICK],
+		[Vector3(1062, y_top + 0.4, -486), Vector3(12, 8.2, 10), BRICK, SLATE],
+		[Vector3(1082, y_top + 0.4, -490), Vector3(15, 6.2, 12), LIME, COPPER],
+		[Vector3(1102, y_top + 0.4, -484), Vector3(12, 7.6, 10), LIME.darkened(0.08), BRICK],
+		[Vector3(1162, y_top + 0.4, -486), Vector3(14, 7.2, 11), LIME, BRICK],
+		[Vector3(1180, y_top + 0.4, -492), Vector3(13, 6.4, 10), BRICK, SLATE],
+		[Vector3(1036, y_top + 0.4, -514), Vector3(16, 7.5, 12), BRICK, SLATE],
+		[Vector3(1060, y_top + 0.4, -516), Vector3(14, 9.2, 11), LIME, BRICK],
+		[Vector3(1086, y_top + 0.4, -522), Vector3(15, 6.8, 12), LIME, COPPER],
+		[Vector3(1114, y_top + 0.4, -518), Vector3(18, 8.4, 13), LIME, BRICK],
+		[Vector3(1144, y_top + 0.4, -508), Vector3(15, 7.8, 11), BRICK, SLATE],
+		[Vector3(1164, y_top + 0.4, -504), Vector3(14, 6.5, 11), LIME, COPPER],
+		[Vector3(1054, y_top + 0.4, -548), Vector3(16, 8.0, 12), LIME, BRICK],
+		[Vector3(1082, y_top + 0.4, -552), Vector3(14, 10.5, 12), BRICK, COPPER],
+		[Vector3(1112, y_top + 0.4, -550), Vector3(16, 7.4, 11), LIME, SLATE],
+		[Vector3(1142, y_top + 0.4, -554), Vector3(15, 8.2, 12), LIME, BRICK],
+	]
+	for ts in town_specs:
+		var tpos: Vector3 = ts[0]
+		var tsize: Vector3 = ts[1]
+		building(tpos, tsize, ts[2], ts[3])
+		world.box(self, Vector3(tsize.x * 0.42, 1.7, 0.18), tpos + Vector3(0.0, tsize.y * 0.55, tsize.z * 0.52), Palette.LANTERN, true)
+
+	# Central Crown Clocktower & Bell-House anchoring the town skyline
+	var clk := Vector3(1098.0, y_top + 0.4, -504.0)
+	block(clk + Vector3(0, 11.0, 0), Vector3(7.6, 22.0, 7.6), LIME)
+	world.box(self, Vector3(8.6, 2.2, 8.6), clk + Vector3(0, 22.6, 0), COPPER)
+	world.box(self, Vector3(4.2, 4.2, 8.0), clk + Vector3(0, 17.5, 0), Palette.LANTERN, true)
+	world.box(self, Vector3(8.0, 4.2, 4.2), clk + Vector3(0, 17.5, 0), Palette.LANTERN, true)
+
+	# 3 Rotating Crown Windmills along the sunny upper meadow ridge
+	for wm_pos in [Vector3(1012, y_top + 0.4, -504), Vector3(1022, y_top + 0.4, -548), Vector3(1168, y_top + 0.4, -578)]:
+		var wp: Vector3 = wm_pos
+		world.barrel(self, 1.35, 2.4, 13.5, wp + Vector3(0, 6.8, 0), LIME, 10)
+		world.barrel(self, 1.6, 0.3, 2.6, wp + Vector3(0, 14.4, 0), BRICK, 10)
+		var rotor := Node3D.new()
+		rotor.position = wp + Vector3(0, 11.8, 2.0)
+		add_child(rotor)
+		for bi in 4:
+			var blade: MeshInstance3D = world.box(rotor, Vector3(1.1, 7.2, 0.14), Vector3.ZERO, Palette.SAIL)
+			blade.rotation.z = float(bi) * PI * 0.5
+			blade.position = Vector3(-sin(blade.rotation.z), cos(blade.rotation.z), 0.0) * 3.8
+		crown_rotors.append(rotor)
+
+	# --- B. KILN CROWN HILLTOP AIRFIELD tucked 100% inside the flat eastern meadow wing (y = 112.3 m) ---
+	# Visual runway flush with plateau (flight.gd handles smooth amphibious runway landing/takeoff without slab snags).
+	var af := Vector3(1242.0, y_top + 0.30, -530.0)
+	world.box(self, Vector3(96.0, 0.55, 18.0), af, SOOT.lightened(0.08))
+	# Threshold stripes, centerline dashes & glowing amber edge lights
+	for end_x in [-42.0, 42.0]:
+		var ex: float = float(end_x)
+		for sz in [-5.4, -1.8, 1.8, 5.4]:
+			world.box(self, Vector3(7.0, 0.12, 1.4), af + Vector3(ex, 0.38, float(sz)), Palette.SAIL)
+	for cx in range(-30, 34, 12):
+		world.box(self, Vector3(5.8, 0.12, 0.75), af + Vector3(float(cx), 0.38, 0.0), Palette.SAIL)
+	for rx in range(-44, 48, 16):
+		for side in [-1.0, 1.0]:
+			world.box(self, Vector3(0.52, 0.58, 0.52), af + Vector3(float(rx), 0.78, float(side) * 9.8), Palette.LANTERN, true)
+	# Copper-roofed Airfield Hangar + Control Tower with rotating brass beacon
+	var hpos := af + Vector3(-14.0, 0.3, -24.0)
+	block(hpos + Vector3(0, 5.2, 0), Vector3(26.0, 10.4, 18.0), LIME.darkened(0.06))
+	world.box(self, Vector3(28.0, 1.1, 19.8), hpos + Vector3(0, 10.8, 0), COPPER)
+	world.box(self, Vector3(16.0, 7.2, 0.25), hpos + Vector3(0, 3.8, 9.1), Palette.LANTERN, true)
+	var twr := af + Vector3(16.0, 0.3, -22.0)
+	block(twr + Vector3(0, 8.5, 0), Vector3(6.2, 17.0, 6.2), LIME)
+	world.box(self, Vector3(7.4, 2.6, 7.4), twr + Vector3(0, 16.2, 0), Palette.LANTERN, true)
+	world.box(self, Vector3(8.4, 0.8, 8.4), twr + Vector3(0, 18.0, 0), BRICK)
+	airfield_beacon = Node3D.new()
+	airfield_beacon.position = twr + Vector3(0, 19.6, 0)
+	add_child(airfield_beacon)
+	world.box(airfield_beacon, Vector3(1.4, 1.1, 1.4), Vector3.ZERO, Palette.LANTERN, true)
+	world.box(airfield_beacon, Vector3(4.2, 0.24, 0.24), Vector3(0, 0.85, 0), BRICK)
+	var af_sign: Label3D = world.place_sign(af + Vector3(0.0, 16.0, -14.0), "KILN CROWN AIRFIELD")
+	af_sign.pixel_size = 0.032
+
+	# --- C. CLAIMABLE CLIFF-TOP BASE SITE on flat NW Harbor Headland Mesa (y = 96.2 m) ---
+	# Open timber survey marker & hut (upgraded dynamically in 3D by crown_bases_view.gd when built!).
+	var bpad := Vector3(845.0, 96.15, -455.0)
+	world.box(self, Vector3(40.0, 0.45, 30.0), bpad, Palette.TIMBER.darkened(0.08))
+	world.box(self, Vector3(34.0, 0.14, 24.0), bpad + Vector3(0, 0.28, 0), LIME.darkened(0.28))
+	for sx in [-17.0, 17.0]:
+		for sz in [-12.0, 12.0]:
+			world.barrel(self, 0.18, 0.24, 3.4, bpad + Vector3(float(sx), 1.9, float(sz)), IRON, 6)
+			world.box(self, Vector3(0.68, 0.74, 0.68), bpad + Vector3(float(sx), 3.9, float(sz)), Palette.LANTERN, true)
+	building(bpad + Vector3(-18.0, 0.2, -16.0), Vector3(9.5, 4.8, 7.5), LIME, COPPER)
+	world.box(self, Vector3(2.8, 1.4, 0.16), bpad + Vector3(-18.0, 2.7, -12.15), Palette.LANTERN, true)
+
+	# --- D. CALDERA MOUTH LIGHTHOUSE on flat SW Mouth Headland Mesa (y = 100.2 m) ---
+	var lh := Vector3(818.0, 100.2, -72.0)
+	world.barrel(self, 2.6, 4.1, 24.0, lh + Vector3(0, 12.0, 0), Palette.SAIL, 12)
+	world.barrel(self, 3.2, 3.5, 4.5, lh + Vector3(0, 10.0, 0), Palette.VERMILION, 12)
+	world.barrel(self, 2.8, 3.0, 4.2, lh + Vector3(0, 18.0, 0), Palette.VERMILION, 12)
+	world.barrel(self, 3.4, 3.4, 1.2, lh + Vector3(0, 24.2, 0), IRON, 12)
+	world.barrel(self, 2.1, 0.4, 3.2, lh + Vector3(0, 29.2, 0), BRICK, 12)
+	mouth_beacon = Node3D.new()
+	mouth_beacon.position = lh + Vector3(0, 26.2, 0)
+	add_child(mouth_beacon)
+	world.box(mouth_beacon, Vector3(2.6, 2.4, 2.6), Vector3.ZERO, Palette.LANTERN, true)
+	building(lh + Vector3(-12.0, 0.2, -6.0), Vector3(11.0, 5.2, 8.5), LIME, BRICK)
+	world.box(self, Vector3(3.4, 1.5, 0.16), lh + Vector3(-12.0, 3.0, -1.65), Palette.LANTERN, true)
+	var lh_sign: Label3D = world.place_sign(lh + Vector3(0.0, 34.0, 0.0), "KILN MOUTH LIGHTHOUSE")
+	lh_sign.pixel_size = 0.032
+
+	# --- E. EAST HIGHLAND WEATHER STATION & SIGNAL OUTPOST (flat East Highland Mesa, y = 162.2 m) ---
+	var eh := Vector3(1445.0, 162.2, -295.0)
+	world.box(self, Vector3(34.0, 0.75, 28.0), eh, LIME.darkened(0.24))
+	building(eh + Vector3(4.0, 0.4, 0.0), Vector3(13.0, 6.2, 10.0), LIME, COPPER)
+	world.box(self, Vector3(0.2, 1.8, 4.6), eh + Vector3(-2.6, 3.6, 0.0), Palette.LANTERN, true)
+	world.barrel(self, 1.2, 2.2, 14.0, eh + Vector3(-11.0, 7.2, -8.0), LIME, 10)
+	world.barrel(self, 1.4, 0.3, 2.4, eh + Vector3(-11.0, 15.0, -8.0), BRICK, 10)
+	var eh_rotor := Node3D.new()
+	eh_rotor.position = eh + Vector3(-13.0, 12.2, -8.0)
+	eh_rotor.rotation.y = -PI * 0.5
+	add_child(eh_rotor)
+	for bi in 4:
+		var blade: MeshInstance3D = world.box(eh_rotor, Vector3(1.0, 6.8, 0.14), Vector3.ZERO, Palette.SAIL)
+		blade.rotation.z = float(bi) * PI * 0.5
+		blade.position = Vector3(-sin(blade.rotation.z), cos(blade.rotation.z), 0.0) * 3.5
+	crown_rotors.append(eh_rotor)
 
 func make_shift_dock() -> void:
 	add_child(shift_dock)
@@ -380,29 +921,35 @@ func rise(clouds: Array[Sprite3D], origin: Vector3, clock: float, width: float) 
 		clouds[i].scale = Vector3.ONE * (0.6 + width * 0.17 + 0.18 * phase)
 		clouds[i].modulate.a = (1.0 - phase / clouds.size()) * 0.75
 
-func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
-	high_beacon.visible = shift != null and shift.commissioned()
-	mast_hawsers.visible = high_beacon.visible and world.career.passage.berth == Career.Passage.KILN
-	covered_lenses.visible = high_beacon.visible
+## Kiln Bay is a restored, living NPC hub in the harbour-builder pivot: boiler lit, hoist working,
+## Mara's ferry alongside the lantern walkway. Animation is ambient and driven only by the world clock.
+static func south_open(clock: float) -> bool:
+	var hour := fposmod(SkyClock.DAWN_HOUR + clock * 24.0 / SkyClock.DAY_SECONDS, 24.0)
+	return hour >= 7.0 and hour < 18.0 and fposmod(clock, 90.0) < 60.0
+
+func sync(clock: float) -> void:
+	high_beacon.visible = true
+	mast_hawsers.visible = false
+	covered_lenses.visible = true
 	var hour := fposmod(6.6 + clock / 20.0, 24.0)
 	night_lights.visible = hour >= 18.2 or hour < 6.4
 	lashings_crew.position = Vector3(1047 + 5.5 * sin(clock * 0.53), 1.91, -328.4)
 	lashings_crew.rotation.y = PI / 2.0 if cos(clock * 0.53) > 0.0 else -PI / 2.0
 	for fitting in shift_dock.get_children():
 		if fitting is OmniLight3D or fitting is Label3D:
-			fitting.visible = shift != null and shift.commissioned()
-	var label := "SOUTH SHOULDER · OPEN" if Kiln.south_open(clock) else "SOUTH SHOULDER · USE WEST LIGHTS"
+			fitting.visible = true
+	var label := "SOUTH SHOULDER · OPEN" if south_open(clock) else "SOUTH SHOULDER · USE WEST LIGHTS"
 	if shoulder_board.text != label:
 		shoulder_board.text = label
-		var color := Palette.LANTERN if Kiln.south_open(clock) else Palette.VERMILION
+		var color := Palette.LANTERN if south_open(clock) else Palette.VERMILION
 		for lens in shoulder_lenses:
 			lens.material_override = world.mat(color, true)
-	var cargo = shift.tow if shift != null and shift.recovering() else job.tow
-	cradle.visible = cargo.custody in [Kiln.Tether.Custody.FLOATING, Kiln.Tether.Custody.TOWED]
-	cradle.position = cargo.pod + Vector3.UP * sin(clock * 3.1) * 0.11
-	var running := job.working(clock)
+	cradle.visible = false
+	var running := true
+	var ferry_called := true
+	var ferry_prog := 1.0
 	if crane_block != null:
-		var crane_working := running and (night_lights.visible or (shift != null and shift.recovering()))
+		var crane_working := running and (night_lights.visible or (ferry_called and ferry_prog < 1.0))
 		var payout := 0.5 - 0.5 * cos(TAU * fposmod(clock + 2.0, 11.0) / 11.0) if crane_working else 0.0
 		var hoist := Region.KILN_SLIP + Vector3(-7, 8.1 - 2.1 * payout, -7.4)
 		var crane_head := Region.KILN_SLIP + Vector3(-7, 16.4, -7.4)
@@ -412,19 +959,94 @@ func sync(job: Kiln, clock: float, shift: Career.NightShift = null) -> void:
 	lit_windows.visible = running
 	ready_sign.visible = running
 	wheel.rotation.z = clock * 1.14 if running else 0.0
+	for ri in crown_rotors.size():
+		crown_rotors[ri].rotation.z = clock * (0.48 + float(ri) * 0.07)
+	if airfield_beacon != null:
+		airfield_beacon.rotation.y = clock * 1.35
+	if mouth_beacon != null:
+		mouth_beacon.rotation.y = clock * 1.10
 	mechanic.position = Region.KILN_SLIP + Vector3(10 + 3.2 * sin(clock * 0.76), 1.2, -20.0)
 	mechanic.rotation.y = 1.50 if cos(clock * 0.76) > 0.0 else -1.50
 	tender_lamps.visible = running
-	var f := fposmod(maxf(clock - job.ready_at, 0.0), 46.0)
+	var f := fposmod(maxf(clock, 0.0), 46.0)
 	var leg := smoothstep(6.0, 19.0, f) * (1.0 - smoothstep(24.0, 41.0, f))
 	tender.position = Region.KILN_TENDER + Vector3(57 * leg, sin(clock * 2.9) * 0.10, 31 * leg)
 	tender.rotation.y = 0.48 if f < 23.0 or f > 43.0 else PI + 0.48
+	sync_ferry(clock, running, ferry_called, ferry_prog)
 	rise(vent_steam, Region.KILN_VENT + Vector3.UP * 14.0, clock, 13.0)
 	for steam in exhaust:
 		steam.visible = running
 	if running:
 		rise(exhaust, Region.KILN_SLIP + Vector3(45.1, 24.0, -41.1), clock, 3.7)
-	shift_audio(clock, running, shift != null and shift.commissioned())
+	shift_audio(clock, running, true, false)
+
+func sync_ferry(clock: float, running: bool, ferry_called: bool, prog: float) -> void:
+	ferry_vessel.visible = running
+	ferry_sign.visible = running
+	ferry_walkway_lights.visible = running and ferry_called
+	walkway_sign.visible = running and ferry_called
+	if not running:
+		for member in ferry_crew:
+			member.hide()
+		for p in ferry_smoke:
+			p.hide()
+		return
+	var bob := sin(clock * 2.1) * 0.11
+	var roll_bob := sin(clock * 1.45) * 0.025
+	var move_t := smoothstep(0.12, 0.82, prog)
+	var span := ferry_path.get_baked_length()
+	var dist := move_t * span
+	var pos := ferry_path.sample_baked(dist)
+	var ahead := ferry_path.sample_baked(minf(dist + 6.0, span))
+	var astern := ferry_path.sample_baked(maxf(dist - 6.0, 0.0))
+	var dir := (ahead - astern).normalized()
+	# Ferry model bow points toward -Z; when facing east (+X), rotation.y = -PI/2 puts port side (-X) facing north (-Z) toward the walkway!
+	var yaw := atan2(-dir.x, -dir.z) if dir.length_squared() > 0.01 else (-PI * 0.5)
+	if move_t >= 0.995:
+		yaw = -PI * 0.5
+	ferry_vessel.position = pos + Vector3(0.0, bob, 0.0)
+	ferry_vessel.rotation = Vector3(0.0, yaw, roll_bob)
+	# Gangplank starts stowed upright (rotation.z = -1.35 rad) and lowers flat onto the walkway at 0.82..0.90.
+	var plank_down := smoothstep(0.82, 0.90, prog)
+	ferry_gangplank.rotation.z = lerpf(-1.32, -0.05, plank_down)
+	# Funnel smoke rises continuously while holding or steaming, gentler once moored.
+	var funnel_world := ferry_vessel.to_global(Vector3(0, 6.5, 1.85))
+	for p in ferry_smoke:
+		p.visible = true
+	rise(ferry_smoke, funnel_world, clock * (1.25 if (ferry_called and prog < 0.85) else 0.72), 2.6 if prog < 0.85 else 1.7)
+	ferry_sign.position = ferry_vessel.position + Vector3(0, 10.2, 0)
+	if not ferry_called:
+		ferry_sign.text = "CINDER BELL · HOLDING OUTSIDE"
+	elif prog < 0.96:
+		ferry_sign.text = "CINDER BELL · STEAMING IN"
+	else:
+		ferry_sign.text = "CINDER BELL · KILN FERRY"
+	# Passengers & Mara step down the gangplank onto the lit walkway as prog passes 0.86..1.0.
+	var walkway_y := FERRY_WALKWAY.y + 0.96
+	var embark_start := FERRY_BERTH + Vector3(-0.8, 1.05, -2.6)
+	var walkway_spots := [
+		FERRY_WALKWAY + Vector3(-0.6, 0.96, 1.70),
+		FERRY_WALKWAY + Vector3(-3.8, 0.96, 1.45),
+		FERRY_WALKWAY + Vector3(2.8, 0.96, 1.65),
+		FERRY_WALKWAY + Vector3(6.2, 0.96, 1.35),
+	]
+	for i in ferry_crew.size():
+		var member := ferry_crew[i]
+		var step_start := 0.85 + float(i) * 0.025
+		if not ferry_called or prog < step_start:
+			member.hide()
+			continue
+		member.show()
+		var walk_t := smoothstep(step_start, minf(1.0, step_start + 0.075), prog)
+		var spot: Vector3 = walkway_spots[i]
+		if walk_t < 1.0:
+			member.position = embark_start.lerp(spot, walk_t)
+			member.position.y = lerpf(embark_start.y, walkway_y, walk_t)
+			member.rotation.y = atan2(spot.x - embark_start.x, spot.z - embark_start.z)
+		else:
+			var sway := sin(clock * (0.65 + float(i) * 0.19) + float(i) * 1.4) * 0.85
+			member.position = spot + Vector3(sway, 0.0, 0.0)
+			member.rotation.y = sin(clock * 0.45 + float(i)) * 0.35
 
 func port_sound(id: String, at: Vector3, reach: float) -> AudioStreamPlayer3D:
 	var sound := AudioStreamPlayer3D.new()
@@ -435,14 +1057,14 @@ func port_sound(id: String, at: Vector3, reach: float) -> AudioStreamPlayer3D:
 	add_child(sound)
 	return sound
 
-func shift_audio(clock: float, running: bool, commissioned: bool) -> void:
+func shift_audio(clock: float, running: bool, commissioned: bool, waking_hoist := false) -> void:
 	if boiler_audio == null:
 		if not world.audio_cues.cues.has("kiln_boiler"):
 			return
 		boiler_audio = port_sound("kiln_boiler", Region.KILN_SLIP + Vector3(29, 6, -22), 160.0)
 		vent_audio = port_sound("kiln_vent", Region.KILN_SLIP + Vector3(45, 23, -41), 175.0)
 		crane_audio = port_sound("kiln_crane", Region.KILN_COVERED + Vector3(7, 4, -10), 85.0)
-	var nearby: bool = world.sim.pos.distance_to(Region.KILN_SLIP) < 190.0
+	var nearby: bool = world.focus_pos().distance_to(Region.KILN_SLIP) < 190.0
 	if running and nearby and not boiler_audio.playing:
 		boiler_audio.play()
 	elif (not nearby or not running) and boiler_audio.playing:
@@ -454,6 +1076,6 @@ func shift_audio(clock: float, running: bool, commissioned: bool) -> void:
 		last_vent = vent_cycle
 	var crane_cycle := floori((clock + 2.0) / 11.0)
 	if crane_cycle != last_crane:
-		if commissioned and night_lights.visible and nearby:
+		if (waking_hoist or (commissioned and night_lights.visible)) and nearby:
 			crane_audio.play()
 		last_crane = crane_cycle
