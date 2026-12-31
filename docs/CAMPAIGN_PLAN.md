@@ -1,6 +1,20 @@
 # Slipway & Spire campaign runway
 
-## Active roadmap: harbour-builder pivot (24 Dec 2026) — ALL PHASES COMPLETE (26 Dec 2026)
+## Active roadmap: Living Archipelago track (27 Dec 2026) — Sprints 01–09
+
+Approved follow-on track turning the verified harbour-builder sandbox (`521ef8b`) into a deeply physical, readable maritime economy and living coast. Read [HARBOUR.md](HARBOUR.md) for the player promise and world/economy rules, [SPRINTS.md](SPRINTS.md) for the nine sprint contracts and design-review rubric, and [BASELINE.md](BASELINE.md) for the reconciled starting baseline.
+
+- **Phase I — A working stretch of coast (`feat/living-archipelago-phase1`):**
+  - **Sprint 01 · The fitting that left home** — Physical outbound/inbound parcel custody, loading edges, Barnacle Jack's broken washer → repaired moving timber carriage, bounded stock-curve quotes & finite timber capacity while preserving Capt. Mara's first 22-scrip plank exchange.
+  - **Sprint 02 · The hook waits for Maren** — Unified finite pile depletion + public tide catch rack, cable sag/clearance/pad buffers, crane swing, staged assembly, First Light apron/switchback, and measurable compact-vs-sprawling layout throughput.
+  - **Sprint 03 · A room above the slip + Phase I Review** — 6-minute active shifts, bunks, visiting fish seller & tavern meals, commuter settlement after 2 served shifts, non-duplicating person memory, and Maren's chapter *"The dry hook"* (rain interval + two sheltered solutions).
+- **Phase II — The flight changes the town (`feat/living-archipelago-phase2`):**
+  - **Sprint 04 · Cloth from the wall** — Jack's→Wren's headland chain, sea cave, funicular, drying yard flags, high loom, finite first sample + plank-funded silk lots, quote expiry & diversion, Trading Port hangar & second berth.
+  - **Sprint 05 · The caldera breathes** — Surveyed continuous Kiln caldera amphitheatre, uphill service town & stairs, low west cut + separate southern high slot, Ada's *"The bell below the rim"* (recovered or forged feed-pump casting), finite ore/fuel-drum allocation, and powered steam capstan with hand-crank fallback.
+  - **Sprint 06 · The shared crossing + Phase II Review** — Far Lantern barge streets, berth priority choice *"A place on the raft"* + second pontoon option, reef tender circuit & low atoll group feeding First Light's fish seller, stock-curve commerce across every commercial hub (retiring the 180 s rotating boom once live demand works).
+- **Phases III–IV (planned after Sprints 01–06):** Sprint 07 (*Two wakes*), Sprint 08 (*A workshop over the bay*), Sprint 09 (*The last ferry before the mist*).
+
+### Prior verified milestone: harbour-builder pivot (24 Dec 2026) — COMPLETE (26–27 Dec 2026)
 
 Locked decisions are in the pivot section of [CREATIVE_DIRECTION.md](CREATIVE_DIRECTION.md). Everything below the "Superseded runway" heading is history. Every Phase A, B, and C sprint plus Graphics Uplift sprints **G6–G10**, Systems Completion **R11** (Bay & Claims Map `M`, On-Foot Zip-Lines & Cliff Hoists, Crew Job Board), and the Authoritative Loop Metrics Gate **R12** (`tests/campaign_loop_metrics_test.gd`) are complete, verified across **28 / 28 headless suites (`0` failures)** and native RTX 3060 Forward+ High & `--low` Compatibility captures, and logged in [CAMPAIGN_LEDGER.md](CAMPAIGN_LEDGER.md). **G** = global graphics, **P** = gameplay pillar (ships its own final-look art), **W** = world.
 

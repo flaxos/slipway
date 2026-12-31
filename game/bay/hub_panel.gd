@@ -1,6 +1,7 @@
 extends PanelContainer
-## Sprint P7 · Dark-iron & burnished brass Neighbour Hub Dockside Board.
-## Handles Regional Cargo Loads, High-Margin Inter-Port Commerce, Specialist Recruits & Blueprints.
+## Sprint P7 + Living Archipelago Sprint 01 · Dark-iron & burnished brass Neighbour Hub Board.
+## Displays physical cargo aboard the docked vessel, Barnacle Jack's washer repair & stock-curve
+## quotes, locked bids, finite timber lots, specialist recruits, and blueprints.
 
 signal action_chosen(action_kind: String)
 signal close_requested()
@@ -11,6 +12,7 @@ const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 
 var _title_lbl: Label
 var _sub_lbl: Label
+var _manifest_lbl: Label
 var _status_lbl: Label
 var _btns: Dictionary = {}
 var _plate_ok: StyleBoxFlat
@@ -22,10 +24,10 @@ func _ready() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -385
-	offset_right = 385
-	offset_top = -195
-	offset_bottom = 195
+	offset_left = -405
+	offset_right = 405
+	offset_top = -225
+	offset_bottom = 225
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 
@@ -34,7 +36,7 @@ func _ready() -> void:
 	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 10, 6, false, false)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
+	col.add_theme_constant_override("separation", 7)
 	add_child(col)
 
 	var head := HBoxContainer.new()
@@ -60,7 +62,12 @@ func _ready() -> void:
 	_sub_lbl.add_theme_font_size_override("font_size", 12)
 	col.add_child(_sub_lbl)
 
-	for aid in ["specialty", "trade", "blueprint", "recruit"]:
+	_manifest_lbl = Label.new()
+	_manifest_lbl.add_theme_color_override("font_color", Color("#ffd88a"))
+	_manifest_lbl.add_theme_font_size_override("font_size", 12)
+	col.add_child(_manifest_lbl)
+
+	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote"]:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.focus_mode = Control.FOCUS_NONE
@@ -74,7 +81,7 @@ func _ready() -> void:
 		_btns[aid] = btn
 
 	_status_lbl = Label.new()
-	_status_lbl.text = "Press [1-4] for Regional Load, Commerce, Blueprint, or Crew Recruit."
+	_status_lbl.text = "Press [1-5] for Timber/Cargo Load, Delivery Sale, Blueprint, Crew Recruit, or Quote Lock."
 	_status_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	_status_lbl.add_theme_font_size_override("font_size", 11)
 	col.add_child(_status_lbl)
@@ -84,41 +91,114 @@ func set_status(msg: String) -> void:
 	if _status_lbl != null:
 		_status_lbl.text = msg
 
-func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "") -> void:
+func _has_aboard(aboard: Dictionary, req: Dictionary) -> bool:
+	for k in req:
+		if int(aboard.get(k, 0)) < int(req[k]):
+			return false
+	return true
+
+func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "", hubs_ref = null) -> void:
 	if hub.is_empty() or save == null:
 		return
 	var hid: String = str(hub["id"])
-	var is_boom: bool = (clock >= 0.0 and hid == NeighbourHubs.boom_hub_id(clock))
+	var is_jacks := (hid == "jacks")
+	var pay_info: Dictionary = {}
+	if hubs_ref != null:
+		pay_info = hubs_ref.trade_payout(hid, clock, save)
+	else:
+		var tmp := NeighbourHubs.new()
+		pay_info = tmp.trade_payout(hid, clock, save)
+		tmp.free()
+	var is_boom: bool = bool(pay_info.get("is_boom", false))
 	var boom_left: int = ceili(NeighbourHubs.boom_time_left(maxf(0.0, clock)))
 	var boom_tag := "  ·  ★ PORT BOOM +35%% (%ds)" % boom_left if is_boom else ""
 	_title_lbl.text = "%s  ·  %s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), boom_tag]
-	var r: Dictionary = save.resources
-	var active_boom: Dictionary = NeighbourHubs.boom_hub(maxf(0.0, clock))
-	var boom_note := "  ·  Boom: %s (+35%%)" % str(active_boom["name"]) if clock >= 0.0 else ""
-	_sub_lbl.text = "Scrip: %d  ·  Crew: %d/%d  ·  Silk: %d  ·  Ore: %d  ·  Brass: %d%s" % [
-		save.scrip, save.residents.size(), berths,
-		int(r.get("caldera_silk", 0)), int(r.get("volcanic_ore", 0)), int(r.get("brass", 0)),
-		boom_note,
-	]
+
+	if is_jacks:
+		var rep := bool(pay_info.get("washer_repaired", false))
+		var lots := int(pay_info.get("timber_lots", 1))
+		var cap := int(pay_info.get("timber_cap", 2))
+		var pos := int(pay_info.get("stock_pos", 2))
+		var tgt := int(pay_info.get("target", 4))
+		var orders := int(pay_info.get("open_orders", 0))
+		var budget := int(pay_info.get("budget", 0))
+		var next_s := ceili(NeighbourHubs.next_review_seconds(save, "jacks", maxf(0.0, clock)))
+		var w_txt := "Washer: RUNNING (2/shift)" if rep else "Washer: BROKEN (1/shift — deliver 1 Fitting!)"
+		_sub_lbl.text = "Scrip: %d · %s · Pad: %d/%d · Orders: %d · Budget: %d · Shift: %dm%02ds" % [
+			save.scrip, w_txt, lots, cap, orders, budget, next_s / 60, next_s % 60
+		]
+	else:
+		var r: Dictionary = save.resources
+		var active_boom: Dictionary = NeighbourHubs.boom_hub(maxf(0.0, clock))
+		var boom_note := "  ·  Boom: %s (+35%%)" % str(active_boom["name"]) if clock >= 0.0 and str(active_boom["id"]) != "jacks" else ""
+		_sub_lbl.text = "Scrip: %d  ·  Crew: %d/%d  ·  Home Silk: %d  ·  Ore: %d  ·  Brass: %d%s" % [
+			save.scrip, save.residents.size(), berths,
+			int(r.get("caldera_silk", 0)), int(r.get("volcanic_ore", 0)), int(r.get("brass", 0)),
+			boom_note,
+		]
+
+	var vname := NeighbourHubs.vehicle_label(vehicle) if not vehicle.is_empty() else "No Vessel"
+	var aboard: Dictionary = save.vehicle_items(vehicle) if not vehicle.is_empty() else {}
+	var manifest := NeighbourHubs.vehicle_manifest_label(save, vehicle) if not vehicle.is_empty() else ""
+	var units := NeighbourHubs.vehicle_cargo_count(save, vehicle) if not vehicle.is_empty() else 0
+	if manifest.is_empty():
+		_manifest_lbl.text = "Aboard %s (0/%d): EMPTY — load outbound exports at First Light Loading Edge [L]." % [vname, NeighbourHubs.VEHICLE_CARGO_CAP]
+	else:
+		_manifest_lbl.text = "Aboard %s (%d/%d): %s" % [vname, units, NeighbourHubs.VEHICLE_CARGO_CAP, manifest]
+
 	var sp: Dictionary = hub["specialty"]
 	var tr: Dictionary = hub["trade"]
 	var bp: Dictionary = hub["blueprint"]
 	var rc: Dictionary = hub["recruit"]
-	var cargo := NeighbourHubs.cargo_label(save.regional_loads.get(vehicle, ""))
-	(_btns["specialty"] as Button).text = "[1] %s" % (str(sp["label"]) if cargo.is_empty() else "Aboard · %s · Unload at First Light Wharf" % cargo)
-	var base_scrip: int = int(tr["scrip"])
-	var live_scrip: int = roundi(float(base_scrip) * NeighbourHubs.BOOM_BONUS_MULT) if is_boom else base_scrip
+	var inbound_hid: String = save.vehicle_inbound_hub(vehicle) if not vehicle.is_empty() else ""
+	var sp_btn: Button = _btns["specialty"]
+	var sp_cost_ok := _has_aboard(aboard, sp["cost"])
+	var sp_lots_ok := (not is_jacks) or int(pay_info.get("timber_lots", 1)) > 0
+	var sp_ready := (not vehicle.is_empty()) and inbound_hid.is_empty() and sp_cost_ok and sp_lots_ok
+	if not inbound_hid.is_empty():
+		var inb_items: Dictionary = (save.vehicle_cargo.get(vehicle, {}) as Dictionary).get("inbound_items", {})
+		var inb_lbl := NeighbourHubs.format_items(inb_items) if not inb_items.is_empty() else manifest
+		sp_btn.text = "[1] Inbound Aboard · %s · Unload at First Light Wharf" % inb_lbl
+	elif is_jacks:
+		var lots_left := int(pay_info.get("timber_lots", 1))
+		sp_btn.text = "[1] %s  [%d lot%s on pad]" % [str(sp["label"]), lots_left, "" if lots_left == 1 else "s"]
+	else:
+		sp_btn.text = "[1] %s" % str(sp["label"])
+	sp_btn.add_theme_stylebox_override("normal", _plate_ok if sp_ready else _plate_off)
+
+	var tr_btn: Button = _btns["trade"]
+	var live_scrip: int = int(pay_info.get("payout", int(tr["scrip"])))
+	var tr_aboard_ok := (not vehicle.is_empty()) and _has_aboard(aboard, tr["inputs"])
+	var tr_order_ok := (not is_jacks) or (int(pay_info.get("open_orders", 0)) > 0 and int(pay_info.get("budget", 0)) >= live_scrip)
 	var tr_lbl: String = str(tr["label"])
-	if is_boom:
+	if is_jacks:
+		var lock_txt := " [LOCKED %ds]" % ceili(float(pay_info.get("expires_in", 0.0))) if bool(pay_info.get("locked", false)) else " [Stock %d/%d]" % [int(pay_info.get("stock_pos", 2)), int(pay_info.get("target", 4))]
+		tr_lbl = "Deliver 1 Brass Fitting aboard -> +%d scrip%s" % [live_scrip, lock_txt]
+	elif is_boom:
 		tr_lbl = "%s -> +%d scrip [★ PORT BOOM +35%%]" % [tr_lbl.get_slice("(", 0).strip_edges(), live_scrip]
-	(_btns["trade"] as Button).text = "[2] %s" % tr_lbl
+	tr_btn.text = "[2] %s" % tr_lbl
+	tr_btn.add_theme_stylebox_override("normal", _plate_ok if (tr_aboard_ok and tr_order_ok) else _plate_off)
+
 	var bp_owned: bool = true
 	for uid in bp["unlocks"]:
 		if not str(uid) in save.unlocked_blueprints:
 			bp_owned = false
-	(_btns["blueprint"] as Button).text = "[3] %s — %s" % [str(bp["label"]), "OWNED ✓" if bp_owned else "%d scrip" % int(bp["cost_scrip"])]
+	var bp_btn: Button = _btns["blueprint"]
+	bp_btn.text = "[3] %s — %s" % [str(bp["label"]), "OWNED ✓" if bp_owned else "%d scrip" % int(bp["cost_scrip"])]
+	bp_btn.add_theme_stylebox_override("normal", _plate_ok if (not bp_owned and save.scrip >= int(bp["cost_scrip"])) else _plate_off)
+
 	var rec_owned := false
 	for res in save.residents:
 		if str(res.get("id", "")) == str(rc["id"]):
 			rec_owned = true
-	(_btns["recruit"] as Button).text = "[4] Recruit %s (%s) — %s" % [str(rc["name"]), str(rc["role"]), "HIRED ✓" if rec_owned else "%d scrip" % int(rc["cost_scrip"])]
+	var rc_btn: Button = _btns["recruit"]
+	rc_btn.text = "[4] Recruit %s (%s) — %s" % [str(rc["name"]), str(rc["role"]), "HIRED ✓" if rec_owned else "%d scrip" % int(rc["cost_scrip"])]
+	rc_btn.add_theme_stylebox_override("normal", _plate_ok if (not rec_owned and save.scrip >= int(rc["cost_scrip"]) and save.residents.size() < berths) else _plate_off)
+
+	var lq_btn: Button = _btns["lock_quote"]
+	lq_btn.visible = is_jacks
+	if is_jacks:
+		var locked := bool(pay_info.get("locked", false))
+		var can_lock := (not locked) and int(pay_info.get("open_orders", 0)) > 0 and int(pay_info.get("budget", 0)) >= live_scrip
+		lq_btn.text = "[5] %s" % ("Quote Locked at %d scrip (%ds remaining)" % [live_scrip, ceili(float(pay_info.get("expires_in", 0.0)))] if locked else "Lock Current Fitting Quote (%d scrip for 180s)" % live_scrip)
+		lq_btn.add_theme_stylebox_override("normal", _plate_ok if can_lock else _plate_off)

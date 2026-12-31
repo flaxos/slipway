@@ -23,6 +23,7 @@ var dirigible_props: Array[Node3D] = []
 var dirigible_hawsers: Array[Node3D] = []
 var dirigible_exhaust: Array[GPUParticles3D] = []
 var dirigible_pos := FirstLightBay.CENTER + Vector3(0.0, 96.0, -210.0)
+var rain_particles: GPUParticles3D = null
 
 var _fx_root: Node3D
 var _zeppelin_root: Node3D
@@ -53,6 +54,36 @@ func setup(npr_pipeline, allow_lights := true) -> void:
 	_rope_mat = _std(Color("#5c4432"), 0.9)
 
 	_build_courier_dirigible()
+	_build_coastal_rain()
+
+func _build_coastal_rain() -> void:
+	rain_particles = GPUParticles3D.new()
+	rain_particles.name = "CoastalRainStreaks"
+	rain_particles.amount = 110
+	rain_particles.lifetime = 1.25
+	rain_particles.emitting = false
+	rain_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain_particles.visibility_aabb = AABB(Vector3(-42.0, -24.0, -42.0), Vector3(84.0, 48.0, 84.0))
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(32.0, 2.0, 32.0)
+	proc.direction = Vector3(0.18, -1.0, 0.08).normalized()
+	proc.spread = 4.0
+	proc.initial_velocity_min = 18.0
+	proc.initial_velocity_max = 24.0
+	proc.gravity = Vector3(0.0, -6.0, 0.0)
+	rain_particles.process_material = proc
+	var q := QuadMesh.new()
+	q.size = Vector2(0.055, 1.35)
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	rmat.albedo_color = Color(0.84, 0.91, 0.96, 0.42)
+	q.material = rmat
+	rain_particles.draw_pass_1 = q
+	rain_particles.position = FirstLightBay.CENTER + Vector3(0.0, 26.0, 36.0)
+	add_child(rain_particles)
 
 func _std(col: Color, rough := 0.78, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -264,6 +295,8 @@ func rebuild_bay_effects(bay_builder, save) -> void:
 	var lamp_positions: Array[Vector3] = []
 	if bay_builder != null:
 		for rec in bay_builder.placed:
+			if str(rec.get("state", "complete")) != "complete":
+				continue
 			var kid := str(rec["kit_id"])
 			var p: Vector3 = rec["pos"]
 			if kid in ["workbench_shed", "brass_slip_winch"]:
@@ -463,7 +496,12 @@ func weld_intensity(clock: float) -> float:
 	var burst := fposmod(clock * 0.72, 2.2)
 	return clampf(1.0 - absf(burst - 0.55) * 2.2, 0.0, 1.0)
 
-func step(dt: float, clock: float, bay_node, skiff_node) -> void:
+func step(dt: float, clock: float, bay_node, skiff_node, rain_intensity := 0.0, focus_pos := FirstLightBay.CENTER) -> void:
+	if rain_particles != null:
+		var raining := rain_intensity > 0.25
+		rain_particles.emitting = raining
+		if raining:
+			rain_particles.position = Vector3(focus_pos.x, maxf(focus_pos.y + 18.0, 22.0), focus_pos.z)
 	# 1. Overhead silver courier dirigible drifting majestically over First Light cliffs
 	var z_ang := clock * 0.032
 	dirigible_pos = FirstLightBay.CENTER + Vector3(sin(z_ang) * 165.0, 88.0 + sin(clock * 0.35) * 2.2, -195.0 + cos(z_ang) * 55.0)

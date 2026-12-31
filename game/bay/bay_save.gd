@@ -8,15 +8,21 @@ extends RefCounted
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Flight = preload("res://game/flight.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
 const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
 const CARRIER_UPGRADES := ["broadsides", "hangar_crane"]
+const COMMUTER_STATUSES := ["offered", "deferred", "commuter_route"]
+const DRY_HOOK_STATES := ["unseen", "active", "complete"]
+const DRY_HOOK_METHODS := ["", "covered_davit", "cliff_lift"]
+const SHIFT_SECONDS := 360.0
 const WORLD_LIMIT := 12000.0
 
 var clock := 150.0
@@ -31,8 +37,20 @@ var owned_craft: Array[String] = ["albatross"]
 var craft := {}             # Flight.snapshot() of the seaplane, wherever it is
 var tier := "derelict_cove"
 var resources := {}
-var salvage_spent: Dictionary = {}  # hand-harvested charges by stable beach pile ID
-var regional_loads: Dictionary = {}  # one specialty consignment per vehicle, by source hub
+var salvage_spent: Dictionary = {}  # hand-harvested / depleted charges by stable beach pile ID
+var source_partial_spent: Dictionary = {}  # partial unit offsets extracted from open charges (Sprint 02)
+var tide_rack_stock: Array[String] = ["driftwood", "driftwood", "scrap"]  # shared public tide catch (Sprint 02)
+var tide_next_clock := 240.0         # next scheduled public tide catch cycle (Sprint 02)
+var crane_states: Dictionary = {}    # persisted crane boom angles & suspended hook loads (Sprint 02)
+var person_memory: Dictionary = {}   # persistent per-person remembered events (Sprint 02+)
+var deposited_crates: Array[String] = [] # ambient carry_crates permanently deposited (Sprint 02+)
+var regional_loads: Dictionary = {}  # legacy inbound specialty consignment mirror per vehicle, by source hub
+var vehicle_cargo: Dictionary = {}   # physical manifested parcels aboard "skiff" / "craft" (Sprint 01+)
+var hub_states: Dictionary = {}      # persistent hub stock, washer repair, quotes & capacity (Sprint 01+)
+var trade_receipts: Array = []       # durable gross trade receipts for reconciliation (Sprint 01+)
+var receipts_compacted_gross := 0    # carry-over gross from compacted or legacy pre-receipt income
+var completed_ops: Dictionary = {}   # durable bounded idempotent op_id outcomes (Sprint 01+)
+var next_lot_id := 1                 # monotonically advancing lot/parcel ID counter (Sprint 01+)
 var scrip := 0
 var trade_income := 0       # lifetime scrip earned from visitor trades (scrip can never exceed it)
 var pieces: Array = []      # placed kit pieces (P2+)
@@ -44,7 +62,18 @@ var claimed_outposts: Array[String] = []
 var frontier_claims: Array[String] = []
 var frontier_wrecks_looted: Array[String] = []
 var frontier_havens_cleared: Array[String] = []
-var residents: Array = []   # hired dock crew (P5+)
+var residents: Array = []   # hired dock crew & settled residents (P5+, Sprint 03 unique IDs)
+var fish_baskets := 0       # physical fish baskets bought/bartered from visiting reef fish seller (Sprint 03)
+var tavern_meals := 0       # cooked shift meals in Lantern Tavern kitchen (1 fish basket -> 4 meals)
+var shift_index := 0        # monotonically advancing 6-minute work shift counter (Sprint 03)
+var shift_next_clock := 510.0  # clock time of next shift rollover (Sprint 03)
+var served_shifts_streak := 0  # consecutive fully served shifts with meals & accessible beds (Sprint 03)
+var missed_shifts_streak := 0  # consecutive unserved shifts (2 pauses new moves without eviction)
+var fish_seller_stock := 2     # finite fish baskets remaining on current reef fish-seller visit
+var fish_seller_next_clock := 155.0  # next deterministic reef fish-seller arrival/restock clock
+var pending_commuter: Dictionary = {}  # {id, name, role, job, status} awaiting player consent
+var settled_households: Array = []     # named settled households (1:1 subset of residents)
+var chapters: Dictionary = {}          # persistent fact-based chapter states (e.g. dry_hook)
 var supply_routes: Array = [] # AI pilot supply runs (P8+)
 var carrier_upgrades: Array[String] = [] # Persisted CSS Sovereign Dawn refits (E2+)
 var sky_harbour_docked := false
@@ -69,7 +98,19 @@ func record() -> Dictionary:
 			"tier": tier,
 			"resources": resources.duplicate(),
 			"salvage_spent": salvage_spent.duplicate(),
+			"source_partial_spent": source_partial_spent.duplicate(),
+			"tide_rack_stock": tide_rack_stock.duplicate(),
+			"tide_next_clock": tide_next_clock,
+			"crane_states": crane_states.duplicate(true),
+			"person_memory": person_memory.duplicate(true),
+			"deposited_crates": deposited_crates.duplicate(),
 			"regional_loads": regional_loads.duplicate(),
+			"vehicle_cargo": vehicle_cargo.duplicate(true),
+			"hub_states": hub_states.duplicate(true),
+			"trade_receipts": trade_receipts.duplicate(true),
+			"receipts_compacted_gross": receipts_compacted_gross,
+			"completed_ops": completed_ops.duplicate(true),
+			"next_lot_id": next_lot_id,
 			"scrip": scrip,
 			"trade_income": trade_income,
 			"cable_spools": cable_spools,
@@ -83,6 +124,17 @@ func record() -> Dictionary:
 			"frontier_wrecks_looted": frontier_wrecks_looted.duplicate(),
 			"frontier_havens_cleared": frontier_havens_cleared.duplicate(),
 			"residents": residents.duplicate(true),
+			"fish_baskets": fish_baskets,
+			"tavern_meals": tavern_meals,
+			"shift_index": shift_index,
+			"shift_next_clock": shift_next_clock,
+			"served_shifts_streak": served_shifts_streak,
+			"missed_shifts_streak": missed_shifts_streak,
+			"fish_seller_stock": fish_seller_stock,
+			"fish_seller_next_clock": fish_seller_next_clock,
+			"pending_commuter": pending_commuter.duplicate(true),
+			"settled_households": settled_households.duplicate(true),
+			"chapters": chapters.duplicate(true),
 			"supply_routes": supply_routes.duplicate(true),
 			"carrier_upgrades": carrier_upgrades.duplicate(),
 			"sky_harbour_docked": sky_harbour_docked,
@@ -141,7 +193,12 @@ func restore(data: Variant) -> bool:
 				return false
 			if absf(float(sd["x"])) > WORLD_LIMIT or absf(float(sd["z"])) > WORLD_LIMIT:
 				return false
-			sk_val = {"x": float(sd["x"]), "z": float(sd["z"]), "yaw": wrapf(float(sd["yaw"]), -PI, PI)}
+			var sk_cargo := 0
+			if sd.has("cargo"):
+				if not _is_whole(sd["cargo"]) or int(sd["cargo"]) < 0 or int(sd["cargo"]) > 4:
+					return false
+				sk_cargo = int(sd["cargo"])
+			sk_val = {"x": float(sd["x"]), "z": float(sd["z"]), "yaw": wrapf(float(sd["yaw"]), -PI, PI), "cargo": sk_cargo}
 	var owned_val: Array[String] = ["albatross"]
 	if d.has("owned_craft"):
 		if not d["owned_craft"] is Array:
@@ -182,6 +239,70 @@ func restore(data: Variant) -> bool:
 		var count: Variant = spent[id]
 		if not id is String or id.is_empty() or not _is_whole(count) or int(count) < 0 or int(count) > FirstLightBay.SALVAGE_CHARGES:
 			return false
+	var partial_val: Dictionary = {}
+	if b.has("source_partial_spent"):
+		var raw_ps: Variant = b["source_partial_spent"]
+		if not raw_ps is Dictionary:
+			return false
+		for pid_k in (raw_ps as Dictionary):
+			var pv: Variant = (raw_ps as Dictionary)[pid_k]
+			if not pid_k is String or not str(pid_k) in VALID_PILE_IDS or not _is_whole(pv) or int(pv) < 0 or int(pv) > 8:
+				return false
+			if int(pv) > 0 and int((spent as Dictionary).get(str(pid_k), 0)) >= FirstLightBay.SALVAGE_CHARGES:
+				return false
+			partial_val[str(pid_k)] = int(pv)
+	var tide_stock_val: Array[String] = ["driftwood", "driftwood", "scrap"]
+	if b.has("tide_rack_stock"):
+		var raw_ts_arr: Variant = b["tide_rack_stock"]
+		if not raw_ts_arr is Array or (raw_ts_arr as Array).size() > FirstLightBay.TIDE_RACK_CAP:
+			return false
+		tide_stock_val.clear()
+		for item_t in (raw_ts_arr as Array):
+			if not item_t is String or not str(item_t) in ["driftwood", "scrap"]:
+				return false
+			tide_stock_val.append(str(item_t))
+	var tide_clk_val := float(d["clock"]) + FirstLightBay.TIDE_CYCLE_S
+	if b.has("tide_next_clock"):
+		if not _is_num(b["tide_next_clock"]) or float(b["tide_next_clock"]) < 0.0:
+			return false
+		tide_clk_val = float(b["tide_next_clock"])
+	var pmem_val: Dictionary = {}
+	if b.has("person_memory"):
+		var raw_pm: Variant = b["person_memory"]
+		if not raw_pm is Dictionary or (raw_pm as Dictionary).size() > 64:
+			return false
+		for pmk in (raw_pm as Dictionary):
+			if not pmk is String or str(pmk).is_empty() or str(pmk).length() > 64:
+				return false
+			var inner_v: Variant = (raw_pm as Dictionary)[pmk]
+			if not inner_v is Dictionary or (inner_v as Dictionary).size() > 16:
+				return false
+			var clean_pm: Dictionary = {}
+			for ik in (inner_v as Dictionary):
+				if not ik is String or str(ik).is_empty() or str(ik).length() > 48:
+					return false
+				var iv: Variant = (inner_v as Dictionary)[ik]
+				if typeof(iv) == TYPE_BOOL:
+					clean_pm[str(ik)] = bool(iv)
+				elif _is_whole(iv):
+					clean_pm[str(ik)] = int(iv)
+				elif _is_num(iv):
+					clean_pm[str(ik)] = float(iv)
+				elif iv is String and (iv as String).length() <= 160:
+					clean_pm[str(ik)] = str(iv)
+				else:
+					return false
+			pmem_val[str(pmk)] = clean_pm
+	var dc_val: Array[String] = []
+	if b.has("deposited_crates"):
+		var raw_dc: Variant = b["deposited_crates"]
+		if not raw_dc is Array or (raw_dc as Array).size() > 32:
+			return false
+		for dci in (raw_dc as Array):
+			if not dci is String or str(dci).is_empty() or str(dci).length() > 64:
+				return false
+			if not str(dci) in dc_val:
+				dc_val.append(str(dci))
 	var loads: Variant = b.get("regional_loads", {})
 	if not loads is Dictionary:
 		return false
@@ -190,6 +311,220 @@ func restore(data: Variant) -> bool:
 			return false
 		if NeighbourHubs._by_id(loads[vehicle]).is_empty() or (vehicle == "skiff" and sk_val.is_empty()):
 			return false
+	var next_lot_val := 1
+	if b.has("next_lot_id"):
+		if not _is_whole(b["next_lot_id"]) or int(b["next_lot_id"]) < 1 or int(b["next_lot_id"]) > 9999999:
+			return false
+		next_lot_val = int(b["next_lot_id"])
+	var vcargo_val: Dictionary = {}
+	if b.has("vehicle_cargo"):
+		var raw_vc: Variant = b["vehicle_cargo"]
+		if not raw_vc is Dictionary:
+			return false
+		var seen_lots: Dictionary = {}
+		for veh_k in (raw_vc as Dictionary):
+			if veh_k not in ["skiff", "craft"]:
+				return false
+			if veh_k == "skiff" and sk_val.is_empty():
+				return false
+			var entry: Variant = (raw_vc as Dictionary)[veh_k]
+			if not entry is Dictionary:
+				return false
+			var ed: Dictionary = entry
+			var raw_items: Variant = ed.get("items")
+			if not raw_items is Dictionary or (raw_items as Dictionary).is_empty():
+				return false
+			var clean_items: Dictionary = {}
+			var total_u := 0
+			for rk in (raw_items as Dictionary):
+				if not rk is String or not str(rk) in RESOURCES:
+					return false
+				var qv: Variant = (raw_items as Dictionary)[rk]
+				if not _is_whole(qv) or int(qv) <= 0 or int(qv) > 64:
+					return false
+				clean_items[str(rk)] = int(qv)
+				total_u += int(qv)
+			if total_u <= 0 or total_u > NeighbourHubs.VEHICLE_CARGO_CAP:
+				return false
+			var orig_s: Variant = ed.get("origin", "first_light")
+			if not orig_s is String or (str(orig_s) != "first_light" and NeighbourHubs._by_id(str(orig_s)).is_empty()):
+				return false
+			var inb_s: Variant = ed.get("inbound_hub", "")
+			if not inb_s is String or (not str(inb_s).is_empty() and NeighbourHubs._by_id(str(inb_s)).is_empty()):
+				return false
+			var lid_s: Variant = ed.get("lot_id", "")
+			if not lid_s is String or str(lid_s).is_empty():
+				return false
+			if seen_lots.has(str(lid_s)):
+				return false
+			seen_lots[str(lid_s)] = true
+			var mark_s: Variant = ed.get("mark", "")
+			if not mark_s is String:
+				return false
+			var clean_inb_items: Dictionary = {}
+			if ed.has("inbound_items"):
+				var raw_ii: Variant = ed["inbound_items"]
+				if not raw_ii is Dictionary:
+					return false
+				for ik in (raw_ii as Dictionary):
+					if not ik is String or not str(ik) in RESOURCES:
+						return false
+					var iq: Variant = (raw_ii as Dictionary)[ik]
+					if not _is_whole(iq) or int(iq) <= 0 or int(iq) > int(clean_items.get(str(ik), 0)):
+						return false
+					clean_inb_items[str(ik)] = int(iq)
+			elif not str(inb_s).is_empty():
+				clean_inb_items = clean_items.duplicate()
+			vcargo_val[str(veh_k)] = {
+				"lot_id": str(lid_s),
+				"origin": str(orig_s),
+				"inbound_hub": str(inb_s),
+				"inbound_items": clean_inb_items,
+				"mark": str(mark_s),
+				"items": clean_items,
+			}
+		# Symmetric mirror check between regional_loads and vehicle_cargo inbound_hub when both present.
+		for veh_l in (loads as Dictionary):
+			if not vcargo_val.has(veh_l) or str((vcargo_val[veh_l] as Dictionary).get("inbound_hub", "")) != str((loads as Dictionary)[veh_l]):
+				return false
+		if b.has("regional_loads"):
+			for veh_v in vcargo_val:
+				var vih := str((vcargo_val[veh_v] as Dictionary).get("inbound_hub", ""))
+				if not vih.is_empty() and str((loads as Dictionary).get(veh_v, "")) != vih:
+					return false
+	elif not (loads as Dictionary).is_empty():
+		# Legacy v1 migration: convert each origin locker into one physical manifest from frozen legacy table.
+		for veh_l in (loads as Dictionary):
+			var hid := str((loads as Dictionary)[veh_l])
+			var leg_items: Dictionary = NeighbourHubs.legacy_specialty_items(hid)
+			if leg_items.is_empty():
+				return false
+			vcargo_val[str(veh_l)] = {
+				"lot_id": "legacy_%d" % next_lot_val,
+				"origin": hid,
+				"inbound_hub": hid,
+				"inbound_items": leg_items.duplicate(),
+				"mark": "%s -> FL" % NeighbourHubs.hub_short_mark(hid),
+				"items": leg_items,
+			}
+			next_lot_val += 1
+	var hstates_val: Dictionary = {}
+	if b.has("hub_states"):
+		var raw_hs: Variant = b["hub_states"]
+		if not raw_hs is Dictionary:
+			return false
+		for hid_k in (raw_hs as Dictionary):
+			if not hid_k is String or NeighbourHubs._by_id(str(hid_k)).is_empty():
+				return false
+			var hrec: Variant = (raw_hs as Dictionary)[hid_k]
+			if not hrec is Dictionary:
+				return false
+			var hd: Dictionary = hrec
+			if hd.has("washer_repaired") and typeof(hd["washer_repaired"]) != TYPE_BOOL:
+				return false
+			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits"]:
+				if hd.has(int_f):
+					if not _is_whole(hd[int_f]) or int(hd[int_f]) < 0 or int(hd[int_f]) > 99999:
+						return false
+			if hd.has("last_review_clock") and (not _is_num(hd["last_review_clock"]) or float(hd["last_review_clock"]) < 0.0):
+				return false
+			var clean_lq: Dictionary = {}
+			if hd.has("locked_quote"):
+				var raw_lq: Variant = hd["locked_quote"]
+				if not raw_lq is Dictionary:
+					return false
+				if not (raw_lq as Dictionary).is_empty():
+					var lqd: Dictionary = raw_lq
+					if not lqd.get("op_id", "") is String or str(lqd.get("op_id", "")).is_empty():
+						return false
+					if not _is_whole(lqd.get("price")) or int(lqd["price"]) < 1 or int(lqd["price"]) > 9999:
+						return false
+					if not _is_num(lqd.get("expires_at")) or float(lqd["expires_at"]) < 0.0:
+						return false
+					if not _is_whole(lqd.get("qty", 1)) or int(lqd.get("qty", 1)) < 1 or int(lqd.get("qty", 1)) > 4:
+						return false
+					clean_lq = {
+						"op_id": str(lqd["op_id"]),
+						"price": int(lqd["price"]),
+						"expires_at": float(lqd["expires_at"]),
+						"qty": int(lqd.get("qty", 1)),
+					}
+			var expected_inb := int(clean_lq.get("qty", 0)) if not clean_lq.is_empty() else 0
+			if int(hd.get("inbound_committed", expected_inb)) != expected_inb:
+				return false
+			hstates_val[str(hid_k)] = {
+				"washer_repaired": bool(hd.get("washer_repaired", false)),
+				"timber_lots": int(hd.get("timber_lots", 1)),
+				"stock_pos": int(hd.get("stock_pos", 2)),
+				"inbound_committed": expected_inb,
+				"open_orders": int(hd.get("open_orders", 2)),
+				"budget": int(hd.get("budget", 160)),
+				"last_review_clock": float(hd.get("last_review_clock", 0.0)),
+				"deliveries": int(hd.get("deliveries", 0)),
+				"visits": int(hd.get("visits", 0)),
+				"locked_quote": clean_lq,
+			}
+	var receipts_val: Array = []
+	var rcpt_sum := 0
+	if b.has("trade_receipts"):
+		var raw_rc: Variant = b["trade_receipts"]
+		if not raw_rc is Array or (raw_rc as Array).size() > 512:
+			return false
+		var seen_rc: Dictionary = {}
+		for rr in (raw_rc as Array):
+			if not rr is Dictionary:
+				return false
+			var rrd: Dictionary = rr
+			var rop: Variant = rrd.get("op_id", "")
+			if not rop is String or str(rop).is_empty() or seen_rc.has(str(rop)):
+				return false
+			seen_rc[str(rop)] = true
+			var rhid: Variant = rrd.get("hub_id", "")
+			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
+				return false
+			var rbuy: Variant = rrd.get("buyer", "")
+			if not rbuy is String or str(rbuy).is_empty():
+				return false
+			if not _is_whole(rrd.get("gross")) or int(rrd["gross"]) <= 0 or not _is_num(rrd.get("clock")) or float(rrd["clock"]) < 0.0:
+				return false
+			var ritems: Variant = rrd.get("items", {})
+			if not ritems is Dictionary or (ritems as Dictionary).is_empty():
+				return false
+			var clean_ri: Dictionary = {}
+			for rk in (ritems as Dictionary):
+				if not rk is String or not str(rk) in RESOURCES or not _is_whole((ritems as Dictionary)[rk]) or int((ritems as Dictionary)[rk]) <= 0:
+					return false
+				clean_ri[str(rk)] = int((ritems as Dictionary)[rk])
+			rcpt_sum += int(rrd["gross"])
+			receipts_val.append({
+				"op_id": str(rop),
+				"hub_id": str(rhid),
+				"buyer": str(rbuy),
+				"items": clean_ri,
+				"gross": int(rrd["gross"]),
+				"clock": float(rrd["clock"]),
+			})
+	var comp_gross_val := 0
+	if b.has("receipts_compacted_gross"):
+		if not _is_whole(b["receipts_compacted_gross"]) or int(b["receipts_compacted_gross"]) < 0 or int(b["receipts_compacted_gross"]) > 99999999:
+			return false
+		comp_gross_val = int(b["receipts_compacted_gross"])
+	elif not b.has("trade_receipts") and int(b.get("trade_income", 0)) > 0:
+		comp_gross_val = int(b["trade_income"])
+	if _is_whole(b.get("trade_income")) and comp_gross_val + rcpt_sum > int(b["trade_income"]):
+		return false
+	var cops_val: Dictionary = {}
+	if b.has("completed_ops"):
+		var raw_co: Variant = b["completed_ops"]
+		if not raw_co is Dictionary or (raw_co as Dictionary).size() > 512:
+			return false
+		for ok_k in (raw_co as Dictionary):
+			if not ok_k is String or str(ok_k).is_empty():
+				return false
+			var ov: Variant = (raw_co as Dictionary)[ok_k]
+			if not ov is Dictionary or typeof((ov as Dictionary).get("ok")) != TYPE_BOOL:
+				return false
+			cops_val[str(ok_k)] = (ov as Dictionary).duplicate(true)
 	if not _is_whole(b.get("scrip")) or not _is_whole(b.get("trade_income")):
 		return false
 	if int(b["scrip"]) < 0 or int(b["trade_income"]) < 0 or int(b["scrip"]) > int(b["trade_income"]):
@@ -201,24 +536,115 @@ func restore(data: Variant) -> bool:
 		sp_val = int(b["cable_spools"])
 	if not b.get("pieces") is Array:
 		return false
+	var pieces_val: Array = []
+	var seen_pids: Dictionary = {}
+	var complete_crane_eids: Dictionary = {}
 	for raw_p in b["pieces"]:
 		if not raw_p is Dictionary:
 			return false
 		var pd: Dictionary = raw_p
-		if not pd.get("id") is String or not pd.get("kit_id") is String:
+		var pid_v: Variant = pd.get("id")
+		var kid_v: Variant = pd.get("kit_id")
+		if not pid_v is String or str(pid_v).is_empty() or seen_pids.has(str(pid_v)):
+			return false
+		if not kid_v is String or str(kid_v).is_empty():
+			return false
+		var kp_res := KitCatalog.get_piece(str(kid_v))
+		if kp_res == null:
 			return false
 		var ppos: Variant = _vec3(pd.get("pos"))
 		if ppos == null or not _is_num(pd.get("yaw", 0.0)):
 			return false
+		var hp_v: Variant = pd.get("hp", kp_res.max_hp)
+		if not _is_whole(hp_v) or int(hp_v) < 0 or int(hp_v) > kp_res.max_hp * 2:
+			return false
+		var st_s := "complete"
+		if pd.has("state"):
+			if not pd["state"] is String or not str(pd["state"]) in ["complete", "staged"]:
+				return false
+			st_s = str(pd["state"])
+		var deliv_clean: Dictionary = {}
+		if pd.has("delivered"):
+			if not pd["delivered"] is Dictionary:
+				return false
+			for dk in (pd["delivered"] as Dictionary):
+				var dq: Variant = (pd["delivered"] as Dictionary)[dk]
+				if not dk is String or not kp_res.cost.has(str(dk)) or not _is_whole(dq):
+					return false
+				var req_c := int(kp_res.cost[str(dk)])
+				if int(dq) < 0 or int(dq) > req_c:
+					return false
+				if int(dq) > 0:
+					deliv_clean[str(dk)] = int(dq)
+		var aprog := 1.0 if st_s == "complete" else 0.0
+		if pd.has("assembly_progress"):
+			if not _is_num(pd["assembly_progress"]) or float(pd["assembly_progress"]) < 0.0 or float(pd["assembly_progress"]) > 1.0:
+				return false
+			aprog = float(pd["assembly_progress"])
+			if st_s == "staged" and aprog > 0.0:
+				for ck in kp_res.cost:
+					if int(deliv_clean.get(str(ck), 0)) < int(kp_res.cost[ck]):
+						return false
+		seen_pids[str(pid_v)] = true
+		if st_s == "complete" and str(kid_v) == "crane_davit":
+			complete_crane_eids["piece:" + str(pid_v)] = true
+		var p_out := {
+			"id": str(pid_v),
+			"kit_id": str(kid_v),
+			"pos": [(ppos as Vector3).x, (ppos as Vector3).y, (ppos as Vector3).z],
+			"yaw": float(pd.get("yaw", 0.0)),
+			"hp": int(hp_v),
+		}
+		if st_s == "staged":
+			p_out["state"] = "staged"
+			p_out["delivered"] = deliv_clean
+			p_out["assembly_progress"] = aprog
+		pieces_val.append(p_out)
+	var crane_val: Dictionary = {}
+	if b.has("crane_states"):
+		var raw_cs: Variant = b["crane_states"]
+		if not raw_cs is Dictionary or (raw_cs as Dictionary).size() > 64:
+			return false
+		for ceid in (raw_cs as Dictionary):
+			if not ceid is String or not complete_crane_eids.has(str(ceid)):
+				return false
+			var crecv: Variant = (raw_cs as Dictionary)[ceid]
+			if not crecv is Dictionary:
+				return false
+			var crd: Dictionary = crecv
+			var sload: Variant = crd.get("suspended_load", "")
+			if not sload is String or (not str(sload).is_empty() and not str(sload) in RESOURCES):
+				return false
+			var c_ang: Variant = crd.get("angle", 0.0)
+			var c_prog: Variant = crd.get("swing_progress", 0.0)
+			var c_tgt: Variant = crd.get("target_eid", "")
+			if not _is_num(c_ang) or absf(float(c_ang)) > 100.0 or not _is_num(c_prog):
+				return false
+			if float(c_prog) < 0.0 or float(c_prog) > 1.0:
+				return false
+			if not c_tgt is String:
+				return false
+			var ct_s := str(c_tgt)
+			if not ct_s.is_empty() and not (ct_s.begins_with("piece:") or ct_s.begins_with("site:") or ct_s.begins_with("node:") or ct_s.begins_with("outpost:")):
+				return false
+			crane_val[str(ceid)] = {
+				"angle": float(c_ang),
+				"suspended_load": str(sload),
+				"target_eid": ct_s,
+				"swing_progress": float(c_prog),
+			}
 	var rl_val := []
 	if b.has("rig_links"):
 		if not b["rig_links"] is Array:
 			return false
+		var seen_lids: Dictionary = {}
 		for raw_l in b["rig_links"]:
 			if not raw_l is Dictionary:
 				return false
 			var ld: Dictionary = raw_l
-			if not ld.get("id") is String or not ld.get("from_id") is String or not ld.get("to_id") is String:
+			if not ld.get("id") is String or str(ld["id"]).is_empty() or seen_lids.has(str(ld["id"])):
+				return false
+			if not ld.get("from_id") is String or not ld.get("to_id") is String:
 				return false
 			if str(ld["from_id"]).is_empty() or str(ld["to_id"]).is_empty() or str(ld["from_id"]) == str(ld["to_id"]):
 				return false
@@ -226,11 +652,14 @@ func restore(data: Variant) -> bool:
 			var progress: Variant = ld.get("progress", 0.0)
 			if not cargo is String or (cargo != "" and not cargo in RESOURCES) or not _is_num(progress):
 				return false
+			if float(progress) < 0.0 or float(progress) > 1.0:
+				return false
+			seen_lids[str(ld["id"])] = true
 			rl_val.append({
 				"id": str(ld["id"]),
 				"from_id": str(ld["from_id"]),
 				"to_id": str(ld["to_id"]),
-				"progress": clampf(float(progress), 0.0, 1.0),
+				"progress": float(progress),
 				"carrying": cargo,
 			})
 	var nb_val: Dictionary = {}
@@ -242,7 +671,8 @@ func restore(data: Variant) -> bool:
 			if not eid_k is String or str(eid_k).is_empty():
 				return false
 			var arr_v: Variant = raw_nb[eid_k]
-			if not arr_v is Array or (arr_v as Array).size() > 16:
+			var max_buf := 4 if str(eid_k).begins_with("site:") else 6
+			if not arr_v is Array or (arr_v as Array).size() > max_buf:
 				return false
 			var clean_arr: Array[String] = []
 			for it in arr_v:
@@ -328,11 +758,14 @@ func restore(data: Variant) -> bool:
 	if b.has("residents"):
 		if not b["residents"] is Array:
 			return false
+		var seen_rids: Dictionary = {}
 		for raw_res in b["residents"]:
 			if not raw_res is Dictionary:
 				return false
 			var rd: Dictionary = raw_res
-			if not rd.get("id") is String or not rd.get("name") is String or not rd.get("role") is String:
+			if not rd.get("id") is String or str(rd["id"]).is_empty() or seen_rids.has(str(rd["id"])):
+				return false
+			if not rd.get("name") is String or str(rd["name"]).is_empty() or not rd.get("role") is String:
 				return false
 			var job_s := ""
 			if rd.has("job"):
@@ -349,7 +782,191 @@ func restore(data: Variant) -> bool:
 					job_s = "salvage"
 				else:
 					job_s = "rigging"
-			res_val.append({"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"]), "job": job_s})
+			var carry_s := ""
+			if rd.has("carry_res"):
+				if not rd["carry_res"] is String or (not str(rd["carry_res"]).is_empty() and not str(rd["carry_res"]) in RESOURCES):
+					return false
+				carry_s = str(rd["carry_res"])
+			seen_rids[str(rd["id"])] = true
+			var r_out := {"id": str(rd["id"]), "name": str(rd["name"]), "role": str(rd["role"]), "job": job_s}
+			if not carry_s.is_empty():
+				r_out["carry_res"] = carry_s
+			if rd.has("settled"):
+				if typeof(rd["settled"]) != TYPE_BOOL:
+					return false
+				if bool(rd["settled"]):
+					r_out["settled"] = true
+			var is_short_r := false
+			if rd.has("short_shift"):
+				if typeof(rd["short_shift"]) != TYPE_BOOL:
+					return false
+				is_short_r = bool(rd["short_shift"])
+				r_out["short_shift"] = is_short_r
+			if rd.has("shift_cause"):
+				if not rd["shift_cause"] is String or str(rd["shift_cause"]).length() > 120:
+					return false
+				var sc_s := str(rd["shift_cause"])
+				if not is_short_r and not sc_s.is_empty() and sc_s != "Self-provisioned (first hand)":
+					return false
+				if not sc_s.is_empty():
+					r_out["shift_cause"] = sc_s
+			res_val.append(r_out)
+	var fb_val := 0
+	if b.has("fish_baskets"):
+		if not _is_whole(b["fish_baskets"]) or int(b["fish_baskets"]) < 0 or int(b["fish_baskets"]) > 64:
+			return false
+		fb_val = int(b["fish_baskets"])
+	var tm_val := 0
+	if b.has("tavern_meals"):
+		if not _is_whole(b["tavern_meals"]) or int(b["tavern_meals"]) < 0 or int(b["tavern_meals"]) > 32:
+			return false
+		tm_val = int(b["tavern_meals"])
+	var sh_idx_val := 0
+	if b.has("shift_index"):
+		if not _is_whole(b["shift_index"]) or int(b["shift_index"]) < 0 or int(b["shift_index"]) > 99999:
+			return false
+		sh_idx_val = int(b["shift_index"])
+	var clk_f := float(d["clock"])
+	var sh_next_val := clk_f + SHIFT_SECONDS
+	if b.has("shift_next_clock"):
+		if not _is_num(b["shift_next_clock"]) or float(b["shift_next_clock"]) < 0.0:
+			return false
+		sh_next_val = float(b["shift_next_clock"])
+		if sh_next_val < clk_f - SHIFT_SECONDS * 2.0 or sh_next_val > clk_f + SHIFT_SECONDS * 2.0:
+			return false
+	var srv_str_val := 0
+	if b.has("served_shifts_streak"):
+		if not _is_whole(b["served_shifts_streak"]) or int(b["served_shifts_streak"]) < 0 or int(b["served_shifts_streak"]) > 9999:
+			return false
+		srv_str_val = int(b["served_shifts_streak"])
+	var mis_str_val := 0
+	if b.has("missed_shifts_streak"):
+		if not _is_whole(b["missed_shifts_streak"]) or int(b["missed_shifts_streak"]) < 0 or int(b["missed_shifts_streak"]) > 9999:
+			return false
+		mis_str_val = int(b["missed_shifts_streak"])
+	if (srv_str_val > 0 and mis_str_val > 0) or srv_str_val > sh_idx_val or mis_str_val > sh_idx_val:
+		return false
+	var fss_val := 2
+	if b.has("fish_seller_stock"):
+		if not _is_whole(b["fish_seller_stock"]) or int(b["fish_seller_stock"]) < 0 or int(b["fish_seller_stock"]) > 4:
+			return false
+		fss_val = int(b["fish_seller_stock"])
+	var fsn_val := clk_f + 5.0
+	if b.has("fish_seller_next_clock"):
+		if not _is_num(b["fish_seller_next_clock"]) or float(b["fish_seller_next_clock"]) < 0.0:
+			return false
+		fsn_val = float(b["fish_seller_next_clock"])
+		if fsn_val > clk_f + 600.0:
+			return false
+	var shh_val: Array = []
+	var seen_hh: Dictionary = {}
+	var res_id_set: Dictionary = {}
+	var settled_res_set: Dictionary = {}
+	for r_chk in res_val:
+		var rcd: Dictionary = r_chk
+		var rcid := str(rcd["id"])
+		res_id_set[rcid] = true
+		if bool(rcd.get("settled", false)):
+			settled_res_set[rcid] = true
+	if b.has("settled_households"):
+		if not b["settled_households"] is Array or (b["settled_households"] as Array).size() > 16:
+			return false
+		for raw_hh in (b["settled_households"] as Array):
+			if not raw_hh is Dictionary:
+				return false
+			var hhd: Dictionary = raw_hh
+			var hhid: Variant = hhd.get("id", "")
+			if not hhid is String or str(hhid).is_empty() or seen_hh.has(str(hhid)):
+				return false
+			if not settled_res_set.has(str(hhid)):
+				return false
+			if not hhd.get("name", "") is String or str(hhd.get("name", "")).is_empty():
+				return false
+			if not hhd.get("role", "") is String or not str(hhd.get("job", "")) in CREW_JOBS:
+				return false
+			if not _is_whole(hhd.get("settled_shift", 0)) or int(hhd.get("settled_shift", 0)) < 0 or int(hhd.get("settled_shift", 0)) > sh_idx_val:
+				return false
+			if not _is_whole(hhd.get("basket_due_shift", 0)) or int(hhd.get("basket_due_shift", 0)) < int(hhd.get("settled_shift", 0)):
+				return false
+			var bid_v: Variant = hhd.get("building_id", "")
+			if not bid_v is String or str(bid_v).length() > 64:
+				return false
+			seen_hh[str(hhid)] = true
+			shh_val.append({
+				"id": str(hhid),
+				"name": str(hhd["name"]),
+				"role": str(hhd["role"]),
+				"job": str(hhd["job"]),
+				"settled_shift": int(hhd.get("settled_shift", 0)),
+				"basket_due_shift": int(hhd.get("basket_due_shift", 0)),
+				"building_id": str(bid_v),
+			})
+	if seen_hh.size() != settled_res_set.size():
+		return false
+	var max_fss := mini(4, 2 + mini(2, shh_val.size()))
+	if fss_val > max_fss:
+		return false
+	var pcom_val: Dictionary = {}
+	if b.has("pending_commuter"):
+		var raw_pc: Variant = b["pending_commuter"]
+		if not raw_pc is Dictionary:
+			return false
+		var pcd: Dictionary = raw_pc
+		if not pcd.is_empty():
+			var pcid: Variant = pcd.get("id", "")
+			if not pcid is String or str(pcid).is_empty() or res_id_set.has(str(pcid)) or seen_hh.has(str(pcid)):
+				return false
+			if not pcd.get("name", "") is String or str(pcd.get("name", "")).is_empty():
+				return false
+			if not pcd.get("role", "") is String or not str(pcd.get("job", "")) in CREW_JOBS:
+				return false
+			var pcst: Variant = pcd.get("status", "offered")
+			if not pcst is String or not str(pcst) in COMMUTER_STATUSES:
+				return false
+			if str(pcst) == "offered" and mis_str_val >= 2:
+				return false
+			pcom_val = {
+				"id": str(pcid),
+				"name": str(pcd["name"]),
+				"role": str(pcd["role"]),
+				"job": str(pcd["job"]),
+				"status": str(pcst),
+			}
+	var chap_val: Dictionary = {}
+	if b.has("chapters"):
+		var raw_ch: Variant = b["chapters"]
+		if not raw_ch is Dictionary or (raw_ch as Dictionary).size() > 16:
+			return false
+		for ch_k in (raw_ch as Dictionary):
+			if not ch_k is String or str(ch_k).is_empty() or str(ch_k).length() > 48:
+				return false
+			var ch_v: Variant = (raw_ch as Dictionary)[ch_k]
+			if not ch_v is Dictionary:
+				return false
+			var chd: Dictionary = ch_v
+			if str(ch_k) == "dry_hook":
+				var dhs: Variant = chd.get("state", "unseen")
+				var dhm: Variant = chd.get("method", "")
+				var dhc: Variant = chd.get("commissioned_clock", 0.0)
+				if not dhs is String or not str(dhs) in DRY_HOOK_STATES:
+					return false
+				if not dhm is String or not str(dhm) in DRY_HOOK_METHODS:
+					return false
+				if not _is_num(dhc) or float(dhc) < 0.0:
+					return false
+				if str(dhs) == "complete":
+					if str(dhm).is_empty() or float(dhc) > clk_f + 0.1:
+						return false
+				else:
+					if not str(dhm).is_empty() or float(dhc) > 0.0:
+						return false
+				chap_val["dry_hook"] = {
+					"state": str(dhs),
+					"method": str(dhm),
+					"commissioned_clock": float(dhc),
+				}
+			else:
+				return false
 	var sr_val: Array = []
 	if b.has("supply_routes"):
 		if not b["supply_routes"] is Array:
@@ -396,11 +1013,24 @@ func restore(data: Variant) -> bool:
 	for r in RESOURCES:
 		resources[r] = int((res as Dictionary)[r])
 	salvage_spent = (spent as Dictionary).duplicate()
+	source_partial_spent = partial_val
+	tide_rack_stock = tide_stock_val
+	tide_next_clock = tide_clk_val
+	crane_states = crane_val
+	person_memory = pmem_val
+	deposited_crates = dc_val
 	regional_loads = (loads as Dictionary).duplicate()
+	vehicle_cargo = vcargo_val
+	hub_states = hstates_val
+	trade_receipts = receipts_val
+	receipts_compacted_gross = comp_gross_val
+	completed_ops = cops_val
+	next_lot_id = next_lot_val
+	sync_regional_mirror()
 	scrip = int(b["scrip"])
 	trade_income = int(b["trade_income"])
 	cable_spools = sp_val
-	pieces = (b["pieces"] as Array).duplicate(true)
+	pieces = pieces_val
 	rig_links = rl_val
 	node_buffers = nb_val
 	terrain_stamps = stamps_val
@@ -410,11 +1040,88 @@ func restore(data: Variant) -> bool:
 	frontier_wrecks_looted = fw_val
 	frontier_havens_cleared = fh_val
 	residents = res_val
+	fish_baskets = fb_val
+	tavern_meals = tm_val
+	shift_index = sh_idx_val
+	shift_next_clock = sh_next_val
+	served_shifts_streak = srv_str_val
+	missed_shifts_streak = mis_str_val
+	fish_seller_stock = fss_val
+	fish_seller_next_clock = fsn_val
+	pending_commuter = pcom_val
+	settled_households = shh_val
+	chapters = chap_val
 	supply_routes = sr_val
 	carrier_upgrades = cu_val
 	sky_harbour_docked = bool(b.get("sky_harbour_docked", false))
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
+
+func has_vehicle_cargo(vehicle: String) -> bool:
+	if not vehicle_cargo.has(vehicle):
+		return false
+	var items: Variant = (vehicle_cargo[vehicle] as Dictionary).get("items", {})
+	return items is Dictionary and not (items as Dictionary).is_empty()
+
+func vehicle_items(vehicle: String) -> Dictionary:
+	if not vehicle_cargo.has(vehicle):
+		return {}
+	return ((vehicle_cargo[vehicle] as Dictionary).get("items", {}) as Dictionary).duplicate()
+
+func vehicle_inbound_hub(vehicle: String) -> String:
+	if vehicle_cargo.has(vehicle):
+		var ih := str((vehicle_cargo[vehicle] as Dictionary).get("inbound_hub", ""))
+		if not ih.is_empty():
+			return ih
+	return str(regional_loads.get(vehicle, ""))
+
+func sync_regional_mirror() -> void:
+	regional_loads.clear()
+	for veh in ["skiff", "craft"]:
+		if vehicle_cargo.has(veh):
+			var items: Dictionary = (vehicle_cargo[veh] as Dictionary).get("items", {})
+			if items.is_empty():
+				vehicle_cargo.erase(veh)
+				continue
+			var ih := str((vehicle_cargo[veh] as Dictionary).get("inbound_hub", ""))
+			if not ih.is_empty():
+				regional_loads[veh] = ih
+
+func alloc_lot_id() -> String:
+	var lid := "lot_%d" % next_lot_id
+	next_lot_id += 1
+	return lid
+
+func record_receipt(hub_id: String, buyer: String, items: Dictionary, gross: int, at_clock: float, op_id := "") -> String:
+	var rid := op_id if not op_id.is_empty() else "rcpt_%s_%d" % [hub_id, next_lot_id]
+	if op_id.is_empty():
+		next_lot_id += 1
+	trade_receipts.append({
+		"op_id": rid,
+		"hub_id": hub_id,
+		"buyer": buyer,
+		"items": items.duplicate(),
+		"gross": gross,
+		"clock": maxf(0.0, at_clock),
+	})
+	while trade_receipts.size() > 256:
+		var dropped: Dictionary = trade_receipts.pop_front()
+		receipts_compacted_gross += int(dropped.get("gross", 0))
+	return rid
+
+func total_receipts_gross() -> int:
+	var total := receipts_compacted_gross
+	for r in trade_receipts:
+		total += int((r as Dictionary).get("gross", 0))
+	return total
+
+func record_completed_op(op_id: String, res: Dictionary) -> void:
+	if op_id.is_empty():
+		return
+	completed_ops[op_id] = res.duplicate(true)
+	while completed_ops.size() > 256:
+		var ks := completed_ops.keys()
+		completed_ops.erase(ks[0])
 
 ## Loads `path`. Returns "missing", "ok" or "rejected" (a rejected file must not be overwritten).
 func load_file(path := DEFAULT_PATH) -> String:

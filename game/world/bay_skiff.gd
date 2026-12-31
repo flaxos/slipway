@@ -6,6 +6,7 @@ extends Node3D
 const LivingWorld = preload("res://game/living_world.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
 const Palette = preload("res://game/palette.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 
 const MAX_SPEED := 9.2
 const SURGE_SPEED := 12.2
@@ -27,6 +28,10 @@ var has_regional_cargo := false
 var seat_anchor: Node3D
 var _hull_root: Node3D
 var _cargo_crate_vis: Node3D
+var _parcel_box_vis: Node3D
+var _parcel_rope_vis: Node3D
+var _parcel_timber_vis: Node3D
+var _parcel_tag_lbl: Label3D
 var _prop: Node3D
 var _tiller: Node3D
 var _lantern_light: OmniLight3D
@@ -206,13 +211,61 @@ func _build_visual() -> void:
 	seat_anchor.position = Vector3(0.0, 0.36, 1.28)
 	_hull_root.add_child(seat_anchor)
 
-	# Forward-thwart brass wreck salvage crate (shown when hauling salvage in Harbour Skiff)
+	# Forward-thwart physical cargo parcel deck (Sprint 01: look over the side and see what you're risking!)
 	_cargo_crate_vis = Node3D.new()
-	_cargo_crate_vis.position = Vector3(0.0, 0.42, -0.55)
+	_cargo_crate_vis.position = Vector3(0.0, 0.38, -0.58)
 	_cargo_crate_vis.visible = false
 	_hull_root.add_child(_cargo_crate_vis)
-	_box(_cargo_crate_vis, Vector3(0.74, 0.56, 0.74), Vector3(0, 0.28, 0), hull_wood)
-	_box(_cargo_crate_vis, Vector3(0.80, 0.08, 0.80), Vector3(0, 0.54, 0), brass)
+	# Sealed export / fittings crate (Blender hero GLB with brass straps & vermilion stencil seal)
+	_parcel_box_vis = Node3D.new()
+	_parcel_box_vis.name = "SkiffParcelCrate"
+	_cargo_crate_vis.add_child(_parcel_box_vis)
+	var parcel_glb := KitVisuals.build_hero_prop("sealed_parcel_crate")
+	if parcel_glb != null:
+		parcel_glb.scale = Vector3.ONE * 0.92
+		_parcel_box_vis.add_child(parcel_glb)
+	else:
+		_box(_parcel_box_vis, Vector3(0.74, 0.56, 0.74), Vector3(0, 0.28, 0), hull_wood)
+		_box(_parcel_box_vis, Vector3(0.80, 0.08, 0.80), Vector3(0, 0.54, 0), brass)
+	# Coiled hemp barter rope bundle beside the crate
+	_parcel_rope_vis = Node3D.new()
+	_parcel_rope_vis.name = "SkiffRopeBundle"
+	_parcel_rope_vis.position = Vector3(0.46, 0.14, 0.22)
+	_parcel_rope_vis.visible = false
+	_cargo_crate_vis.add_child(_parcel_rope_vis)
+	for ri in 2:
+		var rcoil := MeshInstance3D.new()
+		var rtor := TorusMesh.new()
+		rtor.inner_radius = 0.10
+		rtor.outer_radius = 0.24
+		rtor.rings = 12
+		rtor.ring_segments = 6
+		rcoil.mesh = rtor
+		rcoil.material_override = rope
+		rcoil.position = Vector3(0.0, float(ri) * 0.14, 0.0)
+		_parcel_rope_vis.add_child(rcoil)
+	# Washed driftwood log bundle with vermilion/cream yard bands (visible when hauling Jack's timber!)
+	_parcel_timber_vis = Node3D.new()
+	_parcel_timber_vis.name = "SkiffTimberBundle"
+	_parcel_timber_vis.position = Vector3(-0.08, 0.18, 0.0)
+	_parcel_timber_vis.visible = false
+	_cargo_crate_vis.add_child(_parcel_timber_vis)
+	var vermilion := _std(Color("#c44a32"), 0.70)
+	for li in 4:
+		var lx := -0.18 + float(li % 2) * 0.36
+		var ly := 0.08 + float(li / 2) * 0.24
+		_cyl(_parcel_timber_vis, 0.13, 0.14, 1.48, Vector3(lx, ly, 0.0), hull_wood if li % 2 == 0 else trim_wood, 8, Vector3(PI * 0.5, 0.0, 0.0))
+	_box(_parcel_timber_vis, Vector3(0.76, 0.48, 0.09), Vector3(0.0, 0.20, -0.36), vermilion)
+	_box(_parcel_timber_vis, Vector3(0.76, 0.48, 0.09), Vector3(0.0, 0.20, 0.36), vermilion)
+	# Stencilled parcel tag readable right over the gunwale
+	_parcel_tag_lbl = Label3D.new()
+	_parcel_tag_lbl.text = ""
+	_parcel_tag_lbl.font_size = 32
+	_parcel_tag_lbl.pixel_size = 0.0065
+	_parcel_tag_lbl.modulate = Color("#ffe7b0")
+	_parcel_tag_lbl.position = Vector3(0.0, 0.92, 0.0)
+	_parcel_tag_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_cargo_crate_vis.add_child(_parcel_tag_lbl)
 
 	# Crisp translucent foam V-wake trailing behind stern when motoring
 	var wake_mat := _std(Color("#e8f5f0"), 0.9)
@@ -290,6 +343,35 @@ func sync_visual(clock: float, dt: float, dusk_mix := 0.4) -> void:
 			oar.rotation = Vector3(0.0, 0.0, s * 0.08)
 	if _cargo_crate_vis != null:
 		_cargo_crate_vis.visible = cargo_count > 0 or has_regional_cargo
+
+func sync_parcel_manifest(items: Dictionary, mark: String) -> void:
+	has_regional_cargo = not items.is_empty()
+	if _cargo_crate_vis == null:
+		return
+	var has_timber := int(items.get("driftwood", 0)) > 0 or int(items.get("planks", 0)) > 0
+	var has_rope := int(items.get("rope", 0)) > 0
+	var has_crate := cargo_count > 0 or int(items.get("fittings", 0)) > 0 or int(items.get("scrap", 0)) > 0 or int(items.get("brass", 0)) > 0 or int(items.get("caldera_silk", 0)) > 0 or int(items.get("volcanic_ore", 0)) > 0 or (items.is_empty() and has_regional_cargo)
+	if _parcel_box_vis != null:
+		_parcel_box_vis.visible = has_crate or (not has_timber and not has_rope and has_regional_cargo)
+		_parcel_box_vis.position = Vector3(-0.18, 0.0, 0.0) if (has_rope and has_crate) else Vector3.ZERO
+	if _parcel_rope_vis != null:
+		_parcel_rope_vis.visible = has_rope
+	if _parcel_timber_vis != null:
+		_parcel_timber_vis.visible = has_timber
+		_parcel_timber_vis.position = Vector3(-0.08, 0.46 if has_crate else 0.14, 0.0)
+	if _parcel_tag_lbl != null:
+		if items.is_empty():
+			_parcel_tag_lbl.text = "WRECK SALVAGE x%d" % cargo_count if cargo_count > 0 else ""
+		else:
+			var parts: Array[String] = []
+			for k in ["fittings", "rope", "driftwood", "planks", "caldera_silk", "volcanic_ore", "brass", "scrap"]:
+				var q := int(items.get(k, 0))
+				if q > 0:
+					var nm := "Fitting" if (q == 1 and k == "fittings") else ("Plank" if (q == 1 and k == "planks") else str(k).replace("_", " ").capitalize())
+					parts.append("%d %s" % [q, nm])
+			var hdr := "[%s]\n" % mark if not mark.is_empty() else ""
+			_parcel_tag_lbl.text = "%s%s" % [hdr, " + ".join(parts)]
+	_cargo_crate_vis.visible = cargo_count > 0 or has_regional_cargo
 
 func snapshot() -> Dictionary:
 	return {"x": pos.x, "z": pos.z, "yaw": yaw, "cargo": cargo_count}

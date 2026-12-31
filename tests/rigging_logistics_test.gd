@@ -95,12 +95,12 @@ func run() -> void:
 	for _i in 4:
 		tap(KEY_F)
 	steer_walk(FirstLightBay.CENTER + Vector3(13.5, FirstLightBay.BEACH_Y, 73.5), 320, true, 1.2)
-	for _i in 4:
-		tap(KEY_F)
+	for _i in 2:
+		tap(KEY_F)  # Leave 2 finite charges in bay_sc_east so the cableway has genuine scrap left to haul!
 	steer_walk(FirstLightBay.CENTER + Vector3(-25.5, FirstLightBay.BEACH_Y, 77.5), 420, true, 1.5)
-	for _i in 4:
-		tap(KEY_F)
-	check(int(scene.save.resources["driftwood"]) >= 16 and int(scene.save.resources["scrap"]) >= 14 and int(scene.save.resources["brass"]) >= 2, "Harvested beach driftwood, scrap & brass salvage")
+	for _i in 3:
+		tap(KEY_F)  # Leave 1 finite charge in bay_dw_west so the west driftwood cableway has real timber to haul!
+	check(int(scene.save.resources["driftwood"]) >= 16 and int(scene.save.resources["scrap"]) >= 8 and int(scene.save.resources["brass"]) >= 2, "Harvested beach driftwood, scrap & brass salvage (leaving finite stock for cableways)")
 
 	# 2. Build Workbench Shed, Rigging Pylon, Wharf Crane, and crafted Timber Cliff Hoist (P4 #13)
 	steer_walk(FirstLightBay.CENTER + Vector3(-10.0, FirstLightBay.BEACH_Y, 59.5), 360, true, 0.8)

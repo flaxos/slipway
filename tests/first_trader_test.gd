@@ -392,6 +392,16 @@ func _continue_trade_journey(scene) -> void:
 	if scene.mode != "boat":
 		scene.free()
 		return
+	var fittings_pre_load: int = scene.save.resources["fittings"]
+	var rope_pre_load: int = scene.save.resources["rope"]
+	_key(scene, KEY_L)
+	_check(scene.cargo_load_open and scene.cargo_load_vehicle == "skiff", "L opened First Light Pier Loading Manifest for the moored skiff")
+	_key(scene, KEY_9)  # Seal Mixed Parcel: 1 Fitting + 1 Rope aboard Harbour Skiff
+	_key(scene, KEY_ESCAPE)
+	_check(scene.save.resources["fittings"] == fittings_pre_load - 1 and scene.save.resources["rope"] == rope_pre_load - 1
+		and scene.save.vehicle_items("skiff") == {"fittings": 1, "rope": 1}
+		and scene.skiff._cargo_crate_vis.is_visible_in_tree(),
+		"Loading mixed parcel (1 Fitting + 1 Rope) physically removed both from home stock onto the visible skiff deck")
 	_check("W/S Motor" in scene.cockpit_hud.control_hint.text and "N Port" in scene.cockpit_hud.control_hint.text,
 		"Skiff footer shows motor and navigation controls")
 	_key(scene, KEY_N)
@@ -407,17 +417,20 @@ func _continue_trade_journey(scene) -> void:
 		scene.free()
 		return
 	var timber: int = scene.save.resources["driftwood"]
-	var rope: int = scene.save.resources["rope"]
+	var rope_home_at_jacks: int = scene.save.resources["rope"]
 	_key(scene, KEY_1)
-	_check(scene.save.regional_loads == {"skiff": "jacks"} and scene.save.resources["rope"] == rope - 1
-		and scene.save.resources["driftwood"] == timber, "One rope pays for four timber in the skiff locker, outside the bay stockpile")
+	_check(scene.save.regional_loads == {"skiff": "jacks"} and scene.save.resources["rope"] == rope_home_at_jacks
+		and scene.save.vehicle_items("skiff") == {"fittings": 1, "driftwood": 4}
+		and scene.save.resources["driftwood"] == timber, "One rope aboard pays for four timber in the skiff locker alongside the fitting, outside the bay stockpile")
 	_key(scene, KEY_1)
-	_check(scene.save.resources["rope"] == rope - 1 and "locker full" in scene.flash_text,
+	_check(scene.save.resources["rope"] == rope_home_at_jacks and "locker full" in scene.flash_text,
 		"A second press cannot lose rope or double-load a full locker")
-	var payout: int = scene.hubs.trade_payout("jacks", scene.clock)["payout"]
+	var payout: int = scene.hubs.trade_payout("jacks", scene.clock, scene.save)["payout"]
 	_key(scene, KEY_2)
-	_check(scene.save.resources["fittings"] == 1 and scene.save.scrip == 11 + payout and scene.save.trade_income == 66 + payout,
-		"Jack paid the posted price for exactly one brass fitting")
+	_check(scene.save.resources["fittings"] == fittings_pre_load - 1 and scene.save.vehicle_items("skiff") == {"driftwood": 4}
+		and scene.save.scrip == 11 + payout and scene.save.trade_income == 66 + payout
+		and bool(scene.save.hub_states.get("jacks", {}).get("washer_repaired", false)),
+		"Jack paid the live stock-curve quote for the fitting aboard and repaired the timber washer")
 	_key(scene, KEY_3)
 	if not _sky_harbour:
 		await _snap(scene, "jacks-timber-trade.png", Vector3(308, 6.5, -587), Vector3(307, 1.0, -605))
@@ -440,8 +453,18 @@ func _continue_trade_journey(scene) -> void:
 		"Full stock rejects the whole consignment and leaves it aboard")
 	payload["bay"]["regional_loads"] = {"skiff": "unnamed_hub"}
 	_check(not validator.restore(payload), "Invalid cargo source is rejected")
+	var legacy_loaded := payload.duplicate(true)
+	legacy_loaded["bay"]["regional_loads"] = {"skiff": "jacks"}
+	legacy_loaded["bay"].erase("vehicle_cargo")
+	legacy_loaded["bay"].erase("hub_states")
+	legacy_loaded["bay"].erase("trade_receipts")
+	legacy_loaded["bay"].erase("completed_ops")
+	_check(validator.restore(legacy_loaded) and validator.vehicle_items("skiff") == {"driftwood": 4},
+		"Legacy v1 save with regional_loads migrates cleanly into physical skiff manifest")
 	payload["bay"].erase("regional_loads")
-	_check(validator.restore(payload) and validator.regional_loads.is_empty(), "Legacy v1 saves open with empty regional lockers")
+	payload["bay"].erase("vehicle_cargo")
+	_check(validator.restore(payload) and validator.regional_loads.is_empty() and validator.vehicle_cargo.is_empty(),
+		"Legacy v1 saves open with empty regional lockers")
 	scene.free()
 	await process_frame
 
@@ -465,7 +488,8 @@ func _continue_trade_journey(scene) -> void:
 	_key(returned, KEY_F)
 	_check(returned.save.regional_loads.is_empty() and not returned.skiff._cargo_crate_vis.visible
 		and returned.save.resources["driftwood"] == stock_before + 4 + returned.logistics.delivered_total - delivered_before,
-		"F unloads exactly four timber into home stock and clears the visible crate")
+		"F unloads exactly four timber into home stock and clears the visible crate (dw=%d->%d, flash='%s', loads=%s)" % [
+			stock_before, returned.save.resources["driftwood"], returned.flash_text, str(returned.save.regional_loads)])
 	_check("First Light stockpile received 4 Driftwood" in returned.cockpit_hud.cue.text, "Home HUD reports the actual delivered timber")
 	if not _sky_harbour:
 		await _snap(returned, "first-light-timber-delivery.png", Vector3(-12, 5, 22), Vector3(-1, 1, 14))
@@ -653,6 +677,13 @@ func _continue_sky_harbour(scene) -> void:
 	if scene.mode != "craft":
 		scene.free()
 		return
+	# Physically load 2 Planks into Albatross before flying to Wren's Grotto
+	_key(scene, KEY_L)
+	_key(scene, KEY_4)
+	_key(scene, KEY_4)
+	_key(scene, KEY_ESCAPE)
+	_check(scene.save.vehicle_items("craft") == {"planks": 2} and scene._regional_cargo_node.is_visible_in_tree(),
+		"Physically loaded 2 Planks into Albatross cargo parcel before departure")
 	# Cycle compass to Wren's Grotto (First Light -> Jack's -> Wren's)
 	_key(scene, KEY_N)
 	_key(scene, KEY_N)
@@ -719,7 +750,14 @@ func _continue_sky_harbour(scene) -> void:
 		and resumed.save.resources["caldera_silk"] == 2,
 		"Unloaded +2 Caldera Silk into First Light stockpile and cleared belly cargo bundle")
 
-	# 4. LEG 2: Fly Albatross to Port Orlov along orlov_water lantern runway -> Export Silk & Buy Market Hall!
+	# 4. LEG 2: Physically load 2 Caldera Silk aboard Albatross & Fly to Port Orlov -> Export Silk & Buy Market Hall!
+	_key(resumed, KEY_L)
+	_key(resumed, KEY_7)
+	_key(resumed, KEY_7)
+	_key(resumed, KEY_ESCAPE)
+	_check(resumed.save.vehicle_items("craft") == {"caldera_silk": 2} and resumed.save.resources["caldera_silk"] == 0,
+		"Loaded 2 Caldera Silk aboard Albatross before Port Orlov run")
+	_taxi_to(resumed, c + Vector3(32.0, 0.9, 14.0), 6.0, 3.0)
 	_takeoff_heading(resumed, 0.0, 118.0)
 	await _land_on_runway(resumed, "orlov_water", 118.0, "02-port-orlov-lantern-runway-approach.png")
 	_taxi_to(resumed, Vector3(-1162.0, 0.9, -1362.0), 34.0, 5.2)
@@ -758,7 +796,7 @@ func _continue_sky_harbour(scene) -> void:
 	_takeoff_heading(resumed, -PI * 0.5, 118.0)  # Take off West cleanly out Kiln Caldera mouth
 	_fly_waypoint(resumed, c + Vector3(18.0, 112.0, -520.0), 80.0, 54.0, 4800)
 	await _land_on_runway(resumed, "first_light", 105.0)
-	_taxi_to(resumed, c + Vector3(19.0, 0.9, 8.5), 5.0, 2.4)
+	_taxi_to(resumed, c + Vector3(20.5, 0.9, 7.5), 5.0, 2.4)
 	_check(resumed.can_step_ashore(), "Albatross moored slowly enough alongside Wharf T-Head to step ashore")
 	_key(resumed, KEY_E)  # Step ashore BEFORE unloading to test Friction #2 on-foot unload!
 	_check(resumed.mode == "foot" and resumed.save.regional_loads == {"craft": "kiln"},
@@ -835,7 +873,10 @@ func _continue_sky_harbour(scene) -> void:
 	_check(resumed.bay_builder.count_with_tag("market") == 1, "Built Trading Market Hall on West Beach")
 	await _snap(resumed, "04-tier3-trading-port-hangar-market.png", Vector3(-28.0, 14.5, 42.0), Vector3(4.0, 2.5, 67.0))
 
-	# 9. Prepare materials & Fly newly commissioned Moth to North Sea-Stack Outpost -> Claim [F] & Anchor Inter-Island Cableway [R]!
+	# 9. Prepare materials (if finite beach pile ran dry, gather 1 charge from South Beach Driftwood!) & Fly Moth to North Sea-Stack Outpost!
+	if resumed.save.resources["driftwood"] < 4:
+		_walk_to(resumed, c + Vector3(-10.0, FirstLightBay.BEACH_Y, 80.5))
+		_key(resumed, KEY_F)
 	_walk_to(resumed, wharf_entry)
 	_walk_to(resumed, bench)
 	for _w2 in 600:

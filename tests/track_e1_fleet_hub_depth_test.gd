@@ -222,7 +222,8 @@ func run() -> void:
 	await capture("e1-03-map-port-boom-orlov")
 	tap(KEY_M)
 
-	# Fly to Port Orlov during Boom window -> verify HubPanel +35% payout & strict trade-only scrip!
+	# Physically load 2 Caldera Silk aboard craft before flying to Port Orlov during Boom window!
+	check(bool(scene.hubs.load_from_home(scene.save, "craft", {"caldera_silk": 2}, "orlov")["ok"]), "Loaded 2 Caldera Silk aboard craft for Orlov Boom run")
 	var orlov_h: Dictionary = scene.hubs._by_id("orlov")
 	var op: Vector3 = orlov_h["pos"]
 	scene.mode = "craft"

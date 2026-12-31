@@ -1,6 +1,6 @@
 # Slipway & Spire — start here
 
-Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot) spanning Phases A, B, and C: build your home cove in First Light Bay from a derelict slipway to a Tier-5 Sky Harbour docking `310 m CSS Sovereign Dawn`, rig inter-island cableways & outposts, trade across 4 regional biomes, and chart the seeded procedural Frontier beyond the Storm Wall. See [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md) for the locked decisions and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md) for the full sprint roadmap. The archived pilot-adventure build lives at git tag `v-pilot-adventure-final`.
+Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot, deepened under the 27 Dec 2026 **Living Archipelago** track): restore First Light Bay from a neglected slipway into a bustling maritime enterprise, physically load and haul cargo across interconnected settlements, build working docks and rigged transport lines, welcome commuters and crew, and expand up to Tier-5 Sky Harbour docking `310 m CSS Sovereign Dawn`. See [HARBOUR.md](docs/HARBOUR.md), [SPRINTS.md](docs/SPRINTS.md), [BASELINE.md](docs/BASELINE.md), [CREATIVE_DIRECTION.md](docs/CREATIVE_DIRECTION.md), and [CAMPAIGN_PLAN.md](docs/CAMPAIGN_PLAN.md). The archived pilot-adventure build lives at git tag `v-pilot-adventure-final`.
 
 ## Play
 
@@ -14,8 +14,8 @@ Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bun
 
 | Where | Keys |
 |---|---|
-| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/claim/boards/climb, **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (**RMB** orbit, **MMB / Shift+RMB** pan, **Wheel** zoom, **Q/E** or **Shift+Wheel** 90° rot, **Alt** free place, **LMB/F** place, **X** cursor refund, **C** recenter cam, **PgUp/PgDn** elev, **Tab** page, **B/Esc** exit), **R** rig cableway, **T** Visitors & Crew Job Board (**6–8** assign jobs), **G** Fleet Hangar, **K** Sky Harbour Mast, **H** Carrier Helm (aboard Sovereign Dawn), **1/2/3/Q** tool belt, **F9** Free-Fly World & Town Studio (**RMB/Arrows** look, **MMB** pan, **Wheel** dolly, Kit, Terrain Stamps, JSON v2 Prefabs), **E** board Skiff / Aircraft |
-| Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **F** salvage/claim/trade, **R** aerial cable anchor, **E** board Albatross / step ashore |
+| On foot | **W/S** walk/climb, **Shift** sprint/fast-swim, **A/D** turn, **Space** jump/release, **F** workbench/salvage/tide rack/fish skiff/staged site/crane hook/claim/boards/climb, **L** Pier Loading Manifest (pack/unpack vessel parcels at Loading Edge), **Z** ride cableway zip-line / cliff hoist, **B** Build Kit Mode (**RMB** orbit, **MMB / Shift+RMB** pan, **Wheel** zoom, **Q/E** or **Shift+Wheel** 90° rot, **Alt** free place, **LMB/F** place, **V** stake staged construction site, **X** cursor refund, **C** recenter cam, **PgUp/PgDn** elev, **Tab** page, **B/Esc** exit), **R** rig cableway, **T** Visitors, Fish Seller, Meals & Crew Board (**6–8** assign jobs, **9/0** buy fish, **O** cook meals, **Y/U/I** commuter settlement), **G** Fleet Hangar, **K** Sky Harbour Mast, **H** Carrier Helm (aboard Sovereign Dawn), **1/2/3/Q** tool belt, **F9** Free-Fly World & Town Studio (**RMB/Arrows** look, **MMB** pan, **Wheel** dolly, Kit, Terrain Stamps, JSON v2 Prefabs), **E** board Skiff / Aircraft |
+| Boat (`Harbour Skiff`) | **W/S** motor forward/back, **A/D** steer, **Shift** surge, **F** salvage/claim/trade/unload, **L** Pier Loading Manifest (at First Light), **R** aerial cable anchor, **E** board Albatross / step ashore |
 | Flying | **W/S** throttle, **↑/↓** pitch, **A/D** bank and turn, **Ctrl** nose guns (Corsairs, Frontier Havens & The Ironhook), **Shift** Multi-Purpose Harpoon (The Ironhook balloons/vault, Corsair tether, long-range wreck grapple & aerial rig anchor), **H** take Carrier Helm (on deck), **F** salvage/wreck/trade/claim, **R** aerial cable anchor, **N** cycle compass hubs, **U** pirate tribute |
 | Carrier Helm (`CSS Sovereign Dawn`) | **W/S** throttle, **A/D** rudder, **↑/↓** altitude (`160–450 m`), **Space / Ctrl** 6-Gun Brass Broadside Salvo (Truce-locked in Sunbreak Shoals), **E** launch parked seaplane from deck, **H** step out onto flight deck |
 | Afloat / On Carrier Deck | Taxi alongside a dock, or land on **CSS Sovereign Dawn** deck (`50 m` moored or airborne), slow down and press **E** to step ashore |
@@ -53,7 +53,8 @@ Always use an isolated user-data folder so your real bay save is never touched:
              roadmap_systems_r11_test campaign_loop_metrics_test deep_structural_build_test \
              deep_logistics_economy_test deep_crew_navgraph_test deep_author_studio_test \
              deep_sandbox_wiring_test track_e1_fleet_hub_depth_test \
-             track_e2_flagship_raid_stakes_test track_e3_sandbox_warship_craft_test; do
+             track_e2_flagship_raid_stakes_test track_e3_sandbox_warship_craft_test \
+             sprint01_fitting_custody_test sprint02_hook_waits_test sprint03_room_and_phase1_review_test; do
       ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

@@ -46,14 +46,30 @@ func rebuild(bay_node, bay_builder) -> void:
 		for sn in bay_node.salvage_nodes:
 			var sp: Vector3 = sn["world_pos"]
 			_add_node(Vector3(sp.x, FirstLightBay.BEACH_Y, sp.z), "salvage", str(sn.get("label", "Salvage")), "")
+	# Public Tide-Catch Rack waypoint on east lee shore frontage (Sprint 02)
+	_add_node(FirstLightBay.TIDE_RACK_POS, "salvage", "Public Tide Catch Rack", "")
 
-	# 3. Cliff Lookout terrace (LOOKOUT_Y = 10.6) + Cliff Rope Net climb link
+	# 3. Cliff Lookout terrace (LOOKOUT_Y = 10.6), Cliff Rope Net, and Walkable Bluff Switchback (Sprint 02)
 	for lx in [9.0, 12.0, 15.0]:
 		for lz in [86.4, 89.5, 92.0]:
 			_add_node(c + Vector3(lx, FirstLightBay.LOOKOUT_Y, lz), "lookout", "Cliff Lookout", "")
 	var net_bot := _add_node(c + Vector3(12.0, FirstLightBay.BEACH_Y, 83.2), "climb_end", "Cliff Cargo Net Bottom", "")
 	var net_top := _add_node(c + Vector3(12.0, FirstLightBay.LOOKOUT_Y, 86.4), "climb_end", "Cliff Cargo Net Top", "")
 	_add_edge(net_bot, net_top, 16.0, "climb")
+	var prev_sb := -1
+	for r in FirstLightBay.SWITCHBACK_RAMPS:
+		var ra: Vector3 = c + (r["a"] as Vector3)
+		var rb: Vector3 = c + (r["b"] as Vector3)
+		var rm := (ra + rb) * 0.5
+		var id_a := _add_node(ra, "switchback", str(r["name"]), "")
+		var id_m := _add_node(rm, "switchback", str(r["name"]), "")
+		var id_b := _add_node(rb, "switchback", str(r["name"]), "")
+		var seg_d := ra.distance_to(rm) * 0.85
+		_add_edge(id_a, id_m, seg_d, "switchback")
+		_add_edge(id_m, id_b, seg_d, "switchback")
+		if prev_sb >= 0:
+			_add_edge(prev_sb, id_a, (nodes[prev_sb]["pos"] as Vector3).distance_to(ra) * 0.85, "switchback")
+		prev_sb = id_b
 
 	# 4. Stamped extra_surfaces (clifftop plateaus, W1/D4 Terrain Stamps)
 	for s in FirstLightBay.extra_surfaces:
@@ -86,12 +102,16 @@ func rebuild(bay_node, bay_builder) -> void:
 			var kp: Resource = KitCatalog.get_piece(kid)
 			if kp == null:
 				continue
+			var pos: Vector3 = rec["pos"]
+			var yaw: float = float(rec.get("yaw", 0.0))
+			# Staged construction sites are target waypoints ONLY — NEVER walkable floor boxes!
+			if str(rec.get("state", "complete")) == "staged":
+				_add_node(pos, "site", "Staged " + str(kp.display_name), pid)
+				continue
 			var wh: Vector2 = kp.walkable_half
 			if wh.x <= 0.05 or wh.y <= 0.05:
 				continue
-			var pos: Vector3 = rec["pos"]
-			var yaw: float = float(rec.get("yaw", 0.0))
-			var basis := Basis(Vector3.UP, yaw)
+			var basis := Basis(Vector3.UP, -yaw)
 			if kid == "stairs_flight":
 				_walk_boxes.append({"pos": pos, "yaw": yaw, "hx": wh.x + 0.55, "hz": wh.y + 0.55, "min_y": pos.y - 0.5, "max_y": pos.y + 3.0, "kind": "stairs"})
 				var b_id := _add_node(pos + basis * Vector3(0.0, 0.0, 2.0), "stairs", "Stairs Bot", pid)
@@ -160,6 +180,9 @@ func rebuild(bay_node, bay_builder) -> void:
 		var ki := str(nodes[i]["kind"])
 		for j in range(i + 1, n_count):
 			var pj: Vector3 = nodes[j]["pos"]
+			var kj := str(nodes[j]["kind"])
+			if ki == "site" and kj == "site":
+				continue
 			var dy := absf(pi.y - pj.y)
 			if dy > STEP_HEIGHT_MAX:
 				continue
@@ -167,10 +190,15 @@ func rebuild(bay_node, bay_builder) -> void:
 			if dxz < 0.05:
 				_add_edge(i, j, 0.1, "walk")
 				continue
-			var max_reach := 6.8 if (ki in ["beach", "plateau", "salvage"] and str(nodes[j]["kind"]) in ["beach", "plateau", "salvage"]) else 4.6
+			var max_reach := 6.8 if (ki in ["beach", "plateau", "salvage"] and kj in ["beach", "plateau", "salvage"]) else 4.6
 			if dxz > max_reach:
 				continue
-			if _segment_is_walkable(pi, pj):
+			if ki == "site" or kj == "site":
+				var solid_p := pj if ki == "site" else pi
+				var site_p := pi if ki == "site" else pj
+				if _point_has_floor(solid_p) and _point_has_floor(solid_p.lerp(site_p, 0.35)):
+					_add_edge(i, j, pi.distance_to(pj), "walk")
+			elif _segment_is_walkable(pi, pj):
 				_add_edge(i, j, pi.distance_to(pj), "walk")
 
 func _add_node(pos: Vector3, kind: String, surface: String, piece_id: String) -> int:
@@ -198,7 +226,7 @@ func _point_has_floor(p: Vector3) -> bool:
 		if p.y < float(wb["min_y"]) or p.y > float(wb["max_y"]):
 			continue
 		var rel: Vector3 = p - (wb["pos"] as Vector3)
-		var inv_rot := Basis(Vector3.UP, -float(wb["yaw"])) * rel
+		var inv_rot := Basis(Vector3.UP, float(wb["yaw"])) * rel
 		if absf(inv_rot.x) <= float(wb["hx"]) and absf(inv_rot.z) <= float(wb["hz"]):
 			return true
 	return false
@@ -225,7 +253,7 @@ func nearest_node(world_pos: Vector3, max_xz := 6.5, max_y := 2.4) -> int:
 	return best
 
 ## Deterministic A* shortest walkable path returning [{pos, edge_kind, node_id}, ...] or [] if disconnected.
-func find_path(from_pos: Vector3, to_pos: Vector3) -> Array[Dictionary]:
+func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> Array[Dictionary]:
 	var start_id := nearest_node(from_pos)
 	var goal_id := nearest_node(to_pos)
 	if start_id < 0 or goal_id < 0:
@@ -276,6 +304,11 @@ func find_path(from_pos: Vector3, to_pos: Vector3) -> Array[Dictionary]:
 			var nb: int = int(e["to"])
 			if closed.has(nb):
 				continue
+			if not allow_climb and str(e["kind"]) == "climb":
+				continue
+			# Never transit THROUGH a staged construction site to bridge onto another deck!
+			if nb != goal_id and str(nodes[nb]["kind"]) == "site":
+				continue
 			var tent_g := cur_g + float(e["cost"])
 			if tent_g < float(g_score.get(nb, 1e18)):
 				came_from[nb] = cur
@@ -288,5 +321,5 @@ func find_path(from_pos: Vector3, to_pos: Vector3) -> Array[Dictionary]:
 
 	return []
 
-func is_reachable(from_pos: Vector3, to_pos: Vector3) -> bool:
-	return not find_path(from_pos, to_pos).is_empty()
+func is_reachable(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> bool:
+	return not find_path(from_pos, to_pos, allow_climb).is_empty()

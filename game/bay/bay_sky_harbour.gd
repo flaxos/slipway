@@ -341,4 +341,5 @@ func step(dt: float, clock: float, save, carrier, bay_builder) -> void:
 			if save != null:
 				save.scrip += pay
 				save.trade_income += pay
+				save.record_receipt("sky_harbour", "CSS Sovereign Dawn", {"caldera_silk": 1, "volcanic_ore": 1}, pay, clock)
 			last_event_msg = "Bulk Sky Charter Settled: +%d scrip (%d completed)!" % [pay, charters_completed]
