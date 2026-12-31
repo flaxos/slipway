@@ -9,6 +9,7 @@ signal close_requested()
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 var _title_lbl: Label
 var _sub_lbl: Label
@@ -26,17 +27,17 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -415
 	offset_right = 415
-	offset_top = -275
-	offset_bottom = 275
+	offset_top = -312
+	offset_bottom = 290
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 16, 10, true))
 
-	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 10, 6, true, false)
-	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 10, 6, false, false)
-	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 10, 6, false, false)
+	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 10, 4, true, false)
+	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 10, 4, false, false)
+	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 10, 4, false, false)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 7)
+	col.add_theme_constant_override("separation", 5)
 	add_child(col)
 
 	var head := HBoxContainer.new()
@@ -71,17 +72,28 @@ func _ready() -> void:
 	_manifest_lbl.add_theme_font_size_override("font_size", 12)
 	col.add_child(_manifest_lbl)
 
-	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote", "repair_frame", "kiln_divert", "kiln_fuel", "raft_spare", "raft_tender_vote"]:
+	var scroller := ScrollContainer.new()
+	scroller.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroller)
+
+	var btn_box := VBoxContainer.new()
+	btn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_box.add_theme_constant_override("separation", 4)
+	scroller.add_child(btn_box)
+
+	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote", "repair_frame", "kiln_divert", "kiln_fuel", "raft_spare", "raft_tender_vote", "raft_biofuel", "sell_industrial", "urgent_dispatch"]:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.add_theme_font_size_override("font_size", 12)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size", 11)
 		btn.add_theme_color_override("font_color", Palette.PARCHMENT)
 		btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
 		btn.add_theme_stylebox_override("normal", _plate_ok)
 		btn.add_theme_stylebox_override("hover", _plate_hover)
 		btn.pressed.connect(func() -> void: action_chosen.emit(aid))
-		col.add_child(btn)
+		btn_box.add_child(btn)
 		_btns[aid] = btn
 
 	_status_lbl = Label.new()
@@ -123,7 +135,10 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		tmp.free()
 	var high_d: bool = bool(pay_info.get("high_demand", false))
 	var hd_tag := "  ·  ★ HIGH DEMAND" if high_d else ""
-	_title_lbl.text = "%s  ·  %s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), hd_tag]
+	var d_lvl := int(pay_info.get("district_level", BayArchipelagoGrowth.district_level(save, hid)))
+	var b_mult := float(pay_info.get("budget_mult", BayArchipelagoGrowth.budget_multiplier(save, hid)))
+	var lv_tag := "  ·  LV %d (%.0f%%)" % [d_lvl, b_mult * 100.0] if d_lvl > 0 else ""
+	_title_lbl.text = "%s  ·  %s%s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), lv_tag, hd_tag]
 
 	var orders := int(pay_info.get("open_orders", 0))
 	var budget := int(pay_info.get("budget", 0))
@@ -298,7 +313,7 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 	lq_btn.add_theme_stylebox_override("normal", _plate_ok if can_lock else _plate_off)
 
 	var rf_btn: Button = _btns["repair_frame"]
-	rf_btn.visible = is_wrens or is_kiln or is_raft
+	rf_btn.visible = is_wrens or is_kiln or is_raft or is_orlov or is_bellwater
 	if is_wrens:
 		var broken := bool(pay_info.get("frame_broken", false))
 		var wv_n := int(pay_info.get("weavers_active", 2))
@@ -348,6 +363,11 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 			var can_ferry := (prio_r == "unassigned") or (int(save.shift_index) >= set_sh + 1)
 			rf_btn.text = "[6] Reserve Wide Berth -> Public Ferry (Commuters + Meals Market)" if can_ferry else "[6] Switch to Public Ferry (Locked on TENDER until next shift)"
 			rf_btn.add_theme_stylebox_override("normal", _plate_ok if can_ferry else _plate_off)
+	elif is_orlov or is_bellwater:
+		var td_avail := int(pay_info.get("tanker_drums", 0))
+		var can_tanker := (not vehicle.is_empty()) and (inbound_hid.is_empty() or inbound_hid == hid) and units < NeighbourHubs.VEHICLE_CARGO_CAP and td_avail > 0 and int(save.scrip) >= NeighbourHubs.TANKER_FUEL_DRUM_PRICE
+		rf_btn.text = "[6] Coastal Tanker Tender: Buy Fuel Drums (%d scrip/drum · %d/4 left)" % [NeighbourHubs.TANKER_FUEL_DRUM_PRICE, td_avail]
+		rf_btn.add_theme_stylebox_override("normal", _plate_ok if can_tanker else _plate_off)
 
 	var kd_btn: Button = _btns["kiln_divert"]
 	var kf_btn: Button = _btns["kiln_fuel"]
@@ -362,10 +382,10 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		var rep_p2 := bool(pay_info.get("pump_repaired", false))
 		var ore_r := (3 if div_on else 4) if rep_p2 else 2
 		if not rep_p2 and not div_on:
-			kd_btn.text = "[7] Powered Fuel Still (Restore Ada's Feed Pump first [6])"
+			kd_btn.text = "[7] Bitumen-Shale Retort (Restore Ada's Feed Pump first [6])"
 			kd_btn.add_theme_stylebox_override("normal", _plate_off)
 		else:
-			kd_btn.text = "[7] Fuel Still: %s (Next shift: %d ore bins%s)" % ["ON -> Turn OFF" if div_on else "OFF -> Divert 1 Ore -> +4 Fuel Drums", ore_r, " & +4 drums" if div_on else ""]
+			kd_btn.text = "[7] Bitumen-Shale Retort: %s (Next shift: %d ore bins%s)" % ["ON -> Turn OFF" if div_on else "OFF -> Allocate 1 Hoist Shift -> +4 Fuel Drums", ore_r, " & +4 drums" if div_on else ""]
 			kd_btn.add_theme_stylebox_override("normal", _plate_ok)
 		var hd_avail := int(pay_info.get("fuel_hulk_drums", 0))
 		var can_fuel_k := (not vehicle.is_empty()) and (inbound_hid.is_empty() or inbound_hid == "kiln") and units < NeighbourHubs.VEHICLE_CARGO_CAP and hd_avail > 0 and int(save.scrip) >= NeighbourHubs.KILN_FUEL_DRUM_PRICE
@@ -402,12 +422,68 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 			rt_btn.text = "[0] Reserve Wide Berth -> Repair Tender (Spares + 0-Scrap Repairs)" if can_tender else "[0] Switch to Repair Tender (Locked on FERRY until next shift)"
 			rt_btn.add_theme_stylebox_override("normal", _plate_ok if can_tender else _plate_off)
 
-	if _status_lbl != null and _status_lbl.text.begins_with("Physical custody active:"):
-		if is_kiln:
-			_status_lbl.text = "Keys [1-8]: Buy Ore · Deliver Parts · Charter · Recruit · Lock Quote · Feed Pump · Fuel Still · Load Fuel Drums."
-		elif is_wrens:
-			_status_lbl.text = "Keys [1-6]: Silk Load · Plank Sale · Hangar Plans · Recruit · Paired Order Lock · Loom Service."
-		elif is_raft:
-			_status_lbl.text = "Keys [1-0]: Rig Barter · Delivery · Plans · Recruit · Lock Quote · Ferry Vote · 2nd Pontoon · Kitchen Fish · Tender Spare · Tender Vote."
+	var rb_btn: Button = _btns["raft_biofuel"]
+	rb_btn.visible = is_raft
+	if is_raft:
+		var bf_left := int(pay_info.get("biofuel_drums_left", 0))
+		var can_bf := (not vehicle.is_empty()) and int(aboard.get("fish_baskets", 0)) >= 2 and bf_left >= 2 and (inbound_hid.is_empty() or inbound_hid in ["far_lantern", "atoll"])
+		rb_btn.text = "[P] Fish-Oil Biofuel Press: 2 Fish Baskets aboard -> +2 Biofuel Drums (%d/4 left)" % bf_left
+		rb_btn.add_theme_stylebox_override("normal", _plate_ok if can_bf else _plate_off)
+
+	var si_btn: Button = _btns["sell_industrial"]
+	var ind_dem: Array = NeighbourHubs.HUB_INDUSTRIAL_DEMAND.get(hid, []) as Array
+	si_btn.visible = not ind_dem.is_empty()
+	if not ind_dem.is_empty():
+		var best_m := ""
+		var best_q := 0
+		for dm in ind_dem:
+			var q_ab := int(aboard.get(str(dm), 0))
+			if q_ab > 0:
+				best_m = str(dm)
+				best_q = q_ab
+				break
+		if not best_m.is_empty():
+			var iq: Dictionary = hubs_ref.industrial_quote(save, hid, best_m, clock) if hubs_ref != null else {"unit_price": int(NeighbourHubs.INDUSTRIAL_BASE_PRICES.get(best_m, 12))}
+			var up_i := maxi(1, int(iq.get("unit_price", 12)))
+			var sell_q := mini(best_q, maxi(1, budget / up_i))
+			var tot_i := up_i * sell_q
+			var ok_i := orders > 0 and budget >= up_i
+			var partial_tag := " (of %d aboard · budget cap)" % best_q if sell_q < best_q else ""
+			si_btn.text = "[I] Sell %d %s%s -> +%d scrip (%d/ea · Industrial Market)" % [sell_q, best_m.replace("_", " ").capitalize(), partial_tag, tot_i, up_i]
+			si_btn.add_theme_stylebox_override("normal", _plate_ok if ok_i else _plate_off)
 		else:
-			_status_lbl.text = "Keys [1-5]: Cargo Load · Delivery Sale · Blueprint · Crew Recruit · Quote Lock."
+			var d_names: Array[String] = []
+			for dm2 in ind_dem:
+				d_names.append(str(dm2).replace("_", " ").capitalize())
+			si_btn.text = "[I] Industrial Buyer: Bring %s aboard to sell" % ", ".join(d_names)
+			si_btn.add_theme_stylebox_override("normal", _plate_off)
+
+	var ud_btn: Button = _btns["urgent_dispatch"]
+	var udisp := BayArchipelagoGrowth.active_urgent_dispatch(save, maxf(0.0, clock))
+	var show_ud := not udisp.is_empty() and str(udisp.get("hub_id", "")) == hid
+	ud_btn.visible = show_ud
+	if show_ud:
+		var ud_done := bool(udisp.get("done", false))
+		var ud_req: Dictionary = udisp.get("inputs", {}) as Dictionary
+		var ud_air_ok := (not bool(udisp.get("requires_aircraft", false))) or vehicle == "craft"
+		var ud_ready := (not ud_done) and (not vehicle.is_empty()) and ud_air_ok and _has_aboard(aboard, ud_req)
+		if ud_done:
+			ud_btn.text = "[U] URGENT AIR DISPATCH FULFILLED ✓ (Next island dispatch on shift rollover)"
+		elif not ud_air_ok and vehicle == "skiff":
+			ud_btn.text = "[U] %s -> +%d scrip (Seaplane/Airship required across %.0fm sea)" % [str(udisp["label"]), int(udisp["scrip"]), float(udisp["distance_m"])]
+		else:
+			ud_btn.text = "[U] %s -> +%d scrip (+3t District Growth)" % [str(udisp["label"]), int(udisp["scrip"])]
+		ud_btn.add_theme_stylebox_override("normal", _plate_ok if ud_ready else _plate_off)
+
+	if _status_lbl != null and _status_lbl.text.begins_with("Physical custody active:"):
+		var u_suf := " · [U] Urgent Air Dispatch." if show_ud else "."
+		if is_kiln:
+			_status_lbl.text = "Keys [1-8, I%s]: Ore · Parts · Charter · Recruit · Lock · Pump · Retort · Fuel · Industrial%s" % [", U" if show_ud else "", u_suf]
+		elif is_wrens:
+			_status_lbl.text = "Keys [1-6, I%s]: Silk · Plank Sale · Hangar · Recruit · Paired Lock · Loom Service · Industrial%s" % [", U" if show_ud else "", u_suf]
+		elif is_raft:
+			_status_lbl.text = "Keys [1-0, P, I%s]: Rig · Delivery · Plans · Recruit · Lock · Ferry · Pontoon · Kitchen · Spare · Tender · Biofuel · Industrial%s" % [", U" if show_ud else "", u_suf]
+		elif is_orlov or is_bellwater:
+			_status_lbl.text = "Keys [1-6, I%s]: Cargo Load · Delivery Sale · Blueprint · Recruit · Lock Quote · Tanker Fuel · Industrial%s" % [", U" if show_ud else "", u_suf]
+		else:
+			_status_lbl.text = "Keys [1-5, I%s]: Cargo Load · Delivery Sale · Blueprint · Crew Recruit · Quote Lock · Industrial%s" % [", U" if show_ud else "", u_suf]

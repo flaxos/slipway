@@ -544,3 +544,125 @@ func step(dt: float, clock: float, bay_node, skiff_node, rain_intensity := 0.0, 
 		if t1.visible:
 			t1.position.y = sin(clock * 1.7) * 0.06
 			t1.rotation.z = cos(clock * 1.4) * 0.025
+
+func _pick_nearest(cur: Dictionary, pos: Vector3, focus_pos: Vector3, intensity: float, pitch := 1.0) -> Dictionary:
+	var d := pos.distance_to(focus_pos)
+	if not bool(cur.get("active", false)) or d < float(cur.get("_dist", 999999.0)):
+		return {"active": true, "pos": pos, "intensity": intensity, "pitch": pitch, "_dist": d}
+	return cur
+
+func sync_mechanical_audio(audio, bay_builder, power_net, industry, logistics, freight, skycars, growth, sky_clock, clock: float, focus_pos: Vector3, save = null) -> void:
+	## Sprint MA-6 · Binds all 7 spatial mechanical audio beds to the nearest genuinely running machinery!
+	if audio == null or not audio.has_method("sync_mechanical_audio"):
+		return
+	var sources := {
+		"mech_waterwheel": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+		"mech_windmill": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+		"mech_steam": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+		"mech_diesel": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+		"mech_gears": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+		"mech_cable": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+		"mech_skycar_bell": {"active": false, "pos": Vector3.ZERO, "intensity": 0.0, "pitch": 1.0, "_dist": 999999.0},
+	}
+
+	# 1. Power generators & transmission gearboxes / industrial stations
+	if bay_builder != null and power_net != null:
+		var pstat: Dictionary = power_net.node_status
+		for rec in bay_builder.placed:
+			if str(rec.get("state", "complete")) != "complete":
+				continue
+			var pid := str(rec.get("id", ""))
+			var kid := str(rec.get("kit_id", ""))
+			var pos: Vector3 = rec["pos"] as Vector3
+			var st: Dictionary = pstat.get(pid, {}) as Dictionary
+			var avail_tq := float(st.get("available_torque", 0.0))
+			var rpm := float(st.get("rpm", 0.0))
+			var jammed := bool(st.get("jammed", false))
+			var st_txt := str(st.get("status", ""))
+			var running_src := avail_tq > 0.5 and rpm > 0.05 and not jammed
+			if kid == "waterwheel_mill" and running_src:
+				var p_w := lerpf(0.85, 1.18, clampf(avail_tq / 90.0, 0.0, 1.0))
+				sources["mech_waterwheel"] = _pick_nearest(sources["mech_waterwheel"], pos + Vector3(0.0, 1.4, 0.0), focus_pos, clampf(avail_tq / 85.0, 0.45, 1.0), p_w)
+			elif kid == "sail_windmill" and running_src:
+				var w_spd := 1.0
+				if sky_clock != null and sky_clock.has_method("wind_at"):
+					w_spd = (sky_clock.wind_at(pos + Vector3(0.0, 6.0, 0.0), clock) as Vector3).length()
+				var p_m := clampf(0.76 + w_spd * 0.06, 0.72, 1.32)
+				sources["mech_windmill"] = _pick_nearest(sources["mech_windmill"], pos + Vector3(0.0, 4.8, 0.0), focus_pos, clampf(avail_tq / 80.0, 0.40, 1.0), p_m)
+			elif kid == "steam_boiler_engine" and running_src:
+				sources["mech_steam"] = _pick_nearest(sources["mech_steam"], pos + Vector3(0.0, 2.2, 0.0), focus_pos, 0.85, 1.02)
+			elif kid == "diesel_generator_engine" and running_src:
+				sources["mech_diesel"] = _pick_nearest(sources["mech_diesel"], pos + Vector3(0.0, 1.8, 0.0), focus_pos, 0.90, 1.0)
+			elif kid in ["brass_gear_wheel", "flywheel_governor", "drive_axle"] and rpm > 0.05 and not jammed:
+				sources["mech_gears"] = _pick_nearest(sources["mech_gears"], pos + Vector3(0.0, 1.4, 0.0), focus_pos, 0.76, 1.04 if kid == "brass_gear_wheel" else 0.96)
+			elif kid in ["sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still"] and st_txt == "POWERED" and not jammed:
+				var ind_run := (industry != null and bool(industry.running_pids.get(pid, false)))
+				if ind_run:
+					sources["mech_gears"] = _pick_nearest(sources["mech_gears"], pos + Vector3(0.0, 1.5, 0.0), focus_pos, 0.82, 1.08 if kid == "machine_workshop" else 0.96)
+
+	# 2. Regional Waterfall Flumes activate waterwheel splash audio when visiting Wren's or Kiln waterfalls!
+	if growth != null and growth.has_method("active_flume_positions"):
+		for fpos in growth.active_flume_positions():
+			if (fpos as Vector3).distance_to(focus_pos) <= 155.0:
+				sources["mech_waterwheel"] = _pick_nearest(sources["mech_waterwheel"], (fpos as Vector3) + Vector3(0.0, 1.8, 0.0), focus_pos, 0.72, 1.08)
+
+	# 3. Active cableways (ONLY genuinely hauling/moving trolleys — never idle/jammed/halted lines!) & freight incline funiculars
+	if logistics != null:
+		for ln in logistics.links:
+			var ln_id := str((ln as Dictionary).get("id", ""))
+			if bool(logistics.hauling_link_ids.get(ln_id, false)):
+				if logistics._link_nodes.has(ln_id):
+					var vn: Dictionary = logistics._link_nodes[ln_id]
+					var lpos := ((vn.get("p0", Vector3.ZERO) as Vector3) + (vn.get("p1", Vector3.ZERO) as Vector3)) * 0.5
+					sources["mech_cable"] = _pick_nearest(sources["mech_cable"], lpos, focus_pos, 0.78, 1.0)
+	if freight != null:
+		for inc_id in freight._incline_status:
+			var ist: Dictionary = freight._incline_status[inc_id] as Dictionary
+			if bool(ist.get("moving", false)):
+				var has_pos := false
+				var cpos := Vector3.ZERO
+				if freight._incline_visuals.has(inc_id):
+					var iv: Dictionary = freight._incline_visuals[inc_id]
+					var carts: Array = iv.get("carts", []) as Array
+					if not carts.is_empty():
+						var cnode: Node3D = (carts[0] as Dictionary).get("node") as Node3D
+						if cnode != null and is_instance_valid(cnode):
+							cpos = cnode.global_position
+							has_pos = true
+				if has_pos:
+					sources["mech_cable"] = _pick_nearest(sources["mech_cable"], cpos, focus_pos, 0.88, 0.92)
+
+	# 4. Active Passenger Skycars (exact schema: service_open, test_run_active, or moving cabin in_transit/recalling!)
+	if skycars != null and save != null:
+		for lraw in (save.skycar_lines as Array):
+			if not (lraw is Dictionary):
+				continue
+			var ld: Dictionary = lraw as Dictionary
+			var lid := str(ld.get("id", ""))
+			var cabs_data: Array = ld.get("cabins", []) as Array
+			var c_active := bool(ld.get("service_open", false)) or bool(ld.get("test_run_active", false))
+			if not c_active:
+				for craw in cabs_data:
+					if craw is Dictionary and str((craw as Dictionary).get("state", "")) in ["in_transit", "recalling"]:
+						c_active = true
+						break
+			if c_active:
+				var has_sc_pos := false
+				var c_pos := Vector3.ZERO
+				if skycars._line_visuals.has(lid):
+					var lv: Dictionary = skycars._line_visuals[lid] as Dictionary
+					var cabs: Array = lv.get("cabins", []) as Array
+					if not cabs.is_empty():
+						var croot: Node3D = (cabs[0] as Dictionary).get("root") as Node3D
+						if croot != null and is_instance_valid(croot):
+							c_pos = croot.global_position
+							has_sc_pos = true
+				if not has_sc_pos and bay_builder != null:
+					var srec: Dictionary = bay_builder.find_piece(str(ld.get("station_a_pid", "")))
+					if not srec.is_empty():
+						c_pos = (srec["pos"] as Vector3) + Vector3(0.0, 3.8, 0.0)
+						has_sc_pos = true
+				if has_sc_pos:
+					sources["mech_skycar_bell"] = _pick_nearest(sources["mech_skycar_bell"], c_pos, focus_pos, 0.84, 1.0)
+
+	audio.sync_mechanical_audio(sources)

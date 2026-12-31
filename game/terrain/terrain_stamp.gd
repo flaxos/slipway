@@ -137,7 +137,7 @@ static func build_sea_stack(builder, parent: Node3D, label: String, local_pos: V
 		_faceted_cylinder(n, radius * 0.45, radius, height, Vector3(0, height * 0.5, 0), rmat, 9)
 	return n
 
-static func build_plateau(parent: Node3D, world_origin: Vector3, label: String, local_pos: Vector3, half_xz: Vector2, height: float, mat: Material = null, moss_col := Palette.SAGE, add_sockets := true) -> Dictionary:
+static func build_plateau(parent: Node3D, world_origin: Vector3, label: String, local_pos: Vector3, half_xz: Vector2, height: float, mat: Material = null, moss_col := Palette.SAGE, add_sockets := true, add_bushes := true) -> Dictionary:
 	var rmat: Material = mat if mat != null else _rock_mat()
 	var n := Node3D.new()
 	n.name = "StampPlateau_" + label
@@ -153,7 +153,8 @@ static func build_plateau(parent: Node3D, world_origin: Vector3, label: String, 
 	_faceted_cylinder(n, rx * 1.02, rx * 0.90, height * 0.42, Vector3(0, height * 0.72, 0), rmat, 10, Vector3(0, 0.65, 0))
 	var crown_shoulder := _faceted_cylinder(n, rx * 0.88, rx * 1.00, 1.4, Vector3(0, height - 0.68, 0), rmat, 12, Vector3(0, 0.25, 0))
 	crown_shoulder.scale = Vector3(w / (rx * 1.72), 1.0, d / (rx * 1.72))
-	add_rim_bushes(n, Vector3.ZERO, half_xz.x * 0.82, half_xz.y * 0.82, height - 0.05, moss_col, int(absf(local_pos.x * 13.0 + local_pos.z * 7.0)) + 17, 18)
+	if add_bushes:
+		add_rim_bushes(n, Vector3.ZERO, half_xz.x * 0.82, half_xz.y * 0.82, height - 0.05, moss_col, int(absf(local_pos.x * 13.0 + local_pos.z * 7.0)) + 17, 18)
 
 	var s := BoxShape3D.new()
 	s.size = Vector3(w + 1.8, height + 1.0, d + 1.8)

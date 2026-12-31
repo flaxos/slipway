@@ -940,3 +940,49 @@ func approach_guidance(craft_pos: Vector3, craft_yaw: float, speed: float, wet: 
 				cue = "%s · Steer %s (%d m off-axis)" % [rname, steer, roundi(absf(lat))]
 			best = {"active": true, "text": cue, "heavy": heavy, "runway_id": str(rw["id"]), "aligned": absf(lat) <= half_w * 0.75}
 	return best
+
+## Authoritative Flight-Corridor Clearance Validator (Sprint MA-4 / MA-5).
+## Checks a 3D line segment (cableway, funicular rail, skycar span) or vertical piece column [p0, p1]
+## against ALL 12 protected water/air landing runways in RUNWAYS.
+## Protects the active aircraft wingspan channel (22 m core channel on water lanes, full deck width on strips)
+## up to 20 m AGL above water / 18 m AGL above deck strips, keeping high overhead spans (> 20 m) clear!
+static func check_corridor_clearance(p0: Vector3, p1: Vector3, extra_margin := 0.0) -> Dictionary:
+	var seg_len := p0.distance_to(p1)
+	var samples := clampi(int(ceilf(seg_len / 3.5)), 1, 80)
+	if seg_len < 0.05:
+		samples = 1
+	for rw in RUNWAYS:
+		var r_start: Vector3 = rw["start"]
+		var r_end: Vector3 = rw["end"]
+		var r_vec := Vector2(r_end.x - r_start.x, r_end.z - r_start.z)
+		var r_len := r_vec.length()
+		if r_len < 1.0:
+			continue
+		var r_fwd := r_vec / r_len
+		var r_right := Vector2(-r_fwd.y, r_fwd.x)
+		var hw := float(rw["half_width"])
+		var is_deck := str(rw.get("kind", "water")) == "deck"
+		var prot_hw := (hw + extra_margin) if is_deck else (clampf(hw * 0.46, 9.5, 11.0) + extra_margin)
+		var clear_h := 18.0 if is_deck else 20.0
+		var base_y := r_start.y
+		for si in samples + 1:
+			var t := float(si) / float(samples) if samples > 0 else 0.0
+			var pt := p0.lerp(p1, t)
+			var rel := Vector2(pt.x - r_start.x, pt.z - r_start.z)
+			var along := rel.dot(r_fwd)
+			if along < -4.0 or along > r_len - 1.0:
+				continue
+			var lat := absf(rel.dot(r_right))
+			if lat > prot_hw:
+				continue
+			var agl := pt.y - base_y
+			if agl >= -2.5 and agl <= clear_h:
+				var rname := str(rw["name"])
+				return {
+					"ok": false,
+					"runway_id": str(rw["id"]),
+					"runway_name": rname,
+					"clear_y": base_y + clear_h,
+					"reason": "Flight corridor blocked: crosses %s (route around or span above %.0f m)." % [rname, base_y + clear_h],
+				}
+	return {"ok": true, "runway_id": "", "runway_name": "", "clear_y": 0.0, "reason": ""}

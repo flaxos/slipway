@@ -48,6 +48,12 @@ const BayFleet = preload("res://game/bay/bay_fleet.gd")
 const BayOutposts = preload("res://game/bay/bay_outposts.gd")
 const BaySkyHarbour = preload("res://game/bay/bay_sky_harbour.gd")
 const BayCivic = preload("res://game/bay/bay_civic.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayPower = preload("res://game/bay/bay_power.gd")
+const BayIndustry = preload("res://game/bay/bay_industry.gd")
+const BayFreight = preload("res://game/bay/bay_freight.gd")
+const BaySkycars = preload("res://game/bay/bay_skycars.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const ProcgenFrontier = preload("res://game/frontier/procgen_frontier.gd")
 const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const HorizonImpostors = preload("res://game/rendering/horizon_impostors.gd")
@@ -78,6 +84,8 @@ const STEP_ASHORE_SPEED := 3.2
 const TRADE_DOCK_SPEED := 6.0
 const REGIONAL_CARGO_KG := 80.0
 const AUTOSAVE_SECONDS := 8.0
+const UI_KEY_HEAVY_UPGRADE := KEY_R | KEY_MASK_SHIFT
+const UI_KEY_SKYCAR_RELIEVE := KEY_F | KEY_MASK_SHIFT
 
 var save := BaySave.new()
 var save_path := BaySave.DEFAULT_PATH
@@ -148,6 +156,17 @@ var hangar_panel: HangarPanel
 var sky_harbour_panel: SkyHarbourPanel
 var timetable_panel: TimetablePanel
 var civic: BayCivic
+var engineering: BayEngineering
+var power_net: BayPower
+var _power_summary := {}
+var industry: BayIndustry
+var _industry_summary := {}
+var freight: BayFreight
+var _freight_summary := {}
+var skycars: BaySkycars
+var _skycar_summary := {}
+var archipelago_growth: BayArchipelagoGrowth
+var _growth_summary := {}
 var map_panel: BayMapPanel
 var visitor_open := false
 var hub_open := false
@@ -223,6 +242,8 @@ var _build_free_snap := false
 var _build_last_marker_focus := Vector3.ZERO
 var _build_ghost: Node3D
 var _build_ghost_id := ""
+var _build_ghost_socket_type := "structural"
+var _active_bp_idx := 0
 var _build_ghost_pos := Vector3.ZERO
 var _build_ghost_yaw := 0.0
 var _build_ghost_snapped := false
@@ -450,7 +471,7 @@ func _make_world() -> void:
 		if bay_builder != null:
 			bay_builder.recompute_support(save)
 		if visitors != null:
-			visitors.rebuild_nav_graph(bay, bay_builder)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if town_author:
 			_sync_studio_panel()
 	)
@@ -464,7 +485,7 @@ func _make_world() -> void:
 	visitors.setup(npr)
 	bay_builder.bay_changed.connect(func() -> void:
 		if visitors != null:
-			visitors.rebuild_nav_graph(bay, bay_builder)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if nav_beacons != null:
 			nav_beacons.sync_player_outpost_beacons(bay_builder)
 	)
@@ -496,6 +517,30 @@ func _make_world() -> void:
 	civic.name = "BayCivic"
 	add_child(civic)
 	civic.setup(npr)
+	engineering = BayEngineering.new()
+	engineering.name = "BayEngineering"
+	add_child(engineering)
+	engineering.setup(npr)
+	power_net = BayPower.new()
+	power_net.name = "BayPower"
+	add_child(power_net)
+	power_net.setup(npr)
+	industry = BayIndustry.new()
+	industry.name = "BayIndustry"
+	add_child(industry)
+	industry.setup(npr)
+	freight = BayFreight.new()
+	freight.name = "BayFreight"
+	add_child(freight)
+	freight.setup(npr)
+	skycars = BaySkycars.new()
+	skycars.name = "BaySkycars"
+	add_child(skycars)
+	skycars.setup(npr)
+	archipelago_growth = BayArchipelagoGrowth.new()
+	archipelago_growth.name = "BayArchipelagoGrowth"
+	add_child(archipelago_growth)
+	archipelago_growth.setup(npr, allow_vol)
 	wreck_field = WreckField.new()
 	add_child(wreck_field)
 	_socket_markers = Node3D.new()
@@ -851,7 +896,7 @@ func _start_session(args: PackedStringArray) -> void:
 		_logistics_summary = logistics.hud_summary()
 	if visitors != null:
 		visitors.evaluate_tier(save, bay_builder, bay)
-		visitors.rebuild_nav_graph(bay, bay_builder)
+		visitors.rebuild_nav_graph(bay, bay_builder, save)
 		visitors.sync_residents(save, bay_builder)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
@@ -870,7 +915,29 @@ func _start_session(args: PackedStringArray) -> void:
 		civic.sync_from_save(save, bay_builder)
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
-			visitors.rebuild_nav_graph(bay, bay_builder)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
+	if engineering != null:
+		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
+	if industry != null:
+		industry.step(0.0, save, bay_builder, power_net, logistics)
+		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
+	if skycars != null:
+		skycars.ensure_visuals(save, bay_builder)
+		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+		_skycar_summary = skycars.hud_summary(save)
+		if visitors != null and not (save.skycar_lines as Array).is_empty():
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
+			visitors.sync_residents(save, bay_builder, skycars)
+	if archipelago_growth != null:
+		archipelago_growth.sync_from_save(save)
+		_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	if settings_panel != null:
@@ -1060,6 +1127,7 @@ func _walk_floor_query(pos: Vector3, current: float, ignore_carrier := false) ->
 	if not ignore_carrier and mode == "foot" and pilot_walk != null and pilot_walk.surface_kind == "carrier":
 		return carrier.pos.y + Leviathan.DECK_OFFSET_Y
 	var f := FirstLightBay.walkable_floor_near(pos, current, true)
+	f = maxf(f, BayEngineering.walkable_floor_near(pos, current))
 	if terrain_stamps != null:
 		f = maxf(f, terrain_stamps.walkable_floor_near(pos, current))
 	if bay_builder != null:
@@ -1148,6 +1216,9 @@ func near_craft() -> bool:
 		var oh_c := _other_hub_step_ashore(sim.pos)
 		if not oh_c.is_empty() and Vector2(pilot_walk.pos.x - (oh_c["pos"] as Vector3).x, pilot_walk.pos.z - (oh_c["pos"] as Vector3).z).length() <= 26.0:
 			return true
+		var rem_c := BayEngineering.step_ashore_spot(sim.pos, 46.0)
+		if not rem_c.is_empty() and not BayEngineering.site_at_pos(pilot_walk.pos).is_empty() and str(rem_c.get("site_id", "")) == BayEngineering.site_at_pos(pilot_walk.pos):
+			return true
 	return false
 
 func near_skiff() -> bool:
@@ -1162,6 +1233,9 @@ func near_skiff() -> bool:
 	if _on_raft_lower_edge(skiff.pos) and not RaftLayout.step_ashore_spot(skiff.pos, 36.0).is_empty():
 		return true
 	if _on_atoll_pier() and not AtollReef.step_ashore_spot(skiff.pos, 54.0).is_empty():
+		return true
+	var rem_sk := BayEngineering.step_ashore_spot(skiff.pos, 46.0)
+	if not rem_sk.is_empty() and not BayEngineering.site_at_pos(pilot_walk.pos).is_empty() and str(rem_sk.get("site_id", "")) == BayEngineering.site_at_pos(pilot_walk.pos):
 		return true
 	var oh_s := _other_hub_step_ashore(skiff.pos)
 	if not oh_s.is_empty() and Vector2(pilot_walk.pos.x - (oh_s["pos"] as Vector3).x, pilot_walk.pos.z - (oh_s["pos"] as Vector3).z).length() <= 26.0:
@@ -1206,6 +1280,7 @@ func can_step_ashore() -> bool:
 		or not KilnLayout.step_ashore_spot(sim.pos, 36.0).is_empty() \
 		or not RaftLayout.step_ashore_spot(sim.pos, 36.0).is_empty() \
 		or not AtollReef.step_ashore_spot(sim.pos, 54.0).is_empty() \
+		or not BayEngineering.step_ashore_spot(sim.pos, 46.0).is_empty() \
 		or not _other_hub_step_ashore(sim.pos).is_empty() \
 		or _jacks_step_point().length() > 0.0
 
@@ -1278,6 +1353,8 @@ func step_ashore_from_boat() -> bool:
 		spot = RaftLayout.step_ashore_spot(skiff.pos, 36.0)
 	if spot.is_empty():
 		spot = AtollReef.step_ashore_spot(skiff.pos, 54.0)
+	if spot.is_empty():
+		spot = BayEngineering.step_ashore_spot(skiff.pos, 46.0)
 	if spot.is_empty():
 		spot = _other_hub_step_ashore(skiff.pos)
 	var jp := _jacks_step_point(skiff.pos)
@@ -1383,6 +1460,8 @@ func step_ashore() -> bool:
 		spot = RaftLayout.step_ashore_spot(sim.pos, 36.0)
 	if spot.is_empty():
 		spot = AtollReef.step_ashore_spot(sim.pos, 54.0)
+	if spot.is_empty():
+		spot = BayEngineering.step_ashore_spot(sim.pos, 46.0)
 	if spot.is_empty():
 		spot = _other_hub_step_ashore(sim.pos)
 	var dest: Vector3 = spot["pos"] if not spot.is_empty() else _jacks_step_point()
@@ -1688,8 +1767,30 @@ func _on_hub_action(action_kind: String) -> void:
 					res = hubs.install_kiln_local_pump(save, veh, clock, op_id)
 			elif active_hub_id == "far_lantern":
 				res = hubs.set_far_lantern_priority(save, "ferry", clock, op_id)
+			elif active_hub_id in ["orlov", "bellwater"]:
+				res = hubs.load_tanker_fuel_drums(save, active_hub_id, veh, 2, clock, op_id)
 			else:
 				res = hubs.repair_wrens_frame(save, veh, clock, op_id)
+		"raft_biofuel":
+			res = hubs.press_raft_biofuel(save, veh, 1, clock, op_id)
+		"sell_industrial":
+			var ind_dem_a: Array = NeighbourHubs.HUB_INDUSTRIAL_DEMAND.get(active_hub_id, []) as Array
+			var ab_a: Dictionary = save.vehicle_items(veh) if not veh.is_empty() else {}
+			var sold_m := ""
+			var sold_q := 0
+			for dm_a in ind_dem_a:
+				if int(ab_a.get(str(dm_a), 0)) > 0:
+					sold_m = str(dm_a)
+					sold_q = int(ab_a[str(dm_a)])
+					break
+			if sold_m.is_empty():
+				res = {"ok": false, "reason": "No demanded industrial components physically aboard %s." % NeighbourHubs.vehicle_label(veh)}
+			else:
+				var iq_a: Dictionary = hubs.industrial_quote(save, active_hub_id, sold_m, clock)
+				var up_a := maxi(1, int(iq_a.get("unit_price", 12)))
+				var bud_a := int(iq_a.get("budget", 0))
+				var cap_q := mini(sold_q, maxi(1, bud_a / up_a))
+				res = hubs.sell_industrial_goods(save, active_hub_id, sold_m, cap_q, veh, clock, op_id)
 		"kiln_divert":
 			if active_hub_id == "far_lantern":
 				res = hubs.build_far_lantern_second_pontoon(save, veh, RaftLayout.SECOND_PONTOON_CENTER, clock, op_id)
@@ -1704,6 +1805,8 @@ func _on_hub_action(action_kind: String) -> void:
 			res = hubs.barter_far_lantern_tender_spare(save, veh, clock, op_id)
 		"raft_tender_vote":
 			res = hubs.set_far_lantern_priority(save, "tender", clock, op_id)
+		"urgent_dispatch":
+			res = BayArchipelagoGrowth.fulfill_urgent_dispatch(active_hub_id, veh, save, clock)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		if bool(res.get("pump_started", false)):
@@ -1721,6 +1824,9 @@ func _on_hub_action(action_kind: String) -> void:
 		if skiff != null:
 			skiff.sync_visual(clock, 0.0, sky_clock.golden_at(clock))
 		hubs.sync_hub_visuals(save, clock, 0.0)
+		if archipelago_growth != null:
+			archipelago_growth.sync_from_save(save)
+			_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 		flash(msg)
 		if visitors != null:
 			visitors.sync_residents(save, bay_builder)
@@ -1945,7 +2051,7 @@ func _on_timetable_action(action_id: String) -> void:
 			logistics.sync_stockpiles(save)
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
-			visitors.rebuild_nav_graph(bay, bay_builder)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if timetable_panel != null:
 			timetable_panel.set_status(msg)
 			timetable_panel.sync_from(save, civic, bay_builder, visitors, clock, sky_clock)
@@ -2189,6 +2295,14 @@ func _hook_interacts_with_endpoint(workbench: Dictionary) -> bool:
 		return false
 	if sky_harbour != null and sky_harbour.near_ground_pad(pilot_walk.pos, bay_builder, 5.8, save) and BaySkyHarbour.pad_crate_count(save) > 0:
 		return false
+	if freight != null and not freight.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6).is_empty():
+		return false
+	if skycars != null and not skycars.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, power_net, 6.2).is_empty():
+		return false
+	if industry != null and not industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6).is_empty():
+		return false
+	if power_net != null and not power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6).is_empty():
+		return false
 	return true
 
 func _unload_skiff_cargo() -> int:
@@ -2269,6 +2383,8 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_BRACKETLEFT] = Input.is_physical_key_pressed(KEY_BRACKETLEFT)
 	keys[KEY_BRACKETRIGHT] = Input.is_physical_key_pressed(KEY_BRACKETRIGHT)
 	keys[KEY_C] = Input.is_physical_key_pressed(KEY_C)
+	keys[KEY_D] = Input.is_physical_key_pressed(KEY_D)
+	keys[KEY_S] = Input.is_physical_key_pressed(KEY_S)
 	keys[KEY_ALT] = Input.is_physical_key_pressed(KEY_ALT)
 	keys[KEY_LEFT] = Input.is_physical_key_pressed(KEY_LEFT)
 	keys[KEY_RIGHT] = Input.is_physical_key_pressed(KEY_RIGHT)
@@ -2352,6 +2468,20 @@ func step_input(dt: float, input: Dictionary) -> void:
 				_on_cargo_load_action(pack_keys[i])
 		if pressed.has(KEY_B):
 			_on_cargo_load_action("pack:fish_baskets")
+		elif pressed.has(KEY_D):
+			_on_cargo_load_action("pack:fuel_drums")
+		elif pressed.has(KEY_C):
+			_on_cargo_load_action("pack:coal_coke")
+		elif pressed.has(KEY_H):
+			_on_cargo_load_action("pack:hemp_fibre")
+		elif pressed.has(KEY_I):
+			_on_cargo_load_action("pack:ingot_metal")
+		elif pressed.has(KEY_G):
+			_on_cargo_load_action("pack:gears")
+		elif pressed.has(KEY_S):
+			_on_cargo_load_action("pack:shafts")
+		elif pressed.has(KEY_R):
+			_on_cargo_load_action("pack:reinforced_cable")
 		if pressed.has(KEY_0):
 			_on_cargo_load_action("unload_all")
 		return
@@ -2360,7 +2490,7 @@ func step_input(dt: float, input: Dictionary) -> void:
 			_set_hub_open(false)
 			return
 		var keys_map := ["specialty", "trade", "blueprint", "recruit", "lock_quote"]
-		if active_hub_id == "wrens":
+		if active_hub_id in ["wrens", "orlov", "bellwater"]:
 			keys_map.append("repair_frame")
 		elif active_hub_id == "kiln":
 			keys_map.append("repair_frame")
@@ -2376,6 +2506,12 @@ func step_input(dt: float, input: Dictionary) -> void:
 				_on_hub_action(keys_map[i])
 		if active_hub_id == "far_lantern" and pressed.has(KEY_0):
 			_on_hub_action("raft_tender_vote")
+		if active_hub_id == "far_lantern" and pressed.has(KEY_P):
+			_on_hub_action("raft_biofuel")
+		if pressed.has(KEY_I):
+			_on_hub_action("sell_industrial")
+		if pressed.has(KEY_U):
+			_on_hub_action("urgent_dispatch")
 		return
 	if hangar_open:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_G) or pressed.has(KEY_F):
@@ -3093,6 +3229,7 @@ func _update_build_ghost() -> void:
 	_build_ghost_yaw = float(snap["yaw"])
 	_build_ghost_snapped = bool(snap["snapped"])
 	_build_ghost_snap_pos = snap.get("socket_pos", Vector3.ZERO) as Vector3
+	_build_ghost_socket_type = str(snap.get("socket_type", "structural"))
 	_build_ghost_auto_rot = bool(snap.get("auto_rotated", false))
 	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints, save)
 	_build_ghost_valid = bool(chk["ok"])
@@ -3141,12 +3278,16 @@ func _refresh_socket_markers() -> void:
 	var focus_pt := _build_cam_focus_world()
 	_build_last_marker_focus = focus_pt
 	var kp: Resource = _active_kit_piece()
-	var mat_ok := StandardMaterial3D.new()
-	mat_ok.albedo_color = Color("#46efc0", 0.78)
-	mat_ok.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_ok.emission_enabled = true
-	mat_ok.emission = Color("#46efc0")
-	mat_ok.emission_energy_multiplier = 1.65
+	var socket_colors := {
+		"structural": Color("#46efc0"),
+		"shaft": Color("#ffbf38"),
+		"belt": Color("#e87d3c"),
+		"cable": Color("#4de2ff"),
+		"rail": Color("#d0dce8"),
+		"water_intake": Color("#38b8ff"),
+		"steam_pipe": Color("#f5d7b0"),
+	}
+	var ring_mats: Dictionary = {}
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.28
 	ring.outer_radius = 0.44
@@ -3156,9 +3297,19 @@ func _refresh_socket_markers() -> void:
 		var wp: Vector3 = ws["world_pos"]
 		if wp.distance_to(focus_pt) > 44.0 and wp.distance_to(pilot_walk.pos) > 44.0:
 			continue
+		var stype := str(ws.get("socket_type", "structural"))
+		if not ring_mats.has(stype):
+			var c_st: Color = socket_colors.get(stype, Color("#46efc0"))
+			var m_st := StandardMaterial3D.new()
+			m_st.albedo_color = Color(c_st.r, c_st.g, c_st.b, 0.82)
+			m_st.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m_st.emission_enabled = true
+			m_st.emission = c_st
+			m_st.emission_energy_multiplier = 1.65
+			ring_mats[stype] = m_st
 		var mi := MeshInstance3D.new()
 		mi.mesh = ring
-		mi.material_override = mat_ok
+		mi.material_override = ring_mats[stype] as StandardMaterial3D
 		mi.position = wp + Vector3.UP * 0.10
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_socket_markers.add_child(mi)
@@ -3180,9 +3331,25 @@ func _try_stake_active_piece() -> bool:
 	if logistics != null:
 		logistics.refresh_endpoints(bay, bay_builder, outposts, save, sky_harbour)
 	if visitors != null:
-		visitors.rebuild_nav_graph(bay, bay_builder)
+		visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
+	if engineering != null:
+		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
+	if industry != null:
+		industry.step(0.0, save, bay_builder, power_net, logistics)
+		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
+	if skycars != null:
+		skycars.ensure_visuals(save, bay_builder)
+		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+		_skycar_summary = skycars.hud_summary(save)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3204,11 +3371,14 @@ func _interact_staged_site(site: Dictionary) -> bool:
 	var kp := KitCatalog.get_piece(str(site["kit_id"]))
 	var sname: String = str(kp.display_name) if kp != null else str(site["kit_id"])
 	var pad_buf: Array = logistics.node_buffers.get(site_eid, []) if logistics != null else []
+	var rsite_s := BayEngineering.site_at_pos(site["pos"] as Vector3)
 	if bay_builder.site_materials_ready(site):
 		# Reclaim any excess buffered pad crates & refund attached cable spools before assembly removes the site endpoint (zero loss!)
 		if logistics != null:
 			logistics.reclaim_piece_cargo(pid, save)
 			logistics.remove_links_for_piece(pid, save, false)
+		if engineering != null:
+			engineering.sync_from_save(save)
 		if rig_anchor_id == site_eid:
 			rig_anchor_id = ""
 		var a_res: Dictionary = bay_builder.assemble_site(pid, save, 1.0)
@@ -3219,7 +3389,7 @@ func _interact_staged_site(site: Dictionary) -> bool:
 				logistics.refresh_endpoints(bay, bay_builder, outposts, save, sky_harbour)
 			if visitors != null:
 				visitors.evaluate_tier(save, bay_builder, bay)
-				visitors.rebuild_nav_graph(bay, bay_builder)
+				visitors.rebuild_nav_graph(bay, bay_builder, save)
 				if bay != null and bay.has_method("sync_society_visuals"):
 					bay.sync_society_visuals(save, bay_builder, npr)
 			if bay_ambience != null:
@@ -3235,6 +3405,12 @@ func _interact_staged_site(site: Dictionary) -> bool:
 					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
+			if industry != null:
+				industry.step(0.0, save, bay_builder, power_net, logistics)
+				_industry_summary = industry.hud_summary(save)
 			pilot_walk.swing_tool()
 			audio_cues.sound("mooring")
 			flash(str(a_res.get("msg", "Assembled %s!" % sname)))
@@ -3243,19 +3419,40 @@ func _interact_staged_site(site: Dictionary) -> bool:
 		return false
 	# Unambiguous pad-full clearance: if the delivery pad is full (blocking crane hook!), [F] clears 1 excess crate FIRST!
 	if logistics != null and pad_buf.size() >= BayLogistics.PAD_BUFFER_CAP:
+		if not rsite_s.is_empty() and BayEngineering.rack_total_count(save, rsite_s) >= BayEngineering.RACK_CAP:
+			flash("%s Staging Rack is full — build or clear rack space before emptying delivery pad." % str(BayEngineering.site_by_id(rsite_s).get("short", rsite_s)))
+			audio_cues.sound("radio_click")
+			return true
 		var taken_full: String = logistics.take_from_pad(site_eid)
 		if not taken_full.is_empty():
-			save.resources[taken_full] = mini(99999, int(save.resources.get(taken_full, 0)) + 1)
+			if not rsite_s.is_empty():
+				BayEngineering.deposit_crate_to_rack(save, rsite_s, taken_full, 1)
+				if engineering != null:
+					engineering.sync_from_save(save)
+			else:
+				save.resources[taken_full] = mini(99999, int(save.resources.get(taken_full, 0)) + 1)
 			logistics.sync_stockpiles(save)
 			pilot_walk.swing_tool()
 			audio_cues.sound("mooring")
 			flash("Cleared +1 %s from full %s delivery pad (%d/%d left — crane hook freed)." % [taken_full.capitalize(), sname, pad_buf.size(), BayLogistics.PAD_BUFFER_CAP])
 			_save_now()
 			return true
-	# Otherwise check if player has a needed material in stock to hand-deliver onto the staged site
+	# Otherwise check if player has a needed material in stock (local Staging Rack on remote sites, NEVER home warehouse!)
 	var needs: Dictionary = bay_builder.site_needed_counts(site)
 	for nk in needs:
-		if int(save.resources.get(nk, 0)) > 0:
+		if not rsite_s.is_empty():
+			if BayEngineering.debit_rack(save, rsite_s, {str(nk): 1}):
+				var d_res_r: Dictionary = bay_builder.deliver_to_site(pid, str(nk), save, 1)
+				if engineering != null:
+					engineering.sync_from_save(save)
+				if logistics != null:
+					logistics.sync_stockpiles(save)
+				pilot_walk.swing_tool()
+				audio_cues.sound("mooring")
+				flash(str(d_res_r.get("msg", "Delivered +1 %s from %s Rack to %s site." % [str(nk).capitalize(), str(BayEngineering.site_by_id(rsite_s).get("short", rsite_s)), sname])))
+				_save_now()
+				return true
+		elif int(save.resources.get(nk, 0)) > 0:
 			save.resources[nk] = int(save.resources[nk]) - 1
 			var d_res: Dictionary = bay_builder.deliver_to_site(pid, str(nk), save, 1)
 			if logistics != null:
@@ -3267,9 +3464,18 @@ func _interact_staged_site(site: Dictionary) -> bool:
 			return true
 	# If player lacks needed material but excess crates sit on the pad, clear 1 crate off the pad!
 	if logistics != null and not pad_buf.is_empty():
+		if not rsite_s.is_empty() and BayEngineering.rack_total_count(save, rsite_s) >= BayEngineering.RACK_CAP:
+			flash("%s Staging Rack is full — free rack space before clearing delivery pad." % str(BayEngineering.site_by_id(rsite_s).get("short", rsite_s)))
+			audio_cues.sound("radio_click")
+			return true
 		var taken: String = logistics.take_from_pad(site_eid)
 		if not taken.is_empty():
-			save.resources[taken] = mini(99999, int(save.resources.get(taken, 0)) + 1)
+			if not rsite_s.is_empty():
+				BayEngineering.deposit_crate_to_rack(save, rsite_s, taken, 1)
+				if engineering != null:
+					engineering.sync_from_save(save)
+			else:
+				save.resources[taken] = mini(99999, int(save.resources.get(taken, 0)) + 1)
 			logistics.sync_stockpiles(save)
 			pilot_walk.swing_tool()
 			audio_cues.sound("mooring")
@@ -3277,7 +3483,10 @@ func _interact_staged_site(site: Dictionary) -> bool:
 			_save_now()
 			return true
 	var need_k: String = bay_builder.site_needed_resource(site)
-	flash("%s site needs %s — haul via cable/crane or gather at Tide Rack." % [sname, need_k.capitalize()])
+	if not rsite_s.is_empty():
+		flash("%s site needs %s — fly & unload materials into %s Staging Rack [F]." % [sname, need_k.capitalize(), str(BayEngineering.site_by_id(rsite_s).get("short", rsite_s))])
+	else:
+		flash("%s site needs %s — haul via cable/crane or gather at Tide Rack." % [sname, need_k.capitalize()])
 	audio_cues.sound("radio_click")
 	return true
 
@@ -3295,7 +3504,7 @@ func _try_place_active_piece() -> bool:
 		logistics.refresh_endpoints(bay, bay_builder, outposts, save, sky_harbour)
 	if visitors != null:
 		visitors.evaluate_tier(save, bay_builder, bay)
-		visitors.rebuild_nav_graph(bay, bay_builder)
+		visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
 	if bay_ambience != null:
@@ -3315,7 +3524,23 @@ func _try_place_active_piece() -> bool:
 		civic.sync_from_save(save, bay_builder)
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
-			visitors.rebuild_nav_graph(bay, bay_builder)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
+	if engineering != null:
+		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
+	if industry != null:
+		industry.step(0.0, save, bay_builder, power_net, logistics)
+		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
+	if skycars != null:
+		skycars.ensure_visuals(save, bay_builder)
+		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+		_skycar_summary = skycars.hud_summary(save)
 	if frontier_content != null:
 		frontier_content.sync_from_save(save)
 	_refresh_socket_markers()
@@ -3344,8 +3569,10 @@ func _try_deconstruct_nearest() -> bool:
 	var pid_dec := str(rec["id"])
 	var was_staged := (str(rec.get("state", "complete")) == "staged")
 	var site_eid := "site:" + pid_dec
-	# Validate structural support BEFORE reclaiming any buffered/suspended cargo!
-	var chk_dec: Dictionary = bay_builder.can_deconstruct(pid_dec, save, town_author)
+	# Sync live logistics into save & validate structural support + combined rack capacity BEFORE any mutation!
+	if logistics != null:
+		logistics.sync_to_save()
+	var chk_dec: Dictionary = bay_builder.can_deconstruct(pid_dec, save, town_author, logistics)
 	if not bool(chk_dec.get("ok", false)):
 		audio_cues.sound("radio_click")
 		flash(str(chk_dec.get("reason", "Cannot deconstruct load-bearing structure.")))
@@ -3355,9 +3582,21 @@ func _try_deconstruct_nearest() -> bool:
 		logistics.reclaim_piece_cargo(pid_dec, save)
 		if was_last_mast:
 			logistics.reclaim_endpoint_cargo("mast_pad:first_light", save)
-	var res := bay_builder.deconstruct_piece(pid_dec, save, not town_author, town_author)
-	if res.is_empty():
+	var pos_dec: Vector3 = rec["pos"]
+	if freight != null:
+		freight.on_piece_removed(pid_dec, save, bay_builder, logistics, pos_dec, not town_author)
+	if skycars != null:
+		skycars.on_piece_removed(pid_dec, save, bay_builder, not town_author)
+	var res := bay_builder.deconstruct_piece(pid_dec, save, not town_author, town_author, logistics)
+	if res.is_empty() or bool(res.get("blocked", false)):
+		if bool(res.get("blocked", false)):
+			audio_cues.sound("radio_click")
+			flash(str(res.get("reason", "Cannot deconstruct right now.")))
 		return false
+	if freight != null:
+		_freight_summary = freight.hud_summary(save)
+	if skycars != null:
+		_skycar_summary = skycars.hud_summary(save)
 	if save != null and save.civic_state is Dictionary and str((save.civic_state as Dictionary).get("quieted_piece_id", "")) == pid_dec:
 		(save.civic_state as Dictionary)["quieted_piece_id"] = ""
 		(save.civic_state as Dictionary)["quieted_label"] = ""
@@ -3372,9 +3611,25 @@ func _try_deconstruct_nearest() -> bool:
 		if rig_anchor_id == "piece:" + pid_dec or rig_anchor_id == site_eid or (was_last_mast and rig_anchor_id == "mast_pad:first_light"):
 			rig_anchor_id = ""
 	if visitors != null:
-		visitors.rebuild_nav_graph(bay, bay_builder)
+		visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if bay != null and bay.has_method("sync_society_visuals"):
 			bay.sync_society_visuals(save, bay_builder, npr)
+	if engineering != null:
+		engineering.sync_from_save(save)
+	if power_net != null:
+		power_net.step(0.0, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
+	if industry != null:
+		industry.step(0.0, save, bay_builder, power_net, logistics)
+		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.ensure_visuals(save, bay_builder)
+		freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+		_freight_summary = freight.hud_summary(save)
+	if skycars != null:
+		skycars.ensure_visuals(save, bay_builder)
+		skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+		_skycar_summary = skycars.hud_summary(save)
 	if fleet != null:
 		fleet.rebuild_from_save(save, bay_builder)
 	if bay_ambience != null:
@@ -3405,7 +3660,7 @@ func _try_claim_outpost_at(pos: Vector3, reach: float) -> bool:
 		return true
 	return false
 
-func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float) -> bool:
+func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float, shift_held := false) -> bool:
 	if logistics == null:
 		return false
 	var ep: Dictionary = logistics.nearest_endpoint(pos, reach, v_tol)
@@ -3419,16 +3674,78 @@ func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float) -> bool:
 		return false
 	var eid := str(ep["id"])
 	if rig_anchor_id.is_empty():
+		if mode == "foot" and (shift_held or Input.is_key_pressed(KEY_SHIFT)):
+			for l_up in logistics.links:
+				if (str(l_up["from_id"]) == eid or str(l_up["to_id"]) == eid) and not bool(l_up.get("heavy", false)):
+					var hres := BayFreight.upgrade_link_heavy(str(l_up["id"]), save, logistics, pos)
+					flash(str(hres.get("msg", hres.get("reason", ""))))
+					audio_cues.sound("mooring" if bool(hres.get("ok", false)) else "radio_click")
+					if bool(hres.get("ok", false)):
+						if engineering != null:
+							engineering.sync_from_save(save)
+						_save_now()
+					return bool(hres.get("ok", false))
 		rig_anchor_id = eid
 		if mode == "foot":
 			pilot_walk.set_tool_slot(1)
 		audio_cues.sound("radio_click")
-		flash("Anchored cable at %s — go to Pylon, Lift, Warehouse, or Workbench and press R/F." % str(ep["label"]))
+		flash("Anchored cable at %s — go to Pylon, Funicular, Lift, Warehouse, or Workbench and press R/F." % str(ep["label"]))
 		return true
 	if rig_anchor_id == eid:
 		rig_anchor_id = ""
 		audio_cues.sound("radio_click")
 		flash("Cancelled cable anchor at %s." % str(ep["label"]))
+		return false
+	# Sprint MA-4: Linking two Funicular Terminals lays a physical Inclined Rail Funicular!
+	var ep_from: Dictionary = logistics.endpoints.get(rig_anchor_id, {})
+	if freight != null and str(ep_from.get("kit_id", "")) == "funicular_station" and str(ep.get("kit_id", "")) == "funicular_station":
+		var pid_a := str(ep_from.get("piece_id", ""))
+		var pid_b := str(ep.get("piece_id", ""))
+		var inc_res := freight.add_incline(pid_a, pid_b, save, bay_builder, pos, town_author)
+		if bool(inc_res.get("ok", false)):
+			rig_anchor_id = ""
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
+			freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+			_freight_summary = freight.hud_summary(save)
+			if logistics != null:
+				logistics.recompute_network()
+				logistics.rebuild_visuals()
+				_logistics_summary = logistics.hud_summary()
+			if engineering != null:
+				engineering.sync_from_save(save)
+			audio_cues.sound("mooring")
+			flash(str(inc_res.get("msg", "Laid Funicular Rail Incline!")))
+			_save_now()
+			return true
+		flash(str(inc_res.get("reason", "Cannot lay funicular incline here.")))
+		audio_cues.sound("radio_click")
+		return false
+	# Sprint MA-5: Linking two Skycar Drive Stations strings an aerial Passenger Skycar line!
+	if skycars != null and str(ep_from.get("kit_id", "")) == "skycar_drive_station" and str(ep.get("kit_id", "")) == "skycar_drive_station":
+		var sp_a := str(ep_from.get("piece_id", ""))
+		var sp_b := str(ep.get("piece_id", ""))
+		if visitors != null:
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
+		var sc_res := skycars.add_line(sp_a, sp_b, save, bay_builder, visitors.nav_graph if visitors != null else null, pos, town_author)
+		if bool(sc_res.get("ok", false)):
+			rig_anchor_id = ""
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
+			skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+			_skycar_summary = skycars.hud_summary(save)
+			if visitors != null:
+				visitors.rebuild_nav_graph(bay, bay_builder, save)
+			if engineering != null:
+				engineering.sync_from_save(save)
+			audio_cues.sound("mooring")
+			flash(str(sc_res.get("msg", "Strung Passenger Skycar Line!")))
+			_save_now()
+			return true
+		flash(str(sc_res.get("reason", "Cannot string Passenger Skycar line here.")))
+		audio_cues.sound("radio_click")
 		return false
 	var res: Dictionary = logistics.add_link(rig_anchor_id, eid, save, town_author)
 	if bool(res.get("ok", false)):
@@ -3446,10 +3763,65 @@ func _try_rig_interact_at(pos: Vector3, reach: float, v_tol: float) -> bool:
 	flash(str(res.get("reason", "Cannot string cable here.")))
 	return false
 
-func _try_rig_interact() -> bool:
+func _try_capture_proven_blueprint() -> bool:
+	if bay_builder == null or save == null:
+		return false
+	var rec: Dictionary = {}
+	if _build_mouse_active:
+		rec = bay_builder.nearest_placed(_build_ghost_pos, 4.8)
+	if rec.is_empty():
+		rec = bay_builder.nearest_placed(pilot_walk.pos, 7.5)
+	if rec.is_empty():
+		flash("Aim or stand beside a commissioned mechanical assembly to save a Proven Blueprint [P].")
+		audio_cues.sound("radio_click")
+		return false
+	var res := BayEngineering.capture_proven_blueprint(save, bay_builder, str(rec["id"]))
+	flash(str(res.get("msg", res.get("reason", ""))))
+	audio_cues.sound("mooring" if bool(res.get("ok", false)) else "radio_click")
+	if bool(res.get("ok", false)):
+		_active_bp_idx = maxi(0, save.proven_blueprints.size() - 1)
+		_save_now()
+		return true
+	return false
+
+func _try_stamp_proven_blueprint(staged := false) -> bool:
+	if bay_builder == null or save == null:
+		return false
+	if save.proven_blueprints.is_empty():
+		flash("No Proven Blueprints saved yet — build, commission via real haul, then press [P] in Build Mode.")
+		audio_cues.sound("radio_click")
+		return false
+	_active_bp_idx = clampi(_active_bp_idx, 0, save.proven_blueprints.size() - 1)
+	var bp: Dictionary = save.proven_blueprints[_active_bp_idx] as Dictionary
+	var res := BayEngineering.stamp_blueprint(save, bay_builder, str(bp["id"]), _build_ghost_pos, _build_ghost_yaw, staged)
+	flash(str(res.get("msg", res.get("reason", ""))))
+	audio_cues.sound("mooring" if bool(res.get("ok", false)) else "radio_click")
+	if bool(res.get("ok", false)):
+		for rec in (res.get("created", []) as Array):
+			npr.convert_subtree((rec as Dictionary).get("node"))
+		if logistics != null:
+			logistics.refresh_endpoints(bay, bay_builder, outposts, save, sky_harbour)
+		if visitors != null:
+			visitors.evaluate_tier(save, bay_builder, bay)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
+		if engineering != null:
+			engineering.sync_from_save(save)
+		if power_net != null:
+			power_net.step(0.0, clock, sky_clock, save, bay_builder)
+			_power_summary = power_net.hud_summary()
+		if industry != null:
+			industry.step(0.0, save, bay_builder, power_net, logistics)
+			_industry_summary = industry.hud_summary(save)
+		_refresh_socket_markers()
+		_update_build_ghost()
+		_save_now()
+		return true
+	return false
+
+func _try_rig_interact(shift_held := false) -> bool:
 	if pilot_walk.travel_state != "ground":
 		return false
-	return _try_rig_interact_at(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, 4.8)
+	return _try_rig_interact_at(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, 4.8, shift_held)
 
 func _try_rig_unlink() -> bool:
 	if logistics == null or pilot_walk.travel_state != "ground":
@@ -3457,10 +3829,16 @@ func _try_rig_unlink() -> bool:
 	var res: Dictionary = logistics.unlink_nearest(pilot_walk.pos, BayLogistics.ENDPOINT_REACH_M, save, town_author)
 	if bool(res.get("ok", false)):
 		_logistics_summary = logistics.hud_summary()
+		if engineering != null:
+			engineering.sync_from_save(save)
 		audio_cues.sound("radio_click")
-		flash("Unlinked cableway %s (Cable Spool refunded)." % str(res.get("label", "")))
+		var ref_tag := "Heavy Reinforced Cable + Fittings + Spool refunded" if (bool(res.get("heavy", false)) and bool(res.get("upgraded_from_spool", false))) else ("Reinforced Cable refunded" if bool(res.get("heavy", false)) else "Cable Spool refunded")
+		flash("Unlinked cableway %s (%s)." % [str(res.get("label", "")), ref_tag])
 		_save_now()
 		return true
+	if not str(res.get("reason", "")).is_empty():
+		flash(str(res.get("reason", "")))
+		audio_cues.sound("radio_click")
 	return false
 
 func _nearest_cliff_lift(reach := 5.2) -> Dictionary:
@@ -3657,6 +4035,19 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			_try_place_active_piece()
 		elif pressed.has(KEY_V) and not town_author:
 			_try_stake_active_piece()
+		elif pressed.has(KEY_P) and not town_author:
+			_try_capture_proven_blueprint()
+		elif pressed.has(KEY_U) and not town_author:
+			_try_stamp_proven_blueprint(bool(keys_b.get(KEY_SHIFT, false)))
+		elif pressed.has(KEY_Y) and not town_author:
+			if save.proven_blueprints.size() > 1:
+				_active_bp_idx = (_active_bp_idx + 1) % save.proven_blueprints.size()
+				var cyc_bp: Dictionary = save.proven_blueprints[_active_bp_idx] as Dictionary
+				flash("Selected Proven Blueprint (%d/%d): %s (%s)." % [_active_bp_idx + 1, save.proven_blueprints.size(), str(cyc_bp["name"]), BayEngineering.format_cost(cyc_bp["total_cost"] as Dictionary)])
+				audio_cues.sound("radio_click")
+			elif save.proven_blueprints.size() == 1:
+				var only_bp: Dictionary = save.proven_blueprints[0] as Dictionary
+				flash("Active Proven Blueprint: %s (%s)." % [str(only_bp["name"]), BayEngineering.format_cost(only_bp["total_cost"] as Dictionary)])
 		elif pressed.has(KEY_X):
 			_try_deconstruct_nearest()
 		if town_author:
@@ -3670,9 +4061,26 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			pilot_walk.set_tool_slot(2)
 		elif pressed.has(KEY_Q):
 			pilot_walk.cycle_tool(1)
-		elif pressed.has(KEY_R):
-			_try_rig_interact()
+		elif pressed.has(KEY_R) or pressed.has(UI_KEY_HEAVY_UPGRADE):
+			var keys_f: Dictionary = input.get("keys", {})
+			_try_rig_interact(pressed.has(UI_KEY_HEAVY_UPGRADE) or bool(keys_f.get(KEY_SHIFT, false)))
 			return
+		elif pressed.has(KEY_C) and industry != null and pilot_walk.travel_state == "ground":
+			var ind_c := industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6)
+			if not ind_c.is_empty():
+				var cyc_res := BayIndustry.cycle_recipe(save, bay_builder, str(ind_c["pid"]))
+				industry.step(0.0, save, bay_builder, power_net, logistics)
+				_industry_summary = industry.hud_summary(save)
+				if engineering != null:
+					engineering.sync_from_save(save)
+				if logistics != null:
+					logistics.sync_stockpiles(save)
+					logistics.recompute_network()
+				audio_cues.sound("mooring" if bool(cyc_res.get("ok", false)) else "radio_click")
+				flash(str(cyc_res.get("msg", cyc_res.get("reason", ""))))
+				if bool(cyc_res.get("ok", false)):
+					_save_now()
+				return
 		elif pressed.has(KEY_T):
 			_set_visitor_open(not visitor_open)
 			return
@@ -3712,12 +4120,51 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if board():
 				return
 
-		if pressed.has(KEY_F):
+		if pressed.has(KEY_F) or pressed.has(UI_KEY_SKYCAR_RELIEVE):
+			var keys_sc: Dictionary = input.get("keys", {})
+			var shift_f_sc: bool = pressed.has(UI_KEY_SKYCAR_RELIEVE) or bool(keys_sc.get(KEY_SHIFT, false))
+			if shift_f_sc and skycars != null and pilot_walk.travel_state == "ground":
+				var sc_rel_pr := skycars.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, power_net, 6.2)
+				if not sc_rel_pr.is_empty() and bool(sc_rel_pr.get("has_operator", false)):
+					var rel_res := skycars.interact_piece(str(sc_rel_pr["pid"]), save, bay_builder, power_net, visitors.nav_graph if visitors != null else null, clock, sky_clock, true)
+					skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+					_skycar_summary = skycars.hud_summary(save)
+					if visitors != null:
+						visitors.rebuild_nav_graph(bay, bay_builder, save)
+					audio_cues.sound("mooring" if bool(rel_res.get("ok", false)) else "radio_click")
+					flash(str(rel_res.get("msg", rel_res.get("reason", ""))))
+					if bool(rel_res.get("ok", false)):
+						_save_now()
+					return
+			if not pressed.has(KEY_F):
+				return
 			if pilot_walk.travel_state == "climb":
 				var mid_y := (float(pilot_walk.active_climbable.get("bottom_y", 0.0)) + float(pilot_walk.active_climbable.get("top_y", 1.0))) * 0.5
 				pilot_walk.release_climb(pilot_walk.pos.y >= mid_y)
 				return
 			if pilot_walk.is_carrying():
+				var near_rk_c := BayEngineering.nearest_site(pilot_walk.pos, BayEngineering.REMOTE_BUILD_RADIUS_M)
+				if not near_rk_c.is_empty() and pilot_walk.pos.distance_to(BayEngineering.rack_world_pos(str(near_rk_c["id"]))) <= BayEngineering.FOOT_RACK_REACH_M:
+					var hc_id := str(_held_crate.get("id", ""))
+					var hc_rk := str(_held_crate.get("resource", ""))
+					if hc_rk.is_empty():
+						hc_rk = "scrap" if hc_id.find("scrap") >= 0 else ("brass" if hc_id.find("brass") >= 0 else "driftwood")
+					var rk_res := BayEngineering.deposit_crate_to_rack(save, str(near_rk_c["id"]), hc_rk, 1)
+					if bool(rk_res.get("ok", false)):
+						var hc_node: Node3D = _held_crate.get("node") as Node3D
+						if hc_node != null and is_instance_valid(hc_node):
+							hc_node.visible = false
+						_held_crate["deposited"] = true
+						if not hc_id.is_empty() and not (hc_id in save.deposited_crates):
+							save.deposited_crates.append(hc_id)
+						_held_crate = {}
+						pilot_walk.drop_carry()
+						if engineering != null:
+							engineering.sync_from_save(save)
+						audio_cues.sound("mooring")
+						flash(str(rk_res["msg"]))
+						_save_now()
+						return
 				_drop_held_crate()
 				return
 			var wb := _near_workbench()
@@ -3812,10 +4259,88 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				if not held_cr.is_empty():
 					var ret_cr: Dictionary = logistics.retrieve_suspended_load(str(held_cr["eid"]), save)
 					if bool(ret_cr.get("ok", false)):
+						if engineering != null:
+							engineering.sync_from_save(save)
 						pilot_walk.swing_tool()
 						audio_cues.sound("mooring")
 						flash(str(ret_cr.get("msg", "Retrieved crane load.")))
 						_save_now()
+						return
+			if (power_net != null or industry != null or freight != null or skycars != null) and pilot_walk.travel_state == "ground":
+				var pw_pr := power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if power_net != null else {}
+				var ind_pr := industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if industry != null else {}
+				var fr_pr := freight.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if freight != null else {}
+				var sc_pr := skycars.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, power_net, 6.2) if skycars != null else {}
+				var best_kind := ""
+				var best_sc := 99999.0
+				if not sc_pr.is_empty() and float(sc_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(sc_pr["score"])
+					best_kind = "sc"
+				if not ind_pr.is_empty() and float(ind_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(ind_pr["score"])
+					best_kind = "ind"
+				if not fr_pr.is_empty() and float(fr_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(fr_pr["score"])
+					best_kind = "fr"
+				if not pw_pr.is_empty() and float(pw_pr.get("score", 99.0)) < best_sc:
+					best_sc = float(pw_pr["score"])
+					best_kind = "pw"
+				if best_kind == "sc":
+					if visitors != null:
+						visitors.rebuild_nav_graph(bay, bay_builder, save)
+					var sc_res := skycars.interact_piece(str(sc_pr["pid"]), save, bay_builder, power_net, visitors.nav_graph if visitors != null else null, clock, sky_clock, false)
+					skycars.step(0.0, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+					_skycar_summary = skycars.hud_summary(save)
+					if visitors != null and skycars.nav_dirty:
+						skycars.nav_dirty = false
+						visitors.rebuild_nav_graph(bay, bay_builder, save)
+					pilot_walk.swing_tool()
+					audio_cues.sound("mooring" if bool(sc_res.get("ok", false)) else "radio_click")
+					flash(str(sc_res.get("msg", sc_res.get("reason", ""))))
+					if bool(sc_res.get("ok", false)):
+						_save_now()
+					return
+				elif best_kind == "ind":
+					var ind_res := BayIndustry.interact_piece(save, bay_builder, str(ind_pr["pid"]))
+					industry.step(0.0, save, bay_builder, power_net, logistics)
+					_industry_summary = industry.hud_summary(save)
+					if engineering != null:
+						engineering.sync_from_save(save)
+					if logistics != null:
+						logistics.sync_stockpiles(save)
+					pilot_walk.swing_tool()
+					audio_cues.sound("mooring" if bool(ind_res.get("ok", false)) else "radio_click")
+					flash(str(ind_res.get("msg", ind_res.get("reason", ""))))
+					if bool(ind_res.get("ok", false)):
+						_save_now()
+					return
+				elif best_kind == "fr":
+					var fr_res := freight.interact_piece(str(fr_pr["pid"]), save, bay_builder, pilot_walk.pos)
+					freight.step(0.0, save, bay_builder, power_net, logistics, visitors)
+					_freight_summary = freight.hud_summary(save)
+					if engineering != null:
+						engineering.sync_from_save(save)
+					pilot_walk.swing_tool()
+					audio_cues.sound("mooring" if bool(fr_res.get("ok", false)) else "radio_click")
+					flash(str(fr_res.get("msg", fr_res.get("reason", ""))))
+					if bool(fr_res.get("ok", false)):
+						_save_now()
+					return
+				elif best_kind == "pw":
+					var pw_res := power_net.interact_piece(str(pw_pr["pid"]), save, bay_builder)
+					if not pw_res.is_empty():
+						power_net.step(0.0, clock, sky_clock, save, bay_builder)
+						_power_summary = power_net.hud_summary()
+						if industry != null:
+							industry.step(0.0, save, bay_builder, power_net, logistics)
+							_industry_summary = industry.hud_summary(save)
+						if engineering != null:
+							engineering.sync_from_save(save)
+						pilot_walk.swing_tool()
+						audio_cues.sound("mooring" if bool(pw_res.get("ok", false)) else "radio_click")
+						flash(str(pw_res.get("msg", pw_res.get("reason", ""))))
+						if bool(pw_res.get("ok", false)):
+							_save_now()
 						return
 			if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
 				_set_visitor_open(true)
@@ -3823,6 +4348,27 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if outposts != null and pilot_walk.travel_state == "ground" and not outposts.nearest_unclaimed(pilot_walk.pos, 10.5).is_empty():
 				_try_claim_outpost_at(pilot_walk.pos, 10.5)
 				return
+			if engineering != null and pilot_walk.travel_state == "ground":
+				var rem_f := BayEngineering.nearest_site(pilot_walk.pos, BayEngineering.REMOTE_BUILD_RADIUS_M)
+				if not rem_f.is_empty():
+					var rsid_f := str(rem_f["id"])
+					if pilot_walk.pos.distance_to(BayEngineering.deposit_world_pos(rsid_f)) <= 6.5:
+						if BayEngineering.rack_total_count(save, rsid_f) >= BayEngineering.RACK_CAP:
+							flash("%s Staging Rack is full (%d/%d) — build or haul crates out before mining more." % [str(rem_f["short"]), BayEngineering.rack_total_count(save, rsid_f), BayEngineering.RACK_CAP])
+							audio_cues.sound("radio_click")
+							return
+						var dep_mat := BayEngineering.consume_one_deposit_unit(save, rsid_f)
+						if not dep_mat.is_empty():
+							BayEngineering.deposit_crate_to_rack(save, rsid_f, dep_mat, 1)
+							engineering.sync_from_save(save)
+							pilot_walk.swing_tool()
+							audio_cues.sound("mooring")
+							flash("Mined +1 %s into %s Rack (%d left)." % [dep_mat.capitalize(), str(rem_f["short"]), BayEngineering.deposit_charges_left(save, rsid_f)])
+							_save_now()
+							return
+						else:
+							flash("%s deposit is depleted." % str(rem_f["deposit_label"]))
+							return
 			var crate := _nearest_crate()
 			if not crate.is_empty() and pilot_walk.travel_state == "ground":
 				_pickup_crate(crate)
@@ -4065,6 +4611,29 @@ func _try_deliver_kiln_casting(veh: String, v_pos: Vector3, v_speed: float) -> b
 func _try_load_atoll_fish(veh: String) -> bool:
 	if hubs == null or save == null:
 		return false
+	# Sprint MA-6: If an Urgent Aerial Dispatch targets Coral Atoll and player docked a loaded Seaplane ("craft"), fulfill it first!
+	# (Never block a Harbour Skiff from loading reef fish at Atoll.)
+	if veh == "craft":
+		var udisp := BayArchipelagoGrowth.active_urgent_dispatch(save, clock)
+		if not udisp.is_empty() and bool(udisp.get("active", false)) and str(udisp.get("hub_id", "")) == "atoll":
+			var ureq: Dictionary = udisp.get("inputs", {}) as Dictionary
+			var ab: Dictionary = save.vehicle_items(veh)
+			var has_u := true
+			for uk in ureq:
+				if int(ab.get(uk, 0)) < int(ureq[uk]):
+					has_u = false
+					break
+			if has_u:
+				var ures := BayArchipelagoGrowth.fulfill_urgent_dispatch("atoll", veh, save, clock)
+				if bool(ures.get("ok", false)):
+					audio_cues.sound("mooring")
+					_sync_vessel_cargo_visuals()
+					if archipelago_growth != null:
+						archipelago_growth.sync_from_save(save)
+						_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
+					flash(str(ures.get("msg", "Delivered Urgent Atoll Dispatch!")))
+					_save_now()
+					return true
 	var op_id := "op_atoll_fish_%d" % save.next_lot_id
 	save.next_lot_id += 1
 	var res: Dictionary = hubs.load_atoll_fish(save, veh, 2, clock, op_id)
@@ -4106,6 +4675,18 @@ func _step_boat(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		if save.has_vehicle_cargo("skiff") and _regional_unload_ready():
 			_unload_regional("skiff")
 			return
+		if save.has_vehicle_cargo("skiff"):
+			var rem_sb := BayEngineering.nearest_site(skiff.pos, BayEngineering.DROP_INTERACT_REACH_M)
+			if not rem_sb.is_empty():
+				var st_b := BayEngineering.unload_vehicle_to_rack(save, str(rem_sb["id"]), "skiff")
+				flash(str(st_b.get("msg", st_b.get("reason", ""))))
+				audio_cues.sound("mooring" if bool(st_b.get("ok", false)) else "radio_click")
+				if bool(st_b.get("ok", false)):
+					if engineering != null:
+						engineering.sync_from_save(save)
+					_sync_vessel_cargo_visuals()
+					_save_now()
+				return
 		if skiff.cargo_count > 0 and (not FirstLightBay.nearest_step_ashore(skiff.pos, 14.0).is_empty() or _jacks_step_point(skiff.pos).length() > 0.0):
 			_unload_skiff_cargo()
 			return
@@ -4352,6 +4933,18 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		if save.has_vehicle_cargo("craft") and _regional_unload_ready():
 			_unload_regional("craft")
 			return
+		if save.has_vehicle_cargo("craft"):
+			var rem_sc := BayEngineering.nearest_site(sim.pos, BayEngineering.DROP_INTERACT_REACH_M)
+			if not rem_sc.is_empty() and (sim.wet or sim.pos.y <= float((rem_sc["pos"] as Vector3).y) + 30.0):
+				var st_c := BayEngineering.unload_vehicle_to_rack(save, str(rem_sc["id"]), "craft")
+				flash(str(st_c.get("msg", st_c.get("reason", ""))))
+				audio_cues.sound("mooring" if bool(st_c.get("ok", false)) else "radio_click")
+				if bool(st_c.get("ok", false)):
+					if engineering != null:
+						engineering.sync_from_save(save)
+					_sync_vessel_cargo_visuals()
+					_save_now()
+				return
 		if not craft_slung_crates.is_empty() and sim.pos.distance_to(FirstLightBay.CENTER) <= 85.0:
 			_unload_craft_cargo()
 			return
@@ -4500,7 +5093,7 @@ func _step_world(dt: float) -> void:
 	var stationed_map: Dictionary = {}
 	if visitors != null:
 		var was_docked := visitors.visitor_state == "docked"
-		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics, forecast_now)
+		visitors.step(dt, clock, save, bay_builder, bay, raids, logistics, forecast_now, skycars)
 		stationed_map = visitors.stationed_endpoints(save)
 		if not visitors.last_radio_line.is_empty():
 			show_radio(visitors.last_radio_line, visitors.last_radio_speaker if not visitors.last_radio_speaker.is_empty() else "maren")
@@ -4532,6 +5125,12 @@ func _step_world(dt: float) -> void:
 					show_radio(str(h_rc["body"]), str(h_rc["speaker"]), str(h_rc["title"]))
 			if sky_harbour != null:
 				sky_harbour.sync_from_save(save, carrier, bay_builder, fortress)
+			if power_net != null:
+				power_net.step(0.0, clock, sky_clock, save, bay_builder)
+				_power_summary = power_net.hud_summary()
+			if industry != null:
+				industry.step(0.0, save, bay_builder, power_net, logistics)
+				_industry_summary = industry.hud_summary(save)
 			_save_now()
 	if civic != null:
 		var c_sh_msg := BayCivic.sync_shift_rollover(save, bay_builder, clock)
@@ -4551,9 +5150,32 @@ func _step_world(dt: float) -> void:
 			_save_now()
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
-			visitors.rebuild_nav_graph(bay, bay_builder)
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if timetable_open and timetable_panel != null:
 			timetable_panel.sync_from(save, civic, bay_builder, visitors, clock, sky_clock)
+	if power_net != null:
+		power_net.step(dt, clock, sky_clock, save, bay_builder)
+		_power_summary = power_net.hud_summary()
+	if industry != null:
+		industry.step(dt, save, bay_builder, power_net, logistics)
+		_industry_summary = industry.hud_summary(save)
+	if freight != null:
+		freight.step(dt, save, bay_builder, power_net, logistics, visitors)
+		if freight.deposit_drawn_dirty:
+			freight.deposit_drawn_dirty = false
+			if engineering != null:
+				engineering.sync_from_save(save)
+		_freight_summary = freight.hud_summary(save)
+	if skycars != null:
+		skycars.step(dt, clock, sky_clock, save, bay_builder, power_net, visitors.nav_graph if visitors != null else null)
+		if not skycars.last_event_msg.is_empty():
+			flash(skycars.last_event_msg)
+			audio_cues.sound("mooring")
+			_save_now()
+		if skycars.nav_dirty and visitors != null:
+			skycars.nav_dirty = false
+			visitors.rebuild_nav_graph(bay, bay_builder, save)
+		_skycar_summary = skycars.hud_summary(save)
 	if logistics != null:
 		logistics.sync_endpoint_health(bay_builder)
 		var preview_end: Vector3 = pilot_walk.pos + Vector3(0.0, 1.35, 0.0)
@@ -4562,7 +5184,11 @@ func _step_world(dt: float) -> void:
 		elif mode == "craft":
 			preview_end = sim.pos
 		var quieted_eids: Dictionary = BayCivic.quieted_endpoint_ids(save)
-		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder, rain_now, quieted_eids)
+		_logistics_summary = logistics.step(dt, clock, save, rig_anchor_id, preview_end, 1.0, stationed_map, bay_builder, rain_now, quieted_eids, power_net)
+		if logistics.remote_deposit_dirty:
+			logistics.remote_deposit_dirty = false
+			if engineering != null:
+				engineering.sync_from_save(save)
 		var revents: Array = _logistics_summary.get("rain_events", [])
 		if not revents.is_empty() and visitors != null:
 			for rev in revents:
@@ -4578,6 +5204,9 @@ func _step_world(dt: float) -> void:
 					break
 	if bay_ambience != null:
 		bay_ambience.step(dt, clock, bay, skiff, rain_now, focus_pos())
+	if archipelago_growth != null:
+		archipelago_growth.step(dt, clock, sky_clock, save)
+		_growth_summary = BayArchipelagoGrowth.hud_summary(save, clock)
 	if fleet != null:
 		var prev_del := fleet.deliveries_total
 		var prev_msg := fleet.last_delivery_msg
@@ -4835,6 +5464,8 @@ func _update_conditions(force: bool) -> void:
 		living_world.sync_atmosphere(day, gold, twi)
 	if nav_beacons != null:
 		nav_beacons.sync_atmosphere(day, gold, twi)
+	if archipelago_growth != null:
+		archipelago_growth.sync_atmosphere(day, gold, twi)
 	if hub_views.has("BentProp"):
 		var bpv := hub_views["BentProp"] as Node3D
 		if bpv != null and bpv.has_method("sync_atmosphere"):
@@ -4922,6 +5553,8 @@ func _sync_world_views(dt: float) -> void:
 	var zep_p: Vector3 = bay_ambience.dirigible_pos if bay_ambience != null and focus_pos().distance_to(FirstLightBay.CENTER) < 350.0 else Slipway.zeppelin_pos(clock)
 	var salv_on: bool = logistics != null and not logistics.links.is_empty()
 	audio_cues.sync_spatial_harbour(zep_p, w_int, salv_on, w_int > 0.1, Blackwater.dreadnought_pos(clock))
+	if bay_ambience != null:
+		bay_ambience.sync_mechanical_audio(audio_cues, bay_builder, power_net, industry, logistics, freight, skycars, archipelago_growth, sky_clock, clock, fp, save)
 
 func _first_harbour_hint() -> String:
 	if pilot_walk.travel_state != "ground":
@@ -5053,7 +5686,7 @@ func _update_hud(dt: float) -> void:
 	var crew_warns: Array[String] = visitors.any_unreachable_warnings() if visitors != null else ([] as Array[String])
 	if visitors != null:
 		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
-	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns)
+	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary, _freight_summary, _skycar_summary, _growth_summary)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
 	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
@@ -5063,10 +5696,14 @@ func _update_hud(dt: float) -> void:
 		ControlSettings.key_label(control_settings.key_for("tool_3")),
 	])
 	var hud_build_ok := _build_ghost_valid or _build_ghost_can_stake
-	var hud_build_msg := (("AUTO-ALIGNED · " + _build_ghost_support) if _build_ghost_auto_rot else _build_ghost_support) if _build_ghost_valid else (
-		("STAKEABLE ([%s]) · %s · %s" % [ControlSettings.key_label(control_settings.key_for("stake_site")), _build_ghost_stake_support, _build_ghost_reason]) if _build_ghost_can_stake else _build_ghost_reason
+	var sock_tag := ("SNAP [%s] · " % _build_ghost_socket_type.to_upper()) if (_build_ghost_snapped and _build_ghost_socket_type != "structural") else ""
+	var rsite_hud := BayEngineering.site_at_pos(_build_ghost_pos) if build_mode else ""
+	var site_tag := ("[%s RACK] · " % str(BayEngineering.site_by_id(rsite_hud).get("short", rsite_hud))) if not rsite_hud.is_empty() else ""
+	var hud_build_msg := (site_tag + sock_tag + (("AUTO-ALIGNED · " + _build_ghost_support) if _build_ghost_auto_rot else _build_ghost_support)) if _build_ghost_valid else (
+		("%sSTAKEABLE ([%s]) · %s · %s" % [site_tag, ControlSettings.key_label(control_settings.key_for("stake_site")), _build_ghost_stake_support, _build_ghost_reason]) if _build_ghost_can_stake else (site_tag + _build_ghost_reason)
 	)
-	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), save.resources, town_author, _build_ghost_snapped, hud_build_ok, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)))
+	var hud_build_pool: Dictionary = BayEngineering.rack_items(save, rsite_hud) if not rsite_hud.is_empty() else save.resources
+	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), hud_build_pool, town_author, _build_ghost_snapped, hud_build_ok, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)))
 	var primary := {}
 	var secondary: Array = []
 	var coach := ""
@@ -5092,6 +5729,13 @@ func _update_hud(dt: float) -> void:
 				var near_kp := KitCatalog.get_piece(str(near_p["kit_id"]))
 				var near_lbl: String = str(near_kp.display_name) if near_kp != null else str(near_p["kit_id"])
 				secondary.append({"key": KEY_X, "key_label": ControlSettings.key_label(control_settings.key_for("deconstruct")), "verb": "Refund %s" % near_lbl})
+				if not town_author and BayEngineering.is_piece_commissioned(save, str(near_p["id"])):
+					secondary.append({"key": KEY_P, "key_label": "P", "verb": "Save Proven Blueprint"})
+			if not town_author and not save.proven_blueprints.is_empty():
+				var cur_bp: Dictionary = save.proven_blueprints[clampi(_active_bp_idx, 0, save.proven_blueprints.size() - 1)] as Dictionary
+				secondary.append({"key": KEY_U, "key_label": "U", "verb": "Stamp %s (%s)" % [str(cur_bp["name"]), BayEngineering.format_cost(cur_bp["total_cost"] as Dictionary)]})
+				if save.proven_blueprints.size() > 1:
+					secondary.append({"key": KEY_Y, "key_label": "Y", "verb": "Next Blueprint (%d/%d)" % [clampi(_active_bp_idx, 0, save.proven_blueprints.size() - 1) + 1, save.proven_blueprints.size()]})
 			secondary.append({"key": KEY_B, "key_label": ControlSettings.key_label(control_settings.key_for("build_mode")), "verb": "Exit Build"})
 		else:
 			if pilot_walk.travel_state == "climb":
@@ -5192,6 +5836,55 @@ func _update_hud(dt: float) -> void:
 							primary = p_cr
 						else:
 							secondary.append(p_cr)
+				if (power_net != null or industry != null or freight != null or skycars != null) and pilot_walk.travel_state == "ground":
+					var pw_h := power_net.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if power_net != null else {}
+					var ind_h := industry.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if industry != null else {}
+					var fr_h := freight.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, 5.6) if freight != null else {}
+					var sc_h := skycars.nearest_interactable_prompt(pilot_walk.pos, save, bay_builder, power_net, 6.2) if skycars != null else {}
+					var h_kind := ""
+					var h_sc := 99999.0
+					if not sc_h.is_empty() and float(sc_h.get("score", 99.0)) < h_sc:
+						h_sc = float(sc_h["score"])
+						h_kind = "sc"
+					if not ind_h.is_empty() and float(ind_h.get("score", 99.0)) < h_sc:
+						h_sc = float(ind_h["score"])
+						h_kind = "ind"
+					if not fr_h.is_empty() and float(fr_h.get("score", 99.0)) < h_sc:
+						h_sc = float(fr_h["score"])
+						h_kind = "fr"
+					if not pw_h.is_empty() and float(pw_h.get("score", 99.0)) < h_sc:
+						h_sc = float(pw_h["score"])
+						h_kind = "pw"
+					if h_kind == "sc":
+						var p_sc := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(sc_h["verb"])}
+						if primary.is_empty():
+							primary = p_sc
+						else:
+							secondary.insert(0, p_sc)
+						if bool(sc_h.get("has_operator", false)):
+							var p_rel := {"key": UI_KEY_SKYCAR_RELIEVE, "key_label": "Shift+F", "verb": "Relieve Op (%s)" % str(sc_h.get("operator_name", ""))}
+							secondary.insert(0 if primary == p_sc else 1, p_rel)
+					elif h_kind == "ind":
+						var p_ind := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(ind_h["verb"])}
+						if primary.is_empty():
+							primary = p_ind
+						else:
+							secondary.append(p_ind)
+						var ind_rec := bay_builder.find_piece(str(ind_h["pid"]))
+						if not ind_rec.is_empty() and (BayIndustry.STATION_RECIPES.get(str(ind_rec["kit_id"]), []) as Array).size() > 1:
+							secondary.append({"key": KEY_C, "key_label": "C", "verb": "Next Recipe"})
+					elif h_kind == "fr":
+						var p_fr := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(fr_h["verb"])}
+						if primary.is_empty():
+							primary = p_fr
+						else:
+							secondary.append(p_fr)
+					elif h_kind == "pw":
+						var p_pw := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": str(pw_h["verb"])}
+						if primary.is_empty():
+							primary = p_pw
+						else:
+							secondary.append(p_pw)
 				var crate := _nearest_crate()
 				if not crate.is_empty():
 					var p_crate := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Pick up %s" % str(crate["label"])}
@@ -5203,12 +5896,22 @@ func _update_hud(dt: float) -> void:
 					var ep := logistics.nearest_endpoint(pilot_walk.pos)
 					if not ep.is_empty():
 						var r_verb := ""
+						var ep_kid := str(ep.get("kit_id", ""))
 						if rig_anchor_id.is_empty():
-							r_verb = "Anchor Line (%d spools)" % save.cable_spools
+							if ep_kid == "skycar_drive_station":
+								r_verb = "Anchor Skycar"
+							else:
+								r_verb = "Anchor Line (%d spools)" % save.cable_spools
 						elif rig_anchor_id == str(ep["id"]):
 							r_verb = "Cancel Anchor"
 						else:
-							r_verb = "Link Line (1 Spool)"
+							var from_kid_h := str(logistics.endpoints.get(rig_anchor_id, {}).get("kit_id", ""))
+							if ep_kid == "skycar_drive_station" and from_kid_h == "skycar_drive_station":
+								r_verb = "Link Skycar (2 Rc, 1 Ft)"
+							elif ep_kid == "funicular_station" and from_kid_h == "funicular_station":
+								r_verb = "Lay Funicular Rail Incline (2 Pl, 2 Sc, 1 Spool)"
+							else:
+								r_verb = "Link Line (1 Spool)"
 						var p_rig := {"key": KEY_R, "key_label": "R", "verb": r_verb}
 						if _hook_interacts_with_endpoint(wb):
 							p_rig["key"] = KEY_F
@@ -5218,6 +5921,12 @@ func _update_hud(dt: float) -> void:
 							primary = p_rig
 						else:
 							secondary.append(p_rig)
+						if rig_anchor_id.is_empty():
+							var ep_id_h := str(ep["id"])
+							for l_chk in logistics.links:
+								if (str(l_chk["from_id"]) == ep_id_h or str(l_chk["to_id"]) == ep_id_h) and not bool(l_chk.get("heavy", false)):
+									secondary.append({"key": UI_KEY_HEAVY_UPGRADE, "key_label": "Shift+R", "verb": "Upgrade Cableway to Heavy Freight (1 Rc, 1 Ft)"})
+									break
 				if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
 					var p_vis := {"key": KEY_T, "key_label": "T", "verb": "Open Visitor Trade & Crew Board"}
 					if primary.is_empty():
@@ -5278,7 +5987,7 @@ func _update_hud(dt: float) -> void:
 								secondary.append(p_wfun)
 					elif KilnLayout.is_at_kiln_precinct(pilot_walk.pos):
 						if KilnLayout.near_ada_door(pilot_walk.pos, 6.2):
-							var p_ada := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Enter Ada's Works (Ore, Feed Pump & Fuel Still)"}
+							var p_ada := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Enter Ada's Works (Ore, Feed Pump & Bitumen-Shale Retort)"}
 							if primary.is_empty():
 								primary = p_ada
 							else:
@@ -5299,7 +6008,19 @@ func _update_hud(dt: float) -> void:
 								secondary.append(p_raft)
 					elif AtollReef.is_at_atoll(pilot_walk.pos):
 						if AtollReef.near_fish_rack(pilot_walk.pos, 11.0):
-							var p_atoll := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Load Fresh Reef Fish Baskets onto Vessel"}
+							var at_f_verb := "Load Fresh Reef Fish Baskets onto Vessel"
+							if _regional_vehicle() == "craft":
+								var at_f_ud := BayArchipelagoGrowth.active_urgent_dispatch(save, clock)
+								if not at_f_ud.is_empty() and bool(at_f_ud.get("active", false)) and str(at_f_ud.get("hub_id", "")) == "atoll":
+									var at_f_ab: Dictionary = save.vehicle_items("craft")
+									var at_f_ok := true
+									for fuk in (at_f_ud.get("inputs", {}) as Dictionary):
+										if int(at_f_ab.get(fuk, 0)) < int((at_f_ud["inputs"] as Dictionary)[fuk]):
+											at_f_ok = false
+											break
+									if at_f_ok:
+										at_f_verb = "Deliver Urgent Atoll Dispatch (+%d scrip · +3t Growth)" % int(at_f_ud["scrip"])
+							var p_atoll := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": at_f_verb}
 							if primary.is_empty():
 								primary = p_atoll
 							else:
@@ -5424,7 +6145,18 @@ func _update_hud(dt: float) -> void:
 	elif wreck_field != null and craft_slung_crates.size() < active_craft_sling_cap() and sim.pos.y <= 32.0 and not wreck_field.nearest_crate(sim.pos, 46.0).is_empty():
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Grapple Brass Wreck Pod (%d/%d)" % [craft_slung_crates.size(), active_craft_sling_cap()]}
 	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and AtollReef.is_atoll_dock(sim.pos):
-		primary = {"key": KEY_F, "key_label": "F", "verb": "Load Fresh Reef Fish Baskets at Coral Atoll"}
+		var at_ud := BayArchipelagoGrowth.active_urgent_dispatch(save, clock)
+		var at_verb := "Load Fresh Reef Fish Baskets at Coral Atoll"
+		if not at_ud.is_empty() and bool(at_ud.get("active", false)) and str(at_ud.get("hub_id", "")) == "atoll":
+			var at_ab: Dictionary = save.vehicle_items("craft")
+			var at_ok := true
+			for auk in (at_ud.get("inputs", {}) as Dictionary):
+				if int(at_ab.get(auk, 0)) < int((at_ud["inputs"] as Dictionary)[auk]):
+					at_ok = false
+					break
+			if at_ok:
+				at_verb = "Deliver Urgent Atoll Dispatch (+%d scrip · +3t Growth)" % int(at_ud["scrip"])
+		primary = {"key": KEY_F, "key_label": "F", "verb": at_verb}
 	elif hubs != null and sim.wet and sim.speed <= TRADE_DOCK_SPEED and not hubs.nearest_hub(sim.pos).is_empty():
 		var nh_p := hubs.nearest_hub(sim.pos)
 		primary = {"key": KEY_F, "key_label": "F", "verb": "Trade / Load at %s" % str(nh_p["name"])}

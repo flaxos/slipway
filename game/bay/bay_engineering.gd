@@ -1,0 +1,724 @@
+extends Node3D
+## Mechanical Archipelago · Sprint MA-1 · Remote Engineering Sites, Flown Staging Racks,
+## Assembly Commissioning Through Real Use, and Reusable Proven Blueprints.
+## Extends BayBuilder, BayLogistics, and BaySave cleanly without duplicating construction or cargo state.
+
+const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const KitVisuals = preload("res://game/kit/kit_visuals.gd")
+const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
+const Contact = preload("res://game/shore_contact.gd")
+const Palette = preload("res://game/palette.gd")
+
+const RACK_CAP := 32
+const REMOTE_BUILD_RADIUS_M := 46.0
+const DROP_INTERACT_REACH_M := 48.0   ## On-foot / boat / airborne grapple-drop staging reach
+const FOOT_RACK_REACH_M := 8.5
+const MAX_BLUEPRINTS := 12
+const MAX_BP_PIECES := 12
+
+const REMOTE_SITES := [
+	{
+		"id": "site_fl_north_headland",
+		"name": "First Light North Rim Ledge",
+		"short": "NORTH RIM",
+		"pos": FirstLightBay.CENTER + Vector3(58.0, 14.5, 42.0),
+		"pad_half": Vector2(12.0, 10.0),
+		"rack_offset": Vector3(-3.8, 0.0, -2.0),
+		"deposit_offset": Vector3(4.6, 0.0, 2.2),
+		"deposit_label": "Headland Basalt & Scrap Vein",
+		"deposit_yield": {"scrap": 2, "driftwood": 1},
+		"deposit_charges": 12,
+		"biome_color": Color("#7c8762"),
+	},
+	{
+		"id": "site_wrens_west_shelf",
+		"name": "Wren's High Quarry Shelf",
+		"short": "WREN SHELF",
+		"pos": Vector3(34.0, 24.0, -338.0),
+		"pad_half": Vector2(11.0, 9.5),
+		"rack_offset": Vector3(-4.8, 0.0, 3.2),
+		"deposit_offset": Vector3(5.0, 0.0, -3.0),
+		"deposit_label": "Quarry Timber & Iron Seam",
+		"deposit_yield": {"driftwood": 2, "scrap": 1},
+		"deposit_charges": 12,
+		"biome_color": Color("#6d845f"),
+	},
+	{
+		"id": "site_kiln_rim_bench",
+		"name": "Kiln Outer Ore Bench",
+		"short": "KILN BENCH",
+		"pos": Vector3(1062.0, 24.0, -296.0),
+		"pad_half": Vector2(11.5, 9.5),
+		"rack_offset": Vector3(-5.0, 0.0, 3.4),
+		"deposit_offset": Vector3(5.4, 0.0, -2.8),
+		"deposit_label": "Caldera Rim Ore Ledge",
+		"deposit_yield": {"volcanic_ore": 1, "scrap": 1},
+		"deposit_charges": 12,
+		"biome_color": Color("#7d6552"),
+	},
+	{
+		"id": "site_far_lantern_islet",
+		"name": "Far Lantern Reef Crag",
+		"short": "REEF CRAG",
+		"pos": Vector3(-1148.0, 5.5, -468.0),
+		"pad_half": Vector2(10.0, 9.0),
+		"rack_offset": Vector3(-4.2, 0.0, 2.8),
+		"deposit_offset": Vector3(4.6, 0.0, -2.6),
+		"deposit_label": "Reef Drift Timber & Salvage",
+		"deposit_yield": {"driftwood": 2, "brass": 1},
+		"deposit_charges": 10,
+		"biome_color": Color("#8b8a6b"),
+	},
+]
+
+var _site_visuals: Dictionary = {}  ## site_id -> {root, rack_pos, crates, label, beacon_mat}
+var _npr = null
+
+func setup(npr_pipeline) -> void:
+	_npr = npr_pipeline
+	_build_remote_sites()
+
+static func site_by_id(site_id: String) -> Dictionary:
+	for s in REMOTE_SITES:
+		if str(s["id"]) == site_id:
+			return s
+	return {}
+
+static func valid_site_ids() -> Array[String]:
+	var out: Array[String] = []
+	for s in REMOTE_SITES:
+		out.append(str(s["id"]))
+	return out
+
+static func site_at_pos(pos: Vector3) -> String:
+	for s in REMOTE_SITES:
+		var sp: Vector3 = s["pos"]
+		if Vector2(pos.x - sp.x, pos.z - sp.z).length() <= REMOTE_BUILD_RADIUS_M and absf(pos.y - sp.y) <= 10.5:
+			return str(s["id"])
+	return ""
+
+static func nearest_site(pos: Vector3, max_dist := DROP_INTERACT_REACH_M) -> Dictionary:
+	var best := {}
+	var best_d := max_dist
+	for s in REMOTE_SITES:
+		var sp: Vector3 = s["pos"]
+		var d := Vector2(pos.x - sp.x, pos.z - sp.z).length()
+		if d < best_d:
+			best_d = d
+			best = s
+	return best
+
+static func walkable_floor_near(pos: Vector3, ref_y: float) -> float:
+	var best := -1000.0
+	for s in REMOTE_SITES:
+		var sp: Vector3 = s["pos"]
+		var half: Vector2 = s["pad_half"]
+		if absf(pos.x - sp.x) <= half.x + 1.2 and absf(pos.z - sp.z) <= half.y + 1.2:
+			if absf(ref_y - sp.y) <= 3.5:
+				best = maxf(best, sp.y)
+	return best
+
+static func step_ashore_spot(vessel_pos: Vector3, reach := 46.0) -> Dictionary:
+	var best := {}
+	var best_d := reach
+	for s in REMOTE_SITES:
+		var sp: Vector3 = s["pos"]
+		var d := Vector2(vessel_pos.x - sp.x, vessel_pos.z - sp.z).length()
+		if d < best_d:
+			best_d = d
+			best = {"pos": Vector3(sp.x, sp.y, sp.z), "name": str(s["name"]), "site_id": str(s["id"]), "distance": d}
+	return best
+
+static func rack_world_pos(site_id: String) -> Vector3:
+	var s := site_by_id(site_id)
+	if s.is_empty():
+		return Vector3.ZERO
+	return (s["pos"] as Vector3) + (s["rack_offset"] as Vector3)
+
+static func deposit_world_pos(site_id: String) -> Vector3:
+	var s := site_by_id(site_id)
+	if s.is_empty():
+		return Vector3.ZERO
+	return (s["pos"] as Vector3) + (s["deposit_offset"] as Vector3)
+
+static func ensure_rack(save, site_id: String) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {}
+	if not (save.staging_racks is Dictionary):
+		save.staging_racks = {}
+	if not save.staging_racks.has(site_id):
+		var rp := rack_world_pos(site_id)
+		save.staging_racks[site_id] = {
+			"pos": [rp.x, rp.y, rp.z],
+			"items": {},
+			"cap": RACK_CAP,
+			"deposit_spent": 0,
+		}
+	var rk: Dictionary = save.staging_racks[site_id]
+	if not (rk.get("items") is Dictionary):
+		rk["items"] = {}
+	if not rk.has("cap"):
+		rk["cap"] = RACK_CAP
+	if not rk.has("deposit_spent"):
+		rk["deposit_spent"] = 0
+	return rk
+
+static func rack_items(save, site_id: String) -> Dictionary:
+	if save == null or not (save.staging_racks is Dictionary) or not save.staging_racks.has(site_id):
+		return {}
+	var rk: Dictionary = save.staging_racks[site_id]
+	return (rk.get("items", {}) as Dictionary)
+
+static func rack_total_count(save, site_id: String) -> int:
+	var items := rack_items(save, site_id)
+	var tot := 0
+	for k in items:
+		tot += int(items[k])
+	return tot
+
+static func deposit_charges_left(save, site_id: String) -> int:
+	var s := site_by_id(site_id)
+	if s.is_empty():
+		return 0
+	var max_c := int(s.get("deposit_charges", 10))
+	if save == null or not (save.staging_racks is Dictionary) or not save.staging_racks.has(site_id):
+		return max_c
+	var spent := int((save.staging_racks[site_id] as Dictionary).get("deposit_spent", 0))
+	return maxi(0, max_c - spent)
+
+static func consume_one_deposit_unit(save, site_id: String) -> String:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return ""
+	var rk := ensure_rack(save, site_id)
+	var left := deposit_charges_left(save, site_id)
+	if left <= 0:
+		return ""
+	var spent := int(rk.get("deposit_spent", 0))
+	var y: Dictionary = s.get("deposit_yield", {}) as Dictionary
+	var units: Array[String] = []
+	for k in y:
+		for _i in range(int(y[k])):
+			units.append(str(k))
+	if units.is_empty():
+		return ""
+	var mat := units[spent % units.size()]
+	rk["deposit_spent"] = spent + 1
+	return mat
+
+static func consume_deposit_charge(save, site_id: String) -> Dictionary:
+	var mat := consume_one_deposit_unit(save, site_id)
+	if mat.is_empty():
+		return {}
+	return {mat: 1}
+
+## Physically unloads (or grapple-drops) construction materials from a vehicle's real cargo hold into a remote site's Staging Rack!
+static func unload_vehicle_to_rack(save, site_id: String, vehicle: String) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {"ok": false, "reason": "Unknown remote engineering site."}
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Arrive in Harbour Skiff or aircraft carrying materials."}
+	var aboard: Dictionary = save.vehicle_items(vehicle).duplicate()
+	if aboard.is_empty():
+		return {"ok": false, "reason": "No construction materials loaded aboard %s. Pack cargo at First Light Wharf [L] first." % ("Skiff" if vehicle == "skiff" else "Aircraft")}
+	var rk := ensure_rack(save, site_id)
+	var r_items: Dictionary = rk["items"]
+	var cap := int(rk.get("cap", RACK_CAP))
+	var cur := rack_total_count(save, site_id)
+	var free := maxi(0, cap - cur)
+	if free <= 0:
+		return {"ok": false, "reason": "%s Staging Rack is full (%d/%d)." % [str(s["name"]), cur, cap]}
+	var moved: Dictionary = {}
+	var moved_total := 0
+	var rem_aboard: Dictionary = {}
+	var valid_mats: Array = save.RESOURCES
+	for k in aboard:
+		var q := int(aboard[k])
+		if q <= 0:
+			continue
+		if not (str(k) in valid_mats):
+			rem_aboard[k] = q
+			continue
+		var take := mini(q, free)
+		if take > 0:
+			r_items[str(k)] = int(r_items.get(str(k), 0)) + take
+			moved[str(k)] = take
+			moved_total += take
+			free -= take
+		if q - take > 0:
+			rem_aboard[k] = q - take
+	if moved_total <= 0:
+		return {"ok": false, "reason": "No buildable materials aboard (only timber/scrap/planks/rope/brass/fittings/silk/ore can stage)."}
+	# Update vehicle cargo atomically (preserve any non-staged items such as fish/fuel, clamping inbound_items to rem_aboard!)
+	if rem_aboard.is_empty():
+		save.vehicle_cargo.erase(vehicle)
+	else:
+		var entry: Dictionary = (save.vehicle_cargo.get(vehicle, {}) as Dictionary).duplicate(true)
+		entry["items"] = rem_aboard
+		if entry.get("inbound_items") is Dictionary:
+			var inb: Dictionary = entry["inbound_items"] as Dictionary
+			var inb_clean: Dictionary = {}
+			for ik in inb:
+				var keep := mini(int(inb[ik]), int(rem_aboard.get(ik, 0)))
+				if keep > 0:
+					inb_clean[str(ik)] = keep
+			if inb_clean.is_empty():
+				entry["inbound_items"] = {}
+				entry["inbound_hub"] = ""
+			else:
+				entry["inbound_items"] = inb_clean
+		save.vehicle_cargo[vehicle] = entry
+	save.sync_regional_mirror()
+	var parts: Array[String] = []
+	for mk in moved:
+		parts.append("+%d %s" % [int(moved[mk]), str(mk).capitalize()])
+	return {
+		"ok": true,
+		"moved": moved,
+		"moved_total": moved_total,
+		"site_id": site_id,
+		"msg": "Staged %s into %s Rack (%d/%d)." % [", ".join(parts), str(s["short"]), rack_total_count(save, site_id), cap],
+	}
+
+## Deposits a single carried crate on foot into a remote site's Staging Rack (100% conserved!).
+static func deposit_crate_to_rack(save, site_id: String, res_id: String, amount := 1) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {"ok": false, "reason": "Unknown remote site."}
+	if not (res_id in save.RESOURCES) or amount <= 0:
+		return {"ok": false, "reason": "Invalid material."}
+	var rk := ensure_rack(save, site_id)
+	var cap := int(rk.get("cap", RACK_CAP))
+	var cur := rack_total_count(save, site_id)
+	if cur + amount > cap:
+		return {"ok": false, "reason": "%s Staging Rack full (%d/%d)." % [str(s["short"]), cur, cap]}
+	var r_items: Dictionary = rk["items"]
+	r_items[res_id] = int(r_items.get(res_id, 0)) + amount
+	return {
+		"ok": true,
+		"msg": "Stacked +%d %s onto %s Staging Rack (%d/%d)." % [amount, res_id.capitalize(), str(s["short"]), cur + amount, cap],
+	}
+
+## Debits piece cost strictly from a remote site's local Staging Rack (NEVER home warehouse!).
+static func debit_rack(save, site_id: String, cost: Dictionary) -> bool:
+	var rk := ensure_rack(save, site_id)
+	if rk.is_empty():
+		return false
+	var r_items: Dictionary = rk["items"]
+	for k in cost:
+		if int(r_items.get(k, 0)) < int(cost[k]):
+			return false
+	for k in cost:
+		var nv := int(r_items[k]) - int(cost[k])
+		if nv <= 0:
+			r_items.erase(k)
+		else:
+			r_items[k] = nv
+	return true
+
+## Checks whether the remote site's local Staging Rack has enough room for the full refund (zero silent material loss!).
+static func can_refund_to_rack(save, site_id: String, refund_map: Dictionary) -> bool:
+	var rk := ensure_rack(save, site_id)
+	if rk.is_empty():
+		return false
+	var cap := int(rk.get("cap", RACK_CAP))
+	var cur := rack_total_count(save, site_id)
+	var need := 0
+	for k in refund_map:
+		need += maxi(0, int(refund_map[k]))
+	return cur + need <= cap
+
+## Refunds deconstructed remote materials back into the remote site's local Staging Rack (respecting cap; excess stays in rack up to cap).
+static func refund_to_rack(save, site_id: String, refund_map: Dictionary) -> void:
+	var rk := ensure_rack(save, site_id)
+	if rk.is_empty():
+		return
+	var r_items: Dictionary = rk["items"]
+	var cap := int(rk.get("cap", RACK_CAP))
+	var cur := rack_total_count(save, site_id)
+	for k in refund_map:
+		var add := mini(int(refund_map[k]), maxi(0, cap - cur))
+		if add > 0:
+			r_items[str(k)] = int(r_items.get(str(k), 0)) + add
+			cur += add
+
+## Marks connected mechanical/structural pieces as COMMISSIONED after a REAL cargo transfer completes!
+static func on_real_logistics_delivery(save, link: Dictionary, bay_builder) -> Array[String]:
+	if save == null or bay_builder == null:
+		return []
+	var newly_comm: Array[String] = []
+	var seed_pids: Array[String] = []
+	for ek in ["from_id", "to_id", "a", "b"]:
+		var eid := str(link.get(ek, ""))
+		if eid.begins_with("piece:"):
+			var pid_s := eid.trim_prefix("piece:")
+			if not (pid_s in seed_pids):
+				seed_pids.append(pid_s)
+	if seed_pids.is_empty():
+		return []
+	# BFS collect physically adjacent/connected placed pieces within the same assembly cluster (<= 5.2 m)
+	var visited: Dictionary = {}
+	var q: Array[String] = []
+	for spid in seed_pids:
+		if not bay_builder.find_piece(spid).is_empty():
+			visited[spid] = true
+			q.append(spid)
+	while not q.is_empty():
+		var cid := str(q.pop_front())
+		var crec: Dictionary = bay_builder.find_piece(cid)
+		if crec.is_empty():
+			continue
+		var cpos: Vector3 = crec["pos"]
+		for other in bay_builder.placed:
+			var oid := str(other["id"])
+			if visited.has(oid) or str(other.get("state", "complete")) != "complete":
+				continue
+			if (other["pos"] as Vector3).distance_to(cpos) <= 5.25:
+				visited[oid] = true
+				q.append(oid)
+	for pid in visited:
+		if not (pid in save.commissioned_pieces):
+			save.commissioned_pieces.append(pid)
+			newly_comm.append(pid)
+	return newly_comm
+
+static func is_piece_commissioned(save, pid: String) -> bool:
+	if save == null or pid.is_empty():
+		return false
+	return pid in save.commissioned_pieces
+
+static func mark_commissioned(save, pid: String) -> void:
+	if save == null or pid.is_empty():
+		return
+	if not (pid in save.commissioned_pieces):
+		save.commissioned_pieces.append(pid)
+
+## Captures a connected cluster of commissioned mechanical/structural pieces into a Reusable Proven Blueprint!
+static func capture_proven_blueprint(save, bay_builder, anchor_pid: String, bp_name := "") -> Dictionary:
+	if save == null or bay_builder == null:
+		return {"ok": false, "reason": "No builder context."}
+	var anchor: Dictionary = bay_builder.find_piece(anchor_pid)
+	if anchor.is_empty() or str(anchor.get("state", "complete")) != "complete":
+		return {"ok": false, "reason": "Stand beside a completed commissioned assembly to capture a Proven Blueprint."}
+	# BFS cluster up to MAX_BP_PIECES within 5.25 m neighbor spacing
+	var cluster: Array[Dictionary] = [anchor]
+	var seen: Dictionary = {anchor_pid: true}
+	var head := 0
+	var has_commissioned := is_piece_commissioned(save, anchor_pid)
+	while head < cluster.size() and cluster.size() < MAX_BP_PIECES:
+		var cur: Dictionary = cluster[head]
+		head += 1
+		var cpos: Vector3 = cur["pos"]
+		for other in bay_builder.placed:
+			if cluster.size() >= MAX_BP_PIECES:
+				break
+			var oid := str(other["id"])
+			if seen.has(oid) or str(other.get("state", "complete")) != "complete":
+				continue
+			if (other["pos"] as Vector3).distance_to(cpos) <= 5.25:
+				seen[oid] = true
+				cluster.append(other)
+				if is_piece_commissioned(save, oid):
+					has_commissioned = true
+	if not has_commissioned:
+		return {"ok": false, "reason": "Commission this assembly first by hauling a real load across it before saving a Proven Blueprint."}
+	if save.proven_blueprints.size() >= MAX_BLUEPRINTS:
+		return {"ok": false, "reason": "Blueprint book full (%d/%d)." % [save.proven_blueprints.size(), MAX_BLUEPRINTS]}
+	var orig_pos: Vector3 = anchor["pos"]
+	var orig_yaw: float = float(anchor.get("yaw", 0.0))
+	var inv_basis := Basis(Vector3.UP, orig_yaw)
+	var bp_pieces: Array = []
+	var total_cost: Dictionary = {}
+	for rec in cluster:
+		var kid := str(rec["kit_id"])
+		var kp := KitCatalog.get_piece(kid)
+		if kp == null:
+			continue
+		var rel: Vector3 = inv_basis * ((rec["pos"] as Vector3) - orig_pos)
+		var ryaw: float = wrapf(float(rec.get("yaw", 0.0)) - orig_yaw, -PI, PI)
+		bp_pieces.append({
+			"kit_id": kid,
+			"rel_pos": [snappedf(rel.x, 0.01), snappedf(rel.y, 0.01), snappedf(rel.z, 0.01)],
+			"rel_yaw": snappedf(ryaw, 0.001),
+		})
+		for ck in kp.cost:
+			total_cost[str(ck)] = int(total_cost.get(str(ck), 0)) + int(kp.cost[ck])
+	if bp_pieces.is_empty():
+		return {"ok": false, "reason": "Empty assembly."}
+	var bp_id := "bp_ma_%02d" % (save.proven_blueprints.size() + 1)
+	var akp := KitCatalog.get_piece(str(anchor["kit_id"]))
+	var title := bp_name if not bp_name.is_empty() else ("%s Assembly (%d pcs)" % [str(akp.display_name) if akp != null else "Mechanical", bp_pieces.size()])
+	var entry := {
+		"id": bp_id,
+		"name": title,
+		"commissioned": true,
+		"origin_kit_id": str(anchor["kit_id"]),
+		"pieces": bp_pieces,
+		"total_cost": total_cost,
+	}
+	save.proven_blueprints.append(entry)
+	return {
+		"ok": true,
+		"blueprint": entry,
+		"msg": "Saved Proven Blueprint '%s' (%d pieces, full bill: %s)." % [title, bp_pieces.size(), format_cost(total_cost)],
+	}
+
+static func compute_blueprint_cost(bp_pieces: Array) -> Dictionary:
+	var tot: Dictionary = {}
+	for raw in bp_pieces:
+		if not (raw is Dictionary):
+			continue
+		var kp := KitCatalog.get_piece(str((raw as Dictionary).get("kit_id", "")))
+		if kp == null:
+			return {}
+		for ck in kp.cost:
+			tot[str(ck)] = int(tot.get(str(ck), 0)) + int(kp.cost[ck])
+	return tot
+
+static func format_cost(cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for k in cost:
+		parts.append("%d %s" % [int(cost[k]), str(k).capitalize()])
+	return ", ".join(parts) if not parts.is_empty() else "Free"
+
+## Stamps a Proven Blueprint atomically at (origin_pos, origin_yaw), ALWAYS charging 100% of the real material bill
+## from home storage (First Light) or local Remote Staging Rack (remote site) — or staking all sites when staged=true!
+static func stamp_blueprint(save, bay_builder, bp_id: String, origin_pos: Vector3, origin_yaw: float, staged := false) -> Dictionary:
+	if save == null or bay_builder == null:
+		return {"ok": false, "reason": "No builder context."}
+	var bp := {}
+	for b in save.proven_blueprints:
+		if str((b as Dictionary).get("id", "")) == bp_id:
+			bp = b as Dictionary
+			break
+	if bp.is_empty():
+		return {"ok": false, "reason": "Blueprint not found."}
+	if not bool(bp.get("commissioned", false)):
+		return {"ok": false, "reason": "Blueprint is not commissioned yet."}
+	var bp_pieces: Array = bp.get("pieces", []) as Array
+	if bp_pieces.is_empty():
+		return {"ok": false, "reason": "Blueprint has no pieces."}
+	# Recompute authoritative bill directly from KitCatalog (never trust unverified discount!)
+	var bill := compute_blueprint_cost(bp_pieces)
+	var rsite := site_at_pos(origin_pos)
+	var pool: Dictionary = rack_items(save, rsite) if not rsite.is_empty() else save.resources
+	if not staged:
+		for k in bill:
+			if int(pool.get(k, 0)) < int(bill[k]):
+				var src_lbl := ("%s Staging Rack" % str(site_by_id(rsite).get("short", rsite))) if not rsite.is_empty() else "First Light stores"
+				return {"ok": false, "reason": "Blueprint requires %s in %s." % [format_cost(bill), src_lbl]}
+	var basis := Basis(Vector3.UP, -origin_yaw)
+	# 3-tier sort: 0 = foundations/pilings/brackets, 1 = decks/walkways/trusses, 2 = mounts/machinery!
+	var ordered: Array[Dictionary] = []
+	for raw in bp_pieces:
+		var d: Dictionary = raw as Dictionary
+		var kid := str(d["kit_id"])
+		var kp := KitCatalog.get_piece(kid)
+		if kp == null:
+			return {"ok": false, "reason": "Unknown piece in blueprint: %s" % kid}
+		var rp_arr: Array = d["rel_pos"]
+		var wpos := origin_pos + basis * Vector3(float(rp_arr[0]), float(rp_arr[1]), float(rp_arr[2]))
+		var wyaw := wrapf(origin_yaw + float(d["rel_yaw"]), -PI, PI)
+		var prio := 0 if (kp.has_tag("foundation") or kp.has_tag("piling") or kp.has_tag("cliff_bracket")) else (1 if (kp.has_tag("dock") or kp.has_tag("walkway") or kp.has_tag("bridge") or kp.has_tag("stairs") or kp.has_tag("truss_beam")) else 2)
+		ordered.append({"kid": kid, "kp": kp, "pos": wpos, "yaw": wyaw, "prio": prio})
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["prio"]) < int(b["prio"]))
+	# Dry-run validate every piece's build zone, remote boundary parity, blueprint unlock, collision & civic overlap before mutating anything!
+	for item in ordered:
+		var kp: Resource = item["kp"]
+		var wpos: Vector3 = item["pos"]
+		if site_at_pos(wpos) != rsite:
+			return {"ok": false, "reason": "Blueprint crosses remote site boundary — keep all pieces inside one site."}
+		if bool(kp.get("requires_blueprint")) and not (str(kp.id) in save.unlocked_blueprints):
+			return {"ok": false, "reason": "Blueprint piece %s requires unlocked plan." % str(kp.display_name)}
+		if not bay_builder.is_in_buildable_zone(wpos, save):
+			return {"ok": false, "reason": "Blueprint extends outside buildable zone."}
+		if bay_builder._overlaps_placed(kp, wpos):
+			return {"ok": false, "reason": "Blueprint overlaps existing piece at %s." % str(kp.display_name)}
+		var civic_hit: String = bay_builder._overlaps_civic_structure(kp, wpos, save)
+		if not civic_hit.is_empty():
+			return {"ok": false, "reason": "Blueprint overlaps %s." % civic_hit}
+	# Validate first anchor piece has genuine ground/cliff/deck support (rest mount onto foundation or ground)
+	var first_item: Dictionary = ordered[0]
+	var sup0: Dictionary = bay_builder.evaluate_structural_support(first_item["kp"] as Resource, first_item["pos"] as Vector3, float(first_item["yaw"]), save)
+	if not bool(sup0.get("ok", false)):
+		return {"ok": false, "reason": "Blueprint anchor unsupported: %s" % str(sup0.get("reason", "needs ground/pier support"))}
+	# Spawn atomically: if any subsequent piece fails structural support, roll back all spawned pieces cleanly!
+	var created: Array[Dictionary] = []
+	for item in ordered:
+		var rec: Dictionary
+		if staged:
+			rec = bay_builder.stake_site(str(item["kid"]), item["pos"] as Vector3, float(item["yaw"]), save, true)
+		else:
+			rec = bay_builder.place_piece(str(item["kid"]), item["pos"] as Vector3, float(item["yaw"]), false, save)
+		if rec.is_empty():
+			# Atomic rollback!
+			for ci in range(created.size() - 1, -1, -1):
+				bay_builder.deconstruct_piece(str(created[ci]["id"]), save, not staged, true)
+			return {"ok": false, "reason": "Blueprint piece %s failed structural placement — rolled back cleanly." % str((item["kp"] as Resource).display_name)}
+		created.append(rec)
+	return {
+		"ok": true,
+		"created": created,
+		"staged": staged,
+		"cost": {} if staged else bill,
+		"msg": "%s Proven Blueprint '%s' (%d pieces%s)." % ["Staked" if staged else "Built", str(bp["name"]), created.size(), "" if staged else (" · paid " + format_cost(bill))],
+	}
+
+func _build_remote_sites() -> void:
+	for c in get_children():
+		c.queue_free()
+	_site_visuals.clear()
+	var crate_mesh := BoxMesh.new()
+	crate_mesh.size = Vector3(0.58, 0.44, 0.58)
+	var crate_wood := StandardMaterial3D.new()
+	crate_wood.albedo_color = Color("#be8c52")
+	crate_wood.roughness = 0.84
+	var crate_iron := StandardMaterial3D.new()
+	crate_iron.albedo_color = Color("#5d6a75")
+	crate_iron.roughness = 0.58
+	crate_iron.metallic = 0.35
+	var deposit_rock := StandardMaterial3D.new()
+	deposit_rock.albedo_color = Color("#4d5359")
+	deposit_rock.roughness = 0.88
+	var deposit_brass := StandardMaterial3D.new()
+	deposit_brass.albedo_color = Palette.BRASS_BRIGHT
+	deposit_brass.roughness = 0.36
+	deposit_brass.metallic = 0.65
+
+	for s in REMOTE_SITES:
+		var sid := str(s["id"])
+		var sp: Vector3 = s["pos"]
+		var half: Vector2 = s["pad_half"]
+		var root := Node3D.new()
+		root.name = "RemoteEngSite_" + sid
+		add_child(root)
+
+		# Solid basalt rock terrace plateau extending cleanly into sea/cliff below (zero floating slab, cleared basalt pad without bush clipping!)
+		TerrainStamp.build_plateau(root, Vector3.ZERO, str(s["name"]), Vector3(sp.x, 0.0, sp.z), half, sp.y, null, s["biome_color"] as Color, false, false)
+		# Walkable solid deck collider matching the plateau top
+		var pad_sh := BoxShape3D.new()
+		pad_sh.size = Vector3(half.x * 2.0, 1.2, half.y * 2.0)
+		Contact.solid(root, pad_sh, Vector3(sp.x, sp.y - 0.60, sp.z))
+
+		# Grounded Remote Staging Rack GLB
+		var rpos := rack_world_pos(sid)
+		var rack_holder := Node3D.new()
+		rack_holder.name = "StagingRackHolder"
+		rack_holder.position = rpos
+		root.add_child(rack_holder)
+		var rack_glb := KitVisuals.build_hero_prop("remote_staging_rack")
+		if rack_glb != null:
+			rack_holder.add_child(rack_glb)
+		var rack_sh := BoxShape3D.new()
+		rack_sh.size = Vector3(3.0, 1.3, 2.2)
+		Contact.solid(rack_holder, rack_sh, Vector3(0.0, 0.65, 0.0))
+
+		# 12 physical stacked crate meshes inside the Staging Rack reflecting real staged count
+		var crates: Array[MeshInstance3D] = []
+		for ci in 12:
+			var mi := MeshInstance3D.new()
+			mi.mesh = crate_mesh
+			mi.material_override = crate_wood if (ci % 2 == 0) else crate_iron
+			var layer := ci / 6
+			var slot := ci % 6
+			var cx := -0.95 + float(slot % 3) * 0.92
+			var cz := -0.42 + float(slot / 3) * 0.84
+			mi.position = Vector3(cx, 0.46 + float(layer) * 0.46, cz)
+			mi.visible = false
+			rack_holder.add_child(mi)
+			crates.append(mi)
+
+		var lbl := Label3D.new()
+		lbl.name = "RackLabel"
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 22
+		lbl.pixel_size = 0.0075
+		lbl.modulate = Color("#ffd98a")
+		lbl.outline_modulate = Color("#1b1612")
+		lbl.outline_size = 7
+		lbl.position = Vector3(0.0, 4.35, 0.0)
+		lbl.text = "%s STAGING RACK\n0/%d staged · Fly materials [F]" % [str(s["short"]), RACK_CAP]
+		rack_holder.add_child(lbl)
+		var work_lamp := OmniLight3D.new()
+		work_lamp.light_color = Palette.AMBER_GLOW
+		work_lamp.light_energy = 2.4
+		work_lamp.omni_range = 16.0
+		work_lamp.position = Vector3(-1.45, 3.25, -1.05)
+		rack_holder.add_child(work_lamp)
+
+		# Finite Remote Headland Salvage/Ore Deposit boulder + bollard (feeds cableways back home!)
+		var dpos := deposit_world_pos(sid)
+		var dep_holder := Node3D.new()
+		dep_holder.name = "RemoteDeposit"
+		dep_holder.position = dpos
+		root.add_child(dep_holder)
+		for bi in 3:
+			var bm := MeshInstance3D.new()
+			var bshape := BoxMesh.new()
+			bshape.size = Vector3(1.5 - float(bi) * 0.24, 1.05 - float(bi) * 0.14, 1.35 - float(bi) * 0.18)
+			bm.mesh = bshape
+			bm.material_override = deposit_rock
+			bm.position = Vector3(-0.4 + float(bi) * 0.55, bshape.size.y * 0.5, -0.25 + float(bi % 2) * 0.5)
+			bm.rotation.y = float(bi) * 0.65
+			dep_holder.add_child(bm)
+		var vein := MeshInstance3D.new()
+		var vm := BoxMesh.new()
+		vm.size = Vector3(0.65, 0.42, 0.65)
+		vein.mesh = vm
+		vein.material_override = deposit_brass
+		vein.position = Vector3(0.0, 1.05, 0.0)
+		dep_holder.add_child(vein)
+		var dep_lbl := Label3D.new()
+		dep_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		dep_lbl.font_size = 20
+		dep_lbl.pixel_size = 0.0068
+		dep_lbl.modulate = Color("#98f0d0")
+		dep_lbl.outline_modulate = Color("#181512")
+		dep_lbl.outline_size = 6
+		dep_lbl.position = Vector3(0.0, 2.35, 0.0)
+		dep_lbl.text = "%s\nRig cable [R] or harvest [F]" % str(s["deposit_label"])
+		dep_holder.add_child(dep_lbl)
+
+		if _npr != null:
+			_npr.convert_subtree(root)
+		_site_visuals[sid] = {
+			"root": root,
+			"rack_pos": rpos,
+			"crates": crates,
+			"label": lbl,
+			"deposit_label": dep_lbl,
+		}
+
+func sync_from_save(save) -> void:
+	if save == null:
+		return
+	for s in REMOTE_SITES:
+		var sid := str(s["id"])
+		if not _site_visuals.has(sid):
+			continue
+		var vis: Dictionary = _site_visuals[sid]
+		var items := rack_items(save, sid)
+		var tot := rack_total_count(save, sid)
+		var crates: Array = vis["crates"]
+		var show_n := mini(crates.size(), ceili(float(tot) * 0.5)) if tot > 0 else 0
+		for ci in crates.size():
+			(crates[ci] as MeshInstance3D).visible = (ci < show_n)
+		var lbl := vis["label"] as Label3D
+		if lbl != null:
+			if tot > 0:
+				var parts: Array[String] = []
+				for k in items:
+					if int(items[k]) > 0:
+						parts.append("%d %s" % [int(items[k]), str(k).substr(0, 2).to_upper()])
+				lbl.text = "%s STAGING RACK (%d/%d)\n%s" % [str(s["short"]), tot, RACK_CAP, " · ".join(parts)]
+				lbl.modulate = Color("#7ff5c8")
+			else:
+				lbl.text = "%s STAGING RACK (0/%d)\nFly & unload materials [F]" % [str(s["short"]), RACK_CAP]
+				lbl.modulate = Color("#ffd98a")
+		var dep_lbl := vis["deposit_label"] as Label3D
+		if dep_lbl != null:
+			var left := deposit_charges_left(save, sid)
+			dep_lbl.text = "%s (%d left)\nRig cable [R] or harvest [F]" % [str(s["deposit_label"]), left] if left > 0 else "%s (Depleted)" % str(s["deposit_label"])

@@ -9,14 +9,21 @@ const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Flight = preload("res://game/flight.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const BayPower = preload("res://game/bay/bay_power.gd")
+const BayIndustry = preload("res://game/bay/bay_industry.gd")
+const BaySkycars = preload("res://game/bay/bay_skycars.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 
 const FORMAT := "slipway-bay"
 const VERSION := 1
 const DEFAULT_PATH := "user://slipway-bay-v1.json"
 const TIERS := ["derelict_cove", "fishing_slip", "seaplane_wharf", "trading_port", "sky_harbour"]
-const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
-const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums", "fish_baskets"]
-const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "fuel_drums", "fish_baskets", "commuter_fare"]
+const BASE_RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore"]
+const MA3_RESOURCES := ["hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
+const RESOURCES := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke"]
+const CARGO_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets"]
+const RECEIPT_ITEMS := ["driftwood", "scrap", "brass", "planks", "rope", "fittings", "caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal", "gears", "shafts", "reinforced_cable", "coal_coke", "fuel_drums", "fish_baskets", "commuter_fare"]
 const VALID_PILE_IDS := ["bay_dw_beach", "bay_dw_west", "bay_dw_south", "bay_dw_east", "bay_sc_east", "bay_sc_west"]
 const CRAFT_IDS := ["albatross", "moth", "gannet", "sovereign"]
 const CREW_JOBS := ["rigging", "salvage", "mechanic", "gunner"]
@@ -128,6 +135,14 @@ var sky_harbour_docked := false
 var outpost_stocks: Dictionary = {}      # Sprint 08 finite per-shift Outpost Hopper stocks (site_id -> int 0..6)
 var sky_harbour_state: Dictionary = {}   # Sprint 08 berth, finite onboard stores, workshop job, lift/pad & named bulk buyers
 var civic_state: Dictionary = {}         # Sprint 09 evening crossing, timetable, festival, civic plots, reversals & post-festival ambitions
+var staging_racks: Dictionary = {}       # MA-1 local remote-site flown/grappled material staging racks
+var proven_blueprints: Array = []        # MA-1 reusable commissioned assembly blueprints (always full material cost)
+var commissioned_pieces: Array[String] = [] # MA-1 piece IDs commissioned via real cargo transfer
+var power_state: Dictionary = {}         # MA-2 unified mechanical power network state (boiler/diesel fuel, water, flywheels, gear ratios, overrides, jams)
+var industry_stations: Dictionary = {}   # MA-3 industrial manufacturing stations (recipe, input_buf, output_rack, progress, maintenance_wear, halted_reason)
+var freight_routes: Dictionary = {"inclines": [], "commissioned_links": []}  # MA-4 player-built funicular inclines & commissioned freight links
+var skycar_lines: Array = []             # MA-5 earned aerial passenger skycars & commuter lines
+var archipelago_growth: Dictionary = BayArchipelagoGrowth.empty_growth_state()  # MA-6 regional district growth (levels 0..3, stalls, freight, commutes)
 var peaceful_harbour := false
 
 func _init() -> void:
@@ -197,6 +212,14 @@ func record() -> Dictionary:
 			"outpost_stocks": outpost_stocks.duplicate(),
 			"sky_harbour_state": sky_harbour_state.duplicate(true),
 			"civic_state": civic_state.duplicate(true),
+			"staging_racks": staging_racks.duplicate(true),
+			"proven_blueprints": proven_blueprints.duplicate(true),
+			"commissioned_pieces": commissioned_pieces.duplicate(),
+			"power_state": power_state.duplicate(true),
+			"industry_stations": industry_stations.duplicate(true),
+			"freight_routes": freight_routes.duplicate(true),
+			"skycar_lines": skycar_lines.duplicate(true),
+			"archipelago_growth": archipelago_growth.duplicate(true),
 		},
 		"settings": {"peaceful_harbour": peaceful_harbour},
 	}
@@ -287,12 +310,23 @@ func restore(data: Variant) -> bool:
 	if not b.get("tier") in TIERS:
 		return false
 	var res: Variant = b.get("resources")
-	if not res is Dictionary or (res as Dictionary).size() != RESOURCES.size():
+	if not res is Dictionary:
 		return false
+	var res_dict: Dictionary = res
+	for rk_chk in res_dict:
+		if not rk_chk is String or not (str(rk_chk) in RESOURCES):
+			return false
+	var res_clean: Dictionary = {}
 	for r in RESOURCES:
-		var amount: Variant = (res as Dictionary).get(r)
+		if not res_dict.has(r):
+			if r in MA3_RESOURCES:
+				res_clean[r] = 0
+				continue
+			return false
+		var amount: Variant = res_dict.get(r)
 		if not _is_whole(amount) or int(amount) < 0 or int(amount) > 99999:
 			return false
+		res_clean[r] = int(amount)
 	var spent: Variant = b.get("salvage_spent", {})
 	if not spent is Dictionary:
 		return false
@@ -469,6 +503,73 @@ func restore(data: Variant) -> bool:
 				"items": leg_items,
 			}
 			next_lot_val += 1
+	# MA-6 · Validate archipelago_growth BEFORE hub_states so earned district growth cleanly scales max_hub_budget!
+	var sh_idx_pre := 0
+	if b.has("shift_index"):
+		if not _is_whole(b["shift_index"]) or int(b["shift_index"]) < 0 or int(b["shift_index"]) > 99999:
+			return false
+		sh_idx_pre = int(b["shift_index"])
+	var agrowth_val: Dictionary = BayArchipelagoGrowth.empty_growth_state()
+	if b.has("archipelago_growth"):
+		var raw_ag: Variant = b["archipelago_growth"]
+		if not raw_ag is Dictionary:
+			return false
+		var agd: Dictionary = raw_ag
+		var raw_dists: Variant = agd.get("districts", null)
+		if not raw_dists is Dictionary:
+			return false
+		var clean_dists: Dictionary = (agrowth_val["districts"] as Dictionary)
+		for dk in (raw_dists as Dictionary):
+			if not dk is String or not (str(dk) in BayArchipelagoGrowth.VALID_DISTRICTS):
+				return false
+			var dv: Variant = (raw_dists as Dictionary)[dk]
+			if not dv is Dictionary:
+				return false
+			var drec: Dictionary = dv
+			var lv_v: Variant = drec.get("level", 0)
+			var sh_v: Variant = drec.get("served_shifts", 0)
+			var fr_v: Variant = drec.get("freight_tons", 0)
+			var cm_v: Variant = drec.get("commutes", 0)
+			var st_v: Variant = drec.get("stalls_open", 0)
+			var lss_v: Variant = drec.get("last_served_shift", -1)
+			if not _is_whole(lv_v) or int(lv_v) < 0 or int(lv_v) > 3:
+				return false
+			if not _is_whole(sh_v) or int(sh_v) < 0 or int(sh_v) > 99999:
+				return false
+			if not _is_whole(fr_v) or int(fr_v) < 0 or int(fr_v) > 999999:
+				return false
+			if not _is_whole(cm_v) or int(cm_v) < 0 or int(cm_v) > 999999:
+				return false
+			if not _is_whole(st_v) or int(st_v) < 0 or int(st_v) > 3:
+				return false
+			if not _is_whole(lss_v) or int(lss_v) < -1 or int(lss_v) > 99999:
+				return false
+			if int(st_v) != int(lv_v):
+				return false
+			# Strict cross-counter & shift_index invariants (blocks Shift-0 Lv-3 budget forgery & impossible counters!)
+			if int(sh_v) == 0:
+				if int(fr_v) != 0 or int(cm_v) != 0 or int(lss_v) != -1:
+					return false
+			else:
+				if int(lss_v) < 0 or int(lss_v) > sh_idx_pre:
+					return false
+				if int(sh_v) > sh_idx_pre + 1 or int(sh_v) > int(lss_v) + 1:
+					return false
+				if int(fr_v) + int(cm_v) < int(sh_v):
+					return false
+			var crecord := {
+				"level": int(lv_v),
+				"served_shifts": int(sh_v),
+				"freight_tons": int(fr_v),
+				"commutes": int(cm_v),
+				"stalls_open": int(st_v),
+				"last_served_shift": int(lss_v),
+			}
+			if int(lv_v) != BayArchipelagoGrowth.compute_level(crecord):
+				return false
+			clean_dists[str(dk)] = crecord
+		agrowth_val = {"districts": clean_dists}
+
 	var hstates_val: Dictionary = {}
 	if b.has("hub_states"):
 		var raw_hs: Variant = b["hub_states"]
@@ -486,10 +587,14 @@ func restore(data: Variant) -> bool:
 			for bool_f in ["sample_claimed", "frame_broken", "refurbished", "pump_repaired", "fuel_divert", "second_pontoon"]:
 				if hd.has(bool_f) and typeof(hd[bool_f]) != TYPE_BOOL:
 					return false
-			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk", "ore_bins", "fuel_hulk_drums", "awnings_built", "specialty_lots", "reef_baskets", "tender_spares", "priority_set_shift", "stock_lots", "salvage_lots"]:
+			for int_f in ["timber_lots", "stock_pos", "inbound_committed", "open_orders", "budget", "deliveries", "visits", "silk_lots", "weavers_active", "shifts_since_repair", "reserved_silk", "ore_bins", "fuel_hulk_drums", "awnings_built", "specialty_lots", "reef_baskets", "tender_spares", "priority_set_shift", "stock_lots", "salvage_lots", "tanker_drums", "biofuel_drums_left"]:
 				if hd.has(int_f):
 					if not _is_whole(hd[int_f]) or int(hd[int_f]) < 0 or int(hd[int_f]) > 99999:
 						return false
+			if hd.has("tanker_drums") and (not (str(hid_k) in ["orlov", "bellwater"]) or int(hd["tanker_drums"]) > 4):
+				return false
+			if hd.has("biofuel_drums_left") and (str(hid_k) != "far_lantern" or int(hd["biofuel_drums_left"]) > 4):
+				return false
 			if hd.has("silk_lots") and int(hd["silk_lots"]) > 4:
 				return false
 			if hd.has("ore_bins") and int(hd["ore_bins"]) > 4:
@@ -532,7 +637,10 @@ func restore(data: Variant) -> bool:
 					return false
 			if hd.has("open_orders") and int(hd["open_orders"]) > 3:
 				return false
-			var max_hub_budget := 320 if str(hid_k) == "orlov" else (300 if str(hid_k) in ["kiln", "bellwater"] else (280 if str(hid_k) == "blackwater" else 260))
+			var base_max_budget := 320 if str(hid_k) == "orlov" else (300 if str(hid_k) in ["kiln", "bellwater"] else (280 if str(hid_k) == "blackwater" else 260))
+			var g_did := BayArchipelagoGrowth.district_for_hub(str(hid_k))
+			var g_lvl := int(((agrowth_val["districts"] as Dictionary).get(g_did, {}) as Dictionary).get("level", 0)) if not g_did.is_empty() else 0
+			var max_hub_budget := roundi(float(base_max_budget) * float(BayArchipelagoGrowth.BUDGET_MULTS[clampi(g_lvl, 0, 3)]))
 			if hd.has("budget") and int(hd["budget"]) > max_hub_budget:
 				return false
 			if hd.has("weavers_active") and int(hd["weavers_active"]) > 2:
@@ -627,14 +735,20 @@ func restore(data: Variant) -> bool:
 			if str(hid_k) == "orlov" or hd.has("awnings_built") or hd.has("specialty_lots"):
 				clean_hs["awnings_built"] = int(hd.get("awnings_built", 0))
 				clean_hs["specialty_lots"] = int(hd.get("specialty_lots", 2))
+				if hd.has("tanker_drums"):
+					clean_hs["tanker_drums"] = int(hd["tanker_drums"])
 			if str(hid_k) == "far_lantern" or hd.has("berth_priority") or hd.has("second_pontoon"):
 				clean_hs["berth_priority"] = str(hd.get("berth_priority", "unassigned"))
 				clean_hs["priority_set_shift"] = int(hd.get("priority_set_shift", 0))
 				clean_hs["second_pontoon"] = bool(hd.get("second_pontoon", false))
 				clean_hs["reef_baskets"] = int(hd.get("reef_baskets", 2))
 				clean_hs["tender_spares"] = int(hd.get("tender_spares", 0))
+				if hd.has("biofuel_drums_left"):
+					clean_hs["biofuel_drums_left"] = int(hd["biofuel_drums_left"])
 			if str(hid_k) == "bellwater" or hd.has("stock_lots"):
 				clean_hs["stock_lots"] = int(hd.get("stock_lots", 2))
+				if hd.has("tanker_drums"):
+					clean_hs["tanker_drums"] = int(hd["tanker_drums"])
 			if str(hid_k) == "blackwater" or hd.has("salvage_lots"):
 				clean_hs["salvage_lots"] = int(hd.get("salvage_lots", 2))
 			hstates_val[str(hid_k)] = clean_hs
@@ -654,7 +768,7 @@ func restore(data: Variant) -> bool:
 				return false
 			seen_rc[str(rop)] = true
 			var rhid: Variant = rrd.get("hub_id", "")
-			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
+			if not rhid is String or (not str(rhid) in ["first_light", "sky_harbour", "atoll"] and NeighbourHubs._by_id(str(rhid)).is_empty()):
 				return false
 			var rbuy: Variant = rrd.get("buyer", "")
 			if not rbuy is String or str(rbuy).is_empty():
@@ -713,6 +827,7 @@ func restore(data: Variant) -> bool:
 	var pieces_val: Array = []
 	var seen_pids: Dictionary = {}
 	var complete_pids: Dictionary = {}
+	var complete_kit_by_pid: Dictionary = {}
 	var complete_crane_eids: Dictionary = {}
 	for raw_p in b["pieces"]:
 		if not raw_p is Dictionary:
@@ -763,7 +878,8 @@ func restore(data: Variant) -> bool:
 		seen_pids[str(pid_v)] = true
 		if st_s == "complete":
 			complete_pids[str(pid_v)] = true
-		if st_s == "complete" and str(kid_v) == "crane_davit":
+			complete_kit_by_pid[str(pid_v)] = str(kid_v)
+		if st_s == "complete" and str(kid_v) in ["crane_davit", "heavy_gantry_crane"]:
 			complete_crane_eids["piece:" + str(pid_v)] = true
 		var p_out := {
 			"id": str(pid_v),
@@ -790,7 +906,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var crd: Dictionary = crecv
 			var sload: Variant = crd.get("suspended_load", "")
-			if not sload is String or (not str(sload).is_empty() and not str(sload) in RESOURCES):
+			if not sload is String or (not str(sload).is_empty() and not str(sload) in CARGO_ITEMS):
 				return false
 			var c_ang: Variant = crd.get("angle", 0.0)
 			var c_prog: Variant = crd.get("swing_progress", 0.0)
@@ -830,21 +946,63 @@ func restore(data: Variant) -> bool:
 				return false
 			var cargo: Variant = ld.get("carrying", "")
 			var progress: Variant = ld.get("progress", 0.0)
-			if not cargo is String or (cargo != "" and not cargo in RESOURCES) or not _is_num(progress):
+			if not cargo is String or (cargo != "" and not cargo in CARGO_ITEMS) or not _is_num(progress):
 				return false
 			if float(progress) < 0.0 or float(progress) > 1.0:
 				return false
 			if ld.has("powered_token") and typeof(ld["powered_token"]) != TYPE_BOOL:
 				return false
+			var heavy_v := false
+			if ld.has("heavy"):
+				if typeof(ld["heavy"]) != TYPE_BOOL:
+					return false
+				heavy_v = bool(ld["heavy"])
+			var hps_v := ""
+			if ld.has("heavy_paid_site"):
+				if not ld["heavy_paid_site"] is String:
+					return false
+				hps_v = str(ld["heavy_paid_site"])
+				if not hps_v.is_empty() and not (hps_v in BayEngineering.valid_site_ids()):
+					return false
+			var ufs_v := false
+			if ld.has("upgraded_from_spool"):
+				if typeof(ld["upgraded_from_spool"]) != TYPE_BOOL:
+					return false
+				ufs_v = bool(ld["upgraded_from_spool"])
+			var cargo2_v := ""
+			var prog2_v := 0.0
+			var ptok2_v := false
+			if ld.has("carrying_2"):
+				if not ld["carrying_2"] is String or (str(ld["carrying_2"]) != "" and not str(ld["carrying_2"]) in CARGO_ITEMS):
+					return false
+				cargo2_v = str(ld["carrying_2"])
+			if ld.has("progress_2"):
+				if not _is_num(ld["progress_2"]) or float(ld["progress_2"]) < 0.0 or float(ld["progress_2"]) > 1.0:
+					return false
+				prog2_v = float(ld["progress_2"])
+			if ld.has("powered_token_2"):
+				if typeof(ld["powered_token_2"]) != TYPE_BOOL:
+					return false
+				ptok2_v = bool(ld["powered_token_2"])
+			if not heavy_v and (not cargo2_v.is_empty() or not hps_v.is_empty() or ufs_v or ptok2_v):
+				return false
 			seen_lids[str(ld["id"])] = true
-			rl_val.append({
+			var rl_entry := {
 				"id": str(ld["id"]),
 				"from_id": str(ld["from_id"]),
 				"to_id": str(ld["to_id"]),
 				"progress": float(progress),
 				"carrying": cargo,
 				"powered_token": bool(ld.get("powered_token", false)) if not str(cargo).is_empty() else false,
-			})
+			}
+			if heavy_v:
+				rl_entry["heavy"] = true
+				rl_entry["heavy_paid_site"] = hps_v
+				rl_entry["upgraded_from_spool"] = ufs_v
+				rl_entry["carrying_2"] = cargo2_v
+				rl_entry["progress_2"] = prog2_v if not cargo2_v.is_empty() else 0.0
+				rl_entry["powered_token_2"] = ptok2_v if not cargo2_v.is_empty() else false
+			rl_val.append(rl_entry)
 	var nb_val: Dictionary = {}
 	if b.has("node_buffers"):
 		if not b["node_buffers"] is Dictionary:
@@ -859,7 +1017,7 @@ func restore(data: Variant) -> bool:
 				return false
 			var clean_arr: Array[String] = []
 			for it in arr_v:
-				if not it is String or not str(it) in RESOURCES:
+				if not it is String or not str(it) in CARGO_ITEMS:
 					return false
 				clean_arr.append(str(it))
 			nb_val[str(eid_k)] = clean_arr
@@ -2018,6 +2176,595 @@ func restore(data: Variant) -> bool:
 				"challenges_completed": int(csd.get("challenges_completed", 0)),
 				"active_challenge": act_ch_clean,
 			}
+	# MA-1 · Strict validation of remote staging_racks, proven_blueprints & commissioned_pieces (additive, lossless on legacy v1 saves)
+	var sracks_val: Dictionary = {}
+	if b.has("staging_racks"):
+		if not b["staging_racks"] is Dictionary:
+			return false
+		var valid_sites := BayEngineering.valid_site_ids()
+		for rsid in (b["staging_racks"] as Dictionary):
+			if not rsid is String or not (str(rsid) in valid_sites):
+				return false
+			var rkd: Variant = (b["staging_racks"] as Dictionary)[rsid]
+			if not rkd is Dictionary:
+				return false
+			var rk_dict: Dictionary = rkd as Dictionary
+			var rpos_v: Variant = _vec3(rk_dict.get("pos", [0.0, 0.0, 0.0]))
+			if rpos_v == null:
+				return false
+			var rcap_v: Variant = rk_dict.get("cap", BayEngineering.RACK_CAP)
+			if not _is_whole(rcap_v) or int(rcap_v) < 1 or int(rcap_v) > 64:
+				return false
+			var dspent_v: Variant = rk_dict.get("deposit_spent", 0)
+			var site_spec := BayEngineering.site_by_id(str(rsid))
+			var max_dc := int(site_spec.get("deposit_charges", 12))
+			if not _is_whole(dspent_v) or int(dspent_v) < 0 or int(dspent_v) > max_dc:
+				return false
+			var ritems_v: Variant = rk_dict.get("items", {})
+			if not ritems_v is Dictionary:
+				return false
+			var ritems_clean: Dictionary = {}
+			var rtot := 0
+			for mk in (ritems_v as Dictionary):
+				var mq: Variant = (ritems_v as Dictionary)[mk]
+				if not mk is String or not (str(mk) in RESOURCES) or not _is_whole(mq) or int(mq) < 0 or int(mq) > int(rcap_v):
+					return false
+				if int(mq) > 0:
+					ritems_clean[str(mk)] = int(mq)
+					rtot += int(mq)
+			if rtot > int(rcap_v):
+				return false
+			sracks_val[str(rsid)] = {
+				"pos": [(rpos_v as Vector3).x, (rpos_v as Vector3).y, (rpos_v as Vector3).z],
+				"items": ritems_clean,
+				"cap": int(rcap_v),
+				"deposit_spent": int(dspent_v),
+			}
+	var pbps_val: Array = []
+	if b.has("proven_blueprints"):
+		if not b["proven_blueprints"] is Array or (b["proven_blueprints"] as Array).size() > BayEngineering.MAX_BLUEPRINTS:
+			return false
+		var seen_bp_ids: Dictionary = {}
+		for raw_bp in (b["proven_blueprints"] as Array):
+			if not raw_bp is Dictionary:
+				return false
+			var bpd: Dictionary = raw_bp as Dictionary
+			var bpid_v: Variant = bpd.get("id")
+			var bpnm_v: Variant = bpd.get("name")
+			if not bpid_v is String or str(bpid_v).is_empty() or seen_bp_ids.has(str(bpid_v)):
+				return false
+			if not bpnm_v is String or str(bpnm_v).is_empty():
+				return false
+			if typeof(bpd.get("commissioned", false)) != TYPE_BOOL or not bool(bpd.get("commissioned", false)):
+				return false
+			var okid_v: Variant = bpd.get("origin_kit_id", "")
+			if not okid_v is String or KitCatalog.get_piece(str(okid_v)) == null:
+				return false
+			var pcs_v: Variant = bpd.get("pieces")
+			if not pcs_v is Array or (pcs_v as Array).is_empty() or (pcs_v as Array).size() > BayEngineering.MAX_BP_PIECES:
+				return false
+			var pcs_clean: Array = []
+			for raw_pc in (pcs_v as Array):
+				if not raw_pc is Dictionary:
+					return false
+				var pcd: Dictionary = raw_pc as Dictionary
+				var pkid := str(pcd.get("kit_id", ""))
+				if KitCatalog.get_piece(pkid) == null:
+					return false
+				var rp_raw: Variant = pcd.get("rel_pos")
+				if not rp_raw is Array or (rp_raw as Array).size() != 3:
+					return false
+				var rpa: Array = rp_raw as Array
+				if not _is_num(rpa[0]) or not _is_num(rpa[1]) or not _is_num(rpa[2]):
+					return false
+				var rpv := Vector3(float(rpa[0]), float(rpa[1]), float(rpa[2]))
+				if rpv.length() > 64.0 or not _is_num(pcd.get("rel_yaw", 0.0)):
+					return false
+				pcs_clean.append({
+					"kit_id": pkid,
+					"rel_pos": [rpv.x, rpv.y, rpv.z],
+					"rel_yaw": float(pcd.get("rel_yaw", 0.0)),
+				})
+			var tc_v: Variant = bpd.get("total_cost")
+			if not tc_v is Dictionary:
+				return false
+			var expect_cost := BayEngineering.compute_blueprint_cost(pcs_clean)
+			if (tc_v as Dictionary).size() != expect_cost.size():
+				return false
+			for ck in expect_cost:
+				if not (tc_v as Dictionary).has(ck) or not _is_whole((tc_v as Dictionary)[ck]) or int((tc_v as Dictionary)[ck]) != int(expect_cost[ck]):
+					return false
+			seen_bp_ids[str(bpid_v)] = true
+			pbps_val.append({
+				"id": str(bpid_v),
+				"name": str(bpnm_v),
+				"commissioned": true,
+				"origin_kit_id": str(okid_v),
+				"pieces": pcs_clean,
+				"total_cost": expect_cost,
+			})
+	var comm_val: Array[String] = []
+	if b.has("commissioned_pieces"):
+		if not b["commissioned_pieces"] is Array:
+			return false
+		for raw_cp in (b["commissioned_pieces"] as Array):
+			if not raw_cp is String or str(raw_cp).is_empty() or not complete_pids.has(str(raw_cp)):
+				return false
+			if not (str(raw_cp) in comm_val):
+				comm_val.append(str(raw_cp))
+	var pstate_val: Dictionary = {}
+	if b.has("power_state"):
+		if not b["power_state"] is Dictionary:
+			return false
+		var psd: Dictionary = b["power_state"] as Dictionary
+		if not psd.is_empty():
+			var bf_clean: Dictionary = {}
+			if psd.has("boiler_fuel"):
+				if not psd["boiler_fuel"] is Dictionary:
+					return false
+				for bpid in (psd["boiler_fuel"] as Dictionary):
+					var bv: Variant = (psd["boiler_fuel"] as Dictionary)[bpid]
+					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_whole(bv) or int(bv) < 0 or int(bv) > 64:
+						return false
+					bf_clean[str(bpid)] = int(bv)
+			var bc_clean: Dictionary = {}
+			if psd.has("boiler_coke"):
+				if not psd["boiler_coke"] is Dictionary:
+					return false
+				for bpid in (psd["boiler_coke"] as Dictionary):
+					var bcv: Variant = (psd["boiler_coke"] as Dictionary)[bpid]
+					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_whole(bcv) or int(bcv) < 0 or int(bcv) > int(bf_clean.get(str(bpid), 0)):
+						return false
+					bc_clean[str(bpid)] = int(bcv)
+			var bw_clean: Dictionary = {}
+			if psd.has("boiler_water"):
+				if not psd["boiler_water"] is Dictionary:
+					return false
+				for bpid in (psd["boiler_water"] as Dictionary):
+					var wv: Variant = (psd["boiler_water"] as Dictionary)[bpid]
+					if not bpid is String or str(complete_kit_by_pid.get(str(bpid), "")) != "steam_boiler_engine" or not _is_num(wv) or float(wv) < 0.0 or float(wv) > 1.0:
+						return false
+					bw_clean[str(bpid)] = float(wv)
+			var df_clean: Dictionary = {}
+			if psd.has("diesel_fuel"):
+				if not psd["diesel_fuel"] is Dictionary:
+					return false
+				for dpid in (psd["diesel_fuel"] as Dictionary):
+					var dv: Variant = (psd["diesel_fuel"] as Dictionary)[dpid]
+					if not dpid is String or str(complete_kit_by_pid.get(str(dpid), "")) != "diesel_generator_engine" or not _is_whole(dv) or int(dv) < 0 or int(dv) > 32:
+						return false
+					df_clean[str(dpid)] = int(dv)
+			var fw_clean: Dictionary = {}
+			if psd.has("flywheel_charge"):
+				if not psd["flywheel_charge"] is Dictionary:
+					return false
+				for fpid in (psd["flywheel_charge"] as Dictionary):
+					var fv: Variant = (psd["flywheel_charge"] as Dictionary)[fpid]
+					if not fpid is String or str(complete_kit_by_pid.get(str(fpid), "")) != "flywheel_governor" or not _is_num(fv) or float(fv) < 0.0 or float(fv) > 1.0:
+						return false
+					fw_clean[str(fpid)] = float(fv)
+			var ov_clean: Dictionary = {}
+			if psd.has("manual_override"):
+				if not psd["manual_override"] is Dictionary:
+					return false
+				for opid in (psd["manual_override"] as Dictionary):
+					var ovv: Variant = (psd["manual_override"] as Dictionary)[opid]
+					if not opid is String or not BayPower.CONSUMER_LOADS.has(str(complete_kit_by_pid.get(str(opid), ""))) or typeof(ovv) != TYPE_BOOL:
+						return false
+					if bool(ovv):
+						ov_clean[str(opid)] = true
+			var gr_clean: Dictionary = {}
+			if psd.has("gear_ratios"):
+				if not psd["gear_ratios"] is Dictionary:
+					return false
+				for gpid in (psd["gear_ratios"] as Dictionary):
+					var grv: Variant = (psd["gear_ratios"] as Dictionary)[gpid]
+					if not gpid is String or str(complete_kit_by_pid.get(str(gpid), "")) != "brass_gear_wheel" or not grv is String or not (str(grv) in BayPower.VALID_GEAR_RATIOS):
+						return false
+					gr_clean[str(gpid)] = str(grv)
+			var jam_clean: Array = []
+			if psd.has("jammed_ids"):
+				if not psd["jammed_ids"] is Array:
+					return false
+				for rj in (psd["jammed_ids"] as Array):
+					if not rj is String or str(rj).is_empty() or not BayPower.CONSUMER_LOADS.has(str(complete_kit_by_pid.get(str(rj), ""))) or (str(rj) in jam_clean):
+						return false
+					jam_clean.append(str(rj))
+			pstate_val = {
+				"boiler_fuel": bf_clean,
+				"boiler_coke": bc_clean,
+				"boiler_water": bw_clean,
+				"diesel_fuel": df_clean,
+				"flywheel_charge": fw_clean,
+				"manual_override": ov_clean,
+				"gear_ratios": gr_clean,
+				"jammed_ids": jam_clean,
+			}
+	var istations_val: Dictionary = {}
+	if b.has("industry_stations"):
+		var raw_is: Variant = b["industry_stations"]
+		if not raw_is is Dictionary:
+			return false
+		var isd: Dictionary = raw_is
+		for spid in isd:
+			if not spid is String or str(spid).is_empty():
+				return false
+			var sk_id := str(complete_kit_by_pid.get(str(spid), ""))
+			if not BayIndustry.is_station_kit(sk_id):
+				return false
+			var srec: Variant = isd[spid]
+			if not srec is Dictionary:
+				return false
+			var srd: Dictionary = srec
+			var r_id: Variant = srd.get("recipe_id", "")
+			var allowed_recipes: Array = BayIndustry.STATION_RECIPES.get(sk_id, []) as Array
+			if not r_id is String or not (str(r_id) in allowed_recipes):
+				return false
+			var raw_ib: Variant = srd.get("input_buf", {})
+			if not raw_ib is Dictionary:
+				return false
+			var clean_ib: Dictionary = {}
+			var ib_tot := 0
+			for ibk in (raw_ib as Dictionary):
+				if not ibk is String or not (str(ibk) in CARGO_ITEMS):
+					return false
+				var ibq: Variant = (raw_ib as Dictionary)[ibk]
+				if not _is_whole(ibq) or int(ibq) < 0 or int(ibq) > BayIndustry.INPUT_BUF_CAP:
+					return false
+				if int(ibq) > 0:
+					clean_ib[str(ibk)] = int(ibq)
+					ib_tot += int(ibq)
+			if ib_tot > BayIndustry.INPUT_BUF_CAP:
+				return false
+			var raw_or: Variant = srd.get("output_rack", [])
+			if not raw_or is Array or (raw_or as Array).size() > BayIndustry.OUTPUT_RACK_CAP:
+				return false
+			var clean_or: Array = []
+			for ori in (raw_or as Array):
+				if not ori is String or not (str(ori) in CARGO_ITEMS):
+					return false
+				clean_or.append(str(ori))
+			var prog_v: Variant = srd.get("progress", 0.0)
+			var wear_v: Variant = srd.get("maintenance_wear", 0.0)
+			if not _is_num(prog_v) or float(prog_v) < 0.0 or float(prog_v) > 1.0:
+				return false
+			if not _is_num(wear_v) or float(wear_v) < 0.0 or float(wear_v) > 1.0:
+				return false
+			var hlt_v: Variant = srd.get("halted_reason", "")
+			if not hlt_v is String or str(hlt_v).length() > 96:
+				return false
+			istations_val[str(spid)] = {
+				"recipe_id": str(r_id),
+				"input_buf": clean_ib,
+				"output_rack": clean_or,
+				"progress": float(prog_v),
+				"maintenance_wear": float(wear_v),
+				"halted_reason": str(hlt_v),
+			}
+	var froutes_val: Dictionary = {"inclines": [], "commissioned_links": []}
+	if b.has("freight_routes"):
+		var raw_fr: Variant = b["freight_routes"]
+		if not raw_fr is Dictionary:
+			return false
+		var frd: Dictionary = raw_fr
+		var inc_clean: Array = []
+		if frd.has("inclines"):
+			if not frd["inclines"] is Array:
+				return false
+			var seen_iids: Dictionary = {}
+			var seen_ipairs: Dictionary = {}
+			var valid_rsites := BayEngineering.valid_site_ids()
+			for raw_inc in (frd["inclines"] as Array):
+				if not raw_inc is Dictionary:
+					return false
+				var ind: Dictionary = raw_inc
+				var iid_v: Variant = ind.get("id", "")
+				var sp_v: Variant = ind.get("start_pid", "")
+				var ep_v: Variant = ind.get("end_pid", "")
+				if not iid_v is String or str(iid_v).is_empty() or seen_iids.has(str(iid_v)):
+					return false
+				if not sp_v is String or not ep_v is String or str(sp_v).is_empty() or str(ep_v).is_empty() or str(sp_v) == str(ep_v):
+					return false
+				var pair_k := ("%s|%s" % [str(sp_v), str(ep_v)]) if str(sp_v) < str(ep_v) else ("%s|%s" % [str(ep_v), str(sp_v)])
+				if seen_ipairs.has(pair_k):
+					return false
+				if str(complete_kit_by_pid.get(str(sp_v), "")) != "funicular_station" or str(complete_kit_by_pid.get(str(ep_v), "")) != "funicular_station":
+					return false
+				var gr_v: Variant = ind.get("grade", 0.0)
+				var ln_v: Variant = ind.get("length", 0.0)
+				var tr_v: Variant = ind.get("tier", 1)
+				var cm_v: Variant = ind.get("commissioned", false)
+				var wr_v: Variant = ind.get("wear", 0.0)
+				var dl_v: Variant = ind.get("deliveries", 0)
+				var pw_v: Variant = ind.get("power_pid", str(sp_v))
+				if not _is_num(gr_v) or float(gr_v) < 0.0 or float(gr_v) > 1.5:
+					return false
+				if not _is_num(ln_v) or float(ln_v) < 1.0 or float(ln_v) > 1000.0:
+					return false
+				if not _is_whole(tr_v) or int(tr_v) < 1 or int(tr_v) > 2:
+					return false
+				if typeof(cm_v) != TYPE_BOOL:
+					return false
+				if not _is_num(wr_v) or float(wr_v) < 0.0 or float(wr_v) > 1.0:
+					return false
+				if not _is_whole(dl_v) or int(dl_v) < 0 or int(dl_v) > 999999:
+					return false
+				if not pw_v is String or not (str(pw_v) in [str(sp_v), str(ep_v), ""]):
+					return false
+				var ps_v := ""
+				if ind.has("paid_site"):
+					if not ind["paid_site"] is String:
+						return false
+					ps_v = str(ind["paid_site"])
+					if not ps_v.is_empty() and not (ps_v in valid_rsites):
+						return false
+				var ups_v := ""
+				if ind.has("upgrade_paid_site"):
+					if not ind["upgrade_paid_site"] is String:
+						return false
+					ups_v = str(ind["upgrade_paid_site"])
+					if not ups_v.is_empty() and not (ups_v in valid_rsites):
+						return false
+				var fa_v := false
+				if ind.has("free_author"):
+					if typeof(ind["free_author"]) != TYPE_BOOL:
+						return false
+					fa_v = bool(ind["free_author"])
+				var carts_v: Variant = ind.get("carts", [])
+				if not carts_v is Array or (carts_v as Array).size() > int(tr_v):
+					return false
+				var carts_clean: Array = []
+				for raw_ct in (carts_v as Array):
+					if not raw_ct is Dictionary:
+						return false
+					var ctd: Dictionary = raw_ct
+					var cm_m: Variant = ctd.get("mat", "")
+					var cm_p: Variant = ctd.get("progress", 0.0)
+					var cm_d: Variant = ctd.get("dir", 1)
+					var cm_w: Variant = ctd.get("mass", 1.0)
+					if not cm_m is String or not (str(cm_m) in CARGO_ITEMS):
+						return false
+					if not _is_num(cm_p) or float(cm_p) < 0.0 or float(cm_p) > 1.0:
+						return false
+					if not _is_whole(cm_d) or not (int(cm_d) in [-1, 1]):
+						return false
+					if not _is_num(cm_w) or float(cm_w) < 0.1 or float(cm_w) > 10.0:
+						return false
+					carts_clean.append({
+						"mat": str(cm_m),
+						"progress": float(cm_p),
+						"dir": int(cm_d),
+						"mass": float(cm_w),
+					})
+				seen_iids[str(iid_v)] = true
+				seen_ipairs[pair_k] = true
+				var inc_entry := {
+					"id": str(iid_v),
+					"start_pid": str(sp_v),
+					"end_pid": str(ep_v),
+					"grade": float(gr_v),
+					"length": float(ln_v),
+					"tier": int(tr_v),
+					"commissioned": bool(cm_v),
+					"wear": float(wr_v),
+					"carts": carts_clean,
+					"power_pid": str(pw_v) if not str(pw_v).is_empty() else str(sp_v),
+					"deliveries": int(dl_v),
+					"paid_site": ps_v,
+					"upgrade_paid_site": ups_v,
+					"free_author": fa_v,
+				}
+				inc_clean.append(inc_entry)
+		var cl_clean: Array = []
+		if frd.has("commissioned_links"):
+			if not frd["commissioned_links"] is Array or (frd["commissioned_links"] as Array).size() > 512:
+				return false
+			for cl_raw in (frd["commissioned_links"] as Array):
+				if not cl_raw is String or str(cl_raw).is_empty() or (str(cl_raw) in cl_clean):
+					return false
+				cl_clean.append(str(cl_raw))
+		froutes_val = {"inclines": inc_clean, "commissioned_links": cl_clean}
+	var slines_val: Array = []
+	if b.has("skycar_lines"):
+		if not b["skycar_lines"] is Array or (b["skycar_lines"] as Array).size() > 32:
+			return false
+		var active_flight_pilots: Dictionary = {}
+		for sr_chk in sr_val:
+			if sr_chk is Dictionary and not (str((sr_chk as Dictionary).get("stage", "paused")) in ["paused", "relieved"]):
+				var sp_id := str((sr_chk as Dictionary).get("pilot_id", ""))
+				if not sp_id.is_empty():
+					active_flight_pilots[sp_id] = true
+		var ev_op_chk := str(civic_val.get("evening_pilot_id", ""))
+		if not ev_op_chk.is_empty() and float(civic_val.get("evening_duty_left_s", 0.0)) > 0.0:
+			active_flight_pilots[ev_op_chk] = true
+		var skycar_fare_rcpt_sum := 0
+		for rc_sc in receipts_val:
+			if rc_sc is Dictionary and str((rc_sc as Dictionary).get("hub_id", "")) == "first_light":
+				var rci: Dictionary = (rc_sc as Dictionary).get("items", {}) as Dictionary
+				if rci.has("commuter_fare"):
+					skycar_fare_rcpt_sum += int((rc_sc as Dictionary).get("gross", 0))
+		var active_maint_crew: Dictionary = {}
+		for hk_chk in hs_hull_val:
+			var hsd_chk: Dictionary = hs_hull_val[hk_chk] as Dictionary
+			if bool(hsd_chk.get("in_maintenance", false)):
+				var mc_id := str(hsd_chk.get("maint_crew_id", ""))
+				if not mc_id.is_empty():
+					active_maint_crew[mc_id] = true
+		var seen_sl_ids: Dictionary = {}
+		var seen_sl_stations: Dictionary = {}
+		var seen_sl_ops: Dictionary = {}
+		var seen_sl_pax: Dictionary = {}
+		var total_sl_fares := 0
+		var valid_rsites_sc := BayEngineering.valid_site_ids()
+		for raw_sl in (b["skycar_lines"] as Array):
+			if not raw_sl is Dictionary:
+				return false
+			var sld: Dictionary = raw_sl
+			var slid_v: Variant = sld.get("id", "")
+			var slnm_v: Variant = sld.get("name", "")
+			var sta_v: Variant = sld.get("station_a_pid", "")
+			var stb_v: Variant = sld.get("station_b_pid", "")
+			var pla_v: Variant = sld.get("platform_a_pid", "")
+			var plb_v: Variant = sld.get("platform_b_pid", "")
+			if not slid_v is String or str(slid_v).is_empty() or seen_sl_ids.has(str(slid_v)):
+				return false
+			if not slnm_v is String or str(slnm_v).is_empty() or str(slnm_v).length() > 96:
+				return false
+			if not sta_v is String or not stb_v is String or str(sta_v).is_empty() or str(stb_v).is_empty() or str(sta_v) == str(stb_v):
+				return false
+			if str(complete_kit_by_pid.get(str(sta_v), "")) != "skycar_drive_station" or str(complete_kit_by_pid.get(str(stb_v), "")) != "skycar_drive_station":
+				return false
+			if seen_sl_stations.has(str(sta_v)) or seen_sl_stations.has(str(stb_v)):
+				return false
+			if not pla_v is String or not plb_v is String or str(pla_v).is_empty() or str(plb_v).is_empty() or str(pla_v) == str(plb_v):
+				return false
+			if str(complete_kit_by_pid.get(str(pla_v), "")) != "skycar_boarding_platform" or str(complete_kit_by_pid.get(str(plb_v), "")) != "skycar_boarding_platform":
+				return false
+			var tw_raw: Variant = sld.get("tower_pids", [])
+			if not tw_raw is Array or (tw_raw as Array).size() > 16:
+				return false
+			var tw_clean: Array = []
+			for rt in (tw_raw as Array):
+				if not rt is String or str(complete_kit_by_pid.get(str(rt), "")) != "skycar_anchor_tower" or (str(rt) in tw_clean):
+					return false
+				tw_clean.append(str(rt))
+			var pw_sc: Variant = sld.get("power_pid", str(sta_v))
+			if not pw_sc is String or not (str(pw_sc) in [str(sta_v), str(stb_v), ""]):
+				return false
+			var op_v: Variant = sld.get("operator_id", "")
+			if not op_v is String:
+				return false
+			var op_s := str(op_v)
+			if not op_s.is_empty():
+				if not res_id_set.has(op_s) or seen_sl_ops.has(op_s) or active_flight_pilots.has(op_s) or active_maint_crew.has(op_s):
+					return false
+				seen_sl_ops[op_s] = true
+			var comm_sc: Variant = sld.get("commissioned", false)
+			var tr_act: Variant = sld.get("test_run_active", false)
+			var tr_prog: Variant = sld.get("test_run_progress", 0.0)
+			var srv_open: Variant = sld.get("service_open", false)
+			var hce_v: Variant = sld.get("hand_crank_evac", false)
+			var creason_v: Variant = sld.get("closed_reason", "")
+			if typeof(comm_sc) != TYPE_BOOL or typeof(tr_act) != TYPE_BOOL or typeof(srv_open) != TYPE_BOOL or typeof(hce_v) != TYPE_BOOL:
+				return false
+			if not _is_num(tr_prog) or float(tr_prog) < 0.0 or float(tr_prog) > 1.0:
+				return false
+			if not creason_v is String or str(creason_v).length() > 96:
+				return false
+			var fares_v: Variant = sld.get("fares_collected", 0)
+			var trips_v: Variant = sld.get("trips_completed", 0)
+			if not _is_whole(fares_v) or int(fares_v) < 0 or int(fares_v) > 9999999:
+				return false
+			if not _is_whole(trips_v) or int(trips_v) < 0 or int(trips_v) > 9999999:
+				return false
+			if int(fares_v) != int(trips_v) * BaySkycars.COMMUTER_FARE_SCRIP:
+				return false
+			if not bool(comm_sc):
+				if bool(srv_open) or not op_s.is_empty() or int(fares_v) > 0 or int(trips_v) > 0:
+					return false
+			else:
+				if bool(tr_act):
+					return false
+			if op_s.is_empty() and bool(srv_open):
+				return false
+			total_sl_fares += int(fares_v)
+			var ps_sc := ""
+			if sld.has("paid_site"):
+				if not sld["paid_site"] is String:
+					return false
+				ps_sc = str(sld["paid_site"])
+				if not ps_sc.is_empty() and not (ps_sc in valid_rsites_sc):
+					return false
+			var fa_sc := false
+			if sld.has("free_author"):
+				if typeof(sld["free_author"]) != TYPE_BOOL:
+					return false
+				fa_sc = bool(sld["free_author"])
+			var cabs_raw: Variant = sld.get("cabins", [])
+			if not cabs_raw is Array or (cabs_raw as Array).size() != 2:
+				return false
+			var cabs_clean: Array = []
+			var seen_cids: Dictionary = {}
+			for raw_cab in (cabs_raw as Array):
+				if not raw_cab is Dictionary:
+					return false
+				var cbd: Dictionary = raw_cab
+				var cid_v: Variant = cbd.get("id", "")
+				if not cid_v is String or str(cid_v).is_empty() or seen_cids.has(str(cid_v)):
+					return false
+				var cpr_v: Variant = cbd.get("progress", 0.0)
+				var cdr_v: Variant = cbd.get("dir", 1)
+				var cst_v: Variant = cbd.get("state", "docked_a")
+				var cdw_v: Variant = cbd.get("dwell", 0.0)
+				var cor_v: Variant = cbd.get("origin_end", 0)
+				if not _is_num(cpr_v) or float(cpr_v) < 0.0 or float(cpr_v) > 1.0:
+					return false
+				if not _is_whole(cdr_v) or not (int(cdr_v) in [-1, 1]):
+					return false
+				if not cst_v is String or not (str(cst_v) in BaySkycars.VALID_CABIN_STATES):
+					return false
+				if not _is_num(cdw_v) or float(cdw_v) < 0.0 or float(cdw_v) > 30.0:
+					return false
+				if not _is_whole(cor_v) or not (int(cor_v) in [0, 1]):
+					return false
+				if str(cst_v) == "docked_a" and float(cpr_v) > 0.01:
+					return false
+				if str(cst_v) == "docked_b" and float(cpr_v) < 0.99:
+					return false
+				var pax_raw: Variant = cbd.get("passengers", [])
+				if not pax_raw is Array or (pax_raw as Array).size() > BaySkycars.CABIN_CAP:
+					return false
+				if not bool(comm_sc) and not (pax_raw as Array).is_empty():
+					return false
+				var pax_clean: Array = []
+				for px_r in (pax_raw as Array):
+					if not px_r is String or str(px_r).is_empty():
+						return false
+					var px_s := str(px_r)
+					if not res_id_set.has(px_s) or seen_sl_pax.has(px_s) or active_flight_pilots.has(px_s) or active_maint_crew.has(px_s):
+						return false
+					seen_sl_pax[px_s] = true
+					pax_clean.append(px_s)
+				seen_cids[str(cid_v)] = true
+				cabs_clean.append({
+					"id": str(cid_v),
+					"progress": float(cpr_v),
+					"dir": int(cdr_v),
+					"passengers": pax_clean,
+					"state": str(cst_v),
+					"dwell": float(cdw_v),
+					"origin_end": int(cor_v),
+				})
+			seen_sl_ids[str(slid_v)] = true
+			seen_sl_stations[str(sta_v)] = true
+			seen_sl_stations[str(stb_v)] = true
+			slines_val.append({
+				"id": str(slid_v),
+				"name": str(slnm_v),
+				"station_a_pid": str(sta_v),
+				"station_b_pid": str(stb_v),
+				"platform_a_pid": str(pla_v),
+				"platform_b_pid": str(plb_v),
+				"tower_pids": tw_clean,
+				"power_pid": str(pw_sc) if not str(pw_sc).is_empty() else str(sta_v),
+				"operator_id": op_s,
+				"commissioned": bool(comm_sc),
+				"test_run_active": bool(tr_act),
+				"test_run_progress": float(tr_prog),
+				"service_open": bool(srv_open),
+				"closed_reason": str(creason_v),
+				"hand_crank_evac": bool(hce_v),
+				"cabins": cabs_clean,
+				"fares_collected": int(fares_v),
+				"trips_completed": int(trips_v),
+				"paid_site": ps_sc,
+				"free_author": fa_sc,
+			})
+		for op_chk in seen_sl_ops:
+			if seen_sl_pax.has(op_chk):
+				return false
+		if total_sl_fares > comp_gross_val + skycar_fare_rcpt_sum:
+			return false
 	var settings: Variant = d.get("settings")
 	if not settings is Dictionary or typeof((settings as Dictionary).get("peaceful_harbour")) != TYPE_BOOL:
 		return false
@@ -2035,7 +2782,7 @@ func restore(data: Variant) -> bool:
 	craft = (craft_v as Dictionary).duplicate(true)
 	tier = str(b["tier"])
 	for r in RESOURCES:
-		resources[r] = int((res as Dictionary)[r])
+		resources[r] = int(res_clean[r])
 	salvage_spent = (spent as Dictionary).duplicate()
 	source_partial_spent = partial_val
 	tide_rack_stock = tide_stock_val
@@ -2086,6 +2833,14 @@ func restore(data: Variant) -> bool:
 	outpost_stocks = ostocks_val
 	sky_harbour_state = sh_state_val
 	civic_state = civic_val
+	staging_racks = sracks_val
+	proven_blueprints = pbps_val
+	commissioned_pieces = comm_val
+	power_state = pstate_val
+	industry_stations = istations_val
+	freight_routes = froutes_val
+	skycar_lines = slines_val
+	archipelago_growth = agrowth_val
 	peaceful_harbour = bool((settings as Dictionary)["peaceful_harbour"])
 	return true
 

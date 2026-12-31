@@ -6,18 +6,21 @@ extends RefCounted
 
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 
 const STEP_HEIGHT_MAX := 0.95  ## Max horizontal walk step-up without stairs/lift
 
 var nodes: Array[Dictionary] = []  ## [{id, pos, kind, surface, piece_id}]
-var adj: Array = []                ## Array[Array[Dictionary]] -> [{to, cost, kind}]
+var adj: Array = []                ## Array[Array[Dictionary]] -> [{to, cost, kind, ...}]
 var _walk_boxes: Array[Dictionary] = []  ## [{pos, yaw, hx, hz, min_y, max_y, kind}]
+var _has_skycar_edges := false
 var revision := 0
 
-func rebuild(bay_node, bay_builder) -> void:
+func rebuild(bay_node, bay_builder, save = null) -> void:
 	nodes.clear()
 	adj.clear()
 	_walk_boxes.clear()
+	_has_skycar_edges = false
 	revision += 1
 
 	var c: Vector3 = FirstLightBay.CENTER
@@ -92,6 +95,18 @@ func rebuild(bay_node, bay_builder) -> void:
 		var mid_lp := Vector3((min_x + max_x) * 0.5, sy, (min_z + max_z) * 0.5)
 		if FirstLightBay._inside_surface(mid_lp, s):
 			_add_node(c + mid_lp, "plateau", sname, "")
+	# 4b. MA-1 Remote Engineering Site ledges (walkable rock plateaus)
+	for rs in BayEngineering.REMOTE_SITES:
+		var rsp: Vector3 = rs["pos"]
+		var rhalf: Vector2 = rs["pad_half"]
+		var rname := str(rs["name"])
+		_add_node(rsp, "plateau", rname, "")
+		_add_node(BayEngineering.rack_world_pos(str(rs["id"])), "plateau", rname, "")
+		_add_node(BayEngineering.deposit_world_pos(str(rs["id"])), "salvage", str(rs["deposit_label"]), "")
+		for ox in [-rhalf.x * 0.6, 0.0, rhalf.x * 0.6]:
+			for oz in [-rhalf.y * 0.6, 0.0, rhalf.y * 0.6]:
+				if absf(ox) > 0.1 or absf(oz) > 0.1:
+					_add_node(rsp + Vector3(ox, 0.0, oz), "plateau", rname, "")
 
 	# 5. Placed walkable KitPieces (wharf_deck, walkway_ramp, rope_bridge, stairs_flight, cliff_cargo_lift, buildings)
 	var lift_pieces: Array[Dictionary] = []
@@ -133,7 +148,7 @@ func rebuild(bay_node, bay_builder) -> void:
 			else:
 				_walk_boxes.append({"pos": pos, "yaw": yaw, "hx": wh.x + 0.45, "hz": wh.y + 0.45, "min_y": pos.y - 0.8, "max_y": pos.y + 0.9, "kind": "deck"})
 				var c_id := _add_node(pos, "piece", str(kp.display_name), pid)
-				if kid in ["wharf_deck", "walkway_ramp", "covered_pier"]:
+				if kid in ["wharf_deck", "walkway_ramp", "covered_pier", "skycar_drive_station", "skycar_boarding_platform"]:
 					for loc in [
 						Vector3(wh.x * 0.88, 0.0, 0.0),
 						Vector3(-wh.x * 0.88, 0.0, 0.0),
@@ -201,6 +216,94 @@ func rebuild(bay_node, bay_builder) -> void:
 			elif _segment_is_walkable(pi, pj):
 				_add_edge(i, j, pi.distance_to(pj), "walk")
 
+	# 8. Sprint MA-5: Add live Passenger Skycar & commissioned Funicular multi-modal transfer edges!
+	if save != null:
+		if save.get("skycar_lines") is Array:
+			for raw_ln in save.skycar_lines:
+				if not (raw_ln is Dictionary):
+					continue
+				var ln: Dictionary = raw_ln
+				if not bool(ln.get("commissioned", false)) or not bool(ln.get("service_open", false)):
+					continue
+				var st_a := str(ln.get("station_a_pid", ""))
+				var st_b := str(ln.get("station_b_pid", ""))
+				var pl_a := str(ln.get("platform_a_pid", ""))
+				var pl_b := str(ln.get("platform_b_pid", ""))
+				var na := _center_node_for_piece(pl_a if not pl_a.is_empty() else st_a)
+				if na < 0:
+					na = _center_node_for_piece(st_a)
+				var nb := _center_node_for_piece(pl_b if not pl_b.is_empty() else st_b)
+				if nb < 0:
+					nb = _center_node_for_piece(st_b)
+				if na >= 0 and nb >= 0 and na != nb:
+					var dist_s := (nodes[na]["pos"] as Vector3).distance_to(nodes[nb]["pos"] as Vector3)
+					var sc_cost := maxf(6.0, dist_s * 0.35)
+					_add_directed_edge(na, nb, sc_cost, "skycar", {
+						"line_id": str(ln.get("id", "")),
+						"from_station_pid": st_a,
+						"to_station_pid": st_b,
+					})
+					_add_directed_edge(nb, na, sc_cost, "skycar", {
+						"line_id": str(ln.get("id", "")),
+						"from_station_pid": st_b,
+						"to_station_pid": st_a,
+					})
+					_has_skycar_edges = true
+		if save.get("freight_routes") is Dictionary:
+			for raw_inc in ((save.freight_routes as Dictionary).get("inclines", []) as Array):
+				if not (raw_inc is Dictionary):
+					continue
+				var inc: Dictionary = raw_inc
+				if not bool(inc.get("commissioned", false)):
+					continue
+				var ia := _center_node_for_piece(str(inc.get("start_pid", "")))
+				var ib := _center_node_for_piece(str(inc.get("end_pid", "")))
+				if ia >= 0 and ib >= 0 and ia != ib:
+					var dist_f := (nodes[ia]["pos"] as Vector3).distance_to(nodes[ib]["pos"] as Vector3)
+					_add_edge(ia, ib, maxf(5.0, dist_f * 0.65), "funicular")
+
+func _center_node_for_piece(piece_id: String) -> int:
+	if piece_id.is_empty():
+		return -1
+	for i in nodes.size():
+		if str(nodes[i].get("piece_id", "")) == piece_id and str(nodes[i].get("kind", "")) == "piece":
+			return i
+	for i in nodes.size():
+		if str(nodes[i].get("piece_id", "")) == piece_id:
+			return i
+	return -1
+
+func _add_directed_edge(u: int, v: int, cost: float, kind: String, extra := {}) -> void:
+	if u == v or u < 0 or v < 0:
+		return
+	var entry := {"to": v, "cost": cost, "kind": kind}
+	for k in extra:
+		entry[k] = extra[k]
+	(adj[u] as Array).append(entry)
+
+## Verifies that a Skycar Boarding Platform is physically connected to walkable footpaths/ground
+## OUTSIDE that platform and its own Drive Station (refuses isolated floating platforms!).
+func is_platform_connected_to_footpath(platform_pid: String, station_pid := "") -> bool:
+	var start_id := _center_node_for_piece(platform_pid)
+	if start_id < 0:
+		return false
+	var visited := {start_id: true}
+	var queue: Array[int] = [start_id]
+	while not queue.is_empty():
+		var cur: int = queue.pop_front()
+		var cpid := str(nodes[cur].get("piece_id", ""))
+		var ckind := str(nodes[cur].get("kind", ""))
+		if cpid != platform_pid and cpid != station_pid and ckind != "site":
+			return true
+		for e in adj[cur]:
+			if str(e.get("kind", "")) == "skycar":
+				continue
+			var nb: int = int(e["to"])
+			if not visited.has(nb):
+				visited[nb] = true
+				queue.append(nb)
+	return false
+
 func _add_node(pos: Vector3, kind: String, surface: String, piece_id: String) -> int:
 	var id := nodes.size()
 	nodes.append({"id": id, "pos": pos, "kind": kind, "surface": surface, "piece_id": piece_id})
@@ -221,6 +324,8 @@ func _add_edge(u: int, v: int, cost: float, kind: String) -> void:
 
 func _point_has_floor(p: Vector3) -> bool:
 	if FirstLightBay.walkable_floor_near(p, p.y) > -100.0:
+		return true
+	if BayEngineering.walkable_floor_near(p, p.y) > -100.0:
 		return true
 	for wb in _walk_boxes:
 		if p.y < float(wb["min_y"]) or p.y > float(wb["max_y"]):
@@ -252,8 +357,8 @@ func nearest_node(world_pos: Vector3, max_xz := 6.5, max_y := 2.4) -> int:
 			best = i
 	return best
 
-## Deterministic A* shortest walkable path returning [{pos, edge_kind, node_id}, ...] or [] if disconnected.
-func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> Array[Dictionary]:
+## Deterministic A* shortest walkable/multi-modal path returning [{pos, edge_kind, node_id, ...}, ...] or [] if disconnected.
+func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_skycar := true) -> Array[Dictionary]:
 	var start_id := nearest_node(from_pos)
 	var goal_id := nearest_node(to_pos)
 	if start_id < 0 or goal_id < 0:
@@ -267,6 +372,7 @@ func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> Array
 	var closed := {}
 	var came_from := {}
 	var came_edge := {}
+	var came_meta := {}
 	var g_score := {start_id: 0.0}
 	var f_score := {start_id: (nodes[start_id]["pos"] as Vector3).distance_to(goal_p)}
 
@@ -285,11 +391,15 @@ func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> Array
 			var rev: Array[Dictionary] = []
 			var walk_id := cur
 			while walk_id != start_id:
-				rev.append({
+				var wp := {
 					"pos": nodes[walk_id]["pos"],
 					"edge_kind": str(came_edge.get(walk_id, "walk")),
 					"node_id": walk_id,
-				})
+				}
+				var meta: Dictionary = came_meta.get(walk_id, {})
+				for mk in meta:
+					wp[mk] = meta[mk]
+				rev.append(wp)
 				walk_id = int(came_from[walk_id])
 			rev.append({"pos": nodes[start_id]["pos"], "edge_kind": "walk", "node_id": start_id})
 			rev.reverse()
@@ -304,7 +414,10 @@ func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> Array
 			var nb: int = int(e["to"])
 			if closed.has(nb):
 				continue
-			if not allow_climb and str(e["kind"]) == "climb":
+			var ek := str(e["kind"])
+			if not allow_climb and ek == "climb":
+				continue
+			if not allow_skycar and ek == "skycar":
 				continue
 			# Never transit THROUGH a staged construction site to bridge onto another deck!
 			if nb != goal_id and str(nodes[nb]["kind"]) == "site":
@@ -312,14 +425,24 @@ func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> Array
 			var tent_g := cur_g + float(e["cost"])
 			if tent_g < float(g_score.get(nb, 1e18)):
 				came_from[nb] = cur
-				came_edge[nb] = str(e["kind"])
+				came_edge[nb] = ek
+				if ek == "skycar":
+					came_meta[nb] = {
+						"line_id": str(e.get("line_id", "")),
+						"from_station_pid": str(e.get("from_station_pid", "")),
+						"to_station_pid": str(e.get("to_station_pid", "")),
+					}
+				else:
+					came_meta.erase(nb)
 				g_score[nb] = tent_g
-				f_score[nb] = tent_g + (nodes[nb]["pos"] as Vector3).distance_to(goal_p)
+				# Admissible heuristic (scaled to 0.30 ONLY when live skycar edges exist so normal A* stays full speed!)
+				var h_scale := 0.30 if (allow_skycar and _has_skycar_edges) else 1.0
+				f_score[nb] = tent_g + (nodes[nb]["pos"] as Vector3).distance_to(goal_p) * h_scale
 				if not in_open.has(nb):
 					open_set.append(nb)
 					in_open[nb] = true
 
 	return []
 
-func is_reachable(from_pos: Vector3, to_pos: Vector3, allow_climb := true) -> bool:
-	return not find_path(from_pos, to_pos, allow_climb).is_empty()
+func is_reachable(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_skycar := true) -> bool:
+	return not find_path(from_pos, to_pos, allow_climb, allow_skycar).is_empty()

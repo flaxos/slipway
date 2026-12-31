@@ -18,6 +18,16 @@ const HERO_GLB_IDS := [
 	"brass_slip_winch",
 	"piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight",
 	"pylon_post", "covered_pier", "cliff_cargo_lift", "crew_bunkhouse", "outpost_beacon",
+	"stone_foundation", "truss_beam", "cliff_bracket", "cable_anchor_block",
+	"steel_truss_pylon", "drive_axle", "pillow_bearing", "brass_gear_wheel",
+	"overhead_pulley", "rope_drum_winch", "drive_belt_span", "stone_counterweight",
+	"modular_transfer_station",
+	"hand_crank_stand", "waterwheel_mill", "sail_windmill", "steam_boiler_engine",
+	"diesel_generator_engine", "flywheel_governor",
+	"sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop",
+	"biofuel_still",
+	"rail_track_segment", "funicular_station", "funicular_ore_cart", "heavy_gantry_crane",
+	"skycar_anchor_tower", "skycar_drive_station", "skycar_boarding_platform", "skycar_passenger_cabin",
 ]
 
 static var _atlas_tex: Texture2D
@@ -84,6 +94,18 @@ static func _mat(key: String, col: Color, rough := 0.80, metal := 0.0, glow := 0
 		m.emission_enabled = true
 		m.emission = col
 		m.emission_energy_multiplier = glow
+	_mats[key] = m
+	return m
+
+static func _glass_mat(key: String, col: Color) -> StandardMaterial3D:
+	if _mats.has(key):
+		return _mats[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.14
+	m.metallic = 0.08
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mats[key] = m
 	return m
 
@@ -177,13 +199,22 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 	var float_drum := _mat("k_float", Color("#3b647d"), 0.54, 0.24, 0.0, 2, 0.42)
 	var coral_glow := _mat("k_coral", Color("#56f2d8"), 0.26, 0.0, 1.85)
 	var coral_crust := _mat("k_coral_crust", Color("#46b09c"), 0.82, 0.04, 0.0, 1, 0.44)
+	var stone := _mat("k_basalt_stone", Color("#585d63"), 0.88, 0.04, 0.0, 1, 0.32)
+	var stone_lt := _mat("k_mortar_stone", Color("#858276"), 0.86, 0.02, 0.0, 1, 0.34)
+	var soot_iron := _mat("k_soot_iron", Color("#32373c"), 0.62, 0.32, 0.0, 2, 0.38)
+	var leather_belt := _mat("k_leather_belt", Color("#6c3e24"), 0.78, 0.0, 0.0, 1, 0.40)
+	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)
+	var peach_canvas := _mat("k_peach_canvas", Color("#e8be90"), 0.82, 0.0, 0.0, -1)
+	var cabin_glass := _glass_mat("k_cabin_glass", Color("#7fd2e0", 0.28))
 
 	if kit_id in HERO_GLB_IDS:
 		var hero_slots := {
 			"Timber": timber,
 			"TimberDark": timber_dark,
 			"Rope": rope,
+			"RopeHemp": rope,
 			"Iron": iron,
+			"SootIron": soot_iron,
 			"Brass": brass,
 			"Copper": copper,
 			"Roof": roof,
@@ -192,6 +223,12 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			"Float": float_drum,
 			"Coral": coral_glow,
 			"CoralCrust": coral_crust,
+			"BasaltStone": stone,
+			"MortarStone": stone_lt,
+			"LeatherBelt": leather_belt,
+			"MintTrim": mint_trim,
+			"PeachCanvas": peach_canvas,
+			"CabinGlass": cabin_glass,
 		}
 		var hero := _build_hero_glb(kit_id, hero_slots)
 		if hero != null:
@@ -496,13 +533,24 @@ static func build_hero_prop(glb_id: String) -> Node3D:
 	var silk_gold := _mat("k_silk_gold", Color("#f0b84c"), 0.76, 0.0, 0.0, -1)
 	var plaster := _mat("k_plaster", Color("#e8dec8"), 0.86, 0.0, 0.0, -1)
 	var glow_red := _mat("k_glow_red", Color("#ff683a"), 0.30, 0.0, 2.0)
+	var stone := _mat("k_basalt_stone", Color("#585d63"), 0.88, 0.04, 0.0, 1, 0.32)
+	var stone_lt := _mat("k_mortar_stone", Color("#858276"), 0.86, 0.02, 0.0, 1, 0.34)
+	var soot_iron := _mat("k_soot_iron", Color("#32373c"), 0.62, 0.32, 0.0, 2, 0.38)
+	var leather_belt := _mat("k_leather_belt", Color("#6c3e24"), 0.78, 0.0, 0.0, 1, 0.40)
+	var mint_trim := _mat("k_mint_trim", Color("#46a894"), 0.68, 0.04, 0.0, -1)
+	var peach_canvas := _mat("k_peach_canvas", Color("#e8be90"), 0.82, 0.0, 0.0, -1)
+	var cabin_glass := _glass_mat("k_cabin_glass", Color("#7fd2e0", 0.28))
+	var flume_water := _mat("k_flume_water", Color("#3cd6d0"), 0.16, 0.08, 0.42, -1)
 	return _build_hero_glb(glb_id, {
-		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "Iron": iron,
-		"Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
+		"Timber": timber, "TimberDark": timber_dark, "Rope": rope, "RopeHemp": rope, "Iron": iron,
+		"SootIron": soot_iron, "Brass": brass, "Copper": copper, "Roof": roof, "Glow": glow, "Warn": warn,
 		"Float": float_drum, "Coral": coral_glow, "CoralCrust": coral_crust,
 		"Sail": sail, "CreamSail": cream_sail, "TealHull": teal_hull,
 		"SilkGold": silk_gold, "Plaster": plaster,
 		"BannerRed": sail, "GlowVermilion": glow_red,
+		"BasaltStone": stone, "MortarStone": stone_lt,
+		"LeatherBelt": leather_belt, "MintTrim": mint_trim, "PeachCanvas": peach_canvas,
+		"CabinGlass": cabin_glass, "FlumeWater": flume_water,
 	})
 
 static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:
@@ -510,6 +558,9 @@ static func _build_hero_glb(kit_id: String, hero_slots: Dictionary) -> Node3D:
 	if tmpl == null and not _hero_templates.has(kit_id):
 		var path := KIT_GLB_DIR + kit_id + ".glb"
 		var abs_p := ProjectSettings.globalize_path(path)
+		if not FileAccess.file_exists(abs_p):
+			path = "res://game/assets/props/" + kit_id + ".glb"
+			abs_p = ProjectSettings.globalize_path(path)
 		if FileAccess.file_exists(abs_p):
 			var doc := GLTFDocument.new()
 			var st := GLTFState.new()

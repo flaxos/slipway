@@ -10,6 +10,7 @@ const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
 const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
+const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const Palette = preload("res://game/palette.gd")
 
@@ -496,11 +497,13 @@ static func free_pilot_ids(save) -> Array[String]:
 		return out
 	var flying := BayVisitors.active_flight_pilot_ids(save)
 	var maint := BayVisitors.active_maint_crew_ids(save)
+	var sky_ops := BayVisitors.active_skycar_operator_ids(save)
+	var sky_pax := BayVisitors.active_skycar_passenger_ids(save)
 	for r_raw in save.residents:
 		if not r_raw is Dictionary:
 			continue
 		var rid := str((r_raw as Dictionary).get("id", ""))
-		if not rid.is_empty() and not flying.has(rid) and not maint.has(rid):
+		if not rid.is_empty() and not flying.has(rid) and not maint.has(rid) and not sky_ops.has(rid) and not sky_pax.has(rid):
 			out.append(rid)
 	return out
 
@@ -666,6 +669,8 @@ func dispatch_supply_route(craft_id: String, hub_id: String, save, bay_builder, 
 	# Exclusive pilot assignment (forbids double-assigning Maren or any busy pilot/mechanic!)
 	var flying_map := BayVisitors.active_flight_pilot_ids(save)
 	var maint_map := BayVisitors.active_maint_crew_ids(save)
+	var sky_ops_map := BayVisitors.active_skycar_operator_ids(save)
+	var sky_pax_map := BayVisitors.active_skycar_passenger_ids(save)
 	var chosen_pilot := pilot_id
 	if not chosen_pilot.is_empty():
 		var found_r := false
@@ -679,6 +684,10 @@ func dispatch_supply_route(craft_id: String, hub_id: String, save, bay_builder, 
 			return {"ok": false, "reason": "%s is already flying %s — cannot double-assign one pilot to two hulls!" % [resident_name_for(save, chosen_pilot), str((flying_map[chosen_pilot] as Dictionary).get("craft_id", "")).capitalize()]}
 		if maint_map.has(chosen_pilot):
 			return {"ok": false, "reason": "%s is currently servicing %s on the Maintenance Trestle!" % [resident_name_for(save, chosen_pilot), str(maint_map[chosen_pilot]).capitalize()]}
+		if sky_ops_map.has(chosen_pilot):
+			return {"ok": false, "reason": "%s is operating %s — relieve them at the Skycar Station [Shift+F] before dispatching!" % [resident_name_for(save, chosen_pilot), str((sky_ops_map[chosen_pilot] as Dictionary).get("name", "Skycar"))]}
+		if sky_pax_map.has(chosen_pilot):
+			return {"ok": false, "reason": "%s is currently riding inside a Skycar cabin — wait until disembarked!" % resident_name_for(save, chosen_pilot)}
 	else:
 		var free_ps := free_pilot_ids(save)
 		if free_ps.is_empty():
@@ -841,6 +850,12 @@ func relieve_pilot(craft_id: String, new_pilot_id: String, save, bay_builder, vi
 		var maint := BayVisitors.active_maint_crew_ids(save)
 		if maint.has(new_pilot_id):
 			return {"ok": false, "reason": "%s is servicing %s on the Hangar Maintenance Trestle!" % [resident_name_for(save, new_pilot_id), str(maint[new_pilot_id]).capitalize()]}
+		var sky_ops_r := BayVisitors.active_skycar_operator_ids(save)
+		if sky_ops_r.has(new_pilot_id):
+			return {"ok": false, "reason": "%s is operating %s — relieve them before assigning as relief pilot!" % [resident_name_for(save, new_pilot_id), str((sky_ops_r[new_pilot_id] as Dictionary).get("name", "Skycar"))]}
+		var sky_pax_r := BayVisitors.active_skycar_passenger_ids(save)
+		if sky_pax_r.has(new_pilot_id):
+			return {"ok": false, "reason": "%s is riding a Skycar cabin — wait until disembarked!" % resident_name_for(save, new_pilot_id)}
 		rt["relief_pilot_id"] = new_pilot_id
 		rt["pilot_id"] = new_pilot_id
 		(save.hull_states[craft_id] as Dictionary)["last_pilot_id"] = new_pilot_id
@@ -1294,6 +1309,10 @@ func _execute_hub_exchange(rt: Dictionary, save, hubs, clock: float) -> void:
 	rt["return_cargo"] = ret_c
 	rt["reserved_scrip"] = res_sc
 	rt["settled_hub"] = true
+	if sold_gross > 0 or not ret_c.is_empty():
+		var g_hid := "kiln" if hid == "crown_express" else hid
+		BayArchipelagoGrowth.record_freight(save, g_hid, 2)
+		BayArchipelagoGrowth.record_freight(save, "first_light", 1)
 	if not leg_op.is_empty():
 		save.record_completed_op(hub_op, {"ok": true, "gross": sold_gross, "return_cargo": ret_c.duplicate()})
 	event_log.append({"clock": snappedf(clock, 0.01), "event": "hub_accepted", "craft_id": cid, "hub_id": hid, "return_cargo": ret_c.duplicate(), "gross": sold_gross, "op_id": hub_op})

@@ -1,5 +1,15 @@
 # Slipway & Spire — creative direction
 
+## 29 December 2026 expansion: Mechanical Archipelago (builds on Living Archipelago & Harbour-Builder pivot)
+
+Approved expansion extending the verified Living Archipelago Phases I–IV (`0d2bf7a`, PR #40) without discarding any existing loop or system. See [MECHANICAL_ARCHIPELAGO.md](MECHANICAL_ARCHIPELAGO.md) for the full 7-track specification (`MA-1`–`MA-7`), additive `BaySave` schema, and test gates.
+
+- **Unified Role:** The player is pilot, engineer, builder, and transport company owner — uniting *Transport Tycoon*, *Factorio*, and a cosy dieselpunk/steampunk arcade flying adventure in the mint/peach/brass/soot Ghibli palette.
+- **Physical Mechanical Construction & Power (`MA-1`–`MA-2`):** Typed connection sockets (`structural`, `shaft`, `belt`, `cable`, `rail`, `pedestrian`, `water_intake`, `steam_pipe`), remote cliff/pier/ledge construction supplied by flown materials into local staging racks, reusable proven blueprints at full material cost, and one shared mechanical power network (hand cranks, terrain/water waterwheels, weather windmills, water+fuel steam boilers, finite-fuel diesel engines, gears, shafts, belts, flywheels) with clear load/shortage/jam gauges and safe hand-crank fallback.
+- **Industrial Manufacturing & Coherent Non-Magical Fuels (`MA-3`):** Real finite chains (`driftwood/planks/coal_coke`, `volcanic_ore/ingot_metal/gears/shafts/fittings`, `hemp_fibre/rope/reinforced_cable`) across powered sawmills, foundries, ropeworks, workshops, and biofuel stills with visible full-rack and missing-input halts. **Zero magical conversion of metallic ore into diesel:** `fuel_drums` come from Kiln's Bitumen-Shale Retort (hoist shift allocation), Atoll/Far Lantern Fish-Oil Biofuel Press, and Orlov/Bellwater Tanker Tenders.
+- **Freight Infrastructure & Earned Passenger Skycars (`MA-4`–`MA-5`):** Player-built freight cableways, inclined rail funiculars, cranes, and transfer stations commissioned by real loads (keeping all 12 flight corridors clear), culminating in earned multi-part Passenger Skycars integrated into `BayNavGraph` so named residents commute in real simulated time across footpaths, ferries, funiculars, and skycars with zero teleporting or cloning.
+- **Connected Archipelago (`MA-6`–`MA-7`):** Distinct regional topography shapes engineering choices across First Light, Wren's, Kiln Bay, Far Lantern, and outer islands; sustained freight and commuter service visibly grows settlements while aircraft and airships remain indispensable for surveying, remote material delivery, isolated settlements, urgent loads, and long-distance hauling.
+
 ## 24 December 2026 pivot: harbour-builder adventure (supersedes everything below)
 
 Approved in the 24 December 2026 interview. Where this section conflicts with the older sections (working pilot's adventure, mission board, Lifelines as the core loop, R1–R7 and V1–V2 payouts), **this section wins**. The final pilot-adventure build is archived at git tag `v-pilot-adventure-final`.

@@ -21,6 +21,13 @@ const PACK_ITEMS := [
 	{"id": "caldera_silk", "key": "7", "label": "Caldera Silk"},
 	{"id": "volcanic_ore", "key": "8", "label": "Volcanic Ore"},
 	{"id": "fish_baskets", "key": "B", "label": "Fish Baskets"},
+	{"id": "fuel_drums", "key": "D", "label": "Fuel Drums"},
+	{"id": "coal_coke", "key": "C", "label": "Coal Coke"},
+	{"id": "hemp_fibre", "key": "H", "label": "Hemp Fibre"},
+	{"id": "ingot_metal", "key": "I", "label": "Metal Ingots"},
+	{"id": "gears", "key": "G", "label": "Machined Gears"},
+	{"id": "shafts", "key": "S", "label": "Drive Shafts"},
+	{"id": "reinforced_cable", "key": "R", "label": "Steel Cable"},
 ]
 
 var _title_lbl: Label
@@ -37,10 +44,10 @@ func _ready() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -390
-	offset_right = 390
-	offset_top = -235
-	offset_bottom = 235
+	offset_left = -410
+	offset_right = 410
+	offset_top = -295
+	offset_bottom = 295
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 
@@ -156,7 +163,7 @@ func sync_from(save, vehicle: String, craft_name: String, storage_cap: int) -> v
 		var rid := str(spec["id"])
 		var btn: Button = _btns["pack:%s" % rid]
 		var ubtn: Button = _btns["unpack:%s" % rid]
-		var have := int(save.fish_baskets) if rid == "fish_baskets" else int(save.resources.get(rid, 0))
+		var have := int(save.fish_baskets) if rid == "fish_baskets" else (int(save.fuel_drums) if rid == "fuel_drums" else int(save.resources.get(rid, 0)))
 		var aboard_n := int(save.vehicle_items(vehicle).get(rid, 0))
 		var ok := have > 0 and can_pack_out
 		btn.text = "[%s] +1 %s  (Home %d · Aboard %d)" % [str(spec["key"]), str(spec["label"]), have, aboard_n]

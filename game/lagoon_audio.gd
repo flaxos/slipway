@@ -4,8 +4,11 @@ const RATE := 22050
 const SPATIAL_RATE := 22050
 var cues := {}
 var spatial_3d := {}
+var spatial_rms := {}
+var _mech_audio_state := {}
 var listener_3d: AudioListener3D
 var buoy_timer := 6.5
+const MECH_AUDIO_IDS := ["mech_waterwheel", "mech_windmill", "mech_steam", "mech_diesel", "mech_gears", "mech_cable", "mech_skycar_bell"]
 
 func _ready() -> void:
 	# Starter cough-catch, splashes, flash-steam relief valve, and mechanical cues
@@ -68,6 +71,16 @@ func _register(id: String, data: PackedByteArray, samples: int, loop := false) -
 	cues[id] = player
 
 func _register_3d(parent: Node3D, id: String, data: PackedByteArray, samples: int, pos: Vector3, unit_size: float, max_dist: float, base_db := -4.0) -> AudioStreamPlayer3D:
+	var sum_sq := 0.0
+	var step_s := maxi(1, samples / 2048)
+	var n_acc := 0
+	var idx := 0
+	while idx < samples:
+		var v := float(data.decode_s16(idx * 2)) / 32767.0
+		sum_sq += v * v
+		n_acc += 1
+		idx += step_s
+	spatial_rms[id] = sqrt(sum_sq / float(maxi(1, n_acc)))
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = SPATIAL_RATE
@@ -86,7 +99,8 @@ func _register_3d(parent: Node3D, id: String, data: PackedByteArray, samples: in
 	p3.attenuation_filter_cutoff_hz = 4200.0
 	p3.attenuation_filter_db = -18.0
 	parent.add_child(p3)
-	p3.play()
+	if base_db > -50.0:
+		p3.play()
 	spatial_3d[id] = p3
 	return p3
 
@@ -107,6 +121,7 @@ func setup_spatial_harbour(world_3d: Node3D, cam: Camera3D) -> void:
 	_build_zeppelin_hum_3d(world_3d)
 	_build_dreadnought_rumble_3d(world_3d)
 	_build_cave_reverb_3d(world_3d)
+	_build_mechanical_archipelago_3d(world_3d)
 
 func _accordion_reed(phase: float) -> float:
 	# Dual-detuned musette reed harmonics for warm Adriatic harbour accordion timbre
@@ -272,6 +287,186 @@ func sync_spatial_harbour(zeppelin_pos: Vector3, weld_intensity: float, salvage_
 	var der: AudioStreamPlayer3D = spatial_3d.get("salvage_derrick")
 	if der != null:
 		der.volume_db = lerpf(der.volume_db, -3.0 if salvage_active else -9.5, 0.18)
+
+func _build_mechanical_archipelago_3d(world_3d: Node3D) -> void:
+	## Sprint MA-6 · 7 distinct procedural spatial AudioStreamPlayer3D beds for working mechanical equipment.
+	## All start muted at -60 dB and activate live at the exact world position of the nearest active machine!
+	_build_mech_waterwheel_3d(world_3d)
+	_build_mech_windmill_3d(world_3d)
+	_build_mech_steam_3d(world_3d)
+	_build_mech_diesel_3d(world_3d)
+	_build_mech_gears_3d(world_3d)
+	_build_mech_cable_3d(world_3d)
+	_build_mech_skycar_bell_3d(world_3d)
+	for mid in MECH_AUDIO_IDS:
+		_mech_audio_state[mid] = {"active": false, "pos": Vector3.ZERO, "db": -60.0, "pitch": 1.0, "rms": float(spatial_rms.get(mid, 0.0))}
+
+func _build_mech_waterwheel_3d(world_3d: Node3D) -> void:
+	# Rhythmic timber paddle-splash + flume water rush + oak axle creak (2.4 s loop)
+	var duration := 2.4
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6101
+	var lp := 0.0
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var pad_t := fposmod(sec, 0.40)
+		var splash_env := smoothstep(0.0, 0.03, pad_t) * exp(-pad_t * 5.2)
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.18 + 0.34 * splash_env)
+		var trough := lp * (0.26 + 0.56 * splash_env)
+		var timber_thud := sin(TAU * 96.0 * pad_t) * exp(-pad_t * 16.0) * 0.24
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(trough + timber_thud, -0.95, 0.95) * 0.62), -32767, 32767))
+	_register_3d(world_3d, "mech_waterwheel", data, samples, Vector3.ZERO, 12.0, 125.0, -60.0)
+
+func _build_mech_windmill_3d(world_3d: Node3D) -> void:
+	# Sweeping canvas sail whoosh + wooden spar creak (2.8 s loop)
+	var duration := 2.8
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6102
+	var lp := 0.0
+	var hp := 0.0
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var sweep := 0.38 + 0.62 * pow(0.5 + 0.5 * sin(TAU * (sec / 0.70)), 1.8)
+		var n := rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, n, 0.14 + 0.24 * sweep)
+		hp = lerpf(hp, lp, 0.06)
+		var sail := (lp - hp) * sweep * 0.78
+		var creak_t := fposmod(sec, 1.4)
+		var creak := sin(TAU * (175.0 + 18.0 * sin(creak_t * 14.0)) * creak_t) * smoothstep(0.0, 0.08, creak_t) * exp(-creak_t * 4.5) * 0.18
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(sail + creak, -0.95, 0.95) * 0.64), -32767, 32767))
+	_register_3d(world_3d, "mech_windmill", data, samples, Vector3.ZERO, 14.0, 145.0, -60.0)
+
+func _build_mech_steam_3d(world_3d: Node3D) -> void:
+	# Pressurized copper steam boiler chug-chuff piston + relief hiss (2.0 s loop)
+	var duration := 2.0
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6103
+	var lp := 0.0
+	var hp := 0.0
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var stroke_t := fposmod(sec, 0.50)
+		var chuff := smoothstep(0.0, 0.03, stroke_t) * exp(-stroke_t * 6.5)
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.56)
+		hp = lerpf(hp, lp, 0.18)
+		var hiss := (lp - hp) * (0.18 + 0.76 * chuff)
+		var boiler := (sin(TAU * 64.0 * sec) * 0.52 + sin(TAU * 128.0 * sec) * 0.28) * 0.26
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(hiss + boiler, -0.95, 0.95) * 0.58), -32767, 32767))
+	_register_3d(world_3d, "mech_steam", data, samples, Vector3.ZERO, 13.0, 135.0, -60.0)
+
+func _build_mech_diesel_3d(world_3d: Node3D) -> void:
+	# Heavy industrial marine diesel generator pulse + iron crankcase hum (1.6 s loop)
+	var duration := 1.6
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6104
+	var lp := 0.0
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var cyc := TAU * sec
+		var fire := 0.45 + 0.55 * pow(0.5 + 0.5 * sin(cyc * 10.0), 1.5)
+		var thrum := (sin(cyc * 52.0) * 0.50 + sin(cyc * 104.0) * 0.34 + sin(cyc * 156.0) * 0.18) * fire
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.24)
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(thrum * 0.68 + lp * 0.16, -0.95, 0.95) * 0.66), -32767, 32767))
+	_register_3d(world_3d, "mech_diesel", data, samples, Vector3.ZERO, 14.0, 150.0, -60.0)
+
+func _build_mech_gears_3d(world_3d: Node3D) -> void:
+	# Interlocking brass gear-wheel tooth tick + lathe/shaft bearing whirr (1.8 s loop)
+	var duration := 1.8
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6105
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var tooth_t := fposmod(sec, 0.15)
+		var clack := (sin(TAU * 680.0 * tooth_t) * 0.55 + sin(TAU * 1120.0 * tooth_t) * 0.35 + rng.randf_range(-0.4, 0.4)) * exp(-tooth_t * 36.0) * 0.46
+		var whirr := (sin(TAU * 140.0 * sec) * 0.45 + sin(TAU * 280.0 * sec) * 0.30) * 0.24
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(clack + whirr, -0.95, 0.95) * 0.58), -32767, 32767))
+	_register_3d(world_3d, "mech_gears", data, samples, Vector3.ZERO, 11.0, 115.0, -60.0)
+
+func _build_mech_cable_3d(world_3d: Node3D) -> void:
+	# Tensioned braided haul-cable wire sing + cast-iron sheave pulley click (2.2 s loop)
+	var duration := 2.2
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6106
+	var lp := 0.0
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var sheave_t := fposmod(sec, 0.275)
+		var click := (sin(TAU * 820.0 * sheave_t) * 0.5 + sin(TAU * 1340.0 * sheave_t) * 0.3) * exp(-sheave_t * 32.0) * 0.34
+		var wire := (sin(TAU * 232.0 * sec) * 0.42 + sin(TAU * 464.0 * sec) * 0.22) * (0.72 + 0.28 * sin(TAU * 2.5 * sec)) * 0.28
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.28)
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(click + wire + lp * 0.14, -0.95, 0.95) * 0.58), -32767, 32767))
+	_register_3d(world_3d, "mech_cable", data, samples, Vector3.ZERO, 14.0, 145.0, -60.0)
+
+func _build_mech_skycar_bell_3d(world_3d: Node3D) -> void:
+	# Warm brass Skycar departure bell double-chime + smooth overhead traction carriage glide (3.0 s loop)
+	var duration := 3.0
+	var samples := int(duration * SPATIAL_RATE)
+	var data := PackedByteArray()
+	data.resize(samples * 2)
+	for i in samples:
+		var sec := float(i) / SPATIAL_RATE
+		var b1 := (sin(TAU * 587.33 * sec) * 0.55 + sin(TAU * 1174.66 * sec) * 0.28 + sin(TAU * 1762.0 * sec) * 0.15) * exp(-sec * 3.8)
+		var s2 := maxf(0.0, sec - 0.38)
+		var b2 := ((sin(TAU * 739.99 * s2) * 0.55 + sin(TAU * 1479.98 * s2) * 0.28) * exp(-s2 * 3.4)) if sec >= 0.38 else 0.0
+		var glide := (sin(TAU * 196.0 * sec) * 0.45 + sin(TAU * 294.0 * sec) * 0.25) * 0.22
+		data.encode_s16(i * 2, clampi(int(32767.0 * clampf(b1 * 0.45 + b2 * 0.48 + glide, -0.95, 0.95) * 0.62), -32767, 32767))
+	_register_3d(world_3d, "mech_skycar_bell", data, samples, Vector3.ZERO, 16.0, 170.0, -60.0)
+
+func sync_mechanical_audio(sources: Dictionary) -> void:
+	## Modulates & positions the 7 spatial mechanical AudioStreamPlayer3D beds based on live machinery state.
+	for mid in MECH_AUDIO_IDS:
+		var p3: AudioStreamPlayer3D = spatial_3d.get(mid) as AudioStreamPlayer3D
+		var spec: Dictionary = sources.get(mid, {}) as Dictionary
+		var active := bool(spec.get("active", false))
+		var pos: Vector3 = spec.get("pos", Vector3.ZERO) as Vector3
+		var intensity := clampf(float(spec.get("intensity", 0.75)), 0.0, 1.0)
+		var pitch := clampf(float(spec.get("pitch", 1.0)), 0.55, 1.65)
+		var target_db := lerpf(-15.0, -3.5, intensity) if active else -60.0
+		if p3 != null and is_instance_valid(p3):
+			if active:
+				p3.position = pos
+				p3.volume_db = target_db
+				p3.pitch_scale = pitch
+				if not p3.playing:
+					p3.play()
+			else:
+				p3.volume_db = -60.0
+				if p3.playing:
+					p3.stop()
+		_mech_audio_state[mid] = {
+			"active": active,
+			"pos": pos,
+			"db": target_db,
+			"pitch": pitch,
+			"rms": float(spatial_rms.get(mid, 0.0)),
+		}
+
+func mechanical_audio_telemetry() -> Dictionary:
+	var out: Dictionary = {}
+	for mid in MECH_AUDIO_IDS:
+		if _mech_audio_state.has(mid):
+			out[mid] = (_mech_audio_state[mid] as Dictionary).duplicate()
+		else:
+			out[mid] = {"active": false, "pos": Vector3.ZERO, "db": -60.0, "pitch": 1.0, "rms": float(spatial_rms.get(mid, 0.0))}
+	return out
 
 func _build_dreadnought_rumble_3d(world_3d: Node3D) -> void:
 	# Thundering 8-propeller heavy-oil sky-dreadnought bass drone (36 Hz + 72 Hz + prop blade beat)

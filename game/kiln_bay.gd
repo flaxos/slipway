@@ -1169,7 +1169,7 @@ func _build_sprint05_kiln_works() -> void:
 		bs_p.pixel_size = 0.14
 		bathhouse_steam.append(bs_p)
 
-	# 5. Anchored Kiln Fuel Hulk & Copper Ore-to-Fuel Still (FUEL_HULK_POS = (1092, 0.9, -291))
+	# 5. Anchored Kiln Fuel Hulk & Copper Bitumen-Shale Retort (FUEL_HULK_POS = (1092, 0.9, -291))
 	var hp := KilnLayout.FUEL_HULK_POS
 	var h_root := Node3D.new()
 	h_root.position = hp
@@ -1311,11 +1311,11 @@ func sync_kiln_state(clock: float, pump_repaired: bool, ore_bins: int, fuel_dive
 	for bi in ore_bin_heaps.size():
 		ore_bin_heaps[bi].visible = (bi < ore_bins)
 	if ore_bins_sign != null:
-		ore_bins_sign.text = "ORE BINS · %d/4%s" % [ore_bins, " (STILL ON)" if fuel_divert else ""]
+		ore_bins_sign.text = "ORE BINS · %d/4%s" % [ore_bins, " (RETORT ON)" if fuel_divert else ""]
 	for di in hulk_drums.size():
 		hulk_drums[di].visible = (di < fuel_hulk_drums)
 	if fuel_hulk_sign != null:
-		fuel_hulk_sign.text = "KILN FUEL HULK · %d DRUMS%s" % [fuel_hulk_drums, " · STILL LIVE" if fuel_divert else ""]
+		fuel_hulk_sign.text = "KILN FUEL HULK · %d DRUMS%s" % [fuel_hulk_drums, " · RETORT LIVE" if fuel_divert else ""]
 	for ss in still_steam:
 		ss.visible = fuel_divert
 	if fuel_divert:

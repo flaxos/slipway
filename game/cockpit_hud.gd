@@ -245,10 +245,11 @@ func _build_action_tray() -> void:
 	action_tray.anchor_bottom = 1.0
 	action_tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	action_tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	action_tray.offset_left = 326
-	action_tray.offset_right = -312
+	action_tray.offset_left = 322
+	action_tray.offset_right = -310
 	action_tray.offset_top = -132
 	action_tray.offset_bottom = -50
+	action_tray.clip_contents = true
 	action_tray.alignment = BoxContainer.ALIGNMENT_END
 	action_tray.add_theme_constant_override("separation", 7)
 	action_tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -530,6 +531,8 @@ func _build_kit_panel() -> void:
 	_build_status_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
 	_build_status_lbl.add_theme_font_size_override("font_size", 11)
 	_build_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_status_lbl.clip_text = true
+	_build_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	top.add_child(_build_status_lbl)
 
 	_build_stock_lbl = Label.new()
@@ -549,6 +552,8 @@ func _build_kit_panel() -> void:
 		b.text = names[i]
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		b.add_theme_font_size_override("font_size", 10)
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_stylebox_override("normal", _secondary_normal)
@@ -581,10 +586,19 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
 	_build_status_lbl.text = "%s (%d/%d) · %s [%s] · %s" % [prefix, page + 1, total_pages, piece_name, rot_tag, st_txt]
 	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT)))
-	_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [
-		int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
-		int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
-	]
+	var ind_sum := int(res.get("ingot_metal", 0)) + int(res.get("gears", 0)) + int(res.get("shafts", 0)) + int(res.get("reinforced_cable", 0)) + int(res.get("coal_coke", 0))
+	if page >= 3 or ind_sum > 0:
+		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d | In:%d Gr:%d Sh:%d Rc:%d Ck:%d" % [
+			int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
+			int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
+			int(res.get("ingot_metal", 0)), int(res.get("gears", 0)), int(res.get("shafts", 0)),
+			int(res.get("reinforced_cable", 0)), int(res.get("coal_coke", 0)),
+		]
+	else:
+		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d" % [
+			int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
+			int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
+		]
 	var short_names := {
 		"piling_post": "Piling", "wharf_deck": "Wharf", "walkway_ramp": "Walkway",
 		"rope_bridge": "Bridge", "stairs_flight": "Stairs", "pylon_post": "Pylon",
@@ -593,6 +607,17 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
 		"flak_turret_dock": "Flak Turret", "hangar_slip": "Hangar Slip", "market_hall": "Market Hall",
 		"warehouse_depot": "Warehouse", "outpost_beacon": "Outpost Mast", "airship_mast": "Sky Mast",
+		"stone_foundation": "Stone Base", "truss_beam": "Truss Span", "cliff_bracket": "Cliff Brkt",
+		"cable_anchor_block": "Cable Blk", "steel_truss_pylon": "Truss Pylon", "drive_axle": "Drive Axle",
+		"pillow_bearing": "Bearing", "brass_gear_wheel": "Gear Box", "overhead_pulley": "Pulley",
+		"rope_drum_winch": "Drum Winch", "drive_belt_span": "Drive Belt", "stone_counterweight": "Counterwt",
+		"modular_transfer_station": "Transfer",
+		"hand_crank_stand": "Hand Crank", "waterwheel_mill": "Waterwheel", "sail_windmill": "Windmill",
+		"steam_boiler_engine": "Steam Boiler", "diesel_generator_engine": "Diesel Gen", "flywheel_governor": "Flywheel",
+		"sawmill_station": "Sawmill", "foundry_furnace": "Foundry", "ropeworks_loft": "Ropeworks",
+		"machine_workshop": "Workshop", "biofuel_still": "Biofuel",
+		"rail_track_segment": "Rail Bed", "funicular_station": "Funicular", "heavy_gantry_crane": "Gantry Crane",
+		"skycar_anchor_tower": "Sky Tower", "skycar_drive_station": "Sky Drive", "skycar_boarding_platform": "Sky Platform",
 	}
 	var base_i := page * 10
 	for i in _build_buttons.size():
@@ -605,7 +630,17 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var kp: Resource = catalog_items[idx]
 		var key_n := str((i + 1) % 10)
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
-		b.text = "[%s] %s (%s)" % [key_n, sname, "Free" if town_author else kp.cost_text()]
+		var ctxt: String = "Free" if town_author else str(kp.cost_text())
+		if not town_author and kp.cost.size() >= 3:
+			var abbr := {
+				"driftwood": "Dw", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft",
+				"hemp_fibre": "Hf", "ingot_metal": "In", "gears": "Gr", "shafts": "Sh", "reinforced_cable": "Rc", "coal_coke": "Ck",
+			}
+			var cp: Array[String] = []
+			for ck in kp.cost:
+				cp.append("%d%s" % [int(kp.cost[ck]), str(abbr.get(str(ck), str(ck).left(2).capitalize()))])
+			ctxt = " ".join(cp)
+		b.text = "[%s] %s (%s)" % [key_n, sname, ctxt]
 		var on := (idx == active_idx)
 		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
 		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
@@ -724,7 +759,7 @@ func update_raid_hud(summary: Dictionary) -> void:
 	else:
 		raid_badge.visible = false
 
-func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = []) -> void:
+func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[String] = [], power_summary: Dictionary = {}, industry_summary: Dictionary = {}, freight_summary: Dictionary = {}, skycar_summary: Dictionary = {}, growth_summary: Dictionary = {}) -> void:
 	if logistics_badge == null:
 		return
 	var total := int(summary.get("total", 0))
@@ -733,7 +768,16 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	var hand_crank := int(summary.get("hand_crank", 0))
 	var warn := str(summary.get("warning", ""))
 	var prev: Dictionary = summary.get("preview", {})
-	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty():
+	var pw_sources := int(power_summary.get("sources", 0))
+	var pw_warn := str(power_summary.get("warning", ""))
+	var ind_cnt := int(industry_summary.get("count", 0))
+	var ind_warn := str(industry_summary.get("warning", ""))
+	var fr_inc := int(freight_summary.get("inclines", 0))
+	var fr_hlt := int(freight_summary.get("halted", 0))
+	var sc_lines := int(skycar_summary.get("lines", 0))
+	var sc_open := int(skycar_summary.get("open", 0))
+	var gr_cnt := int(growth_summary.get("grown_districts", 0))
+	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty() and fr_inc <= 0 and sc_lines <= 0 and gr_cnt <= 0:
 		logistics_badge.visible = false
 		return
 	logistics_badge.visible = true
@@ -775,6 +819,55 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		var c_line := "⚠ %s" % crew_warns[0]
 		logistics_badge.text = (logistics_badge.text + "\n" + c_line) if not logistics_badge.text.is_empty() else c_line
 		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	if not pw_warn.is_empty():
+		var p_line := "⚠ %s" % pw_warn
+		logistics_badge.text = (logistics_badge.text + "\n" + p_line) if not logistics_badge.text.is_empty() else p_line
+		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	elif pw_sources > 0:
+		var p_ok := "POWER  ·  %d/%d Tq  ·  %d source(s)" % [int(power_summary.get("demand", 0)), int(power_summary.get("supply", 0)), pw_sources]
+		logistics_badge.text = (logistics_badge.text + "\n" + p_ok) if not logistics_badge.text.is_empty() else p_ok
+		if warn.is_empty() and crew_warns.is_empty():
+			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	if not ind_warn.is_empty():
+		var i_line := "⚠ %s" % ind_warn
+		logistics_badge.text = (logistics_badge.text + "\n" + i_line) if not logistics_badge.text.is_empty() else i_line
+		logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	elif ind_cnt > 0:
+		var i_ok := "INDUSTRY  ·  %d/%d RUNNING" % [int(industry_summary.get("running", 0)), ind_cnt]
+		logistics_badge.text = (logistics_badge.text + "\n" + i_ok) if not logistics_badge.text.is_empty() else i_ok
+		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty():
+			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	if fr_inc > 0:
+		if fr_hlt > 0:
+			var f_warn := "⚠ FUNICULAR  ·  %s" % str(freight_summary.get("halted_reason", "HALTED"))
+			logistics_badge.text = (logistics_badge.text + "\n" + f_warn) if not logistics_badge.text.is_empty() else f_warn
+			logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		else:
+			var f_ok := "FREIGHT  ·  %d incline(s) · %d commissioned · %d deliv" % [fr_inc, int(freight_summary.get("commissioned", 0)), int(freight_summary.get("deliveries", 0))]
+			logistics_badge.text = (logistics_badge.text + "\n" + f_ok) if not logistics_badge.text.is_empty() else f_ok
+			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty():
+				logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	if sc_lines > 0:
+		if sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty():
+			var sc_warn := "⚠ SKYCAR  ·  %s" % str(skycar_summary.get("closed_reason", "CLOSED"))
+			logistics_badge.text = (logistics_badge.text + "\n" + sc_warn) if not logistics_badge.text.is_empty() else sc_warn
+			logistics_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		else:
+			var sc_ok := "SKYCARS  ·  %d/%d OPEN · %d riding · %d trips · %ds" % [
+				sc_open, sc_lines, int(skycar_summary.get("riding", 0)),
+				int(skycar_summary.get("trips", 0)), int(skycar_summary.get("fares", 0)),
+			]
+			logistics_badge.text = (logistics_badge.text + "\n" + sc_ok) if not logistics_badge.text.is_empty() else sc_ok
+			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0:
+				logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
+	var sc_has_warn := sc_lines > 0 and sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty()
+	if gr_cnt > 0:
+		var gr_line := "ARCHIPELAGO  ·  %d/7 grown (max Lv %d · %d stalls)" % [
+			gr_cnt, int(growth_summary.get("max_level", 0)), int(growth_summary.get("total_stalls", 0)),
+		]
+		logistics_badge.text = (logistics_badge.text + "\n" + gr_line) if not logistics_badge.text.is_empty() else gr_line
+		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0 and not sc_has_warn:
+			logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
 
 func update_workshop_badges(hull_pct: float, outfit_tags: String, is_airship := false) -> void:
 	hull_badge.visible = not is_airship
@@ -839,12 +932,21 @@ func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: fl
 		for child in pills_row.get_children():
 			pills_row.remove_child(child)
 			child.queue_free()
+		var est_px := 0.0
+		for item in items:
+			var t_s := "[%s]  %s" % [item["key_label"], item["verb"]]
+			est_px += float(t_s.length()) * (8.6 if item["primary"] else 7.4) + 34.0
+		var compact_fit := items.size() >= 2 and est_px > 600.0
 		for item in items:
 			var btn := Button.new()
 			btn.text = "[%s]  %s" % [item["key_label"], item["verb"]]
 			btn.focus_mode = Control.FOCUS_NONE
 			btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-			btn.add_theme_font_size_override("font_size", 15 if item["primary"] else 12)
+			if compact_fit:
+				btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				btn.clip_text = true
+				btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			btn.add_theme_font_size_override("font_size", 14 if (item["primary"] and not compact_fit) else (13 if item["primary"] else 11))
 			btn.add_theme_color_override("font_color", Palette.LANTERN if item["primary"] else Palette.SAIL)
 			btn.add_theme_color_override("font_hover_color", Color("#fff2d4"))
 			btn.add_theme_color_override("font_pressed_color", Palette.LANTERN)
