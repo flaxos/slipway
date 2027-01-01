@@ -2933,4 +2933,6 @@ XDG_DATA_HOME="$(mktemp -d)" ./play.sh --resolution 1280x720 --audio-driver Dumm
 XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low --resolution 1280x720 --audio-driver Dummy --script tests/mp5_visual_antislop_craft_test.gd -- --capture-dir="$(mktemp -d)"
 ```
 
-Independent visual and code audit remains open. Human hands-on evaluation remains separate. MP-6 follows the MP-5 audit and targeted regression results.
+- MA-7 passed **49/49** on the full headless replay with a longer timeout, LB-5 passed **150/150**, and shoreline traversal passed **144/144**. The loop-metrics replay reached Tier 5, with a 36.6 s first build, a 44.1 s first visitor, a 60.0 s rig haul and a 48.0 s raid warning.
+
+[PR #45](https://github.com/flaxos/slipway/pull/45) is open for independent visual and code audit. Human hands-on evaluation remains separate. MP-6 follows the MP-5 audit.
