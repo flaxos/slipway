@@ -20,30 +20,99 @@ const FrontierContent = preload("res://game/frontier/frontier_content.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const LanternmouthController = preload("res://game/lanternmouth/lanternmouth_controller.gd")
 
-const WORLD_SPAN := 6000.0  ## Half-extent in metres shown on chart (-6000..+6000, matching 4,480 m Storm Wall)
+const WORLD_SPAN := 6000.0  ## Full Frontier half-extent (-6000..+6000 m, matching 4,480 m Storm Wall)
+const INNER_SPAN := 2200.0  ## Inner Archipelago zoom half-extent (-2200..+2200 m, crisp 7-hub view)
+const MIN_ZOOM_SPAN := 1200.0
+const MAX_ZOOM_SPAN := 6500.0
 const STORM_WALL_M := 4480.0
 
 
 class _ChartCanvas extends Control:
 	signal marker_clicked(label: String, world_pos: Vector3)
+	signal zoom_changed(new_span: float)
 
 	var data: Dictionary = {}
+	var view_span := WORLD_SPAN
 	var _hit_points: Array[Dictionary] = []
+	var _label_rects: Array[Rect2] = []
+	var _icon_rects: Array[Rect2] = []
 
 	func _world_to_px(wp: Vector3) -> Vector2:
 		var sz := size
 		var c := sz * 0.5
-		var scale := minf(sz.x, sz.y) * 0.45 / WORLD_SPAN
+		var scale := minf(sz.x, sz.y) * 0.45 / maxf(MIN_ZOOM_SPAN, view_span)
 		return c + Vector2(wp.x * scale, wp.z * scale)
 
 	func _radius_px(meters: float) -> float:
 		var sz := size
-		return meters * minf(sz.x, sz.y) * 0.45 / WORLD_SPAN
+		return meters * minf(sz.x, sz.y) * 0.45 / maxf(MIN_ZOOM_SPAN, view_span)
+
+	func _draw_clean_label(font: Font, base_pos: Vector2, txt: String, fsize: int, col: Color, force_draw := true, anchor_px := Vector2(-9999.0, -9999.0)) -> void:
+		if font == null or txt.is_empty():
+			return
+		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+		var th := float(fsize + 3)
+		var left_dx := -(tw + 22.0)
+		var candidates: Array[Vector2] = [Vector2(0.0, 0.0), Vector2(12.0, 0.0)]
+		for step_i in range(1, 9):
+			var dy := float(step_i) * 13.0
+			candidates.append(Vector2(0.0, -dy))
+			candidates.append(Vector2(0.0, dy))
+			candidates.append(Vector2(12.0, -dy))
+			candidates.append(Vector2(12.0, dy))
+			candidates.append(Vector2(left_dx, 0.0 if step_i == 1 else -dy))
+			if step_i == 1:
+				candidates.append(Vector2(left_dx, -dy))
+			candidates.append(Vector2(left_dx, dy))
+		var chosen := base_pos
+		var placed_ok := false
+		for off_v in candidates:
+			var cand := Vector2(
+				clampf(base_pos.x + (off_v as Vector2).x, 6.0, maxf(8.0, size.x - tw - 6.0)),
+				clampf(base_pos.y + (off_v as Vector2).y, 16.0, maxf(20.0, size.y - 8.0))
+			)
+			var r := Rect2(cand.x - 2.0, cand.y - th + 2.0, tw + 4.0, th)
+			var hit := false
+			for er in _label_rects:
+				if er.intersects(r):
+					hit = true
+					break
+			if not hit:
+				for ir in _icon_rects:
+					if ir.intersects(r):
+						hit = true
+						break
+			if not hit:
+				chosen = cand
+				_label_rects.append(r)
+				placed_ok = true
+				break
+		if placed_ok or force_draw:
+			if not placed_ok:
+				var fallback := Vector2(clampf(base_pos.x, 6.0, maxf(8.0, size.x - tw - 6.0)), clampf(base_pos.y, 16.0, maxf(20.0, size.y - 8.0)))
+				chosen = fallback
+				_label_rects.append(Rect2(chosen.x - 2.0, chosen.y - th + 2.0, tw + 4.0, th))
+			if anchor_px.x > -9000.0 and chosen.distance_to(base_pos) > 10.0:
+				var line_end := Vector2(chosen.x + tw + 2.0, chosen.y - 3.0) if chosen.x < anchor_px.x - 4.0 else Vector2(chosen.x - 3.0, chosen.y - 3.0)
+				draw_line(anchor_px, line_end, Color(col, 0.36), 1.0)
+			draw_string(font, chosen, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
-			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				view_span = clampf(view_span * 0.82, MIN_ZOOM_SPAN, MAX_ZOOM_SPAN)
+				queue_redraw()
+				zoom_changed.emit(view_span)
+				accept_event()
+				return
+			elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				view_span = clampf(view_span * 1.22, MIN_ZOOM_SPAN, MAX_ZOOM_SPAN)
+				queue_redraw()
+				zoom_changed.emit(view_span)
+				accept_event()
+				return
+			elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 				var best_d := 28.0
 				var best: Dictionary = {}
 				for hp in _hit_points:
@@ -56,6 +125,8 @@ class _ChartCanvas extends Control:
 
 	func _draw() -> void:
 		_hit_points.clear()
+		_label_rects.clear()
+		_icon_rects.clear()
 		var rect := Rect2(Vector2.ZERO, size)
 		var font := ThemeDB.fallback_font
 		# Deep chart sea glass backing
@@ -94,7 +165,14 @@ class _ChartCanvas extends Control:
 			draw_string(font, Vector2(size.x - 168, 18), "CALDERA SPRINGS (NE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#e4be7a", 0.78))
 			draw_string(font, Vector2(12, size.y - 8), "RED-ARCH REEF (SW)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#df9376", 0.78))
 			draw_string(font, Vector2(size.x - 156, size.y - 8), "SUNBREAK SHOALS (SE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#7ed4c0", 0.78))
-			draw_string(font, c + Vector2(-46, -storm_r + 13), "STORM WALL · 4.48 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#96d4dc", 0.85))
+			_icon_rects.append(Rect2(10.0, 6.0, 162.0, 15.0))
+			_icon_rects.append(Rect2(size.x - 170.0, 6.0, 162.0, 15.0))
+			_icon_rects.append(Rect2(10.0, size.y - 20.0, 152.0, 15.0))
+			_icon_rects.append(Rect2(size.x - 158.0, size.y - 20.0, 150.0, 15.0))
+			if storm_r < minf(size.x, size.y) * 0.49:
+				var sw_pos := c + Vector2(-46, -storm_r + 13)
+				draw_string(font, sw_pos, "STORM WALL · 4.48 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#96d4dc", 0.85))
+				_icon_rects.append(Rect2(sw_pos.x - 2.0, sw_pos.y - 10.0, 118.0, 13.0))
 
 		var home_pos: Vector3 = FirstLightBay.CENTER + Vector3(0.0, 0.0, 30.0)
 		var home_px := _world_to_px(home_pos)
@@ -115,6 +193,63 @@ class _ChartCanvas extends Control:
 		if not rect.grow(-18.0).has_point(lm_px):
 			lm_px = Vector2(clampf(lm_px.x, 28.0, size.x - 28.0), clampf(lm_px.y, 32.0, size.y - 26.0))
 		var lm_disc := bool(data.get("lm_discovered", false))
+		var high_demand_map: Dictionary = data.get("high_demand_hubs", {})
+
+		# Pre-populate ALL visible marker & reticle bounding boxes into `_icon_rects` BEFORE any `_draw_clean_label` call!
+		_icon_rects.append(Rect2(home_px - Vector2(12.0, 12.0), Vector2(24.0, 24.0)))
+		_icon_rects.append(Rect2(lm_px - Vector2(16.0, 16.0), Vector2(33.0, 32.0)))
+		for h_ic in NeighbourHubs.HUBS:
+			var hid_ic := str(h_ic["id"])
+			var hipx := _world_to_px(h_ic["pos"] as Vector3)
+			if not rect.grow(-10.0).has_point(hipx):
+				hipx = Vector2(clampf(hipx.x, 14.0, size.x - 14.0), clampf(hipx.y, 24.0, size.y - 20.0))
+			var hr := 11.0 if int(high_demand_map.get(hid_ic, 0)) > 0 else 7.5
+			_icon_rects.append(Rect2(hipx - Vector2(hr, hr), Vector2(hr * 2.0, hr * 2.0)))
+		var atoll_ic_px := _world_to_px(AtollReef.ATOLL_CENTER)
+		if rect.grow(-6.0).has_point(atoll_ic_px):
+			_icon_rects.append(Rect2(atoll_ic_px - Vector2(9.0, 9.0), Vector2(18.0, 18.0)))
+		for s_ic in BayOutposts.SITES:
+			var opx_ic := _world_to_px(s_ic["pos"] as Vector3)
+			if rect.has_point(opx_ic):
+				_icon_rects.append(Rect2(opx_ic - Vector2(5.5, 5.5), Vector2(11.0, 11.0)))
+		for fp_ic in data.get("frontier_pois", []):
+			if str(fp_ic.get("id", "")) == LanternmouthTerrain.CHUNK_ID:
+				continue
+			var fpos_ic: Vector3 = fp_ic["pos"]
+			var fpx_ic := _world_to_px(fpos_ic)
+			var is_hold_ic := bool(fp_ic.get("claimed_hold", false))
+			if view_span < 3200.0 and not is_hold_ic and not rect.grow(-6.0).has_point(fpx_ic):
+				continue
+			if not rect.grow(-8.0).has_point(fpx_ic):
+				fpx_ic = Vector2(clampf(fpx_ic.x, 14.0, size.x - 14.0), clampf(fpx_ic.y, 24.0, size.y - 20.0))
+			var fr := 11.0 if is_hold_ic else 7.0
+			_icon_rects.append(Rect2(fpx_ic - Vector2(fr, fr), Vector2(fr * 2.0, fr * 2.0)))
+		if data.has("carrier_pos"):
+			var cipx := _world_to_px(data["carrier_pos"] as Vector3)
+			if not rect.grow(-12.0).has_point(cipx):
+				cipx = Vector2(clampf(cipx.x, 16.0, size.x - 16.0), clampf(cipx.y, 26.0, size.y - 22.0))
+			_icon_rects.append(Rect2(cipx - Vector2(10.0, 10.0), Vector2(20.0, 20.0)))
+		for ap_ic in data.get("ai_pilots", []):
+			var apx_ic := _world_to_px((ap_ic["pos"] as Vector3) if ap_ic is Dictionary else (ap_ic as Vector3))
+			if rect.has_point(apx_ic):
+				_icon_rects.append(Rect2(apx_ic - Vector2(6.5, 6.5), Vector2(13.0, 13.0)))
+		for rp_ic in data.get("raiders", []):
+			var rpx_ic := _world_to_px(rp_ic as Vector3)
+			if not rect.grow(-10.0).has_point(rpx_ic):
+				rpx_ic = Vector2(clampf(rpx_ic.x, 14.0, size.x - 14.0), clampf(rpx_ic.y, 24.0, size.y - 20.0))
+			_icon_rects.append(Rect2(rpx_ic - Vector2(10.0, 10.0), Vector2(20.0, 20.0)))
+		if data.has("ironhook_pos"):
+			var iipx := _world_to_px(data["ironhook_pos"] as Vector3)
+			if rect.grow(14.0).has_point(iipx):
+				_icon_rects.append(Rect2(iipx - Vector2(14.0, 14.0), Vector2(28.0, 28.0)))
+		if data.has("pin_pos"):
+			var pin_ic_px := _world_to_px(data["pin_pos"] as Vector3)
+			if rect.grow(18.0).has_point(pin_ic_px):
+				_icon_rects.append(Rect2(pin_ic_px - Vector2(18.5, 18.5), Vector2(37.0, 37.0)))
+		if data.has("player_pos"):
+			var pl_ic_px := _world_to_px(data["player_pos"] as Vector3)
+			if rect.has_point(pl_ic_px):
+				_icon_rects.append(Rect2(pl_ic_px - Vector2(8.5, 8.5), Vector2(17.0, 17.0)))
 
 		# Frontier POIs & Claimed Frontier Holds (drawn BEFORE Lanternmouth Bay so handcrafted emblem sits cleanly on top)
 		for fp in data.get("frontier_pois", []):
@@ -122,10 +257,12 @@ class _ChartCanvas extends Control:
 				continue
 			var fpos: Vector3 = fp["pos"]
 			var fpx := _world_to_px(fpos)
+			var is_hold := bool(fp.get("claimed_hold", false))
+			if view_span < 3200.0 and not is_hold and not rect.grow(-6.0).has_point(fpx):
+				continue
 			if not rect.grow(-8.0).has_point(fpx):
 				fpx = Vector2(clampf(fpx.x, 14.0, size.x - 14.0), clampf(fpx.y, 24.0, size.y - 20.0))
 			var kind := str(fp.get("kind", "wreck"))
-			var is_hold := bool(fp.get("claimed_hold", false))
 			var is_block := bool(fp.get("raid_blockaded", false))
 			var is_raid := bool(fp.get("under_raid", false))
 			var has_mast_b := bool(fp.get("mast_built", false))
@@ -144,13 +281,14 @@ class _ChartCanvas extends Control:
 			var flbl := str(fp.get("label", kind.capitalize()))
 			_hit_points.append({"px": fpx, "label": flbl, "pos": fpos})
 			var near_lm := fpx.distance_to(lm_px) < 42.0
-			if font != null and (is_hold or not near_lm):
-				var lx := fpx.x + 10.0 if fpx.x < size.x * 0.62 else fpx.x - float(flbl.length()) * 5.2 - 10.0
-				draw_string(font, Vector2(clampf(lx, 6.0, size.x - 10.0), fpx.y + 3.0), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, fcol)
+			if font != null and (is_hold or not near_lm) and view_span >= 3200.0:
+				var lx := fpx.x + 12.0 if fpx.x < size.x * 0.62 else fpx.x - float(flbl.length()) * 5.2 - 12.0
+				_draw_clean_label(font, Vector2(lx, fpx.y + 3.0), flbl, 9, fcol, is_hold, fpx)
 
 		# Lanternmouth Bay (Western Frontier Harbour, chunk_-6_1): Fog-of-Discovery -> Charted Harbour Emblem!
+		var lm_pin_pos := LanternmouthTerrain.local_to_world(LanternmouthTerrain.NARROWS_HARBOUR_LOCAL)
 		if not lm_disc:
-			# Dashed fog-of-discovery cloud west of the Storm Wall
+			# Dashed fog-of-discovery cloud west of the Storm Wall (clickable to pin western expedition!)
 			var fog_segs := 16
 			for fsi in fog_segs:
 				if fsi % 2 == 0:
@@ -158,9 +296,10 @@ class _ChartCanvas extends Control:
 					var fa1 := TAU * float(fsi + 1) / float(fog_segs)
 					draw_line(lm_px + Vector2(cos(fa0), sin(fa0)) * 16.0, lm_px + Vector2(cos(fa1), sin(fa1)) * 16.0, Color("#88a8b4", 0.55), 1.4)
 			draw_circle(lm_px, 14.0, Color("#1f3442", 0.45))
+			_hit_points.append({"px": lm_px, "label": "Uncharted Headlands", "pos": lm_pin_pos})
 			if font != null:
 				draw_string(font, lm_px + Vector2(-4, 4), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#9bc4d0", 0.85))
-				draw_string(font, lm_px + Vector2(18, 3), "UNCHARTED HEADLANDS", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#8cb4c2", 0.72))
+				_draw_clean_label(font, lm_px + Vector2(22, 3), "UNCHARTED HEADLANDS", 9, Color("#8cb4c2", 0.78), true, lm_px)
 		else:
 			var lm_lit := bool(data.get("lm_beacon_lit", false))
 			var lm_claimed := bool(data.get("lm_claimed", false))
@@ -190,21 +329,25 @@ class _ChartCanvas extends Control:
 			for bk in b_offs:
 				var b_done := str(bk) in lm_beaches
 				draw_circle(lm_px + (b_offs[bk] as Vector2), 2.1, Palette.AMBER_GLOW if b_done else Color("#5e808a"))
-			var lm_pin_pos := LanternmouthTerrain.local_to_world(LanternmouthTerrain.NARROWS_HARBOUR_LOCAL)
 			var lm_sub := "★ CLAIMED HARBOUR" if lm_claimed else ("[BEACON LIT]" if lm_lit else "[BEACON DARK]")
 			_hit_points.append({"px": lm_px, "label": "Lanternmouth Bay", "pos": lm_pin_pos})
 			if font != null:
-				draw_string(font, lm_px + Vector2(14, -1), "LANTERNMOUTH BAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, lm_col)
-				draw_string(font, lm_px + Vector2(14, 10), lm_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Palette.AMBER_GLOW if (lm_claimed or lm_lit) else Color("#8ab0bc"))
+				_draw_clean_label(font, lm_px + Vector2(22, -2), "LANTERNMOUTH BAY", 10, lm_col, true, lm_px)
+				_draw_clean_label(font, lm_px + Vector2(22, 11), lm_sub, 9, Palette.AMBER_GLOW if (lm_claimed or lm_lit) else Color("#8ab0bc"), true, lm_px)
+
+		# Reserve First Light Bay home label slot first so surrounding hub/atoll labels de-collide around it!
+		if font != null:
+			_draw_clean_label(font, home_px + Vector2(15, 4), "FIRST LIGHT BAY", 11, Color("#ffe394"), true, home_px)
 
 		# 7 Commercial Neighbour Hubs (retired 180s Port Boom -> live stock-curve HIGH DEMAND signals!)
-		var high_demand_map: Dictionary = data.get("high_demand_hubs", {})
 		for h in NeighbourHubs.HUBS:
 			var hid := str(h["id"])
 			var hd_quote: int = int(high_demand_map.get(hid, 0))
 			var is_hd := hd_quote > 0
 			var hpos: Vector3 = h["pos"]
 			var hpx := _world_to_px(hpos)
+			if not rect.grow(-10.0).has_point(hpx):
+				hpx = Vector2(clampf(hpx.x, 14.0, size.x - 14.0), clampf(hpx.y, 24.0, size.y - 20.0))
 			if is_hd:
 				draw_arc(hpx, 10.5, 0.0, TAU, 20, Color("#ffd166", 0.86), 1.8)
 			var pts := PackedVector2Array([hpx + Vector2(0, -6), hpx + Vector2(6, 0), hpx + Vector2(0, 6), hpx + Vector2(-6, 0)])
@@ -213,23 +356,24 @@ class _ChartCanvas extends Control:
 			var hname := str(h["name"])
 			_hit_points.append({"px": hpx, "label": hname, "pos": hpos})
 			if font != null:
-				var lbl_off := Vector2(14, 3) if is_hd else Vector2(8, 3)
+				var lbl_off := Vector2(13, 3) if is_hd else Vector2(10, 3)
 				if hid == "wrens":
 					lbl_off = Vector2(12, -10)
 				elif hid == "jacks":
-					lbl_off = Vector2(10, 9)
-				var tag := "%s (%ds)" % [hname, hd_quote] if is_hd else hname
-				draw_string(font, hpx + lbl_off, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ffe57f") if is_hd else Palette.PARCHMENT)
+					lbl_off = Vector2(12, 14)
+				var tag := "%s (%d scrip)" % [hname, hd_quote] if is_hd else hname
+				_draw_clean_label(font, hpx + lbl_off, tag, 10, Color("#ffe57f") if is_hd else Palette.PARCHMENT, true, hpx)
 
 		# Low Coral Atoll Reef & Safe Deep Bypass marker (Sprint 06)
 		var atoll_px := _world_to_px(AtollReef.ATOLL_CENTER)
-		draw_arc(atoll_px, 8.0, 0.0, TAU, 18, Color("#54f0c8", 0.90), 1.8)
-		draw_circle(atoll_px, 3.2, Color("#ebd8a7", 0.95))
-		_hit_points.append({"px": atoll_px, "label": "Coral Atoll Reef", "pos": AtollReef.LAGOON_ANCHOR})
-		if font != null:
-			var rc_delay := bool(data.get("reef_missed_delivery", false))
-			var at_lbl := "Coral Atoll [WIND DELAY]" if rc_delay else "Coral Atoll Reef"
-			draw_string(font, atoll_px + Vector2(11, 3), at_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#ff9868") if rc_delay else Color("#8cf5e6"))
+		if rect.grow(-6.0).has_point(atoll_px):
+			draw_arc(atoll_px, 8.0, 0.0, TAU, 18, Color("#54f0c8", 0.90), 1.8)
+			draw_circle(atoll_px, 3.2, Color("#ebd8a7", 0.95))
+			_hit_points.append({"px": atoll_px, "label": "Coral Atoll Reef", "pos": AtollReef.LAGOON_ANCHOR})
+			if font != null:
+				var rc_delay := bool(data.get("reef_missed_delivery", false))
+				var at_lbl := "Coral Atoll [WIND DELAY]" if rc_delay else "Coral Atoll Reef"
+				_draw_clean_label(font, atoll_px + Vector2(12, 3), at_lbl, 9, Color("#ff9868") if rc_delay else Color("#8cf5e6"), false, atoll_px)
 
 		# 4 Claimable Outpost Sites
 		for s in BayOutposts.SITES:
@@ -247,8 +391,6 @@ class _ChartCanvas extends Control:
 		draw_circle(home_px, 7.5, Color("#ffd166"))
 		draw_arc(home_px, 11.5, 0.0, TAU, 20, Color("#54f0c8", 0.9), 1.8)
 		_hit_points.append({"px": home_px, "label": "First Light Bay", "pos": home_pos})
-		if font != null:
-			draw_string(font, home_px + Vector2(12, 4), "FIRST LIGHT BAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#ffe394"))
 
 		# 310 m CSS Sovereign Dawn Carrier
 		if data.has("carrier_pos"):
@@ -270,8 +412,8 @@ class _ChartCanvas extends Control:
 			var clbl := "CSS Sovereign Dawn (%s)" % ("DOCKED" if str(data.get("dock_state", "patrol")) == "docked" else "AIRBORNE")
 			_hit_points.append({"px": cpx, "label": "CSS Sovereign Dawn", "pos": cpos})
 			if font != null:
-				var clx := cpx.x + 10.0 if cpx.x < size.x * 0.62 else cpx.x - 155.0
-				draw_string(font, Vector2(clampf(clx, 6.0, size.x - 10.0), cpx.y - 4.0), clbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#dce6f0"))
+				var clx := cpx.x + 13.0 if cpx.x < size.x * 0.62 else cpx.x - 155.0
+				_draw_clean_label(font, Vector2(clx, cpx.y - 4.0), clbl, 10, Color("#dce6f0"), false, cpx)
 
 		# AI Supply Pilots (Sprint 07: wake line + callsign + live stage!)
 		for ap_raw in data.get("ai_pilots", []):
@@ -283,7 +425,7 @@ class _ChartCanvas extends Control:
 				draw_circle(apx, 4.2, Color("#f2d074"))
 				draw_arc(apx, 6.2, 0.0, TAU, 12, Palette.INK, 1.0)
 				if font != null:
-					draw_string(font, apx + Vector2(8, -3), str(apd.get("label", "AI")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#ffe394"))
+					_draw_clean_label(font, apx + Vector2(10, -3), str(apd.get("label", "AI")), 9, Color("#ffe394"), false, apx)
 			else:
 				var apx := _world_to_px(ap_raw as Vector3)
 				draw_circle(apx, 3.5, Color("#f2d074"))
@@ -309,7 +451,7 @@ class _ChartCanvas extends Control:
 			var ilbl := "THE IRONHOOK (%d%%)" % ihp
 			_hit_points.append({"px": ipx, "label": "The Ironhook (195m)", "pos": ipos})
 			if font != null:
-				draw_string(font, ipx + Vector2(12, 4), ilbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#ff8870"))
+				_draw_clean_label(font, ipx + Vector2(17, 4), ilbl, 10, Color("#ff8870"), false, ipx)
 
 		# Active Compass Pin Reticle
 		if data.has("pin_pos"):
@@ -341,6 +483,9 @@ var _canvas: _ChartCanvas
 var _bay_summary_lbl: Label
 var _outpost_summary_lbl: Label
 var _pin_status_lbl: Label
+var _zoom_inner_btn: Button
+var _zoom_full_btn: Button
+var _extra_hub_btns: Array[Button] = []
 var _pin_buttons: Array[Button] = []
 var _pin_entries: Array[Dictionary] = []
 var _plate_ok: StyleBoxFlat
@@ -370,17 +515,41 @@ func _ready() -> void:
 
 	# Header bar
 	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
 	root_v.add_child(head)
 	var title := Label.new()
-	title.text = "ARCHIPELAGO, BAY & CLAIMS MAP  ·  CLICK CHART OR PRESS [1–9] TO PIN COMPASS"
+	title.text = "ARCHIPELAGO CHART  ·  CLICK, WHEEL-ZOOM OR PRESS [1–9] TO PIN"
 	title.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
 	title.add_theme_font_size_override("font_size", 14)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 
+	_zoom_inner_btn = Button.new()
+	_zoom_inner_btn.text = "[Z] Inner 2.2 km"
+	_zoom_inner_btn.focus_mode = Control.FOCUS_NONE
+	_zoom_inner_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_zoom_inner_btn.add_theme_font_size_override("font_size", 11)
+	_zoom_inner_btn.add_theme_color_override("font_color", Palette.PARCHMENT)
+	_zoom_inner_btn.add_theme_stylebox_override("normal", _plate_off)
+	_zoom_inner_btn.add_theme_stylebox_override("hover", _plate_hover)
+	_zoom_inner_btn.pressed.connect(func() -> void: set_zoom_span(INNER_SPAN))
+	head.add_child(_zoom_inner_btn)
+
+	_zoom_full_btn = Button.new()
+	_zoom_full_btn.text = "Full Frontier 6.0 km"
+	_zoom_full_btn.focus_mode = Control.FOCUS_NONE
+	_zoom_full_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_zoom_full_btn.add_theme_font_size_override("font_size", 11)
+	_zoom_full_btn.add_theme_color_override("font_color", Palette.PARCHMENT)
+	_zoom_full_btn.add_theme_stylebox_override("normal", _plate_ok)
+	_zoom_full_btn.add_theme_stylebox_override("hover", _plate_hover)
+	_zoom_full_btn.pressed.connect(func() -> void: set_zoom_span(WORLD_SPAN))
+	head.add_child(_zoom_full_btn)
+
 	var close_b := Button.new()
 	close_b.text = "M / Esc · Close"
 	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	close_b.add_theme_font_size_override("font_size", 11)
 	close_b.add_theme_color_override("font_color", Palette.PARCHMENT)
 	close_b.add_theme_stylebox_override("normal", _plate_off)
@@ -395,15 +564,18 @@ func _ready() -> void:
 	root_v.add_child(body)
 
 	_canvas = _ChartCanvas.new()
-	_canvas.custom_minimum_size = Vector2(620, 490)
+	_canvas.clip_contents = true
+	_canvas.custom_minimum_size = Vector2(620, 448)
 	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_canvas.marker_clicked.connect(func(lbl: String, wp: Vector3) -> void: pin_chosen.emit(lbl, wp))
+	_canvas.zoom_changed.connect(func(_sp: float) -> void: _sync_zoom_buttons())
 	body.add_child(_canvas)
 
 	var side := VBoxContainer.new()
-	side.custom_minimum_size = Vector2(362, 490)
-	side.add_theme_constant_override("separation", 6)
+	side.custom_minimum_size = Vector2(362, 0)
+	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_theme_constant_override("separation", 5)
 	body.add_child(side)
 
 	_bay_summary_lbl = Label.new()
@@ -424,6 +596,16 @@ func _ready() -> void:
 	sec_lbl.add_theme_font_size_override("font_size", 11)
 	side.add_child(sec_lbl)
 
+	var pins_scroll := ScrollContainer.new()
+	pins_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pins_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pins_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	side.add_child(pins_scroll)
+	var pins_box := VBoxContainer.new()
+	pins_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pins_box.add_theme_constant_override("separation", 4)
+	pins_scroll.add_child(pins_box)
+
 	for i in 9:
 		var idx := i
 		var btn := Button.new()
@@ -435,14 +617,61 @@ func _ready() -> void:
 		btn.add_theme_stylebox_override("normal", _plate_off)
 		btn.add_theme_stylebox_override("hover", _plate_hover)
 		btn.pressed.connect(func() -> void: trigger_pin_slot(idx))
-		side.add_child(btn)
+		pins_box.add_child(btn)
 		_pin_buttons.append(btn)
+
+	if NeighbourHubs.HUBS.size() > 5:
+		var extra_row := HBoxContainer.new()
+		extra_row.add_theme_constant_override("separation", 4)
+		pins_box.add_child(extra_row)
+		for hi in range(5, NeighbourHubs.HUBS.size()):
+			var h_ex: Dictionary = NeighbourHubs.HUBS[hi]
+			var eb := Button.new()
+			eb.text = str(h_ex["name"]).get_slice(" ", 0) + " " + str(h_ex["name"]).get_slice(" ", 1)
+			eb.focus_mode = Control.FOCUS_NONE
+			eb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			eb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			eb.clip_text = true
+			eb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			eb.add_theme_font_size_override("font_size", 10)
+			eb.add_theme_color_override("font_color", Palette.PARCHMENT)
+			eb.add_theme_stylebox_override("normal", _plate_off)
+			eb.add_theme_stylebox_override("hover", _plate_hover)
+			var h_lbl := str(h_ex["name"])
+			var h_pos: Vector3 = h_ex["pos"] as Vector3
+			eb.pressed.connect(func() -> void: pin_chosen.emit(h_lbl, h_pos))
+			extra_row.add_child(eb)
+			_extra_hub_btns.append(eb)
 
 	_pin_status_lbl = Label.new()
 	_pin_status_lbl.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	_pin_status_lbl.add_theme_font_size_override("font_size", 11)
 	root_v.add_child(_pin_status_lbl)
 	hide()
+
+func set_zoom_span(span_m: float) -> void:
+	if _canvas == null:
+		return
+	_canvas.view_span = clampf(span_m, MIN_ZOOM_SPAN, MAX_ZOOM_SPAN)
+	_canvas.queue_redraw()
+	_sync_zoom_buttons()
+
+func toggle_zoom_preset() -> float:
+	if _canvas == null:
+		return WORLD_SPAN
+	var next_sp := WORLD_SPAN if _canvas.view_span <= 3400.0 else INNER_SPAN
+	set_zoom_span(next_sp)
+	return next_sp
+
+func get_zoom_span() -> float:
+	return _canvas.view_span if _canvas != null else WORLD_SPAN
+
+func _sync_zoom_buttons() -> void:
+	if _canvas == null or _zoom_inner_btn == null or _zoom_full_btn == null:
+		return
+	var is_inner := _canvas.view_span <= 3400.0
+	_zoom_inner_btn.add_theme_stylebox_override("normal", _plate_ok if is_inner else _plate_off)
+	_zoom_full_btn.add_theme_stylebox_override("normal", _plate_ok if not is_inner else _plate_off)
 
 func trigger_pin_slot(slot_idx: int) -> bool:
 	if slot_idx < 0 or slot_idx >= _pin_entries.size():
@@ -589,7 +818,7 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 	var berths: int = visitors.max_berths(bay_builder) if visitors != null else 0
 	var raid_lbl := "PEACEFUL" if save.peaceful_harbour else (str(raids.state).to_upper() if raids != null else "CALM")
 	_bay_summary_lbl.text = "%s  ·  Scrip %d (Trade %d)\nStructures: %d  ·  Lines: %d (%d live)  ·  Crew: %d/%d  ·  %s\nStock: Dw %d · Pl %d · Sc %d · Rp %d · Br %d · Ft %d · Silk %d · Ore %d" % [
-		BayVisitors.tier_label(save.tier), save.scrip, save.trade_income,
+		BayVisitors.harbour_display_tier_label(save, bay_builder), save.scrip, save.trade_income,
 		placed_n, links_n, int(log_sum.get("active", 0)),
 		save.residents.size(), berths, raid_lbl,
 		int(save.resources.get("driftwood", 0)), int(save.resources.get("planks", 0)),
@@ -643,15 +872,23 @@ func sync_from(save, bay_builder, logistics, visitors, outposts, carrier, sky_ha
 		if i >= 1 and i <= 5:
 			var hid_btn := str(NeighbourHubs.HUBS[i - 1]["id"])
 			if high_demand_hubs.has(hid_btn):
-				b_mark = "  [HIGH %ds]" % int(high_demand_hubs[hid_btn])
+				b_mark = "  [HIGH %d scrip]" % int(high_demand_hubs[hid_btn])
 		_pin_buttons[i].text = "[%d] %s (%d m)%s%s" % [i + 1, lbl, d_m, b_mark, "  ★" if is_sel else ""]
 		_pin_buttons[i].add_theme_stylebox_override("normal", _plate_ok if is_sel else _plate_off)
+	for ei in _extra_hub_btns.size():
+		var h_ex2: Dictionary = NeighbourHubs.HUBS[5 + ei]
+		var elbl := str(h_ex2["name"])
+		var ed_m := roundi(Vector2((h_ex2["pos"] as Vector3).x - player_pos.x, (h_ex2["pos"] as Vector3).z - player_pos.z).length())
+		var esel := (elbl == pin_name)
+		_extra_hub_btns[ei].text = "%s (%d m)%s" % [elbl.get_slice(" ", 0) + " " + elbl.get_slice(" ", 1), ed_m, " ★" if esel else ""]
+		_extra_hub_btns[ei].add_theme_stylebox_override("normal", _plate_ok if esel else _plate_off)
+	_sync_zoom_buttons()
 
 	var pin_dist := roundi(Vector2(pin_pos.x - player_pos.x, pin_pos.z - player_pos.z).length())
 	var hd_names: Array[String] = []
 	for h in NeighbourHubs.HUBS:
 		if high_demand_hubs.has(str(h["id"])):
-			hd_names.append("%s %ds" % [str(h["name"]).get_slice(" ", 0), int(high_demand_hubs[str(h["id"])])])
+			hd_names.append("%s %d scrip" % [str(h["name"]).get_slice(" ", 0), int(high_demand_hubs[str(h["id"])])])
 	var market_status := ("High Demand: " + ", ".join(hd_names)) if not hd_names.is_empty() else "Stock-Curve Market: Balanced"
 	var reef_note := "  ·  Reef Crossing: WIND DELAY (Skiff relief!)" if bool((save.reef_circuit as Dictionary).get("missed_delivery", false)) else ""
 	_pin_status_lbl.text = "Pinned: %s (%d m)  ·  %s%s" % [

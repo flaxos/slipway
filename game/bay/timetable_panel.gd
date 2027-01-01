@@ -201,9 +201,9 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 	elif not shift_avail:
 		b1.text = "[1] Branch A · Shift #%d Evening Crossing Complete (Next opens Shift #%d)" % [int(save.shift_index), int(save.shift_index) + 1]
 	elif rots >= BayCivic.EVENING_ROTATIONS_REQUIRED:
-		b1.text = "[1] Branch A · Run Scheduled Shift #%d Evening Crossing (Rested Pilot + Fuel -> +10s)" % int(save.shift_index)
+		b1.text = "[1] Branch A · Run Scheduled Shift #%d Evening Crossing (Rested Pilot + Fuel -> +10 scrip)" % int(save.shift_index)
 	else:
-		b1.text = "[1] Branch A · Run Evening Crossing (%d/3 · Rested Pilot + Fuel -> +10s & Lit Window)" % rots
+		b1.text = "[1] Branch A · Run Evening Crossing (%d/3 · Rested Pilot + Fuel -> +10 scrip & Lit Window)" % rots
 	b1.add_theme_stylebox_override("normal", _plate_warn if ev_duty > 0.0 else (_plate_ok if can_a else _plate_off))
 
 	# [2] Branch B
@@ -225,7 +225,7 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 	else:
 		var lots_l := int(cs.get("lee_market_stock", 0))
 		var can_lt := lots_l > 0 and int(save.resources.get("planks", 0)) >= 1 and int(save.resources.get("rope", 0)) >= 1 and int(cs.get("collective_budget", 0)) >= BayCivic.LEE_MARKET_PAY
-		b2.text = "[2] Branch B · Lee Sheltered Crossing Market (1 Pl + 1 Rp -> +18s · %d/3 left · Squall-Proof)" % lots_l
+		b2.text = "[2] Branch B · Lee Sheltered Crossing Market (1 Pl + 1 Rp -> +18 scrip · %d/3 left · Squall-Proof)" % lots_l
 		b2.add_theme_stylebox_override("normal", _plate_ok if can_lt else _plate_off)
 
 	# [3] Decline chapter

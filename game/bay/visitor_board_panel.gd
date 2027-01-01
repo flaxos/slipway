@@ -31,18 +31,18 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -425
 	offset_right = 425
-	offset_top = -305
-	offset_bottom = 305
+	offset_top = -312
+	offset_bottom = 312
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 10, true))
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 12, 8, true))
 
-	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 8, 4, true, false)
-	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 8, 4, false, false)
-	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 8, 4, false, false)
-	_plate_warn = UiCraft.make_plate_style(Color("#3f2a1d", 0.96), Palette.AMBER_GLOW, 8, 4, true, false)
+	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 8, 3, true, false)
+	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 8, 3, false, false)
+	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 8, 3, false, false)
+	_plate_warn = UiCraft.make_plate_style(Color("#3f2a1d", 0.96), Palette.AMBER_GLOW, 8, 3, true, false)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 4)
+	col.add_theme_constant_override("separation", 3)
 	add_child(col)
 
 	var head := HBoxContainer.new()
@@ -123,7 +123,7 @@ func _ready() -> void:
 	col.add_child(job_hdr)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 128)
+	scroll.custom_minimum_size = Vector2(0, 82)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(scroll)
 	var jobs_box := VBoxContainer.new()
@@ -232,7 +232,7 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 	var b_wood: Button = _rows["barter_fish_wood"]
 	var b_cook: Button = _rows["cook_meals"]
 	if fish_docked:
-		b_scrip.text = "[9] Buy Fish (6s · %d left)" % int(save.fish_seller_stock)
+		b_scrip.text = "[9] Buy Fish (6 scrip · %d left)" % int(save.fish_seller_stock)
 		b_wood.text = "[0] Barter Fish (2 Wood · %d left)" % int(save.fish_seller_stock)
 	elif bool((save.reef_circuit as Dictionary).get("missed_delivery", false)):
 		b_scrip.text = "[9] Fish Skiff HELD (Crosswind · Run Skiff to Atoll)"

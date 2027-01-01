@@ -1,11 +1,25 @@
 extends Control
 
 signal action_requested(key_code: int)
+signal ribbon_action_requested(cmd_id: String)
+signal build_piece_selected(global_idx: int)
+signal build_page_stepped(delta: int)
+signal build_category_selected(cat_id: String)
 
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
 const RadioCard = preload("res://game/radio_card.gd")
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const SEA_GLASS := Color("#4fad9c")
+
+const BUILD_CATEGORIES := [
+	{"id": "all", "label": "All"},
+	{"id": "docks", "label": "Docks"},
+	{"id": "harbour", "label": "Harbour"},
+	{"id": "rigging", "label": "Rig & Lift"},
+	{"id": "power", "label": "Power"},
+	{"id": "industry", "label": "Industry"},
+]
 
 var hud_panel: PanelContainer
 var cue: Label
@@ -26,6 +40,16 @@ var cargo_badge: Label
 var compass_panel: PanelContainer
 var compass_tape: _CompassTape
 var compass_target: Label
+var company_ribbon: PanelContainer
+var _ribbon_buttons: Dictionary = {}
+var _last_ribbon_sig := ""
+var _ribbon_pill_on: StyleBoxFlat
+var _ribbon_pill_ok: StyleBoxFlat
+var _ribbon_pill_lock: StyleBoxFlat
+var _cat_pill_on: StyleBoxFlat
+var _cat_pill_off: StyleBoxFlat
+var engineering_details_open := false
+var _eng_toggle_btn: Button
 
 var action_tray: VBoxContainer
 var landing_panel: PanelContainer
@@ -64,7 +88,14 @@ var _belt_visible := false
 var build_panel: PanelContainer
 var _build_status_lbl: Label
 var _build_stock_lbl: Label
+var _build_inspect_lbl: Label
 var _build_buttons: Array[Button] = []
+var _build_cat_buttons: Dictionary = {}
+var _build_prev_btn: Button
+var _build_next_btn: Button
+var build_category := "all"
+var build_cat_page := 0
+var _build_slot_indices: Array[int] = []
 var _build_visible := false
 var radio_card: RadioCard
 var cable_spools := 0
@@ -77,6 +108,8 @@ var _primary_normal: StyleBoxFlat
 var _primary_hover: StyleBoxFlat
 var _secondary_normal: StyleBoxFlat
 var _secondary_hover: StyleBoxFlat
+var _build_afford_style: StyleBoxFlat
+var _build_locked_style: StyleBoxFlat
 var _coach_style: StyleBoxFlat
 var _last_pill_sig := ""
 var _pulse_time := 0.0
@@ -105,6 +138,7 @@ func _ready() -> void:
 	_build_styles()
 	_build_top_left()
 	_build_compass()
+	_build_company_ribbon()
 	_build_action_tray()
 	_build_instruments()
 	_build_controls_footer()
@@ -126,6 +160,13 @@ func _build_styles() -> void:
 	_primary_hover = UiCraft.make_plate_style(Color("#473321", 0.99), Color("#ffe8ad"), 16, 7, true, false)
 	_secondary_normal = UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS, 10, 5, false, false)
 	_secondary_hover = UiCraft.make_plate_style(Color("#2d3540", 0.98), Palette.BRASS_BRIGHT, 10, 5, false, false)
+	_build_afford_style = UiCraft.make_plate_style(Color("#1c3831", 0.96), Palette.VERDIGRIS, 8, 4, false, false)
+	_build_locked_style = UiCraft.make_plate_style(Color("#181b20", 0.90), Color("#6d6253"), 8, 4, false, false)
+	_ribbon_pill_on = UiCraft.make_plate_style(Color("#382819", 0.98), Palette.LANTERN, 3, 1, true, false)
+	_ribbon_pill_ok = UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS, 3, 1, false, false)
+	_ribbon_pill_lock = UiCraft.make_plate_style(Color("#16191e", 0.88), Color("#5c564c"), 3, 1, false, false)
+	_cat_pill_on = UiCraft.make_plate_style(Color("#382819", 0.98), Palette.LANTERN, 6, 2, true, false)
+	_cat_pill_off = UiCraft.make_plate_style(Color("#1b2027", 0.94), Palette.BRASS_DIM, 6, 2, false, false)
 	_coach_style = UiCraft.make_plate_style(Color("#151a20", 0.92), Palette.BRASS_DIM, 14, 5, true, false)
 
 func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
@@ -182,6 +223,23 @@ func _build_top_left() -> void:
 	scrip_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	scrip_badge.add_theme_font_size_override("font_size", 13)
 	top_row.add_child(scrip_badge)
+
+	_eng_toggle_btn = Button.new()
+	_eng_toggle_btn.text = "[~]"
+	_eng_toggle_btn.tooltip_text = "Toggle Expanded Engineering & Operations Readout [~]"
+	_eng_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_eng_toggle_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_eng_toggle_btn.add_theme_font_size_override("font_size", 10)
+	_eng_toggle_btn.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	_eng_toggle_btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+	_eng_toggle_btn.add_theme_stylebox_override("normal", UiCraft.make_plate_style(Color("#222830", 0.92), Palette.BRASS_DIM, 5, 1, false, false))
+	_eng_toggle_btn.add_theme_stylebox_override("hover", UiCraft.make_plate_style(Color("#35291c", 0.98), Palette.BRASS_BRIGHT, 5, 1, false, false))
+	_eng_toggle_btn.pressed.connect(func() -> void: toggle_engineering_details())
+	_eng_toggle_btn.visible = false
+	top_row.add_child(_eng_toggle_btn)
+	hud_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	stack.mouse_filter = Control.MOUSE_FILTER_PASS
+	top_row.mouse_filter = Control.MOUSE_FILTER_PASS
 
 	region_badge = Label.new()
 	region_badge.text = "SUNBREAK SHOALS  ·  SAFE HAVEN"
@@ -267,6 +325,108 @@ func _build_compass() -> void:
 	compass_target.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
 	compass_target.add_theme_font_size_override("font_size", 12)
 	stack.add_child(compass_target)
+
+func _build_company_ribbon() -> void:
+	company_ribbon = PanelContainer.new()
+	company_ribbon.name = "CompanyCommandRibbon"
+	company_ribbon.anchor_left = 1.0
+	company_ribbon.anchor_right = 1.0
+	company_ribbon.anchor_top = 0.0
+	company_ribbon.anchor_bottom = 0.0
+	company_ribbon.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	company_ribbon.offset_left = -454
+	company_ribbon.offset_right = -20
+	company_ribbon.offset_top = 8
+	company_ribbon.offset_bottom = 42
+	company_ribbon.mouse_filter = Control.MOUSE_FILTER_STOP
+	company_ribbon.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 4, 1, false))
+	add_child(company_ribbon)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	company_ribbon.add_child(row)
+
+	var items := [
+		{"id": "menu", "label": "Menu", "tip": "Pause, Logbooks & Snapshots [Esc]"},
+		{"id": "chart", "label": "Map", "tip": "Archipelago & Frontier Chart [M]"},
+		{"id": "cargo", "label": "Cargo", "tip": "3-Column Cargo & Custody Ledger [L]"},
+		{"id": "build", "label": "Build", "tip": "Construction & Mechanical Kit [B]"},
+		{"id": "harbour", "label": "Port", "tip": "Visitor Trade, Provisions & Crew [T]"},
+		{"id": "civic", "label": "Civic", "tip": "Company Timetable & Civic Ledger [J]"},
+		{"id": "fleet", "label": "Fleet", "tip": "Fleet Hangar & AI Supply Pilots [G]"},
+		{"id": "sky", "label": "Sky", "tip": "Sky Harbour Mast & Sovereign Dawn [K]"},
+	]
+	var pill_off := UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS_DIM, 3, 1, false, false)
+	var pill_hov := UiCraft.make_plate_style(Color("#32271b", 0.99), Palette.BRASS_BRIGHT, 3, 1, false, false)
+	for spec in items:
+		var cid := str(spec["id"])
+		var b := Button.new()
+		b.text = str(spec["label"])
+		b.tooltip_text = str(spec["tip"])
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 10)
+		b.add_theme_color_override("font_color", Palette.PARCHMENT)
+		b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+		b.add_theme_stylebox_override("normal", pill_off)
+		b.add_theme_stylebox_override("hover", pill_hov)
+		b.add_theme_stylebox_override("pressed", pill_hov)
+		b.pressed.connect(func() -> void: ribbon_action_requested.emit(cid))
+		row.add_child(b)
+		_ribbon_buttons[cid] = b
+
+func update_company_ribbon(state: Dictionary) -> void:
+	if company_ribbon == null:
+		return
+	var sig := "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
+		str(state.get("active", "")),
+		str(state.get("can_build", true)),
+		str(state.get("can_harbour", true)),
+		str(state.get("has_hangar", false)),
+		str(state.get("can_fleet", false)),
+		str(state.get("has_mast", false)),
+		str(state.get("can_sky", false)),
+		str(state.get("k_chart", "M")),
+		str(state.get("k_cargo", "L")),
+		str(state.get("k_civic", "J")),
+		str(state.get("tip_build", "")),
+		str(state.get("tip_harbour", "")),
+		str(state.get("tip_fleet", "")),
+		str(state.get("tip_sky", "")),
+	]
+	if sig == _last_ribbon_sig:
+		return
+	_last_ribbon_sig = sig
+	var active_id := str(state.get("active", ""))
+	var defs := {
+		"menu": {"lbl": "Menu", "ok": true, "tip": "Pause, Logbooks & Snapshots [Esc]"},
+		"chart": {"lbl": "Map", "ok": true, "tip": "Archipelago & Frontier Chart [%s]" % str(state.get("k_chart", "M"))},
+		"cargo": {"lbl": "Cargo", "ok": true, "tip": "3-Column Cargo & Custody Ledger [%s]" % str(state.get("k_cargo", "L"))},
+		"build": {"lbl": "Build", "ok": bool(state.get("can_build", true)), "tip": str(state.get("tip_build", "Construction Kit [B]"))},
+		"harbour": {"lbl": "Port", "ok": bool(state.get("can_harbour", true)), "tip": str(state.get("tip_harbour", "Visitor & Crew Board [T]"))},
+		"civic": {"lbl": "Civic", "ok": true, "tip": "Company Timetable & Civic Ledger [%s]" % str(state.get("k_civic", "J"))},
+		"fleet": {"lbl": ("Fleet" if bool(state.get("has_hangar", false)) else "🔒Fleet"), "ok": bool(state.get("can_fleet", false)), "tip": str(state.get("tip_fleet", "Fleet Hangar [G]"))},
+		"sky": {"lbl": ("Sky" if bool(state.get("has_mast", false)) else "🔒Sky"), "ok": bool(state.get("can_sky", false)), "tip": str(state.get("tip_sky", "Sky Harbour Mast [K]"))},
+	}
+	for cid in _ribbon_buttons:
+		var b: Button = _ribbon_buttons[cid]
+		var d: Dictionary = defs.get(cid, {"lbl": str(cid).capitalize(), "ok": true, "tip": ""})
+		var is_act: bool = (str(cid) == active_id)
+		var is_ok: bool = bool(d["ok"])
+		if b.text != str(d["lbl"]):
+			b.text = str(d["lbl"])
+		if b.tooltip_text != str(d["tip"]):
+			b.tooltip_text = str(d["tip"])
+		b.add_theme_stylebox_override("normal", _ribbon_pill_on if is_act else (_ribbon_pill_ok if is_ok else _ribbon_pill_lock))
+		b.add_theme_color_override("font_color", Palette.LANTERN if is_act else (Palette.PARCHMENT if is_ok else Color("#8a8275")))
+
+func toggle_engineering_details() -> bool:
+	engineering_details_open = not engineering_details_open
+	if _eng_toggle_btn != null:
+		_eng_toggle_btn.text = "[~−]" if engineering_details_open else "[~+]"
+	return engineering_details_open
 
 func _build_action_tray() -> void:
 	action_tray = VBoxContainer.new()
@@ -504,10 +664,12 @@ func _build_controls_footer() -> void:
 func _sync_visibility() -> void:
 	var shown := hud_panel.visible
 	compass_panel.visible = shown
+	if company_ribbon != null:
+		company_ribbon.visible = shown
 	instruments_panel.visible = shown
 	controls_panel.visible = shown
 	if belt_panel != null:
-		belt_panel.visible = shown and _belt_visible and not _build_visible
+		belt_panel.visible = shown and _belt_visible and not _build_visible and not _board_open
 	if build_panel != null:
 		build_panel.visible = shown and _build_visible and not _board_open
 	action_tray.visible = shown and not _board_open
@@ -574,15 +736,71 @@ func _build_kit_panel() -> void:
 	build_panel.anchor_bottom = 1.0
 	build_panel.offset_left = 20
 	build_panel.offset_right = 964
-	build_panel.offset_top = -176
-	build_panel.offset_bottom = -96
+	build_panel.offset_top = -224
+	build_panel.offset_bottom = -94
 	build_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	build_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 6, true))
 	add_child(build_panel)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 4)
+	col.add_theme_constant_override("separation", 3)
 	build_panel.add_child(col)
+
+	var cat_row := HBoxContainer.new()
+	cat_row.add_theme_constant_override("separation", 4)
+	col.add_child(cat_row)
+	var cat_off := UiCraft.make_plate_style(Color("#1b2027", 0.94), Palette.BRASS_DIM, 6, 2, false, false)
+	var cat_hov := UiCraft.make_plate_style(Color("#32261a", 0.98), Palette.BRASS_BRIGHT, 6, 2, false, false)
+	for cspec in BUILD_CATEGORIES:
+		var cid := str(cspec["id"])
+		var cb := Button.new()
+		cb.text = str(cspec["label"])
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		cb.add_theme_font_size_override("font_size", 10)
+		cb.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+		cb.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+		cb.add_theme_stylebox_override("normal", cat_off)
+		cb.add_theme_stylebox_override("hover", cat_hov)
+		cb.pressed.connect(func() -> void:
+			set_build_category(cid)
+			build_category_selected.emit(cid)
+		)
+		cat_row.add_child(cb)
+		_build_cat_buttons[cid] = cb
+
+	_build_prev_btn = Button.new()
+	_build_prev_btn.text = "◀ Prev"
+	_build_prev_btn.tooltip_text = "Previous Kit Page [Shift+Tab]"
+	_build_prev_btn.focus_mode = Control.FOCUS_NONE
+	_build_prev_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_build_prev_btn.add_theme_font_size_override("font_size", 10)
+	_build_prev_btn.add_theme_color_override("font_color", Palette.PARCHMENT)
+	_build_prev_btn.add_theme_stylebox_override("normal", cat_off)
+	_build_prev_btn.add_theme_stylebox_override("hover", cat_hov)
+	_build_prev_btn.pressed.connect(func() -> void: build_page_stepped.emit(-1))
+	cat_row.add_child(_build_prev_btn)
+
+	_build_next_btn = Button.new()
+	_build_next_btn.text = "Next ▶"
+	_build_next_btn.tooltip_text = "Next Kit Page [Tab]"
+	_build_next_btn.focus_mode = Control.FOCUS_NONE
+	_build_next_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_build_next_btn.add_theme_font_size_override("font_size", 10)
+	_build_next_btn.add_theme_color_override("font_color", Palette.PARCHMENT)
+	_build_next_btn.add_theme_stylebox_override("normal", cat_off)
+	_build_next_btn.add_theme_stylebox_override("hover", cat_hov)
+	_build_next_btn.pressed.connect(func() -> void: build_page_stepped.emit(1))
+	cat_row.add_child(_build_next_btn)
+
+	_build_stock_lbl = Label.new()
+	_build_stock_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_stock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_build_stock_lbl.clip_text = true
+	_build_stock_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_build_stock_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
+	_build_stock_lbl.add_theme_font_size_override("font_size", 10)
+	cat_row.add_child(_build_stock_lbl)
 
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
@@ -596,15 +814,18 @@ func _build_kit_panel() -> void:
 	_build_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	top.add_child(_build_status_lbl)
 
-	_build_stock_lbl = Label.new()
-	_build_stock_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
-	_build_stock_lbl.add_theme_font_size_override("font_size", 11)
-	top.add_child(_build_stock_lbl)
+	_build_inspect_lbl = Label.new()
+	_build_inspect_lbl.text = ""
+	_build_inspect_lbl.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	_build_inspect_lbl.add_theme_font_size_override("font_size", 10)
+	_build_inspect_lbl.clip_text = true
+	_build_inspect_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	col.add_child(_build_inspect_lbl)
 
 	var grid := GridContainer.new()
 	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 4)
-	grid.add_theme_constant_override("v_separation", 4)
+	grid.add_theme_constant_override("v_separation", 3)
 	col.add_child(grid)
 
 	var names := ["1 Piling", "2 Wharf", "3 Walk", "4 Bridge", "5 Stairs", "6 Pylon", "7 Crane", "8 Bench", "9 Fuel", "0 Shack"]
@@ -612,6 +833,7 @@ func _build_kit_panel() -> void:
 		var b := Button.new()
 		b.text = names[i]
 		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_text = true
 		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -619,36 +841,94 @@ func _build_kit_panel() -> void:
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_stylebox_override("normal", _secondary_normal)
 		b.add_theme_stylebox_override("hover", _secondary_hover)
+		var slot_i := i
 		var kc := KEY_1 + i if i < 9 else KEY_0
-		b.pressed.connect(func() -> void: action_requested.emit(kc))
+		b.pressed.connect(func() -> void:
+			if build_category == "all":
+				action_requested.emit(kc)
+			elif slot_i < _build_slot_indices.size():
+				build_piece_selected.emit(_build_slot_indices[slot_i])
+		)
 		grid.add_child(b)
 		_build_buttons.append(b)
 	build_panel.visible = false
 
-func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0) -> void:
+static func piece_matches_category(kp: Resource, cat_id: String) -> bool:
+	if cat_id == "all" or kp == null:
+		return true
+	var kid := str(kp.id)
+	match cat_id:
+		"docks":
+			return kid in ["piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight", "covered_pier", "stone_foundation", "truss_beam", "cliff_bracket"]
+		"harbour":
+			return kid in ["workbench_shed", "fuel_pump_dock", "watch_lantern_shack", "tavern_hall", "crew_bunkhouse", "flak_turret_dock", "hangar_slip", "market_hall", "warehouse_depot", "outpost_beacon", "airship_mast"]
+		"rigging":
+			return kid in ["pylon_post", "crane_davit", "brass_slip_winch", "cliff_cargo_lift", "cable_anchor_block", "steel_truss_pylon", "rope_drum_winch", "rail_track_segment", "funicular_station", "heavy_gantry_crane", "skycar_anchor_tower", "skycar_drive_station", "skycar_boarding_platform"]
+		"power":
+			return kid in ["drive_axle", "pillow_bearing", "brass_gear_wheel", "overhead_pulley", "drive_belt_span", "stone_counterweight", "hand_crank_stand", "waterwheel_mill", "sail_windmill", "steam_boiler_engine", "diesel_generator_engine", "flywheel_governor"]
+		"industry":
+			return kid in ["modular_transfer_station", "sawmill_station", "foundry_furnace", "ropeworks_loft", "machine_workshop", "biofuel_still"]
+	return true
+
+func filtered_build_indices(catalog_items: Array, cat_id := "") -> Array[int]:
+	var cid := build_category if cat_id.is_empty() else cat_id
+	var out: Array[int] = []
+	for i in catalog_items.size():
+		if piece_matches_category(catalog_items[i], cid):
+			out.append(i)
+	return out
+
+func set_build_category(cat_id: String) -> void:
+	build_category = cat_id if not cat_id.is_empty() else "all"
+	build_cat_page = 0
+
+func slot_global_index(slot_i: int) -> int:
+	if slot_i >= 0 and slot_i < _build_slot_indices.size():
+		return _build_slot_indices[slot_i]
+	return -1
+
+func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse") -> void:
 	_build_visible = shown
 	if action_tray != null:
-		action_tray.offset_left = 20 if _build_visible else 326
+		action_tray.offset_left = 20 if _build_visible else 330
 	if build_panel == null:
 		return
 	build_panel.visible = hud_panel.visible and _build_visible and not _board_open
 	if belt_panel != null:
-		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible
+		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible and not _board_open
 	if not build_panel.visible:
 		return
-	var page := active_idx / 10
-	var total_pages := maxi(1, ceili(float(catalog_items.size()) / 10.0))
+	var filt := filtered_build_indices(catalog_items)
+	if filt.is_empty():
+		filt = filtered_build_indices(catalog_items, "all")
+	var total_pages := maxi(1, ceili(float(filt.size()) / 10.0))
+	var page := (active_idx / 10) if build_category == "all" else clampi(build_cat_page, 0, total_pages - 1)
+	if build_category != "all":
+		var fpos := filt.find(active_idx)
+		if fpos >= 0:
+			page = fpos / 10
+			build_cat_page = page
+	for cid_k in _build_cat_buttons:
+		var cb: Button = _build_cat_buttons[cid_k]
+		var is_c: bool = (str(cid_k) == build_category)
+		cb.add_theme_stylebox_override("normal", _cat_pill_on if is_c else _cat_pill_off)
+		cb.add_theme_color_override("font_color", Palette.LANTERN if is_c else Palette.PARCHMENT_DIM)
 	var prefix := "TOWN STUDIO [F9] FREE" if town_author else "BUILD KIT"
 	var snap_txt := "SNAP LOCKED" if snapped else "FREE PLACE (Alt: Free)"
-	var piece_name := ""
-	if active_idx >= 0 and active_idx < catalog_items.size():
-		piece_name = str(catalog_items[active_idx].display_name)
+	var active_kp: Resource = catalog_items[active_idx] if (active_idx >= 0 and active_idx < catalog_items.size()) else null
+	var piece_name := str(active_kp.display_name) if active_kp != null else ""
 	var rot_tag := "%d°" % (posmod(yaw_deg, 360))
 	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
 	_build_status_lbl.text = "%s (%d/%d) · %s [%s] · %s" % [prefix, page + 1, total_pages, piece_name, rot_tag, st_txt]
 	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT)))
+	if _build_inspect_lbl != null and active_kp != null:
+		var sum_s := str(active_kp.summary)
+		var is_act_locked := (not town_author) and bool(active_kp.requires_blueprint) and not (str(active_kp.id) in unlocked_blueprints)
+		var lock_bit := ("🔒 Blueprint: %s" % KitCatalog.blueprint_source_label(str(active_kp.id))) if is_act_locked else ("✓ Free" if town_author else ("✓ Ready (%s)" % str(active_kp.cost_text()) if _can_afford_piece(active_kp, res) else "Need: %s" % str(active_kp.cost_text())))
+		_set_lbl(_build_inspect_lbl, "%s  ·  %s  ·  Pool: %s" % [sum_s, lock_bit, pool_label])
+		_set_lbl_col(_build_inspect_lbl, Color("#ffae82") if is_act_locked else (Color("#8ef0cb") if (town_author or _can_afford_piece(active_kp, res)) else Palette.SAND_GOLD))
 	var ind_sum := int(res.get("ingot_metal", 0)) + int(res.get("gears", 0)) + int(res.get("shafts", 0)) + int(res.get("reinforced_cable", 0)) + int(res.get("coal_coke", 0))
-	if page >= 3 or ind_sum > 0:
+	if page >= 3 or build_category in ["power", "industry", "rigging"] or ind_sum > 0:
 		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d | In:%d Gr:%d Sh:%d Rc:%d Ck:%d" % [
 			int(res.get("driftwood", 0)), int(res.get("scrap", 0)), int(res.get("planks", 0)),
 			int(res.get("rope", 0)), int(res.get("brass", 0)), int(res.get("fittings", 0)),
@@ -680,17 +960,22 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"rail_track_segment": "Rail Bed", "funicular_station": "Funicular", "heavy_gantry_crane": "Gantry Crane",
 		"skycar_anchor_tower": "Sky Tower", "skycar_drive_station": "Sky Drive", "skycar_boarding_platform": "Sky Platform",
 	}
+	_build_slot_indices.clear()
 	var base_i := page * 10
 	for i in _build_buttons.size():
 		var b := _build_buttons[i]
-		var idx := base_i + i
-		if idx >= catalog_items.size():
+		var f_idx := base_i + i
+		if f_idx >= filt.size():
 			b.visible = false
 			continue
 		b.visible = true
+		var idx := filt[f_idx]
+		_build_slot_indices.append(idx)
 		var kp: Resource = catalog_items[idx]
 		var key_n := str((i + 1) % 10)
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
+		var is_locked := (not town_author) and bool(kp.requires_blueprint) and not (str(kp.id) in unlocked_blueprints)
+		var afford := town_author or _can_afford_piece(kp, res)
 		var ctxt: String = "Free" if town_author else str(kp.cost_text())
 		if not town_author and kp.cost.size() >= 3:
 			var abbr := {
@@ -701,10 +986,30 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 			for ck in kp.cost:
 				cp.append("%d%s" % [int(kp.cost[ck]), str(abbr.get(str(ck), str(ck).left(2).capitalize()))])
 			ctxt = " ".join(cp)
-		b.text = "[%s] %s (%s)" % [key_n, sname, ctxt]
+		var lock_p := "🔒 " if is_locked else ""
+		b.text = "[%s] %s%s (%s)" % [key_n, lock_p, sname, ctxt]
+		b.tooltip_text = "%s — %s%s" % [str(kp.display_name), str(kp.summary), (" · 🔒 " + KitCatalog.blueprint_source_label(str(kp.id))) if is_locked else ""]
 		var on := (idx == active_idx)
-		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
-		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
+		if on:
+			b.add_theme_stylebox_override("normal", _primary_normal)
+			b.add_theme_color_override("font_color", Palette.LANTERN)
+		elif is_locked:
+			b.add_theme_stylebox_override("normal", _build_locked_style)
+			b.add_theme_color_override("font_color", Color("#918678"))
+		elif afford:
+			b.add_theme_stylebox_override("normal", _build_afford_style)
+			b.add_theme_color_override("font_color", Color("#cff5e3"))
+		else:
+			b.add_theme_stylebox_override("normal", _secondary_normal)
+			b.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+
+static func _can_afford_piece(kp: Resource, res: Dictionary) -> bool:
+	if kp == null:
+		return false
+	for ck in kp.cost:
+		if int(res.get(ck, 0)) < int(kp.cost[ck]):
+			return false
+	return true
 
 func show_radio(speaker_id: String, line: String, channel := "RADIO", duration := 8.5) -> void:
 	if radio_card != null:
@@ -719,6 +1024,10 @@ func tick_radio(dt: float) -> void:
 func set_board_open(opened: bool) -> void:
 	_board_open = opened
 	action_tray.visible = hud_panel.visible and not _board_open
+	if build_panel != null:
+		build_panel.visible = hud_panel.visible and _build_visible and not _board_open
+	if belt_panel != null:
+		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible and not _board_open
 
 func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weather_report: String, flashing: bool, region_name := "", region_danger := "", region_safe := true) -> void:
 	_set_lbl(craft_badge, craft_name.to_upper())
@@ -792,7 +1101,7 @@ func update_harbour_hud(tier_txt: String, crew_count: int, berths: int, visitor_
 		v_bit = "  ·  ✈ %s DOCKED [T]" % visitor_name
 	elif visitor_state == "approaching":
 		v_bit = "  ·  ✈ %s INBOUND" % visitor_name
-	var meal_bit := "  ·  S%d · %dM/%dF" % [shift_idx, meals, fish_baskets] if (shift_idx > 0 or meals > 0 or fish_baskets > 0) else ""
+	var meal_bit := "  ·  Shift %d · Meals %d · Fish %d" % [shift_idx, meals, fish_baskets] if (shift_idx > 0 or meals > 0 or fish_baskets > 0) else ""
 	_set_lbl(harbour_badge, "%s  ·  Crew %d/%d%s%s" % [tier_txt.to_upper(), crew_count, berths, meal_bit, v_bit])
 	_set_lbl_col(harbour_badge, Palette.LANTERN if visitor_state == "docked" else Palette.SAND_GOLD)
 
@@ -873,9 +1182,15 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 	if total <= 0 and cranes_held <= 0 and exposed_rain <= 0 and hand_crank <= 0 and warn.is_empty() and prev.is_empty() and crew_warns.is_empty() and pw_sources <= 0 and pw_warn.is_empty() and ind_cnt <= 0 and ind_warn.is_empty() and fr_inc <= 0 and sc_lines <= 0 and gr_cnt <= 0:
 		if logistics_badge.visible:
 			logistics_badge.visible = false
+		if _eng_toggle_btn != null and _eng_toggle_btn.visible:
+			_eng_toggle_btn.visible = false
 		return
 	if not logistics_badge.visible:
 		logistics_badge.visible = true
+	var has_secondary := pw_sources > 0 or ind_cnt > 0 or fr_inc > 0 or sc_lines > 0 or gr_cnt > 0
+	if _eng_toggle_btn != null and _eng_toggle_btn.visible != has_secondary:
+		_eng_toggle_btn.visible = has_secondary
+		_eng_toggle_btn.text = "[~−]" if engineering_details_open else "[~+]"
 	var active := int(summary.get("active", 0))
 	var idle := int(summary.get("idle", 0))
 	var rate := int(summary.get("throughput_per_min", 0))
@@ -914,13 +1229,18 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		var c_line := "⚠ %s" % crew_warns[0]
 		out_txt = (out_txt + "\n" + c_line) if not out_txt.is_empty() else c_line
 		out_col = Palette.AMBER_GLOW
+	var sc_has_warn := sc_lines > 0 and sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty()
+	var compact_bits: Array[String] = []
 	if not pw_warn.is_empty():
 		var p_line := "⚠ %s" % pw_warn
 		out_txt = (out_txt + "\n" + p_line) if not out_txt.is_empty() else p_line
 		out_col = Palette.AMBER_GLOW
 	elif pw_sources > 0:
-		var p_ok := "POWER  ·  %d/%d Tq  ·  %d source(s)" % [int(power_summary.get("demand", 0)), int(power_summary.get("supply", 0)), pw_sources]
-		out_txt = (out_txt + "\n" + p_ok) if not out_txt.is_empty() else p_ok
+		if engineering_details_open:
+			var p_ok := "POWER  ·  %d/%d Tq  ·  %d source(s)" % [int(power_summary.get("demand", 0)), int(power_summary.get("supply", 0)), pw_sources]
+			out_txt = (out_txt + "\n" + p_ok) if not out_txt.is_empty() else p_ok
+		else:
+			compact_bits.append("PWR %d/%d Tq" % [int(power_summary.get("demand", 0)), int(power_summary.get("supply", 0))])
 		if warn.is_empty() and crew_warns.is_empty():
 			out_col = Color("#7be0b4")
 	if not ind_warn.is_empty():
@@ -928,8 +1248,11 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 		out_txt = (out_txt + "\n" + i_line) if not out_txt.is_empty() else i_line
 		out_col = Palette.AMBER_GLOW
 	elif ind_cnt > 0:
-		var i_ok := "INDUSTRY  ·  %d/%d RUNNING" % [int(industry_summary.get("running", 0)), ind_cnt]
-		out_txt = (out_txt + "\n" + i_ok) if not out_txt.is_empty() else i_ok
+		if engineering_details_open:
+			var i_ok := "INDUSTRY  ·  %d/%d RUNNING" % [int(industry_summary.get("running", 0)), ind_cnt]
+			out_txt = (out_txt + "\n" + i_ok) if not out_txt.is_empty() else i_ok
+		else:
+			compact_bits.append("IND %d/%d" % [int(industry_summary.get("running", 0)), ind_cnt])
 		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty():
 			out_col = Color("#7be0b4")
 	if fr_inc > 0:
@@ -938,31 +1261,42 @@ func update_logistics_hud(summary: Dictionary, spools: int, crew_warns: Array[St
 			out_txt = (out_txt + "\n" + f_warn) if not out_txt.is_empty() else f_warn
 			out_col = Palette.AMBER_GLOW
 		else:
-			var f_ok := "FREIGHT  ·  %d incline(s) · %d commissioned · %d deliv" % [fr_inc, int(freight_summary.get("commissioned", 0)), int(freight_summary.get("deliveries", 0))]
-			out_txt = (out_txt + "\n" + f_ok) if not out_txt.is_empty() else f_ok
+			if engineering_details_open:
+				var f_ok := "FREIGHT  ·  %d incline(s) · %d commissioned · %d deliv" % [fr_inc, int(freight_summary.get("commissioned", 0)), int(freight_summary.get("deliveries", 0))]
+				out_txt = (out_txt + "\n" + f_ok) if not out_txt.is_empty() else f_ok
+			else:
+				compact_bits.append("FREIGHT %d" % fr_inc)
 			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty():
 				out_col = Color("#7be0b4")
 	if sc_lines > 0:
-		if sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty():
+		if sc_has_warn:
 			var sc_warn := "⚠ SKYCAR  ·  %s" % str(skycar_summary.get("closed_reason", "CLOSED"))
 			out_txt = (out_txt + "\n" + sc_warn) if not out_txt.is_empty() else sc_warn
 			out_col = Palette.AMBER_GLOW
 		else:
-			var sc_ok := "SKYCARS  ·  %d/%d OPEN · %d riding · %d trips · %ds" % [
-				sc_open, sc_lines, int(skycar_summary.get("riding", 0)),
-				int(skycar_summary.get("trips", 0)), int(skycar_summary.get("fares", 0)),
-			]
-			out_txt = (out_txt + "\n" + sc_ok) if not out_txt.is_empty() else sc_ok
+			if engineering_details_open:
+				var sc_ok := "SKYCARS  ·  %d/%d OPEN · %d riding · %d trips · %d scrip" % [
+					sc_open, sc_lines, int(skycar_summary.get("riding", 0)),
+					int(skycar_summary.get("trips", 0)), int(skycar_summary.get("fares", 0)),
+				]
+				out_txt = (out_txt + "\n" + sc_ok) if not out_txt.is_empty() else sc_ok
+			else:
+				compact_bits.append("SKYCARS %d/%d (%d scrip)" % [sc_open, sc_lines, int(skycar_summary.get("fares", 0))])
 			if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0:
 				out_col = Color("#7be0b4")
-	var sc_has_warn := sc_lines > 0 and sc_open < sc_lines and not str(skycar_summary.get("closed_reason", "")).is_empty()
 	if gr_cnt > 0:
-		var gr_line := "ARCHIPELAGO  ·  %d/7 grown (max Lv %d · %d stalls)" % [
-			gr_cnt, int(growth_summary.get("max_level", 0)), int(growth_summary.get("total_stalls", 0)),
-		]
-		out_txt = (out_txt + "\n" + gr_line) if not out_txt.is_empty() else gr_line
+		if engineering_details_open:
+			var gr_line := "ARCHIPELAGO  ·  %d/7 grown (max Lv %d · %d stalls)" % [
+				gr_cnt, int(growth_summary.get("max_level", 0)), int(growth_summary.get("total_stalls", 0)),
+			]
+			out_txt = (out_txt + "\n" + gr_line) if not out_txt.is_empty() else gr_line
+		else:
+			compact_bits.append("ARCHIPELAGO %d/7 (Lv%d)" % [gr_cnt, int(growth_summary.get("max_level", 0))])
 		if warn.is_empty() and crew_warns.is_empty() and pw_warn.is_empty() and ind_warn.is_empty() and fr_hlt == 0 and not sc_has_warn:
 			out_col = Color("#7be0b4")
+	if not compact_bits.is_empty():
+		var c_join := " · ".join(compact_bits) + "  [~]"
+		out_txt = (out_txt + "\n" + c_join) if not out_txt.is_empty() else c_join
 	_set_lbl(logistics_badge, out_txt)
 	_set_lbl_col(logistics_badge, out_col)
 
@@ -1081,6 +1415,7 @@ func update_prompts(primary: Dictionary, secondary: Array, coach: String, dt: fl
 			btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			if compact_fit:
 				btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				btn.size_flags_stretch_ratio = 2.25 if item["primary"] else 1.0
 				btn.clip_text = true
 				btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			btn.add_theme_font_size_override("font_size", 14 if (item["primary"] and not compact_fit) else (13 if item["primary"] else 11))

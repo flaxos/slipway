@@ -190,11 +190,12 @@ func _run() -> void:
 	var wb_p: Vector3 = wb["pos"]
 	scene.pilot_walk.pos = wb_p + Vector3(0.0, 0.0, -2.5)
 	scene.pilot_walk.yaw = PI
-	var res_sum_before := int(scene.save.resources["driftwood"]) + int(scene.save.resources["scrap"]) + int(scene.save.resources["brass"])
+	var stock_before: Dictionary = scene.save.resources.duplicate()
+	var expected_stock := stock_before.duplicate()
+	expected_stock["driftwood"] = int(stock_before["driftwood"]) + 3
 	scene._drop_held_crate()
-	var res_sum_after := int(scene.save.resources["driftwood"]) + int(scene.save.resources["scrap"]) + int(scene.save.resources["brass"])
-	_check(not scene.pilot_walk.is_carrying() and res_sum_after == res_sum_before + 2,
-		"Dropping physical crate at Workbench deposited +2 material directly into stockpile (delta=%d)" % (res_sum_after - res_sum_before))
+	_check(not scene.pilot_walk.is_carrying() and scene.save.resources == expected_stock,
+		"Dropping the timber supply crate at the Workbench deposits exactly 3 driftwood into the stockpile")
 
 	# Pick up physical crate #2 -> drop beside Pylon #2 hopper -> enters hopper buffer!
 	scene._pickup_crate(cr1)

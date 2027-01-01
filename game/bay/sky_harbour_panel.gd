@@ -172,7 +172,7 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 	var bspec: Dictionary = BaySkyHarbour.buyer_spec(sel_bid)
 	var pay_now: int = sky_harbour.charter_payout(save, sel_bid)
 	var b_bud := int((st["bulk_buyers"].get(sel_bid, {}) as Dictionary).get("budget", 0))
-	var fee_s := "1 Drum" if int(save.fuel_drums) >= 1 else "%ds fee" % BaySkyHarbour.AIRSHIP_DISPATCH_FEE
+	var fee_s := "1 Drum" if int(save.fuel_drums) >= 1 else "%d scrip fee" % BaySkyHarbour.AIRSHIP_DISPATCH_FEE
 	var crane_tag := " [+25%]" if "hangar_crane" in save.carrier_upgrades else ""
 	var fr_mult_tag := (" [FR %d%%]" % roundi(FrontierContent.frontier_trade_multiplier(int(binfo.get("level", 0))) * 100.0)) if at_fr else ""
 	var b4 := _btns["start_charter"] as Button
@@ -185,7 +185,7 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 			var hv := int(stores.get(ik, 0)) + (int(save.resources.get(ik, 0)) if at_fl else (int(fr_items.get(ik, 0)) if at_fr else 0))
 			if hv < int((bspec["items"] as Dictionary)[ik]):
 				can_buy = false
-		b4.text = "[4] Bulk Buyer %s (%s -> +%ds%s%s · %s · Budget %ds)%s" % [str(bspec["short"]), str(bspec["lot_label"]), pay_now, crane_tag, fr_mult_tag, fee_s, b_bud, " [BUDGET SPENT]" if b_bud < pay_now else (" [WIND HOLD]" if windy else "")]
+		b4.text = "[4] Bulk Buyer %s (%s -> +%d scrip%s%s · %s · Budget %d scrip)%s" % [str(bspec["short"]), str(bspec["lot_label"]), pay_now, crane_tag, fr_mult_tag, fee_s, b_bud, " [BUDGET SPENT]" if b_bud < pay_now else (" [WIND HOLD]" if windy else "")]
 		b4.add_theme_stylebox_override("normal", _plate_warn if (can_buy and windy) else (_plate_ok if can_buy else _plate_off))
 
 	var b5 := _btns["board_carrier"] as Button
@@ -209,7 +209,7 @@ func sync_from(save, sky_harbour, bay_builder, pilot_on_carrier := false, clock 
 	(_btns["cycle_berth"] as Button).text = "[8] Switch Airship Berth (Current: %s -> Next Staffed Mast)" % berth_name
 	(_btns["cycle_berth"] as Button).add_theme_stylebox_override("normal", _plate_ok)
 
-	(_btns["cycle_buyer"] as Button).text = "[9] Switch Named Bulk Buyer (Current: %s · Budget %ds)" % [str(bspec["short"]), b_bud]
+	(_btns["cycle_buyer"] as Button).text = "[9] Switch Named Bulk Buyer (Current: %s · Budget %d scrip)" % [str(bspec["short"]), b_bud]
 	(_btns["cycle_buyer"] as Button).add_theme_stylebox_override("normal", _plate_ok)
 
 	var b0 := _btns["pad_or_load"] as Button

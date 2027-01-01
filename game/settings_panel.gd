@@ -33,18 +33,18 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -465
 	offset_right = 465
-	offset_top = -295
-	offset_bottom = 305
+	offset_top = -296
+	offset_bottom = 296
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
-	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 20, 16, true))
-	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.96), Palette.BRASS_DIM, 10, 5, false, false)
-	_plate_on = UiCraft.make_plate_style(Color("#25453d", 0.98), Palette.VERDIGRIS, 10, 5, true, false)
-	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 10, 5, false, false)
-	_plate_listen = UiCraft.make_plate_style(Color("#54331d", 1.0), Palette.AMBER_GLOW, 10, 5, true, true)
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 16, 11, true))
+	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.96), Palette.BRASS_DIM, 8, 3, false, false)
+	_plate_on = UiCraft.make_plate_style(Color("#25453d", 0.98), Palette.VERDIGRIS, 8, 3, true, false)
+	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 8, 3, false, false)
+	_plate_listen = UiCraft.make_plate_style(Color("#54331d", 1.0), Palette.AMBER_GLOW, 8, 3, true, true)
 
 	var root_col := VBoxContainer.new()
-	root_col.add_theme_constant_override("separation", 10)
+	root_col.add_theme_constant_override("separation", 6)
 	add_child(root_col)
 
 	# Header + Preset Quick Bar
@@ -76,11 +76,18 @@ func _ready() -> void:
 	# LEFT PANEL: Axes, Swaps & Analog Feel
 	var left_frame := PanelContainer.new()
 	left_frame.custom_minimum_size = Vector2(360, 0)
-	left_frame.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(12, 10, Palette.BRASS_DIM))
+	left_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_frame.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(10, 8, Palette.BRASS_DIM))
 	body.add_child(left_frame)
+	var left_scroll := ScrollContainer.new()
+	left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_frame.add_child(left_scroll)
 	var left_col := VBoxContainer.new()
-	left_col.add_theme_constant_override("separation", 7)
-	left_frame.add_child(left_col)
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 5)
+	left_scroll.add_child(left_col)
 
 	_lbl(left_col, "AXES & YOKE ORIENTATION", 12, Palette.BRASS_BRIGHT)
 	_add_toggle(left_col, "invert_pitch", "Flip Pitch Axis (Invert ↑/↓ Nose)")
@@ -128,12 +135,17 @@ func _ready() -> void:
 	right_frame.add_child(right_col)
 
 	_lbl(right_col, "CUSTOM KEY BINDINGS (CLICK ANY PLATE, THEN PRESS NEW KEY)", 12, Palette.BRASS_BRIGHT)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right_col.add_child(scroll)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.add_theme_constant_override("v_separation", 5)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_col.add_child(grid)
+	scroll.add_child(grid)
 
 	for d in ControlSettings.ACTION_DEFS:
 		var aid := str(d["id"])

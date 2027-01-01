@@ -705,7 +705,7 @@ static func choose_harbour_charter(save, path_id: String, clock := 150.0) -> Dic
 	st["harbour_charter_path"] = path_id
 	st["charter_chosen_visit"] = int(st.get("visits_completed", 0))
 	var title := "Ochre Ironworks & Quarry Charter" if path_id == "quarry_foundry" else "Cedarstrand Maritime & Fishery Guild Charter"
-	var perk := "+30% Ore/Ingot exports, +1 quarry lot/shift, -25% Coal Coke imports & Western Smelter Annex" if path_id == "quarry_foundry" else "+30% Plank/Fish exports, +2 Cedarstrand/Fishery charges, -25% Silk imports, +1s Skycar fare & Eastern Boatwright Quay"
+	var perk := "+30% Ore/Ingot exports, +1 quarry lot/shift, -25% Coal Coke imports & Western Smelter Annex" if path_id == "quarry_foundry" else "+30% Plank/Fish exports, +2 Cedarstrand/Fishery charges, -25% Silk imports, +3 scrip Skycar fare & Eastern Boatwright Quay"
 	return {
 		"ok": true,
 		"path_id": path_id,
@@ -834,7 +834,7 @@ static func _maybe_settle_charter_job(save, clock: float) -> String:
 		return ""
 	jobs.append("charter_first_shipment")
 	_award_survey_payout(save, "lb_job_charter_first_shipment", "Lanternmouth Harbour Charter Commission", {"charter_shipment": 1}, CHARTER_FIRST_SHIPMENT_PAY, clock)
-	return " · Charter Commission bonus +%ds!" % CHARTER_FIRST_SHIPMENT_PAY
+	return " · Charter Commission bonus +%d scrip!" % CHARTER_FIRST_SHIPMENT_PAY
 
 static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dictionary:
 	if save == null or not TRADE_ORDERS.has(order_id):
@@ -880,7 +880,7 @@ static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dicti
 			"kind": "export",
 			"order_id": order_id,
 			"gross": price,
-			"msg": "%s settled with %s (+%ds · %d left this shift)%s" % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id), bonus_txt],
+			"msg": "%s settled with %s (+%d scrip · %d left this shift)%s" % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id), bonus_txt],
 		}
 
 	# Import order: spends real scrip to deliver shortages physically into Lanternmouth's local Staging Rack (or fuel_drums)!
@@ -902,7 +902,7 @@ static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dicti
 		"kind": "import",
 		"order_id": order_id,
 		"cost": price,
-		"msg": "%s delivered by %s (-%ds · %d left this shift)." % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id)],
+		"msg": "%s delivered by %s (-%d scrip · %d left this shift)." % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id)],
 	}
 
 ## Called by BaySkyHarbour when a CSS Sovereign Dawn Bulk Charter settles from frontier:chunk_-6_1!

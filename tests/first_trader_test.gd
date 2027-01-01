@@ -74,7 +74,28 @@ func _build(scene, point: Vector3, kit_id: String) -> void:
 	_key(scene, KEY_0 if slot % 10 == 9 else KEY_1 + slot % 10)
 	var aim := InputEventMouseMotion.new()
 	aim.position = scene.cam.unproject_position(point)
+	if scene.cockpit_hud.build_panel.get_global_rect().has_point(aim.position):
+		# Pan the target out from behind the build inspector using the normal middle-button control.
+		var pan := InputEventMouseButton.new()
+		pan.button_index = MOUSE_BUTTON_MIDDLE
+		pan.position = root.get_visible_rect().get_center()
+		pan.pressed = true
+		scene._unhandled_input(pan)
+		var drag := InputEventMouseMotion.new()
+		drag.button_mask = MOUSE_BUTTON_MASK_MIDDLE
+		drag.relative = Vector2(0, -70)
+		for _drag_step in 3:
+			scene._unhandled_input(drag)
+		pan.pressed = false
+		scene._unhandled_input(pan)
+		for _frame in 12:
+			scene.step_input(DT, {})
+		aim.position = scene.cam.unproject_position(point)
 	scene._unhandled_input(aim)
+	if not scene._build_mouse_active:
+		_check(false, "Build target for %s is obscured at %s" % [kit_id, aim.position])
+		_key(scene, KEY_B)
+		return
 	_key(scene, KEY_F)
 	var found := false
 	for placed in scene.bay_builder.placed:

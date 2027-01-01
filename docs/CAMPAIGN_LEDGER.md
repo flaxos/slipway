@@ -2896,3 +2896,24 @@ Starting empty-handed (`0 scrip`) on First Light Bay's rotten wharf, the player 
   - `TimetablePanel [J]` live Tier 0–5 Milestone Checklist & explicit Harbour Festival pause warning: [mp3-04-workbench-and-timetable-explicitness.png](evidence/mp3-onboarding-custody/high/mp3-04-workbench-and-timetable-explicitness.png) / [low](evidence/mp3-onboarding-custody/low/low_mp3-04-workbench-and-timetable-explicitness.png)
 
 **Deferred human validation and next dependency** — Optional hands-on human first-10-minutes playtest of First Light beach salvage, Ashore Satchel readability, dusk lantern cave/pier traversal, and flown-aircraft expedition claiming (`automated & native checks are never recorded as human passes`). **Next ready dependency:** Sprint **`MP-4` · Unified UI Navigation, Build Bar Inspector, Anywhere Cargo Ledger & Zoomable Chart**.
+
+## Sprint `MP-4` — Company navigation, build inspector, cargo ledger and chart
+
+The Company Command Ribbon opens or switches panels from the HUD. The build bar adds category filters, paging and a piece inspector with costs, vendors and the active stock pool. The Cargo & Custody Ledger shows home stock, the local rack and vessel holds. Transfers require docked custody and the ledger is read-only away from a transfer point. The Archipelago Chart adds 2.2 km and 6 km views, mouse-wheel zoom and new pins. The control settings expose the company shortcuts and gate World & Town Studio behind `--dev` or `--studio`. See [player controls](../START_HERE.md).
+
+**Disposable launch and replay**
+
+```sh
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh -- --no-save
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low -- --no-save
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/mp4_ui_navigation_build_map_test.gd
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --resolution 1280x720 --script tests/mp4_ui_navigation_build_map_test.gd -- --capture-dir="$(mktemp -d)"
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low --resolution 1280x720 --script tests/mp4_ui_navigation_build_map_test.gd -- --capture-dir="$(mktemp -d)"
+```
+
+- Godot 4.4.1 launched the normal play scene on both presets. The [MP-4 replay](../tests/mp4_ui_navigation_build_map_test.gd) passed **38/38 headless** and **42/42 on each native preset** (RTX 3060, Vulkan Forward+ High and OpenGL Compatibility Low). It exercised real viewport clicks, modal switching, build categories and lock hints, First Light loading, mid-air read-only custody, and conserved one-unit transfers in each direction at Lanternmouth. The chart had zero label-to-label and label-to-icon overlaps in both zoom fixtures. Wheel input reduced the inner span from 2,200 m to 1,804 m. The normal logbook and profile files were untouched.
+- The existing 1280×720 captures were preserved and checked against a fresh four-frame replay per preset. [High evidence](evidence/mp4-ui-navigation-map/high/) · [Low evidence](evidence/mp4-ui-navigation-map/low/).
+- `build_camera_and_snap_test` passed headless and on both native presets. It covered orbit, pan, zoom, four consecutive placements, refunds and cold reload. `kit_build_test`, `roadmap_systems_r11_test`, `deep_author_studio_test`, `deep_logistics_economy_test`, `rigging_logistics_test`, and the MP-1 through MP-3 suites passed in isolated headless runs. The logistics replay now checks the timber crate's authored yield of three driftwood and exact stock conservation.
+- `first_trader_test --trade-journey` passed from a fresh logbook. First build took 17.80 s, first visitor took 25.20 s, two-span cargo delivery took 7.20 s, and Jack's skiff round trip took 136.50 s. The replay built the warehouse and restored the loaded skiff on cold reload. Its build helper now pans exposed targets clear of the larger inspector before placing pieces.
+- Lanternmouth discovery and travel passed **105/105**, including earlier save-schema migrations, and Lanternmouth settlement passed **116/116**. The search found no genuine pre-#43 player save with a developed claim on `chunk_-6_1`. Migration of that historic player state remains unverified.
+- Human hands-on testing remains open for shortcut discoverability, long-session chart and cargo readability, and build-camera comfort. The native captures and automated input replay cover the specified fixtures.

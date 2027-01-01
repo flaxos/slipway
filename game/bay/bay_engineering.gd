@@ -553,6 +553,39 @@ static func unload_vehicle_to_rack(save, site_id: String, vehicle: String) -> Di
 		"msg": "Staged %s into %s Rack (%d/%d)." % [", ".join(parts), str(s["short"]), rack_total_count(save, site_id), cap],
 	}
 
+## MP-4: Unloads 1 unit of `res_id` from a docked vessel ("craft" or "skiff") into a remote/Frontier Staging Rack (100% conserved!).
+static func unload_one_from_vehicle_to_rack(save, site_id: String, vehicle: String, res_id: String) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {"ok": false, "reason": "Unknown remote site."}
+	if is_frontier_site_id(site_id) and not is_valid_site_id_for_claims(site_id, save.frontier_claims):
+		return {"ok": false, "reason": "Claim this Frontier outpost before staging onto its rack."}
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Select seaplane or Harbour Skiff hold."}
+	if not is_vehicle_at_site(save, vehicle, site_id):
+		return {"ok": false, "reason": "%s is not docked at %s." % [vehicle.capitalize(), str(s["short"])]}
+	if not (res_id in save.RESOURCES):
+		return {"ok": false, "reason": "Only buildable materials stage onto %s Rack." % str(s["short"])}
+	var rk := ensure_rack(save, site_id)
+	var cap := int(rk.get("cap", RACK_CAP))
+	var cur := rack_total_count(save, site_id)
+	if cur + 1 > cap:
+		return {"ok": false, "reason": "%s Staging Rack is full (%d/%d)." % [str(s["short"]), cur, cap]}
+	var have_v := int(save.vehicle_items(vehicle).get(res_id, 0))
+	if have_v <= 0:
+		return {"ok": false, "reason": "No %s aboard %s." % [res_id.replace("_", " ").capitalize(), vehicle.capitalize()]}
+	var took := _take_from_vehicle_hold(save, vehicle, res_id, 1)
+	if took <= 0:
+		return {"ok": false, "reason": "Could not unload %s." % res_id}
+	var r_items: Dictionary = rk["items"]
+	r_items[res_id] = int(r_items.get(res_id, 0)) + took
+	return {
+		"ok": true,
+		"msg": "Unloaded +1 %s from %s -> %s Staging Rack (%d/%d)." % [
+			res_id.replace("_", " ").capitalize(), vehicle.capitalize(), str(s["short"]), rack_total_count(save, site_id), cap,
+		],
+	}
+
 ## Deposits a single carried crate on foot into a remote site's Staging Rack (100% conserved!).
 static func deposit_crate_to_rack(save, site_id: String, res_id: String, amount := 1) -> Dictionary:
 	var s := site_by_id(site_id)
