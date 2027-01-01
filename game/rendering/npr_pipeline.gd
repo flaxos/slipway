@@ -21,6 +21,7 @@ var lut_by_biome: Dictionary = {}
 var converted_surfaces := 0
 
 var _toon_cache: Dictionary = {}
+var _toon_fast_cache: Dictionary = {}
 var _last_lut_weights: Dictionary = {}
 var _env: Environment
 
@@ -72,7 +73,15 @@ func _attach_outline_pass(cam: Camera3D) -> void:
 	cam.add_child(outline_quad)
 
 func convert_subtree(sub_root: Node) -> void:
-	if sub_root == null or not (preset == "high" and is_forward_plus()):
+	if sub_root == null:
+		return
+	if not (preset == "high" and is_forward_plus()):
+		for lnode_low in sub_root.find_children("*", "OmniLight3D", true, false):
+			var om_low := lnode_low as OmniLight3D
+			if om_low != null and not om_low.has_meta("_no_dist_fade"):
+				om_low.distance_fade_enabled = true
+				om_low.distance_fade_begin = clampf(om_low.omni_range * 6.5, 110.0, 480.0)
+				om_low.distance_fade_length = clampf(om_low.omni_range * 2.0, 40.0, 140.0)
 		return
 	var saved_cnt := converted_surfaces
 	set_toon_tree(sub_root, true)
@@ -159,22 +168,37 @@ func set_toon_tree(root_node: Node, enable_toon: bool) -> void:
 				var orig_key := "_npr_orig_surf_%d" % si
 				if mi.has_meta(orig_key):
 					mi.set_surface_override_material(si, mi.get_meta(orig_key) as Material)
+	for node_mm in root_node.find_children("*", "MultiMeshInstance3D", true, false):
+		var mmi := node_mm as MultiMeshInstance3D
+		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
+			continue
+		if mmi.material_override != null:
+			_convert_geom_override(mmi, enable_toon)
+	for lnode in root_node.find_children("*", "OmniLight3D", true, false):
+		var om := lnode as OmniLight3D
+		if om != null and not om.has_meta("_no_dist_fade"):
+			om.distance_fade_enabled = true
+			om.distance_fade_begin = clampf(om.omni_range * 6.5, 110.0, 480.0)
+			om.distance_fade_length = clampf(om.omni_range * 2.0, 40.0, 140.0)
 
-func _convert_override(mi: MeshInstance3D, enable_toon: bool) -> void:
-	var ov := mi.material_override
+func _convert_geom_override(gi: GeometryInstance3D, enable_toon: bool) -> void:
+	var ov := gi.material_override
 	if enable_toon:
 		if ov is StandardMaterial3D:
 			var std := ov as StandardMaterial3D
 			if not _is_eligible_std(std):
 				return
-			if not mi.has_meta("_npr_orig_ov"):
-				mi.set_meta("_npr_orig_ov", std)
-			mi.material_override = _toon_from_std(std)
+			if not gi.has_meta("_npr_orig_ov"):
+				gi.set_meta("_npr_orig_ov", std)
+			gi.material_override = _toon_from_std(std)
 			converted_surfaces += 1
 		elif ov is ShaderMaterial and (ov as ShaderMaterial).shader == TOON_SHADER:
 			converted_surfaces += 1
-	elif mi.has_meta("_npr_orig_ov"):
-		mi.material_override = mi.get_meta("_npr_orig_ov") as Material
+	elif gi.has_meta("_npr_orig_ov"):
+		gi.material_override = gi.get_meta("_npr_orig_ov") as Material
+
+func _convert_override(mi: MeshInstance3D, enable_toon: bool) -> void:
+	_convert_geom_override(mi, enable_toon)
 
 func _is_eligible_std(m: StandardMaterial3D) -> bool:
 	if m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
@@ -188,6 +212,14 @@ func _is_eligible_std(m: StandardMaterial3D) -> bool:
 	return true
 
 func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
+	var fast_key := Vector4i(
+		int(m.get_instance_id() & 0x7fffffff),
+		int(m.albedo_color.to_rgba32()),
+		int(m.emission_enabled) * 1024 + roundi(m.roughness * 100.0),
+		int(m.emission.to_rgba32())
+	)
+	if _toon_fast_cache.has(fast_key):
+		return _toon_fast_cache[fast_key] as ShaderMaterial
 	var tex_id := m.albedo_texture.get_rid().get_id() if m.albedo_texture != null else 0
 	var nor_id := m.normal_texture.get_rid().get_id() if (m.normal_enabled and m.normal_texture != null) else 0
 	var rough_id := m.roughness_texture.get_rid().get_id() if m.roughness_texture != null else 0
@@ -199,7 +231,9 @@ func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
 		m.uv1_scale.x, m.uv1_scale.y, m.uv1_offset.x, m.uv1_offset.y
 	]
 	if _toon_cache.has(key):
-		return _toon_cache[key] as ShaderMaterial
+		var hit_sm := _toon_cache[key] as ShaderMaterial
+		_toon_fast_cache[fast_key] = hit_sm
+		return hit_sm
 	var sm := ShaderMaterial.new()
 	sm.shader = TOON_SHADER
 	sm.set_shader_parameter("albedo_color", m.albedo_color)
@@ -223,4 +257,5 @@ func _toon_from_std(m: StandardMaterial3D) -> ShaderMaterial:
 		sm.set_shader_parameter("emission_color", m.emission)
 		sm.set_shader_parameter("emission_energy", m.emission_energy_multiplier)
 	_toon_cache[key] = sm
+	_toon_fast_cache[fast_key] = sm
 	return sm

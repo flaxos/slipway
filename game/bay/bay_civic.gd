@@ -70,19 +70,19 @@ const CIVIC_PLOTS := [
 const CHALLENGES := [
 	{
 		"id": "mist_timber_run",
-		"label": "Mist-Front Timber Run (2 Planks + 1 Rope -> +26s Collective)",
+		"label": "Mist-Front Timber Run (2 Planks + 1 Rope -> +26 scrip Collective)",
 		"inputs": {"planks": 2, "rope": 1},
 		"reward": 26,
 	},
 	{
 		"id": "galley_provision_crossing",
-		"label": "Galley Provision Crossing (1 Fish Basket + 1 Plank -> +22s Collective)",
+		"label": "Galley Provision Crossing (1 Fish Basket + 1 Plank -> +22 scrip Collective)",
 		"inputs": {"fish_baskets": 1, "planks": 1},
 		"reward": 22,
 	},
 	{
 		"id": "caldera_spare_fittings",
-		"label": "Caldera Spare Fittings (1 Fitting + 2 Scrap -> +30s Collective)",
+		"label": "Caldera Spare Fittings (1 Fitting + 2 Scrap -> +30 scrip Collective)",
 		"inputs": {"fittings": 1, "scrap": 2},
 		"reward": 30,
 	},
@@ -1208,7 +1208,7 @@ func fulfil_service_challenge(save, clock: float, op_id := "") -> Dictionary:
 	save.record_receipt("far_lantern", "Archipelago Service Board", reqs, rew, clock, oid)
 	ach["done"] = true
 	cs["challenges_completed"] = int(cs.get("challenges_completed", 0)) + 1
-	var out := {"ok": true, "reward": rew, "msg": "Completed Service Challenge (%s) -> +%ds funded scrip!" % [str(ach["id"]), rew]}
+	var out := {"ok": true, "reward": rew, "msg": "Completed Service Challenge (%s) -> +%d scrip funded!" % [str(ach["id"]), rew]}
 	save.record_completed_op(oid, out)
 	return out
 
@@ -1230,7 +1230,14 @@ func choose_or_cycle_ambition(save, choice_id := "") -> Dictionary:
 	var nxt := choice_id
 	if nxt.is_empty() or not nxt in AMBITION_ORDER:
 		var idx := AMBITION_ORDER.find(cur)
-		nxt = str(AMBITION_ORDER[(idx + 1) % AMBITION_ORDER.size()])
+		for step_a in range(1, AMBITION_ORDER.size() + 1):
+			var cand_a := str(AMBITION_ORDER[(idx + step_a) % AMBITION_ORDER.size()])
+			if cand_a == "compact_owner" and save.owned_craft.size() > 1:
+				continue
+			nxt = cand_a
+			break
+	elif nxt == "compact_owner" and save.owned_craft.size() > 1:
+		return {"ok": false, "reason": "Compact Owner-Operated Yard requires owning 1 hull (you own %d). Choose Satellite Foundry Works or All Inhabited Layers instead!" % save.owned_craft.size()}
 	cs["post_festival_choice"] = nxt
 	if nxt != cur:
 		cs["ambition_progress"] = 0
@@ -1280,7 +1287,7 @@ func advance_ambition(save, bay_builder, _clock: float, foot_pos := Vector3.INF)
 		return {"ok": true, "complete": true, "msg": "★ Every Inhabited Layer Served Without Missed Relief — Frontier Expansion unlocked!"}
 	elif pfc == "compact_owner":
 		if save.owned_craft.size() > 1 or int(save.trade_income) < 120 or int(save.shift_index) < 2 or int(save.missed_shifts_streak) > 0:
-			return {"ok": false, "reason": "Compact Owner-Operated milestone requires 1 owned hull, >= 120 trade scrip, >= 2 shifts & 0 missed shifts (have %d hulls, %ds, shift %d)." % [
+			return {"ok": false, "reason": "Compact Owner-Operated milestone requires 1 owned hull, >= 120 trade scrip, >= 2 shifts & 0 missed shifts (have %d hulls, %d scrip, shift %d)." % [
 				save.owned_craft.size(), int(save.trade_income), int(save.shift_index),
 			]}
 		cs["ambition_progress"] = 1

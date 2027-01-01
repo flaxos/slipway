@@ -30,8 +30,8 @@ func _ready() -> void:
 	anchor_bottom = 0.5
 	offset_left = -465
 	offset_right = 465
-	offset_top = -335
-	offset_bottom = 335
+	offset_top = -312
+	offset_bottom = 344
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 10, true))
 
@@ -74,13 +74,23 @@ func _ready() -> void:
 	_roster_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_roster_lbl)
 
+	var rows_scroll := ScrollContainer.new()
+	rows_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rows_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(rows_scroll)
+
+	var rows_box := VBoxContainer.new()
+	rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows_box.add_theme_constant_override("separation", 4)
+	rows_scroll.add_child(rows_box)
+
 	var ids := [
 		"craft:albatross", "craft:moth", "craft:gannet", "craft:sovereign",
 		"route:moth:wrens", "route:albatross:kiln", "route:gannet:kiln", "route:sovereign:wrens",
 		"route:moth:jacks", "route:moth:crown_express",
 	]
 	for aid in ids:
-		_add_btn(col, aid)
+		_add_btn(rows_box, aid, "", true)
 
 	var ops_row := HBoxContainer.new()
 	ops_row.add_theme_constant_override("separation", 6)
@@ -155,7 +165,7 @@ static func _leg_input_shortfall(save, cid: String, hid: String, min_reserve: in
 	var scrip_req := int(rspec.get("outbound_scrip_per_lot", 0)) * lots
 	var fuel_cash := 0 if int(save.fuel_drums) >= 1 else BayFleet.FUEL_DRUM_CASH_FALLBACK
 	if int(save.scrip) < scrip_req + fuel_cash:
-		return "Need %ds (%ds+%ds fuel)" % [scrip_req + fuel_cash, scrip_req, fuel_cash]
+		return "Need %d scrip (%d + %d fuel)" % [scrip_req + fuel_cash, scrip_req, fuel_cash]
 	return ""
 
 func sync_from(save, fleet, bay_builder = null, visitors = null, policy_standing := true, min_reserve := 2) -> void:
@@ -244,11 +254,11 @@ func sync_from(save, fleet, bay_builder = null, visitors = null, policy_standing
 	var kiln_walked := bool((save.hub_states.get("kiln", {}) as Dictionary).get("crown_lift_walked", false))
 	var wrens_walked := bool((save.hub_states.get("wrens", {}) as Dictionary).get("crown_walked", false))
 	var route_defs := [
-		["route:moth:wrens", 5, "moth", "wrens", "Moth <-> Wren's (2 Planks -> +2 Silk · 4s share)"],
-		["route:albatross:kiln", 6, "albatross", "kiln", "Albatross <-> Kiln (12s -> +2 Ore · 5s share)"],
-		["route:gannet:kiln", 7, "gannet", "kiln", "Gannet Mk.II <-> Kiln Express (12s -> +2 Ore +10s Express Bonus)"],
+		["route:moth:wrens", 5, "moth", "wrens", "Moth <-> Wren's (2 Planks -> +2 Silk · 4 scrip share)"],
+		["route:albatross:kiln", 6, "albatross", "kiln", "Albatross <-> Kiln (12 scrip -> +2 Ore · 5 scrip share)"],
+		["route:gannet:kiln", 7, "gannet", "kiln", "Gannet Mk.II <-> Kiln Express (12 scrip -> +2 Ore +10 scrip Express Bonus)"],
 		["route:sovereign:wrens", 8, "sovereign", "wrens", "Sovereign-6 <-> Wren's Heavy (4 Planks -> +4 Silk · Water Only)"],
-		["route:moth:jacks", 9, "moth", "jacks", "Moth <-> Barnacle Jack's (1 Rope -> +4 Timber · 3s share)"],
+		["route:moth:jacks", 9, "moth", "jacks", "Moth <-> Barnacle Jack's (1 Rope -> +4 Timber · 3 scrip share)"],
 		["route:moth:crown_express", 0, "moth", "crown_express", "Moth Crown Strip Express (Wren's Crown <-> Kiln Crown · Parts -> Ore)"],
 	]
 	for rd in route_defs:

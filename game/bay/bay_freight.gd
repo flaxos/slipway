@@ -36,6 +36,7 @@ const HEAVY_LINK_MAX_SPAN_M := 240.0
 const HEAVY_LINK_MAX_REMOTE_SPAN_M := 520.0
 
 var _incline_visuals: Dictionary = {}  ## inc_id -> {root, carts: Array<{node, crate, wheels_f, wheels_r}>, label, lamp, cable_seg}
+var _rotor_cache: Dictionary = {}      ## pid -> {iid, drum, sheave, roller, winch}
 var _chute_timers: Dictionary = {}     ## inc_id -> float
 var _incline_status: Dictionary = {}   ## inc_id -> {status, grade, speed, powered, has_cw, track_segs, op_bonus}
 var _npr = null
@@ -808,6 +809,8 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 				speed_mult *= (1.0 + float(mini(track_segs, 4)) * 0.08)
 			if op_bonus:
 				speed_mult *= 1.25
+			if "cliff_cargo_lift" in save.unlocked_blueprints:
+				speed_mult *= 1.25
 			if wear >= 0.70:
 				speed_mult *= 0.65
 				status_txt = "WORN (65%)"
@@ -932,12 +935,13 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 			for st_pid in [sp, ep]:
 				var nd = builder.find_piece(st_pid).get("node")
 				if nd != null and is_instance_valid(nd):
-					var drum = nd.find_child("Rotor_Drum", true, false)
-					if drum is Node3D:
-						(drum as Node3D).rotation.x += spin_rate * dt
-					var shv = nd.find_child("Rotor_Sheave", true, false)
-					if shv is Node3D:
-						(shv as Node3D).rotation.x += spin_rate * 1.45 * dt
+					var fr_refs := _get_freight_rotors(str(st_pid), nd as Node3D)
+					var drum_v: Variant = fr_refs.get("drum", null)
+					if drum_v != null and is_instance_valid(drum_v):
+						(drum_v as Node3D).rotation.x += spin_rate * dt
+					var shv_v: Variant = fr_refs.get("sheave", null)
+					if shv_v != null and is_instance_valid(shv_v):
+						(shv_v as Node3D).rotation.x += spin_rate * 1.45 * dt
 			if track_segs > 0:
 				var seg_v := pb - pa
 				var lsq := maxf(1.0, seg_v.length_squared())
@@ -949,9 +953,10 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 					if rp.distance_to(pa + seg_v * t_p) <= TRACK_CORRIDOR_RADIUS_M:
 						var rnd = rec.get("node")
 						if rnd != null and is_instance_valid(rnd):
-							var rol = rnd.find_child("Rotor_Roller", true, false)
-							if rol is Node3D:
-								(rol as Node3D).rotation.x += spin_rate * 2.2 * dt
+							var rl_refs := _get_freight_rotors(str(rec["id"]), rnd as Node3D)
+							var rol_v: Variant = rl_refs.get("roller", null)
+							if rol_v != null and is_instance_valid(rol_v):
+								(rol_v as Node3D).rotation.x += spin_rate * 2.2 * dt
 		_sync_incline_visual(inc, pa, pb, dt, spin_rate, ra, rb)
 
 	# Spin heavy_gantry_crane Rotor_Winch whenever actively slewing!
@@ -965,9 +970,30 @@ func step(dt: float, save, builder, power_net, logistics, visitors = null) -> vo
 			if not str(cs.get("suspended_load", "")).is_empty() and (st_g.contains("SWING") or st_g.begins_with("HAND CRANK")):
 				var gnd = rec.get("node")
 				if gnd != null and is_instance_valid(gnd):
-					var gw = gnd.find_child("Rotor_Winch", true, false)
-					if gw is Node3D:
-						(gw as Node3D).rotation.x += 4.2 * dt
+					var gw_refs := _get_freight_rotors(str(rec["id"]), gnd as Node3D)
+					var gw_v: Variant = gw_refs.get("winch", null)
+					if gw_v != null and is_instance_valid(gw_v):
+						(gw_v as Node3D).rotation.x += 4.2 * dt
+
+	if _rotor_cache.size() > builder.placed.size() + 8:
+		for rpid in _rotor_cache.keys():
+			if builder.find_piece(str(rpid)).is_empty():
+				_rotor_cache.erase(rpid)
+
+func _get_freight_rotors(pid: String, nd: Node3D) -> Dictionary:
+	var iid: int = nd.get_instance_id()
+	var cur: Dictionary = _rotor_cache.get(pid, {})
+	if int(cur.get("iid", 0)) == iid:
+		return cur
+	cur = {
+		"iid": iid,
+		"drum": nd.find_child("Rotor_Drum", true, false),
+		"sheave": nd.find_child("Rotor_Sheave", true, false),
+		"roller": nd.find_child("Rotor_Roller", true, false),
+		"winch": nd.find_child("Rotor_Winch", true, false),
+	}
+	_rotor_cache[pid] = cur
+	return cur
 
 func _discharge_cart(mat: String, dst_eid: String, dst_pos: Vector3, save, builder, logistics) -> bool:
 	if mat.is_empty():
@@ -1069,18 +1095,23 @@ func _rebuild_incline_visual(inc: Dictionary, builder) -> void:
 		rm.global_transform = Transform3D(basis_track, mid + right * side)
 		root.add_child(rm)
 
-	# Cross-sleepers spaced every 2.8 m along the track
+	# Cross-sleepers spaced every 2.8 m along the track (batched into 1 MultiMeshInstance3D!)
 	var smesh := BoxMesh.new()
 	smesh.size = Vector3(1.65, 0.12, 0.24)
 	var n_sleepers := clampi(int(length / 2.8), 3, 64)
+	var sleeper_mm := MultiMesh.new()
+	sleeper_mm.transform_format = MultiMesh.TRANSFORM_3D
+	sleeper_mm.mesh = smesh
+	sleeper_mm.instance_count = n_sleepers
 	for si in n_sleepers:
 		var t := (float(si) + 0.5) / float(n_sleepers)
 		var sp_p := pa.lerp(pb, t) - up * 0.08
-		var sm := MeshInstance3D.new()
-		sm.mesh = smesh
-		sm.material_override = sleeper_mat
-		sm.global_transform = Transform3D(basis_track, sp_p)
-		root.add_child(sm)
+		sleeper_mm.set_instance_transform(si, Transform3D(basis_track, sp_p))
+	var sleeper_mmi := MultiMeshInstance3D.new()
+	sleeper_mmi.name = "SleepersMM"
+	sleeper_mmi.multimesh = sleeper_mm
+	sleeper_mmi.material_override = sleeper_mat
+	root.add_child(sleeper_mmi)
 
 	# Central taut haul cable
 	var cmesh := CylinderMesh.new()

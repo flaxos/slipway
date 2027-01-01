@@ -48,16 +48,16 @@ const RECIPES := {
 		"label": "Saw Planks + Coal Coke",
 		"inputs": {"driftwood": 2},
 		"outputs": {"planks": 4, "coal_coke": 1},
-		"cycle_s": 6.0,
-		"wear": 0.05,
+		"cycle_s": 4.5,
+		"wear": 0.035,
 	},
 	"saw_hemp_strip": {
 		"station": "sawmill_station",
 		"label": "Strip Hemp Fibre + Plank",
 		"inputs": {"driftwood": 2},
-		"outputs": {"hemp_fibre": 3, "planks": 1},
-		"cycle_s": 5.0,
-		"wear": 0.04,
+		"outputs": {"hemp_fibre": 4, "planks": 1},
+		"cycle_s": 4.2,
+		"wear": 0.03,
 	},
 	"smelt_ore_ingots": {
 		"station": "foundry_furnace",
@@ -79,9 +79,9 @@ const RECIPES := {
 		"station": "ropeworks_loft",
 		"label": "Twist Hemp -> Rope",
 		"inputs": {"hemp_fibre": 2},
-		"outputs": {"rope": 4},
-		"cycle_s": 5.5,
-		"wear": 0.04,
+		"outputs": {"rope": 5},
+		"cycle_s": 4.5,
+		"wear": 0.03,
 	},
 	"braid_reinforced_cable": {
 		"station": "ropeworks_loft",
@@ -111,9 +111,9 @@ const RECIPES := {
 		"station": "machine_workshop",
 		"label": "Batch Forge Brass Fittings",
 		"inputs": {"ingot_metal": 1, "brass": 1},
-		"outputs": {"fittings": 3},
-		"cycle_s": 6.5,
-		"wear": 0.07,
+		"outputs": {"fittings": 4},
+		"cycle_s": 5.5,
+		"wear": 0.05,
 	},
 	"press_fish_biofuel": {
 		"station": "biofuel_still",
@@ -223,16 +223,30 @@ static func prune_stale_ids(save, builder) -> void:
 		if not valid.has(str(k)):
 			save.industry_stations.erase(k)
 
-static func _remote_vessel_count(save, mat: String) -> int:
+static func _vessel_at_remote_site(save, vk: String, rsite: String) -> bool:
+	if save == null or rsite.is_empty():
+		return true
+	BayEngineering.sync_frontier_sites(save)
+	if not (BayEngineering.live_vehicles_active or BayEngineering.is_frontier_site_id(rsite)):
+		return true
+	if not BayEngineering.has_vehicle_coords(save, vk):
+		return true
+	return BayEngineering.is_vehicle_at_site(save, vk, rsite)
+
+static func _remote_vessel_count(save, mat: String, rsite := "") -> int:
 	var tot := 0
 	for vk in ["craft", "skiff"]:
+		if not rsite.is_empty() and not _vessel_at_remote_site(save, vk, rsite):
+			continue
 		tot += int(save.vehicle_items(vk).get(mat, 0))
 	return tot
 
-static func _remote_vessel_free_slots(save) -> int:
+static func _remote_vessel_free_slots(save, rsite := "") -> int:
 	var free_s := 0
 	for vk in ["craft", "skiff"]:
 		if vk == "skiff" and save.skiff.is_empty():
+			continue
+		if not rsite.is_empty() and not _vessel_at_remote_site(save, vk, rsite):
 			continue
 		var cur_inb: String = save.vehicle_inbound_hub(vk)
 		if not cur_inb.is_empty():
@@ -249,7 +263,7 @@ static func can_credit_local(save, rsite: String, mat: String, qty: int) -> bool
 		return true
 	if not rsite.is_empty():
 		if mat in ["fish_baskets", "fuel_drums"]:
-			return _remote_vessel_free_slots(save) >= qty
+			return _remote_vessel_free_slots(save, rsite) >= qty
 		return BayEngineering.can_refund_to_rack(save, rsite, {mat: qty})
 	if mat == "fish_baskets":
 		return int(save.fish_baskets) + qty <= FISH_BASKET_CAP
@@ -273,7 +287,7 @@ static func can_credit_items(save, rsite: String, items: Dictionary) -> bool:
 				vessel_need += q
 			else:
 				rack_need[ks] = int(rack_need.get(ks, 0)) + q
-		if vessel_need > 0 and _remote_vessel_free_slots(save) < vessel_need:
+		if vessel_need > 0 and _remote_vessel_free_slots(save, rsite) < vessel_need:
 			return false
 		if not rack_need.is_empty() and not BayEngineering.can_refund_to_rack(save, rsite, rack_need):
 			return false
@@ -287,7 +301,7 @@ static func can_credit_items(save, rsite: String, items: Dictionary) -> bool:
 static func _can_debit_local(save, rsite: String, mat: String, qty: int) -> bool:
 	if not rsite.is_empty():
 		if mat in ["fish_baskets", "fuel_drums"]:
-			return _remote_vessel_count(save, mat) >= qty
+			return _remote_vessel_count(save, mat, rsite) >= qty
 		return int(BayEngineering.rack_items(save, rsite).get(mat, 0)) >= qty
 	if mat == "fish_baskets":
 		return int(save.fish_baskets) >= qty
@@ -304,6 +318,8 @@ static func _debit_local(save, rsite: String, mat: String, qty: int) -> bool:
 			for vk in ["craft", "skiff"]:
 				if rem_need <= 0:
 					break
+				if not _vessel_at_remote_site(save, vk, rsite):
+					continue
 				var v_items: Dictionary = save.vehicle_items(vk)
 				var have_v := int(v_items.get(mat, 0))
 				if have_v <= 0:
@@ -350,13 +366,15 @@ static func _credit_local(save, rsite: String, mat: String, qty: int) -> bool:
 		return true
 	if not rsite.is_empty():
 		if mat in ["fish_baskets", "fuel_drums"]:
-			if _remote_vessel_free_slots(save) < qty:
+			if _remote_vessel_free_slots(save, rsite) < qty:
 				return false
 			var rem_add := qty
 			for vk in ["craft", "skiff"]:
 				if rem_add <= 0:
 					break
 				if vk == "skiff" and save.skiff.is_empty():
+					continue
+				if not _vessel_at_remote_site(save, vk, rsite):
 					continue
 				if not save.vehicle_inbound_hub(vk).is_empty():
 					continue
@@ -785,16 +803,27 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 		# 3. Animate physical Rotor_* sub-mesh ONLY while actively running & sync 6-slot 3D Output Rack visuals!
 		var root_n: Node3D = p.get("node") as Node3D
 		if root_n != null and is_instance_valid(root_n):
+			_sync_station_visual(pid, p, st, running)
 			if running and dt > 0.0:
 				var rcfg: Dictionary = ROTOR_BY_STATION.get(kid, {})
-				var rnode := BayPower._find_child_by_name(root_n, str(rcfg.get("name", "")))
+				var sv_r: Dictionary = _station_visuals.get(pid, {})
+				var r_iid: int = root_n.get_instance_id()
+				var rnode: Node3D = null
+				if int(sv_r.get("rotor_iid", 0)) != r_iid:
+					rnode = BayPower._find_child_by_name(root_n, str(rcfg.get("name", "")))
+					if _station_visuals.has(pid):
+						_station_visuals[pid]["rotor_iid"] = r_iid
+						_station_visuals[pid]["rotor_node"] = rnode
+				else:
+					var raw_rn: Variant = sv_r.get("rotor_node", null)
+					if raw_rn != null and is_instance_valid(raw_rn):
+						rnode = raw_rn as Node3D
 				if rnode != null:
 					var da := float(rcfg.get("speed", 4.0)) * eff_spd * dt
 					match str(rcfg.get("axis", "z")):
 						"x": rnode.rotate_x(da)
 						"y": rnode.rotate_y(da)
 						_: rnode.rotate_z(da)
-			_sync_station_visual(pid, p, st, running)
 
 	# Cleanup stale station visuals
 	for pid in _station_visuals.keys():
@@ -837,8 +866,11 @@ func _sync_station_visual(pid: String, rec: Dictionary, st: Dictionary, running:
 		vis = _build_station_visual(pid, rec)
 	var rec_node: Node3D = rec.get("node") as Node3D
 	var vis_root: Node3D = vis.get("root") as Node3D
-	if vis_root != null and is_instance_valid(vis_root) and rec_node != null and is_instance_valid(rec_node):
-		vis_root.visible = rec_node.visible
+	if vis_root != null and is_instance_valid(vis_root):
+		vis_root.position = rec["pos"] as Vector3
+		vis_root.rotation.y = -float(rec.get("yaw", 0.0))
+		if rec_node != null and is_instance_valid(rec_node):
+			vis_root.visible = rec_node.visible
 	var rack: Array = st["output_rack"]
 	var crates: Array = vis["crates"]
 	for i in crates.size():

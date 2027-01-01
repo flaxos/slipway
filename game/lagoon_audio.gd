@@ -9,8 +9,19 @@ var _mech_audio_state := {}
 var listener_3d: AudioListener3D
 var buoy_timer := 6.5
 const MECH_AUDIO_IDS := ["mech_waterwheel", "mech_windmill", "mech_steam", "mech_diesel", "mech_gears", "mech_cable", "mech_skycar_bell"]
+const LOOP_BED_IDS := ["engine_bed", "cave_echo_bed", "water_bed", "wind_bed", "rain_bed", "sea_ambience", "carrier", "kiln_boiler"]
+
+## Value-only PCM caches (PackedByteArray + scalars — zero Object/Resource leaks at exit, instant <1 ms scene reloads!)
+static var _pcm_2d: Dictionary = {}
+static var _pcm_3d: Dictionary = {}
+var _audio_paused := false
 
 func _ready() -> void:
+	if not _pcm_2d.is_empty():
+		for cid in _pcm_2d:
+			var rec: Dictionary = _pcm_2d[cid]
+			_spawn_2d_player(str(cid), rec["data"] as PackedByteArray, int(rec["samples"]), bool(rec["loop"]))
+		return
 	# Starter cough-catch, splashes, flash-steam relief valve, and mechanical cues
 	make_starter("prop")
 	make_splash("splash", 0.56, 0.78, 0.24)
@@ -58,6 +69,10 @@ func _ready() -> void:
 	make_cue("kiln_crane", 0.32, 240.0, 81.0, 0.31, 0.27)
 
 func _register(id: String, data: PackedByteArray, samples: int, loop := false) -> void:
+	_pcm_2d[id] = {"data": data, "samples": samples, "loop": loop}
+	_spawn_2d_player(id, data, samples, loop)
+
+func _spawn_2d_player(id: String, data: PackedByteArray, samples: int, loop: bool) -> void:
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = RATE
@@ -71,16 +86,28 @@ func _register(id: String, data: PackedByteArray, samples: int, loop := false) -
 	cues[id] = player
 
 func _register_3d(parent: Node3D, id: String, data: PackedByteArray, samples: int, pos: Vector3, unit_size: float, max_dist: float, base_db := -4.0) -> AudioStreamPlayer3D:
-	var sum_sq := 0.0
-	var step_s := maxi(1, samples / 2048)
-	var n_acc := 0
-	var idx := 0
-	while idx < samples:
-		var v := float(data.decode_s16(idx * 2)) / 32767.0
-		sum_sq += v * v
-		n_acc += 1
-		idx += step_s
-	spatial_rms[id] = sqrt(sum_sq / float(maxi(1, n_acc)))
+	var rms := 0.0
+	if _pcm_3d.has(id):
+		rms = float((_pcm_3d[id] as Dictionary)["rms"])
+	else:
+		var sum_sq := 0.0
+		var step_s := maxi(1, samples / 2048)
+		var n_acc := 0
+		var idx := 0
+		while idx < samples:
+			var v := float(data.decode_s16(idx * 2)) / 32767.0
+			sum_sq += v * v
+			n_acc += 1
+			idx += step_s
+		rms = sqrt(sum_sq / float(maxi(1, n_acc)))
+		_pcm_3d[id] = {
+			"data": data, "samples": samples, "rms": rms,
+			"pos": pos, "unit_size": unit_size, "max_dist": max_dist, "base_db": base_db,
+		}
+	return _spawn_3d_player(parent, id, data, samples, rms, pos, unit_size, max_dist, base_db)
+
+func _spawn_3d_player(parent: Node3D, id: String, data: PackedByteArray, samples: int, rms: float, pos: Vector3, unit_size: float, max_dist: float, base_db: float) -> AudioStreamPlayer3D:
+	spatial_rms[id] = rms
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = SPATIAL_RATE
@@ -104,7 +131,7 @@ func _register_3d(parent: Node3D, id: String, data: PackedByteArray, samples: in
 	spatial_3d[id] = p3
 	return p3
 
-## Attaches an AudioListener3D to the active camera and builds all 6 spatialized 3D harbour soundbeds!
+## Attaches an AudioListener3D to the active camera and builds all spatialized 3D harbour soundbeds!
 func setup_spatial_harbour(world_3d: Node3D, cam: Camera3D) -> void:
 	if cam != null and listener_3d == null:
 		listener_3d = AudioListener3D.new()
@@ -112,6 +139,17 @@ func setup_spatial_harbour(world_3d: Node3D, cam: Camera3D) -> void:
 		cam.add_child(listener_3d)
 		listener_3d.make_current()
 	if not spatial_3d.is_empty():
+		return
+	if not _pcm_3d.is_empty():
+		for sid in _pcm_3d:
+			var rec3: Dictionary = _pcm_3d[sid]
+			_spawn_3d_player(
+				world_3d, str(sid), rec3["data"] as PackedByteArray, int(rec3["samples"]),
+				float(rec3["rms"]), rec3["pos"] as Vector3, float(rec3["unit_size"]),
+				float(rec3["max_dist"]), float(rec3["base_db"])
+			)
+		for mid in MECH_AUDIO_IDS:
+			_mech_audio_state[mid] = {"active": false, "pos": Vector3.ZERO, "db": -60.0, "pitch": 1.0, "rms": float(spatial_rms.get(mid, 0.0))}
 		return
 	_build_tavern_accordion_3d(world_3d)
 	_build_drydock_weld_3d(world_3d)
@@ -939,3 +977,22 @@ func bed_level(id: String, gain: float, pitch: float, enabled: bool) -> void:
 
 func squall_sound(intensity: float) -> void:
 	bed_level("rain_bed", lerpf(-34.0, -14.0, clampf(intensity, 0.0, 1.0)), 0.96 + 0.10 * intensity, intensity > 0.12)
+
+## Pauses/resumes continuous engine, sea, wind, carrier, and 3D spatial loops while Esc / Modal pause is open,
+## keeping one-shot UI click/chime cues responsive without frozen engine drone!
+func set_paused_audio(paused: bool) -> void:
+	if _audio_paused == paused:
+		return
+	_audio_paused = paused
+	for bid in LOOP_BED_IDS:
+		if cues.has(bid):
+			var p := cues[bid] as AudioStreamPlayer
+			if p != null:
+				p.stream_paused = paused
+	for sid in spatial_3d:
+		var p3 := spatial_3d[sid] as AudioStreamPlayer3D
+		if p3 != null and is_instance_valid(p3):
+			p3.stream_paused = paused
+
+func is_audio_paused() -> bool:
+	return _audio_paused

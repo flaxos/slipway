@@ -29,6 +29,7 @@ var _arch_helper: Node3D = null
 func setup(npr_pipeline) -> void:
 	_npr = npr_pipeline
 	_arch_helper = Archipelago.new()
+	_arch_helper.build_default = false
 	_arch_helper.name = "StampMeshHelper"
 	add_child(_arch_helper)
 

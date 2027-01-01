@@ -10,10 +10,13 @@ const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 
 const STEP_HEIGHT_MAX := 0.95  ## Max horizontal walk step-up without stairs/lift
+const GRID_CELL_M := 12.0
 
 var nodes: Array[Dictionary] = []  ## [{id, pos, kind, surface, piece_id}]
 var adj: Array = []                ## Array[Array[Dictionary]] -> [{to, cost, kind, ...}]
 var _walk_boxes: Array[Dictionary] = []  ## [{pos, yaw, hx, hz, min_y, max_y, kind}]
+var _grid: Dictionary = {}         ## Vector2i -> Array[int]
+var _path_cache: Dictionary = {}   ## int -> Array[Dictionary]
 var _has_skycar_edges := false
 var revision := 0
 
@@ -21,6 +24,8 @@ func rebuild(bay_node, bay_builder, save = null) -> void:
 	nodes.clear()
 	adj.clear()
 	_walk_boxes.clear()
+	_grid.clear()
+	_path_cache.clear()
 	_has_skycar_edges = false
 	revision += 1
 
@@ -444,6 +449,11 @@ func _add_node(pos: Vector3, kind: String, surface: String, piece_id: String) ->
 	var id := nodes.size()
 	nodes.append({"id": id, "pos": pos, "kind": kind, "surface": surface, "piece_id": piece_id})
 	adj.append([])
+	var cell := Vector2i(int(floor(pos.x / GRID_CELL_M)), int(floor(pos.z / GRID_CELL_M)))
+	if not _grid.has(cell):
+		_grid[cell] = [id]
+	else:
+		(_grid[cell] as Array).append(id)
 	return id
 
 func _add_edge(u: int, v: int, cost: float, kind: String) -> void:
@@ -482,6 +492,26 @@ func _segment_is_walkable(a: Vector3, b: Vector3) -> bool:
 func nearest_node(world_pos: Vector3, max_xz := 6.5, max_y := 2.4) -> int:
 	var best := -1
 	var best_d := 99999.0
+	var r_cells := maxi(1, int(ceil(max_xz / GRID_CELL_M)))
+	if r_cells <= 3 and not _grid.is_empty():
+		var cx := int(floor(world_pos.x / GRID_CELL_M))
+		var cz := int(floor(world_pos.z / GRID_CELL_M))
+		for dx in range(-r_cells, r_cells + 1):
+			for dz in range(-r_cells, r_cells + 1):
+				var cell := Vector2i(cx + dx, cz + dz)
+				if not _grid.has(cell):
+					continue
+				for idx_v in (_grid[cell] as Array):
+					var i: int = int(idx_v)
+					var p: Vector3 = nodes[i]["pos"]
+					var dy := absf(p.y - world_pos.y)
+					if dy > max_y:
+						continue
+					var d := Vector2(p.x - world_pos.x, p.z - world_pos.z).length()
+					if d <= max_xz and (d + dy * 1.5) < best_d:
+						best_d = d + dy * 1.5
+						best = i
+		return best
 	for i in nodes.size():
 		var p: Vector3 = nodes[i]["pos"]
 		var dy := absf(p.y - world_pos.y)
@@ -493,14 +523,14 @@ func nearest_node(world_pos: Vector3, max_xz := 6.5, max_y := 2.4) -> int:
 			best = i
 	return best
 
-## Deterministic A* shortest walkable/multi-modal path returning [{pos, edge_kind, node_id, ...}, ...] or [] if disconnected.
-func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_skycar := true) -> Array[Dictionary]:
-	var start_id := nearest_node(from_pos)
-	var goal_id := nearest_node(to_pos)
+func _find_path_by_ids(start_id: int, goal_id: int, allow_climb: bool, allow_skycar: bool) -> Array[Dictionary]:
 	if start_id < 0 or goal_id < 0:
 		return []
 	if start_id == goal_id:
 		return [{"pos": nodes[goal_id]["pos"], "edge_kind": "walk", "node_id": goal_id}]
+	var cache_key: int = (start_id << 22) | (goal_id << 2) | (2 if allow_climb else 0) | (1 if allow_skycar else 0)
+	if _path_cache.has(cache_key):
+		return _path_cache[cache_key] as Array[Dictionary]
 
 	var goal_p: Vector3 = nodes[goal_id]["pos"]
 	var open_set: Array[int] = [start_id]
@@ -539,6 +569,8 @@ func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_sk
 				walk_id = int(came_from[walk_id])
 			rev.append({"pos": nodes[start_id]["pos"], "edge_kind": "walk", "node_id": start_id})
 			rev.reverse()
+			if _path_cache.size() < 4096:
+				_path_cache[cache_key] = rev
 			return rev
 
 		open_set.remove_at(best_idx)
@@ -578,7 +610,22 @@ func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_sk
 					open_set.append(nb)
 					in_open[nb] = true
 
-	return []
+	var empty_path: Array[Dictionary] = []
+	if _path_cache.size() < 4096:
+		_path_cache[cache_key] = empty_path
+	return empty_path
+
+## Deterministic A* shortest walkable/multi-modal path returning [{pos, edge_kind, node_id, ...}, ...] or [] if disconnected.
+func find_path(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_skycar := true) -> Array[Dictionary]:
+	var start_id := nearest_node(from_pos)
+	var goal_id := nearest_node(to_pos)
+	var res := _find_path_by_ids(start_id, goal_id, allow_climb, allow_skycar)
+	var out: Array[Dictionary] = []
+	if not res.is_empty():
+		out.append_array(res)
+	return out
 
 func is_reachable(from_pos: Vector3, to_pos: Vector3, allow_climb := true, allow_skycar := true) -> bool:
-	return not find_path(from_pos, to_pos, allow_climb, allow_skycar).is_empty()
+	var start_id := nearest_node(from_pos)
+	var goal_id := nearest_node(to_pos)
+	return not _find_path_by_ids(start_id, goal_id, allow_climb, allow_skycar).is_empty()

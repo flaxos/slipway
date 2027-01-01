@@ -368,6 +368,7 @@ var _atmo_boost := 0.52  # 0.34 noon -> 0.68 golden -> 0.96 night
 var _player_beacon_sig := ""
 var _halo_tex: GradientTexture2D
 var _amber_halos: Array[Array] = []  # 6 pulse buckets of Sprite3D halos
+var _last_halo_clock := -999.0
 
 func setup(npr_pipeline, allow_spots := true) -> void:
 	_npr = npr_pipeline
@@ -868,21 +869,25 @@ func tick(clock: float, focus_pos: Vector3) -> void:
 	# 3) Running-rabbit directional pulse wave along every POI lantern runway (O(1) shared materials!)
 	var base_e := lerpf(2.5, 1.55, clampf((0.98 - _atmo_boost) / 0.62, 0.0, 1.0))
 	var wave_pos := fposmod(clock * 2.8, float(PULSE_BUCKETS))
+	var update_halos := absf(clock - _last_halo_clock) >= 0.08
+	if update_halos:
+		_last_halo_clock = clock
 	for bi in _amber_pulse_mats.size():
 		var dist := absf(float(bi) - wave_pos)
 		dist = minf(dist, float(PULSE_BUCKETS) - dist)
 		var pulse := clampf(1.0 - dist * 0.55, 0.0, 1.0)
 		_amber_pulse_mats[bi].emission_energy_multiplier = base_e * (0.72 + 0.85 * pulse)
-		var h_scl := 0.88 + 0.36 * pulse
-		for h_sp in _amber_halos[bi]:
-			if h_sp != null and is_instance_valid(h_sp):
-				(h_sp as Sprite3D).scale = Vector3.ONE * h_scl
+		if update_halos:
+			var h_scl := 0.88 + 0.36 * pulse
+			for h_sp in _amber_halos[bi]:
+				if h_sp != null and is_instance_valid(h_sp):
+					(h_sp as Sprite3D).scale = Vector3.ONE * h_scl
 
-	# 4) Gentle swell bobbing on nearby water runway buoys only (within 1150 m)
+	# 4) Gentle swell bobbing on nearby water runway buoys only (within 520 m)
 	for rw in runways:
 		if str(rw["kind"]) != "water":
 			continue
-		if focus_pos.distance_to(rw["center"] as Vector3) > 1150.0:
+		if focus_pos.distance_to(rw["center"] as Vector3) > 520.0:
 			continue
 		for b in rw["buoys"]:
 			var nd: Node3D = b["node"]

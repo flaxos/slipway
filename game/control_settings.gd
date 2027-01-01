@@ -24,9 +24,16 @@ const ACTION_DEFS := [
 	{"id": "build_mode", "label": "Build Kit Mode", "default": KEY_B, "group": "actions"},
 	{"id": "stake_site", "label": "Stake Staged Site (Build)", "default": KEY_V, "group": "actions"},
 	{"id": "deconstruct", "label": "Deconstruct / Refund", "default": KEY_X, "group": "actions"},
-	{"id": "rigging_view", "label": "Aerial Rigging View", "default": KEY_I, "group": "actions"},
+	{"id": "rig_cable", "label": "Rig Cableway / Line", "default": KEY_R, "group": "actions"},
+	{"id": "ride_zip", "label": "Ride Zip-Line / Hoist", "default": KEY_Z, "group": "actions"},
 	{"id": "carrier_helm", "label": "310m Carrier Helm", "default": KEY_H, "group": "actions"},
-	{"id": "chart_table", "label": "Archipelago Chart", "default": KEY_M, "group": "actions"},
+	{"id": "chart_table", "label": "Archipelago Chart", "default": KEY_M, "group": "company"},
+	{"id": "cargo_ledger", "label": "Cargo & Custody Ledger", "default": KEY_L, "group": "company"},
+	{"id": "visitor_board", "label": "Visitor & Crew Board", "default": KEY_T, "group": "company"},
+	{"id": "timetable", "label": "Timetable & Civic", "default": KEY_J, "group": "company"},
+	{"id": "fleet_hangar", "label": "Fleet Hangar", "default": KEY_G, "group": "company"},
+	{"id": "sky_harbour", "label": "Sky Harbour Mast", "default": KEY_K, "group": "company"},
+	{"id": "cycle_compass", "label": "Cycle Compass Beacon", "default": KEY_N, "group": "flight"},
 ]
 
 # Axis flipping, flight yoke swaps & analog feel settings
@@ -145,17 +152,19 @@ func footer_summary(on_foot := false, on_skiff := false, in_build := false) -> S
 			key_label(key_for("build_mode")),
 		]
 	if on_skiff:
-		return "%s/%s Motor · %s/%s Steer · %s Surge · %s Board / Ashore · %s Interact · L Cargo · N Port · %s Map" % [
+		return "%s/%s Motor · %s/%s Steer · %s Surge · %s Board / Ashore · %s Interact · %s Cargo · %s Port · %s Map" % [
 			key_label(key_for("throttle_up")), key_label(key_for("throttle_down")),
 			key_label(key_for("turn_left")), key_label(key_for("turn_right")),
 			key_label(key_for("harpoon")), key_label(key_for("walk_deck")),
-			key_label(key_for("interact")), key_label(key_for("chart_table")),
+			key_label(key_for("interact")), key_label(key_for("cargo_ledger")),
+			key_label(key_for("cycle_compass")), key_label(key_for("chart_table")),
 		]
 	if on_foot:
-		return "%s/%s Walk · %s/%s Turn · %s Sprint · %s Interact · L Cargo · %s Build Kit · %s Board · %s Map" % [
+		return "%s/%s Walk · %s/%s Turn · %s Sprint · %s Interact · %s Cargo · %s Build Kit · %s Board · %s Map" % [
 			key_label(key_for("throttle_up")), key_label(key_for("throttle_down")),
 			key_label(key_for("turn_left")), key_label(key_for("turn_right")),
 			key_label(key_for("harpoon")), key_label(key_for("interact")),
+			key_label(key_for("cargo_ledger")),
 			key_label(key_for("build_mode")), key_label(key_for("walk_deck")),
 			key_label(key_for("chart_table")),
 		]

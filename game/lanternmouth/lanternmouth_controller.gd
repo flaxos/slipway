@@ -212,6 +212,28 @@ var _charter_timber_root: Node3D = null
 var _moored_craft: Array[Dictionary] = []  ## [{node, base_pos, base_yaw, phase}]
 var _away_from_lm := false
 
+func reset_session_state() -> void:
+	_visual_lm_id = 0
+	_away_from_lm = false
+	_salvage_visuals.clear()
+	_pennant_mats.clear()
+	_anchor_nodes.clear()
+	_anchor_mats.clear()
+	_moored_craft.clear()
+	_quarry_derrick = null
+	_quarry_rotor = null
+	_shipyard_slip = null
+	_shipyard_rotor = null
+	_south_dep_root = null
+	_buoy_light_mat = null
+	_harbour_desk_root = null
+	_harbour_desk_label = null
+	_stage1_root = null
+	_stage2_root = null
+	_stage3_root = null
+	_charter_quarry_root = null
+	_charter_timber_root = null
+
 # ------------------------------------------------------------------------------------------------
 # Canonical Additive Save Schema & Strict Validator (used by BaySave)
 # ------------------------------------------------------------------------------------------------
@@ -624,6 +646,35 @@ static func harbour_stage(save) -> int:
 		return 1
 	return 0
 
+static func next_stage_requirement_text(save) -> String:
+	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+		return "Claim Lanternmouth Bay (3 Planks, 2 Fittings, 2 Brass) to unlock Stage 1–3 harbour growth."
+	var st := ensure_state(save)
+	var zdict: Dictionary = st["zones"] as Dictionary
+	var comm_n := 0
+	var total_exp := 0
+	for zid in ZONE_IDS:
+		var zr: Dictionary = zdict.get(zid, {}) as Dictionary
+		if bool(zr.get("commissioned", false)):
+			comm_n += 1
+		total_exp += int(zr.get("exports", 0))
+	var f_rec: Dictionary = {}
+	if save.frontier_state is Dictionary:
+		var sets: Dictionary = (save.frontier_state as Dictionary).get("settlements", {}) as Dictionary
+		if sets.has(LanternmouthTerrain.CHUNK_ID):
+			f_rec = sets[LanternmouthTerrain.CHUNK_ID] as Dictionary
+	var ft := int(f_rec.get("freight_tons", 0))
+	var cm := int(f_rec.get("commutes", 0))
+	var sh := int(f_rec.get("served_shifts", 0))
+	var stg := harbour_stage(save)
+	if stg == 0:
+		return "Next -> Stage 1 Landing: Commission %d/1 zone & haul 1t freight or 1 export (%d/1) or serve 1 shift (%d/1)" % [comm_n, maxi(ft, total_exp), sh]
+	if stg == 1:
+		return "Next -> Stage 2 Working Quay: Zones %d/2 · Freight %d/6t (or Exports %d/4) · Served Shifts %d/1" % [comm_n, ft, total_exp, sh]
+	if stg == 2:
+		return "Next -> Stage 3 Thriving Harbour: Zones %d/3 · Freight %d/14t (or Exports %d/10) · Shifts %d/2 · Charter/Commutes (%d/3)" % [comm_n, ft, total_exp, sh, cm]
+	return "Stage 3/3 Thriving Industrial Harbour achieved ✓"
+
 static func reconcile_harbour_stage(save) -> bool:
 	if save == null or not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
 		return false
@@ -654,7 +705,7 @@ static func choose_harbour_charter(save, path_id: String, clock := 150.0) -> Dic
 	st["harbour_charter_path"] = path_id
 	st["charter_chosen_visit"] = int(st.get("visits_completed", 0))
 	var title := "Ochre Ironworks & Quarry Charter" if path_id == "quarry_foundry" else "Cedarstrand Maritime & Fishery Guild Charter"
-	var perk := "+30% Ore/Ingot exports, +1 quarry lot/shift, -25% Coal Coke imports & Western Smelter Annex" if path_id == "quarry_foundry" else "+30% Plank/Fish exports, +2 Cedarstrand/Fishery charges, -25% Silk imports, +1s Skycar fare & Eastern Boatwright Quay"
+	var perk := "+30% Ore/Ingot exports, +1 quarry lot/shift, -25% Coal Coke imports & Western Smelter Annex" if path_id == "quarry_foundry" else "+30% Plank/Fish exports, +2 Cedarstrand/Fishery charges, -25% Silk imports, +3 scrip Skycar fare & Eastern Boatwright Quay"
 	return {
 		"ok": true,
 		"path_id": path_id,
@@ -783,7 +834,7 @@ static func _maybe_settle_charter_job(save, clock: float) -> String:
 		return ""
 	jobs.append("charter_first_shipment")
 	_award_survey_payout(save, "lb_job_charter_first_shipment", "Lanternmouth Harbour Charter Commission", {"charter_shipment": 1}, CHARTER_FIRST_SHIPMENT_PAY, clock)
-	return " · Charter Commission bonus +%ds!" % CHARTER_FIRST_SHIPMENT_PAY
+	return " · Charter Commission bonus +%d scrip!" % CHARTER_FIRST_SHIPMENT_PAY
 
 static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dictionary:
 	if save == null or not TRADE_ORDERS.has(order_id):
@@ -829,7 +880,7 @@ static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dicti
 			"kind": "export",
 			"order_id": order_id,
 			"gross": price,
-			"msg": "%s settled with %s (+%ds · %d left this shift)%s" % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id), bonus_txt],
+			"msg": "%s settled with %s (+%d scrip · %d left this shift)%s" % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id), bonus_txt],
 		}
 
 	# Import order: spends real scrip to deliver shortages physically into Lanternmouth's local Staging Rack (or fuel_drums)!
@@ -851,7 +902,7 @@ static func execute_trade_order(save, order_id: String, clock := 150.0) -> Dicti
 		"kind": "import",
 		"order_id": order_id,
 		"cost": price,
-		"msg": "%s delivered by %s (-%ds · %d left this shift)." % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id)],
+		"msg": "%s delivered by %s (-%d scrip · %d left this shift)." % [str(sp["label"]), str(sp["buyer"]), price, trade_order_remaining(save, order_id)],
 	}
 
 ## Called by BaySkyHarbour when a CSS Sovereign Dawn Bulk Charter settles from frontier:chunk_-6_1!
@@ -1106,8 +1157,9 @@ func nearest_interactable(pos: Vector3, mode: String, save) -> Dictionary:
 		var wf_reach := 10.5 if mode == "foot" else 30.0
 		var dwf := pos.distance_to(wfp)
 		if dwf <= wf_reach and dwf < best_d:
-			var has_mat := int(save.resources.get("scrap", 0)) >= BEACON_COST_SCRAP and int(save.fuel_drums) >= BEACON_COST_FUEL
-			var verb := "Relight Watchfire Head Beacon (1 Scrap, 1 Fuel Drum · +%ds)" % RELIGHT_WATCHFIRE_PAY if has_mat else "Watchfire Beacon (Need 1 Scrap & 1 Fuel Drum · check Narrows Buoy / Galewatch)"
+			var wf_bill := {"scrap": BEACON_COST_SCRAP, "fuel_drums": BEACON_COST_FUEL}
+			var has_mat := BayEngineering.can_afford_expedition(save, wfp, wf_bill, 165.0)
+			var verb := "Relight Watchfire Head Beacon (1 Scrap, 1 Fuel Drum · +%d scrip)" % RELIGHT_WATCHFIRE_PAY if has_mat else "Watchfire Beacon (Need 1 Scrap & 1 Fuel Drum · check Narrows Buoy / Galewatch)"
 			best_d = dwf
 			best = {"kind": "watchfire_beacon", "id": "relight_watchfire", "pos": wfp, "distance": dwf, "verb": verb, "can_do": has_mat}
 
@@ -1216,10 +1268,10 @@ func interact_f(pos: Vector3, mode: String, save, clock: float, lm_node: Node3D 
 	if kind == "watchfire_beacon":
 		if bool(st["beacon_lit"]):
 			return {"ok": false, "reason": "Watchfire Head Beacon is already burning bright."}
-		if int(save.resources.get("scrap", 0)) < BEACON_COST_SCRAP or int(save.fuel_drums) < BEACON_COST_FUEL:
-			return {"ok": false, "reason": "Need 1 Scrap and 1 Fuel Drum to relight Watchfire Head Beacon (salvage Narrows Buoy & Galewatch Wreck!)."}
-		save.resources["scrap"] = int(save.resources.get("scrap", 0)) - BEACON_COST_SCRAP
-		save.fuel_drums = maxi(0, int(save.fuel_drums) - BEACON_COST_FUEL)
+		var wf_bill := {"scrap": BEACON_COST_SCRAP, "fuel_drums": BEACON_COST_FUEL}
+		if not BayEngineering.can_afford_expedition(save, watchfire_world_pos(), wf_bill, 165.0):
+			return {"ok": false, "reason": "Need 1 Scrap and 1 Fuel Drum (aboard nearby craft/skiff or stores) to relight Watchfire Head Beacon."}
+		BayEngineering.debit_expedition_cost(save, watchfire_world_pos(), wf_bill, 165.0)
 		st["beacon_lit"] = true
 		var jobs: Array = st["early_jobs_done"]
 		if not ("relight_watchfire" in jobs):
@@ -1401,6 +1453,9 @@ func sync_visuals(save, lm_node: Node3D, clock: float, dt := 0.0, npr = null) ->
 			if blockaded:
 				_harbour_desk_label.text = "LANTERN BASIN DESK · BLOCKADED\nMEND HARBOUR WITH TIER-1 KIT"
 				_harbour_desk_label.modulate = Color("#ff8866")
+			elif not ("inner_bay" in surv):
+				_harbour_desk_label.text = "LANTERN BASIN HARBOUR DESK\nSURVEY INNER BAY ANCHOR [F] TO OPEN"
+				_harbour_desk_label.modulate = Color("#ffd180")
 			else:
 				_harbour_desk_label.text = "LANTERN BASIN HARBOUR · STAGE %d\n%s · [F] TRADE" % [hstg, c_str]
 				_harbour_desk_label.modulate = Color("#ffe394")

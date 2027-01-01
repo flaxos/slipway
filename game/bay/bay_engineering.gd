@@ -24,6 +24,18 @@ const VEHICLE_CARGO_CAP := 8
 
 ## FM-1: Dynamically registered claimed Frontier Island engineering sites ("frontier:chunk_<cx>_<cz>" -> spec)
 static var _dynamic_sites: Dictionary = {}
+static var _synced_save_iid: int = 0
+static var _synced_claims_sig: String = ""
+static var live_vehicles_active: bool = false
+
+static func set_live_vehicles_active(active: bool) -> void:
+	live_vehicles_active = active
+
+static func clear_dynamic_sites() -> void:
+	_dynamic_sites.clear()
+	_synced_save_iid = 0
+	_synced_claims_sig = ""
+	live_vehicles_active = false
 
 const REMOTE_SITES := [
 	{
@@ -202,15 +214,34 @@ static func build_frontier_site_spec(chunk_id: String) -> Dictionary:
 		"biome_color": spec.get("crown_color", Color("#7c8762")),
 	}
 
+static func _frontier_claims_sig(claims: Array) -> String:
+	if claims.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	parts.resize(claims.size())
+	for i in claims.size():
+		parts[i] = str(claims[i])
+	return "|".join(parts)
+
 static func sync_frontier_sites(save) -> void:
-	_dynamic_sites.clear()
 	if save == null or not (save.frontier_claims is Array):
+		_dynamic_sites.clear()
+		_synced_save_iid = 0
+		_synced_claims_sig = ""
 		return
-	for raw_cid in save.frontier_claims:
+	var claims: Array = save.frontier_claims as Array
+	var iid: int = save.get_instance_id()
+	var sig := _frontier_claims_sig(claims)
+	if iid == _synced_save_iid and sig == _synced_claims_sig and _dynamic_sites.size() == claims.size():
+		return
+	_dynamic_sites.clear()
+	for raw_cid in claims:
 		var cid := str(raw_cid)
 		var fspec := build_frontier_site_spec(cid)
 		if not fspec.is_empty():
 			_dynamic_sites[str(fspec["id"])] = fspec
+	_synced_save_iid = iid
+	_synced_claims_sig = sig
 
 static func all_sites() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -522,6 +553,39 @@ static func unload_vehicle_to_rack(save, site_id: String, vehicle: String) -> Di
 		"msg": "Staged %s into %s Rack (%d/%d)." % [", ".join(parts), str(s["short"]), rack_total_count(save, site_id), cap],
 	}
 
+## MP-4: Unloads 1 unit of `res_id` from a docked vessel ("craft" or "skiff") into a remote/Frontier Staging Rack (100% conserved!).
+static func unload_one_from_vehicle_to_rack(save, site_id: String, vehicle: String, res_id: String) -> Dictionary:
+	var s := site_by_id(site_id)
+	if save == null or s.is_empty():
+		return {"ok": false, "reason": "Unknown remote site."}
+	if is_frontier_site_id(site_id) and not is_valid_site_id_for_claims(site_id, save.frontier_claims):
+		return {"ok": false, "reason": "Claim this Frontier outpost before staging onto its rack."}
+	if vehicle not in ["skiff", "craft"]:
+		return {"ok": false, "reason": "Select seaplane or Harbour Skiff hold."}
+	if not is_vehicle_at_site(save, vehicle, site_id):
+		return {"ok": false, "reason": "%s is not docked at %s." % [vehicle.capitalize(), str(s["short"])]}
+	if not (res_id in save.RESOURCES):
+		return {"ok": false, "reason": "Only buildable materials stage onto %s Rack." % str(s["short"])}
+	var rk := ensure_rack(save, site_id)
+	var cap := int(rk.get("cap", RACK_CAP))
+	var cur := rack_total_count(save, site_id)
+	if cur + 1 > cap:
+		return {"ok": false, "reason": "%s Staging Rack is full (%d/%d)." % [str(s["short"]), cur, cap]}
+	var have_v := int(save.vehicle_items(vehicle).get(res_id, 0))
+	if have_v <= 0:
+		return {"ok": false, "reason": "No %s aboard %s." % [res_id.replace("_", " ").capitalize(), vehicle.capitalize()]}
+	var took := _take_from_vehicle_hold(save, vehicle, res_id, 1)
+	if took <= 0:
+		return {"ok": false, "reason": "Could not unload %s." % res_id}
+	var r_items: Dictionary = rk["items"]
+	r_items[res_id] = int(r_items.get(res_id, 0)) + took
+	return {
+		"ok": true,
+		"msg": "Unloaded +1 %s from %s -> %s Staging Rack (%d/%d)." % [
+			res_id.replace("_", " ").capitalize(), vehicle.capitalize(), str(s["short"]), rack_total_count(save, site_id), cap,
+		],
+	}
+
 ## Deposits a single carried crate on foot into a remote site's Staging Rack (100% conserved!).
 static func deposit_crate_to_rack(save, site_id: String, res_id: String, amount := 1) -> Dictionary:
 	var s := site_by_id(site_id)
@@ -555,6 +619,128 @@ static func _vehicle_world_pos(save, vehicle: String) -> Vector3:
 		var sd: Dictionary = save.skiff as Dictionary
 		return Vector3(float(sd.get("x", 0.0)), 0.5, float(sd.get("z", 0.0)))
 	return Vector3.ZERO
+
+static func has_vehicle_coords(save, vehicle: String) -> bool:
+	if save == null:
+		return false
+	if vehicle == "craft":
+		return (save.craft is Dictionary) and (save.craft as Dictionary).has("pos")
+	if vehicle == "skiff":
+		return (save.skiff is Dictionary) and (save.skiff as Dictionary).has("x")
+	return false
+
+static func is_vehicle_near_pos(save, vehicle: String, world_pos: Vector3, max_dist := 165.0) -> bool:
+	var vp := _vehicle_world_pos(save, vehicle)
+	if vp == Vector3.ZERO and not has_vehicle_coords(save, vehicle):
+		return false
+	if LanternmouthTerrain.is_in_bounds(world_pos, 110.0):
+		return LanternmouthTerrain.is_in_bounds(vp, maxf(165.0, max_dist))
+	return Vector2(vp.x - world_pos.x, vp.z - world_pos.z).length() <= max_dist
+
+## MP-3 Unified Expedition Custody: checks combined available stock across Nearby Craft Hold -> Nearby Skiff Hold -> Local Staging Rack -> Home Warehouse.
+static func can_afford_expedition(save, world_pos: Vector3, bill: Dictionary, reach_m := 165.0) -> bool:
+	if save == null:
+		return false
+	sync_frontier_sites(save)
+	var rsite := site_at_pos(world_pos)
+	var r_items := rack_items(save, rsite) if not rsite.is_empty() else {}
+	var near_craft := is_vehicle_near_pos(save, "craft", world_pos, reach_m)
+	var near_skiff := is_vehicle_near_pos(save, "skiff", world_pos, reach_m)
+	var c_items: Dictionary = save.vehicle_items("craft") if near_craft else {}
+	var s_items: Dictionary = save.vehicle_items("skiff") if near_skiff else {}
+	for k in bill:
+		var need := int(bill[k])
+		if need <= 0:
+			continue
+		var ks := str(k)
+		var have := int(c_items.get(ks, 0)) + int(s_items.get(ks, 0))
+		if ks == "fuel_drums":
+			have += int(save.fuel_drums)
+		elif ks == "fish_baskets":
+			have += int(save.fish_baskets)
+		else:
+			if not rsite.is_empty():
+				have += int(r_items.get(ks, 0))
+			have += int(save.resources.get(ks, 0))
+		if have < need:
+			return false
+	return true
+
+static func _take_from_vehicle_hold(save, vehicle: String, key: String, max_take: int) -> int:
+	if save == null or max_take <= 0 or not save.vehicle_cargo.has(vehicle):
+		return 0
+	var ent: Dictionary = (save.vehicle_cargo[vehicle] as Dictionary).duplicate(true)
+	var items_d: Dictionary = (ent.get("items", {}) as Dictionary).duplicate()
+	var have := int(items_d.get(key, 0))
+	if have <= 0:
+		return 0
+	var take := mini(have, max_take)
+	var left := have - take
+	if left <= 0:
+		items_d.erase(key)
+	else:
+		items_d[key] = left
+	if items_d.is_empty():
+		save.vehicle_cargo.erase(vehicle)
+	else:
+		ent["items"] = items_d
+		if ent.get("inbound_items") is Dictionary:
+			var ii: Dictionary = (ent["inbound_items"] as Dictionary).duplicate()
+			if ii.has(key):
+				var ki := mini(int(ii[key]), left)
+				if ki <= 0:
+					ii.erase(key)
+				else:
+					ii[key] = ki
+			ent["inbound_items"] = ii
+			if ii.is_empty():
+				ent["inbound_hub"] = ""
+		save.vehicle_cargo[vehicle] = ent
+	save.sync_regional_mirror()
+	return take
+
+## Atomically debits `bill` across Nearby Craft Hold -> Nearby Skiff Hold -> Local Staging Rack -> Home Warehouse.
+static func debit_expedition_cost(save, world_pos: Vector3, bill: Dictionary, reach_m := 165.0) -> Dictionary:
+	if not can_afford_expedition(save, world_pos, bill, reach_m):
+		return {"ok": false}
+	var rsite := site_at_pos(world_pos)
+	var near_craft := is_vehicle_near_pos(save, "craft", world_pos, reach_m)
+	var near_skiff := is_vehicle_near_pos(save, "skiff", world_pos, reach_m)
+	var sources: Array[String] = []
+	for k in bill:
+		var rem := int(bill[k])
+		if rem <= 0:
+			continue
+		var ks := str(k)
+		if near_craft and rem > 0:
+			var tc := _take_from_vehicle_hold(save, "craft", ks, rem)
+			if tc > 0:
+				rem -= tc
+				if not ("Aircraft Hold" in sources):
+					sources.append("Aircraft Hold")
+		if near_skiff and rem > 0:
+			var ts := _take_from_vehicle_hold(save, "skiff", ks, rem)
+			if ts > 0:
+				rem -= ts
+				if not ("Skiff Hold" in sources):
+					sources.append("Skiff Hold")
+		if rem > 0 and not rsite.is_empty() and not (ks in ["fuel_drums", "fish_baskets"]):
+			var r_have := int(rack_items(save, rsite).get(ks, 0))
+			var tr := mini(rem, r_have)
+			if tr > 0 and debit_rack(save, rsite, {ks: tr}):
+				rem -= tr
+				if not ("Local Rack" in sources):
+					sources.append("Local Rack")
+		if rem > 0:
+			if ks == "fuel_drums":
+				save.fuel_drums = maxi(0, int(save.fuel_drums) - rem)
+			elif ks == "fish_baskets":
+				save.fish_baskets = maxi(0, int(save.fish_baskets) - rem)
+			else:
+				save.resources[ks] = maxi(0, int(save.resources.get(ks, 0)) - rem)
+			if not ("Home Warehouse" in sources):
+				sources.append("Home Warehouse")
+	return {"ok": true, "sources": sources}
 
 static func is_vehicle_at_site(save, vehicle: String, site_id: String) -> bool:
 	var vp := _vehicle_world_pos(save, vehicle)

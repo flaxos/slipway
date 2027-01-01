@@ -28,6 +28,8 @@ const FRONTIER_BUILD_RADIUS_M := 95.0
 signal bay_changed()
 
 var placed: Array[Dictionary] = []   # {"id", "kit_id", "pos": Vector3, "yaw": float, "hp": int, "support_hops": int, "node": Node3D}
+var _piece_by_id: Dictionary = {}
+var topology_revision := 0
 var _next_seq := 1
 var _prefab_cache: Dictionary = {}
 var _bay_outposts = null
@@ -48,6 +50,8 @@ func clear_all() -> void:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 	placed.clear()
+	_piece_by_id.clear()
+	topology_revision += 1
 	_next_seq = 1
 
 func restore_from_save(save_pieces: Array, bay_save = null) -> void:
@@ -237,6 +241,8 @@ func _spawn_entry(pid: String, kit_id: String, wpos: Vector3, wyaw: float, hp: i
 		"node": vis,
 	}
 	placed.append(rec)
+	_piece_by_id[pid] = rec
+	topology_revision += 1
 	return rec
 
 ## Collects all open world sockets from First Light Bay base docks AND every placed KitPiece.
@@ -937,7 +943,7 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 		return {"ok": false, "reason": "No piece selected", "support": ""}
 	if not town_author:
 		if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
-			return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
+			return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
 		if bay_save != null:
 			BayEngineering.sync_frontier_sites(bay_save)
 		var rsite := BayEngineering.site_at_pos(pos)
@@ -975,7 +981,7 @@ func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save
 	if piece == null:
 		return {"ok": false, "reason": "No piece selected", "support": ""}
 	if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
-		return {"ok": false, "reason": "Buy Blueprint from Visiting Seaplane [T]", "support": ""}
+		return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
 	if not is_in_buildable_zone(pos, bay_save):
 		return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
 	var allow_sb := allow_staged_ground_base and ground_support_y(pos, bay_save) > -100.0
@@ -1007,10 +1013,21 @@ func stake_site(kit_id: String, pos: Vector3, yaw: float, bay_save = null, allow
 	bay_changed.emit()
 	return rec
 
-func find_piece(pid: String) -> Dictionary:
+func _rebuild_piece_index() -> void:
+	_piece_by_id.clear()
 	for p in placed:
-		if str(p["id"]) == pid:
-			return p
+		_piece_by_id[str(p["id"])] = p
+
+func find_piece(pid: String) -> Dictionary:
+	if _piece_by_id.size() != placed.size():
+		_rebuild_piece_index()
+	if _piece_by_id.has(pid):
+		var rec: Dictionary = _piece_by_id[pid] as Dictionary
+		if str(rec.get("id", "")) == pid:
+			return rec
+		_rebuild_piece_index()
+		if _piece_by_id.has(pid):
+			return _piece_by_id[pid] as Dictionary
 	return {}
 
 func staged_sites() -> Array[Dictionary]:
@@ -1111,6 +1128,7 @@ func assemble_site(pid: String, bay_save = null, amount := 1.0) -> Dictionary:
 		vis.rotation.y = -float(rec["yaw"])
 		add_child(vis)
 		rec["node"] = vis
+		topology_revision += 1
 		recompute_support(bay_save)
 		sync_to_save(bay_save)
 		bay_changed.emit()
@@ -1190,6 +1208,8 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 		placed.remove_at(i)
+		_piece_by_id.erase(pid)
+		topology_revision += 1
 		recompute_support(bay_save)
 		sync_to_save(bay_save)
 		bay_changed.emit()
@@ -1277,6 +1297,7 @@ func repair_all(bay_save = null) -> int:
 	if bay_save != null:
 		sync_to_save(bay_save)
 	if repaired > 0:
+		topology_revision += 1
 		bay_changed.emit()
 	return repaired
 

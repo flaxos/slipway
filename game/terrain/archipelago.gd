@@ -1,5 +1,6 @@
 extends Node3D
 ## Local coordinates in metres. Coastline changes are scenic and have no mission authority.
+const _SELF_SCRIPT := preload("res://game/terrain/archipelago.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const Stone = preload("res://game/terrain/basalt.tres")
 const Palette = preload("res://game/palette.gd")
@@ -117,7 +118,7 @@ static func shared_crag_meshes() -> Array[ArrayMesh]:
 	return _shared_crags
 
 func _ready() -> void:
-	if not build_default:
+	if not build_default or get_script() != _SELF_SCRIPT:
 		return
 	# Grounded volcanic earth-and-basalt mesas with broad coastal skirts, stepped terraces,
 	# recessed cave nooks, and flat green Crown plateaus — keeping every working water slip,
@@ -381,3 +382,8 @@ func _mesa_point(angle: float, row: int, wall_layers: int, total_layers: int,
 ## Sculpted organic crag/boulder mesh for natural sea-cave vaults, sea-arches, and rocky buttresses.
 func rock_crag_mesh(seed_val: float, segs := 14, rings := 9) -> ArrayMesh:
 	return build_crag_mesh(seed_val, segs, rings)
+
+static func clear_static_caches() -> void:
+	_shared_rock_mat = null
+	_shared_masonry_mat = null
+	_shared_crags.clear()

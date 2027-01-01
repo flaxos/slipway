@@ -198,8 +198,8 @@ func _ready() -> void:
 	anchor_bottom = 0.0
 	offset_left = -396
 	offset_right = -20
-	offset_top = 16
-	offset_bottom = 132
+	offset_top = 50
+	offset_bottom = 166
 	custom_minimum_size = Vector2(376, 0)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 

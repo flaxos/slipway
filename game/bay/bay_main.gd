@@ -67,6 +67,7 @@ const HangarPanel = preload("res://game/bay/hangar_panel.gd")
 const SkyHarbourPanel = preload("res://game/bay/sky_harbour_panel.gd")
 const TimetablePanel = preload("res://game/bay/timetable_panel.gd")
 const BayMapPanel = preload("res://game/bay/bay_map_panel.gd")
+const PauseMenuPanel = preload("res://game/bay/pause_menu_panel.gd")
 const TerrainStampManager = preload("res://game/terrain/terrain_stamp_manager.gd")
 const AuthorStudioPanel = preload("res://game/bay/author_studio_panel.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
@@ -95,6 +96,11 @@ var save_path := BaySave.DEFAULT_PATH
 var no_save := false
 var save_blocked := false
 var load_status := "missing"
+var active_slot := 1
+var use_profile_slots := false
+var _slot_locked_by_caller := false
+var last_saved_msec := -1
+var last_save_error := ""
 var sim = Flight.new()
 var shore: ShoreContact
 var sky_clock = SkyClock.new()
@@ -137,6 +143,7 @@ var _prev_combat_prizes := 0
 var slipway_ambience = Slipway.new()
 var hub_views := {}
 var _hub_people: Array[Dictionary] = []
+var _dist_view_accum := 99.0
 
 # Player
 var pilot_walk: PilotWalk
@@ -172,6 +179,10 @@ var _skycar_summary := {}
 var archipelago_growth: BayArchipelagoGrowth
 var _growth_summary := {}
 var map_panel: BayMapPanel
+var pause_panel: PauseMenuPanel
+var modal_scrim: ColorRect
+var _dev_studio_cli_enabled := false
+var pause_open := false
 var visitor_open := false
 var hub_open := false
 var cargo_load_open := false
@@ -261,6 +272,9 @@ var _build_ghost_stake_support := ""
 var _build_ghost_reason := ""
 var _build_ghost_support := ""
 var _socket_markers: Node3D
+var _frontier_vis_dirty := true
+var _frontier_vis_timer := 0.0
+var _modal_sync_timer := 0.20
 var _snap_highlight: Node3D
 var _ghost_arrow: Node3D
 var propellers: Array[Node3D] = []
@@ -286,7 +300,7 @@ func _ready() -> void:
 	shore = ShoreContact.new(get_world_3d())
 	var args := OS.get_cmdline_user_args()
 	no_save = no_save or "--no-save" in args
-	force_low_cli = "--low" in args
+	force_low_cli = force_low_cli or "--low" in args
 	if not no_save:
 		control_settings.load_file(settings_path)
 	if force_low_cli:
@@ -399,7 +413,7 @@ func person(parent: Node3D, coat: Color) -> Node3D:
 						anim.loop_mode = Animation.LOOP_LINEAR
 					ap.play(clip)
 					ap.advance(float(_hub_people.size()) * 0.55)
-				_hub_people.append({"anim": ap})
+				_hub_people.append({"anim": ap, "root": person_root})
 			return person_root
 	for x in [-0.13, 0.13]:
 		box(person_root, Vector3(0.15, 0.48, 0.21), Vector3(x, 0.28, 0), Palette.INK)
@@ -490,6 +504,7 @@ func _make_world() -> void:
 	add_child(visitors)
 	visitors.setup(npr)
 	bay_builder.bay_changed.connect(func() -> void:
+		_frontier_vis_dirty = true
 		if visitors != null:
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
 		if nav_beacons != null:
@@ -610,7 +625,6 @@ func _make_world() -> void:
 	horizon_impostors.name = "HorizonImpostors"
 	add_child(horizon_impostors)
 	horizon_impostors.setup(cloud_mat)
-	horizon_impostors.apply_hlod_pass(hub_views)
 	living_world = LivingWorld.new()
 	living_world.name = "LivingWorld"
 	add_child(living_world)
@@ -628,6 +642,17 @@ func _make_world() -> void:
 	nav_beacons.name = "NavBeacons"
 	add_child(nav_beacons)
 	nav_beacons.setup(npr, true)
+	var hlod_targets := hub_views.duplicate()
+	hlod_targets["GrandArchipelago"] = grand_regions
+	hlod_targets["LivingWorld"] = living_world
+	hlod_targets["NavBeacons"] = nav_beacons
+	hlod_targets["FirstLightBay"] = bay
+	hlod_targets["AtollReef"] = atoll_reef
+	hlod_targets["BrassWreckField"] = wreck_field
+	hlod_targets["BayOutposts"] = outposts
+	hlod_targets["BayEngineering"] = engineering
+	hlod_targets["NeighbourHubs"] = hubs
+	horizon_impostors.apply_hlod_pass(hlod_targets)
 
 func _make_clouds() -> void:
 	cloud_mat = ShaderMaterial.new()
@@ -646,23 +671,32 @@ func _make_clouds() -> void:
 	]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2026
-	for spec in banks:
-		var group := Node3D.new()
-		group.position = spec[0]
-		add_child(group)
+	var cloud_root := Node3D.new()
+	cloud_root.name = "CloudAnvilBanks"
+	add_child(cloud_root)
+	for bi in banks.size():
+		var spec: Array = banks[bi]
+		var gpos: Vector3 = spec[0]
 		var s: float = spec[1]
-		# 9-lobe towering cumulonimbus anvil stacks (wide flat bases + crowned cumulus turrets)
+		var bank_mm := MultiMesh.new()
+		bank_mm.transform_format = MultiMesh.TRANSFORM_3D
+		bank_mm.mesh = shape
+		bank_mm.instance_count = 9
+		# 9-lobe towering cumulonimbus anvil stack batched per bank so off-screen banks frustum-cull cleanly!
 		for i in 9:
 			var t := (float(i) - 4.0) / 4.0
-			var puff := MeshInstance3D.new()
-			puff.mesh = shape
-			puff.material_override = cloud_mat
-			puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var dome := 1.0 - t * t * 0.72
 			var crown := 1.0 if absf(t) < 0.36 else 0.0
-			puff.position = Vector3(t * 108.0 * s, dome * 24.0 * s + crown * 22.0 * s + rng.randf_range(-4.0, 6.0), rng.randf_range(-18.0, 18.0) * s)
-			puff.scale = Vector3((30.0 + dome * 26.0) * s, (12.0 + dome * 22.0 + crown * 14.0) * s, (24.0 + dome * 16.0) * s)
-			group.add_child(puff)
+			var p_pos := Vector3(t * 108.0 * s, dome * 24.0 * s + crown * 22.0 * s + rng.randf_range(-4.0, 6.0), rng.randf_range(-18.0, 18.0) * s)
+			var p_scl := Vector3((30.0 + dome * 26.0) * s, (12.0 + dome * 22.0 + crown * 14.0) * s, (24.0 + dome * 16.0) * s)
+			bank_mm.set_instance_transform(i, Transform3D(Basis.from_scale(p_scl), p_pos))
+		var bank_mmi := MultiMeshInstance3D.new()
+		bank_mmi.name = "CloudBankMM_%d" % bi
+		bank_mmi.position = gpos
+		bank_mmi.multimesh = bank_mm
+		bank_mmi.material_override = cloud_mat
+		bank_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cloud_root.add_child(bank_mmi)
 
 func _make_barnacle_jacks() -> void:
 	# Barnacle Jack's yard: the nearest living harbour, now a neighbour hub (P7) rather than a job board.
@@ -767,8 +801,10 @@ func _swap_craft_visual(craft_id: String) -> void:
 			c.queue_free()
 	propellers.clear()
 	var loaded := BayFleet.load_craft_model(craft_id, propellers)
-	if loaded.get_child_count() > 0:
+	if loaded != null and loaded.get_child_count() > 0:
 		plane.add_child(loaded)
+	elif loaded != null:
+		loaded.free()
 	if propellers.is_empty():
 		box(plane, Vector3(13.4, 0.22, 2.0), Vector3(0, 0.95, -0.12), Palette.SAIL)
 		var hull := box(plane, Vector3(2.2, 1.6, 6.6), Vector3.ZERO, Palette.SAIL)
@@ -791,9 +827,29 @@ func _make_fx() -> void:
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "HUD"
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
 	cockpit_hud = CockpitHud.new()
 	layer.add_child(cockpit_hud)
+	modal_scrim = ColorRect.new()
+	modal_scrim.name = "ModalBackdropScrim"
+	modal_scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal_scrim.color = Color(0.04, 0.06, 0.09, 0.64)
+	modal_scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	modal_scrim.visible = false
+	modal_scrim.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			var mpos: Vector2 = (ev as InputEventMouseButton).global_position
+			if cockpit_hud != null and cockpit_hud.company_ribbon != null and cockpit_hud.company_ribbon.is_visible_in_tree():
+				for cid_r in cockpit_hud._ribbon_buttons:
+					var rb: Button = cockpit_hud._ribbon_buttons[cid_r]
+					if rb != null and rb.is_visible_in_tree() and rb.get_global_rect().has_point(mpos):
+						_on_ribbon_action(str(cid_r))
+						return
+	)
+	layer.add_child(modal_scrim)
+	var all_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	_dev_studio_cli_enabled = ("--dev" in all_args) or ("--studio" in all_args)
 	settings_panel = SettingsPanel.new()
 	layer.add_child(settings_panel)
 	settings_panel.sync_from(control_settings)
@@ -834,6 +890,18 @@ func _make_hud() -> void:
 	layer.add_child(map_panel)
 	map_panel.pin_chosen.connect(_on_map_pin_chosen)
 	map_panel.close_requested.connect(func() -> void: _set_map_open(false))
+	pause_panel = PauseMenuPanel.new()
+	layer.add_child(pause_panel)
+	pause_panel.action_chosen.connect(_on_pause_action)
+	pause_panel.close_requested.connect(func() -> void: _set_pause_open(false))
+	if cockpit_hud != null and cockpit_hud.company_ribbon != null:
+		var ribbon_overlay := Control.new()
+		ribbon_overlay.name = "CompanyRibbonOverlay"
+		ribbon_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(ribbon_overlay)
+		ribbon_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		cockpit_hud.remove_child(cockpit_hud.company_ribbon)
+		ribbon_overlay.add_child(cockpit_hud.company_ribbon)
 	studio_panel = AuthorStudioPanel.new()
 	layer.add_child(studio_panel)
 	studio_panel.tab_changed.connect(_on_studio_tab_changed)
@@ -856,16 +924,50 @@ func _make_hud() -> void:
 	studio_panel.action_requested.connect(_on_studio_action)
 	studio_panel.close_requested.connect(func() -> void: set_town_author(false))
 	cockpit_hud.action_requested.connect(func(code: int) -> void: pending_ui_keys.append(code))
+	cockpit_hud.ribbon_action_requested.connect(_on_ribbon_action)
+	cockpit_hud.build_piece_selected.connect(func(g_idx: int) -> void:
+		build_idx = clampi(g_idx, 0, KitCatalog.all_pieces().size() - 1)
+		_refresh_socket_markers()
+		_update_build_ghost()
+	)
+	cockpit_hud.build_page_stepped.connect(func(delta: int) -> void:
+		_step_build_page(delta)
+	)
+	cockpit_hud.build_category_selected.connect(func(cat_id: String) -> void:
+		var filt: Array = cockpit_hud.filtered_build_indices(KitCatalog.all_pieces(), cat_id)
+		if not filt.is_empty() and not (build_idx in filt):
+			build_idx = int(filt[0])
+		_refresh_socket_markers()
+		_update_build_ghost()
+	)
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
 	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
 
 # ------------------------------------------------------------------------------------------------
 func _start_session(args: PackedStringArray) -> void:
+	save_blocked = false
+	_away_from_home = false
+	_dist_view_accum = 99.0
+	last_save_error = ""
+	load_status = "missing"
+	lanternmouth.reset_session_state()
+	BayEngineering.clear_dynamic_sites()
+	BayEngineering.set_live_vehicles_active(true)
+	FirstLightBay.extra_surfaces.clear()
+	FirstLightBay.extra_sockets.clear()
 	if not no_save:
+		if save_path == BaySave.DEFAULT_PATH and not _slot_locked_by_caller:
+			use_profile_slots = true
+			active_slot = BaySave.read_active_slot()
+			save_path = BaySave.slot_path(active_slot)
+		else:
+			active_slot = BaySave.slot_for_path(save_path)
 		load_status = save.load_file(save_path)
 		if load_status == "rejected":
 			save_blocked = true
+		elif load_status == "ok":
+			last_saved_msec = Time.get_ticks_msec()
 	if load_status != "ok":
 		save = BaySave.new()
 		save.clock = 150.0
@@ -883,7 +985,17 @@ func _start_session(args: PackedStringArray) -> void:
 	sim.restore(save.craft)
 	if skiff != null and not save.skiff.is_empty():
 		skiff.restore(save.skiff)
+	_sync_live_vessels_to_save()
 	mode = save.mode
+	craft_slung_crates.clear()
+	for sc_raw in save.slung_crates:
+		if sc_raw is Dictionary:
+			var sc_copy := (sc_raw as Dictionary).duplicate(true)
+			craft_slung_crates.append(sc_copy)
+			if wreck_field != null:
+				wreck_field.collect_crate(str(sc_copy.get("id", "")))
+	if _slung_pod_node != null:
+		_slung_pod_node.visible = not craft_slung_crates.is_empty()
 	for pile in bay.salvage_nodes:
 		pile["charges"] = int(pile["max_charges"]) - int(save.salvage_spent.get(pile["id"], 0))
 		bay.sync_salvage_pile(pile)
@@ -993,7 +1105,7 @@ func _start_session(args: PackedStringArray) -> void:
 	if save_blocked:
 		flash("Your bay logbook couldn’t be read, so it’s been left untouched. This session won’t save.")
 	elif load_status == "missing":
-		show_radio("Welcome to First Light Bay. Follow the wharf to the beach for timber and scrap. Build a fuel dock and we’ll have our first trader.")
+		show_radio("Welcome to First Light Bay. Follow the wharf to the beach for timber and scrap. Build a Shipwright Workbench [B] -> [8] to mill planks, then light a Fuel Dock [9] to draw our first trader.")
 	elif load_status == "ok":
 		var nav_r = visitors.nav_graph if visitors != null else null
 		var brief_lines := BayCivic.return_summary_lines(save, bay_builder, nav_r)
@@ -1537,6 +1649,136 @@ func _maybe_show_return_brief(land_pos: Vector3) -> void:
 		last_return_brief = " | ".join(brief_lines)
 		show_radio("HARBOUR RETURN BRIEF · " + last_return_brief, "tessa", "FIRST LIGHT TIMETABLE")
 
+func _sync_modal_chrome() -> void:
+	var any_open := _any_modal_open()
+	if modal_scrim != null:
+		modal_scrim.visible = any_open and not pause_open
+	if cockpit_hud != null:
+		cockpit_hud.set_board_open(any_open)
+	_refresh_company_ribbon()
+
+func _refresh_company_ribbon() -> void:
+	if cockpit_hud == null or control_settings == null:
+		return
+	var in_home_rib := mode == "foot" and pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+	var has_hangar_rib := bay_builder != null and bay_builder.count_with_tag("hangar") >= 1
+	var has_mast_rib := sky_harbour != null and sky_harbour.has_mast(bay_builder)
+	var act_rib := "menu" if pause_open else ("chart" if map_open else ("cargo" if cargo_load_open else ("harbour" if visitor_open else ("civic" if timetable_open else ("fleet" if hangar_open else ("sky" if sky_harbour_open else ("build" if build_mode else "")))))))
+	cockpit_hud.update_company_ribbon({
+		"active": act_rib,
+		"k_chart": ControlSettings.key_label(control_settings.key_for("chart_table")),
+		"k_cargo": ControlSettings.key_label(control_settings.key_for("cargo_ledger")),
+		"k_civic": ControlSettings.key_label(control_settings.key_for("timetable")),
+		"can_build": mode == "foot",
+		"tip_build": "Construction & Mechanical Kit [%s]" % ControlSettings.key_label(control_settings.key_for("build_mode")) if mode == "foot" else "Step ashore [E] to enter Build Mode",
+		"can_harbour": in_home_rib,
+		"tip_harbour": "Visitor Trade & Crew Board [%s]" % ControlSettings.key_label(control_settings.key_for("visitor_board")) if in_home_rib else "Step ashore at First Light Wharf to open Visitor Board",
+		"has_hangar": has_hangar_rib,
+		"can_fleet": has_hangar_rib and in_home_rib,
+		"tip_fleet": "Fleet Hangar & AI Pilots [%s]" % ControlSettings.key_label(control_settings.key_for("fleet_hangar")) if (has_hangar_rib and in_home_rib) else ("Step ashore at First Light Hangar Slip" if has_hangar_rib else "Locked — Buy Hangar Plans at Wren's Grotto (20 scrip) & build Hangar Slip"),
+		"has_mast": has_mast_rib,
+		"can_sky": _can_open_sky_harbour(),
+		"tip_sky": "Sky Harbour Mast & Sovereign Dawn [%s]" % ControlSettings.key_label(control_settings.key_for("sky_harbour")) if _can_open_sky_harbour() else ("Stand near Airship Mooring Mast or aboard Sovereign Dawn" if has_mast_rib else "Locked — Buy Sky Mast Charter at Kiln Bay (24 scrip) & build Airship Mooring Mast"),
+	})
+
+func _close_all_modals() -> void:
+	if pause_open:
+		_set_pause_open(false)
+	if settings_open:
+		_set_settings_open(false)
+	if workbench_open:
+		_set_workbench_open(false)
+	if visitor_open:
+		_set_visitor_open(false)
+	if hub_open:
+		_set_hub_open(false)
+	if cargo_load_open:
+		_set_cargo_load_open(false)
+	if hangar_open:
+		_set_hangar_open(false)
+	if sky_harbour_open:
+		_set_sky_harbour_open(false)
+	if lanternmouth_desk_open:
+		_set_lanternmouth_desk_open(false)
+	if timetable_open:
+		_set_timetable_open(false)
+	if map_open:
+		_set_map_open(false)
+
+func _on_ribbon_action(cmd_id: String) -> void:
+	match cmd_id:
+		"menu":
+			if pause_open:
+				_set_pause_open(false)
+			else:
+				_close_all_modals()
+				_set_pause_open(true)
+		"chart":
+			if map_open:
+				_set_map_open(false)
+			else:
+				_close_all_modals()
+				_set_map_open(true)
+		"cargo":
+			if cargo_load_open:
+				_set_cargo_load_open(false)
+			else:
+				_close_all_modals()
+				_set_cargo_load_open(true)
+		"build":
+			_close_all_modals()
+			if mode != "foot":
+				flash("Step ashore on foot [E] to enter Construction & Mechanical Kit Mode [B].")
+				audio_cues.sound("radio_click")
+			else:
+				set_build_mode(not build_mode)
+		"harbour":
+			if visitor_open:
+				_set_visitor_open(false)
+			else:
+				_close_all_modals()
+				var in_home_r := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+				if mode != "foot" or not in_home_r:
+					flash("Step ashore at First Light Wharf to open the home Visitor Trade & Crew Board [T].")
+					audio_cues.sound("radio_click")
+				else:
+					_set_visitor_open(true)
+		"civic":
+			if timetable_open:
+				_set_timetable_open(false)
+			else:
+				_close_all_modals()
+				_set_timetable_open(true)
+		"fleet":
+			if hangar_open:
+				_set_hangar_open(false)
+			else:
+				_close_all_modals()
+				var has_h := bay_builder != null and bay_builder.count_with_tag("hangar") >= 1
+				var at_fl_h := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+				if not has_h:
+					flash("Fleet Hangar locked — buy Hangar Plans at Wren's Grotto (20 scrip) & build Twin Seaplane Hangar.")
+					audio_cues.sound("radio_click")
+				elif mode != "foot" or not at_fl_h:
+					flash("Step ashore at First Light Hangar Slip to open Fleet Hangar [G].")
+					audio_cues.sound("radio_click")
+				else:
+					_set_hangar_open(true)
+		"sky":
+			if sky_harbour_open:
+				_set_sky_harbour_open(false)
+			else:
+				_close_all_modals()
+				var has_m := sky_harbour != null and sky_harbour.has_mast(bay_builder)
+				if not has_m:
+					flash("Sky Harbour locked — buy Sky Mast Charter at Kiln Bay (24 scrip) & build Airship Mooring Mast.")
+					audio_cues.sound("radio_click")
+				elif not _can_open_sky_harbour():
+					flash("Approach an Airship Mooring Mast or step aboard CSS Sovereign Dawn to open Sky Harbour [K].")
+					audio_cues.sound("radio_click")
+				else:
+					_set_sky_harbour_open(true)
+
 func _set_settings_open(opened: bool) -> void:
 	_reset_build_pointer_state()
 	settings_open = opened
@@ -1544,6 +1786,7 @@ func _set_settings_open(opened: bool) -> void:
 	if opened:
 		settings_panel.sync_from(control_settings)
 		settings_panel.sync_peaceful(save.peaceful_harbour)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _on_peaceful_toggled(enabled: bool) -> void:
@@ -1560,6 +1803,7 @@ func _set_workbench_open(opened: bool) -> void:
 		workbench_panel.visible = workbench_open
 		if workbench_open:
 			workbench_panel.sync_from(save)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _set_visitor_open(opened: bool) -> void:
@@ -1572,6 +1816,7 @@ func _set_visitor_open(opened: bool) -> void:
 		visitor_panel.visible = visitor_open
 		if visitor_open:
 			visitor_panel.sync_from(save, visitors, bay_builder, clock, sky_clock.forecast_at(clock))
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _set_hub_open(opened: bool, hub := {}) -> void:
@@ -1599,7 +1844,7 @@ func _set_hub_open(opened: bool, hub := {}) -> void:
 		if hub_open and visitors != null:
 			hub_panel.set_status("Physical custody active: deliver goods physically aboard your vessel. Unload imports at First Light Wharf.")
 			hub_panel.sync_from(hub, save, visitors.max_berths(bay_builder), clock, _regional_vehicle(), hubs)
-	cockpit_hud.set_board_open(hub_open)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _loading_edge_vehicle() -> String:
@@ -1624,18 +1869,73 @@ func _loading_edge_vehicle() -> String:
 				return "craft"
 	return ""
 
+func _default_cargo_vehicle() -> String:
+	var le := _loading_edge_vehicle()
+	if not le.is_empty():
+		return le
+	if mode == "boat":
+		return "skiff"
+	if mode == "craft":
+		return "craft"
+	if skiff != null and pilot_walk != null:
+		var d_sk := Vector2(pilot_walk.pos.x - skiff.pos.x, pilot_walk.pos.z - skiff.pos.z).length()
+		var d_cr := Vector2(pilot_walk.pos.x - sim.pos.x, pilot_walk.pos.z - sim.pos.z).length()
+		if d_sk <= 24.0 and d_sk < d_cr:
+			return "skiff"
+	return "craft" if save.has_vehicle_cargo("craft") and not save.has_vehicle_cargo("skiff") else ("skiff" if save.has_vehicle_cargo("skiff") and not save.has_vehicle_cargo("craft") else "craft")
+
+func _is_vehicle_moored_at_first_light(veh: String) -> bool:
+	if veh == "skiff":
+		return skiff != null and _near_first_light_berth(skiff.pos, 20.0)
+	return sim != null and bool(sim.wet) and float(sim.speed) <= TRADE_DOCK_SPEED and _near_first_light_berth(sim.pos, 26.0)
+
+func _cargo_transfer_context(veh: String) -> Dictionary:
+	_sync_live_vessels_to_save()
+	BayEngineering.sync_frontier_sites(save)
+	var le := _loading_edge_vehicle()
+	var player_near_fl := Vector2(focus_pos().x - FirstLightBay.CENTER.x, focus_pos().z - FirstLightBay.CENTER.z).length() <= 115.0
+	if (not le.is_empty() or (player_near_fl and mode in ["foot", "boat", "craft"] and not _loading_edge_vehicle().is_empty())) and _is_vehicle_moored_at_first_light(veh):
+		return {"mode": "first_light", "site_id": ""}
+	var fpos := focus_pos()
+	var lsite := BayEngineering.site_at_pos(fpos)
+	if not lsite.is_empty() and BayEngineering.is_frontier_site_id(lsite) and not BayEngineering.is_valid_site_id_for_claims(lsite, save.frontier_claims):
+		lsite = ""
+	if not lsite.is_empty():
+		var veh_ok := BayEngineering.is_vehicle_at_site(save, veh, lsite)
+		if veh == "craft":
+			veh_ok = veh_ok and (bool(sim.wet) or bool(sim.on_deck)) and float(sim.speed) <= TRADE_DOCK_SPEED
+		return {"mode": ("remote_rack" if veh_ok else "read_only"), "site_id": lsite}
+	return {"mode": "read_only", "site_id": ""}
+
+func _sync_cargo_load_panel() -> void:
+	if cargo_load_panel == null or save == null:
+		return
+	var ctx := _cargo_transfer_context(cargo_load_vehicle)
+	cargo_load_panel.sync_from(
+		save, cargo_load_vehicle, active_craft_name(),
+		NeighbourHubs.home_storage_cap(bay_builder),
+		str(ctx["mode"]), str(ctx["site_id"]), craft_slung_crates.size()
+	)
+
 func _set_cargo_load_open(opened: bool, veh := "") -> void:
 	_reset_build_pointer_state()
-	var target_v := veh if not veh.is_empty() else _loading_edge_vehicle()
+	var target_v := veh if not veh.is_empty() else _default_cargo_vehicle()
 	cargo_load_open = opened and not target_v.is_empty()
 	if cargo_load_open:
 		cargo_load_vehicle = target_v
 	if cargo_load_panel != null:
 		cargo_load_panel.visible = cargo_load_open
 		if cargo_load_open:
-			cargo_load_panel.set_status("Pack outbound parcels onto %s. Loaded goods leave home building stock immediately." % NeighbourHubs.vehicle_label(cargo_load_vehicle, active_craft_name()))
-			cargo_load_panel.sync_from(save, cargo_load_vehicle, active_craft_name(), NeighbourHubs.home_storage_cap(bay_builder))
-	cockpit_hud.set_board_open(cargo_load_open)
+			var ctx := _cargo_transfer_context(cargo_load_vehicle)
+			var vlabel := NeighbourHubs.vehicle_label(cargo_load_vehicle, active_craft_name())
+			if str(ctx["mode"]) == "first_light":
+				cargo_load_panel.set_status("Pack outbound parcels onto %s. Loaded goods leave home building stock immediately." % vlabel)
+			elif str(ctx["mode"]) == "remote_rack":
+				cargo_load_panel.set_status("Load or unload directly between the local Staging Rack and docked %s." % vlabel)
+			else:
+				cargo_load_panel.set_status("Inspecting live custody across First Light, Local Racks & Vessel Holds. Moor at First Light Pier or a Remote Site to transfer.")
+			_sync_cargo_load_panel()
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _sync_vessel_cargo_visuals() -> void:
@@ -1655,27 +1955,51 @@ func _sync_vessel_cargo_visuals() -> void:
 func _on_cargo_load_action(action_id: String) -> void:
 	if not cargo_load_open or hubs == null or cargo_load_vehicle.is_empty():
 		return
+	if action_id == "swap_vehicle":
+		cargo_load_vehicle = "craft" if cargo_load_vehicle == "skiff" else "skiff"
+		audio_cues.sound("radio_click")
+		_sync_cargo_load_panel()
+		return
+	var ctx := _cargo_transfer_context(cargo_load_vehicle)
+	var tmode := str(ctx["mode"])
+	var lsite := str(ctx["site_id"])
 	var res := {}
-	var op_id := "op_load_%d" % save.next_lot_id
-	save.next_lot_id += 1
-	if action_id.begins_with("pack:"):
-		var rid := action_id.trim_prefix("pack:")
-		res = hubs.load_from_home(save, cargo_load_vehicle, {rid: 1}, "jacks" if rid in ["fittings", "rope"] else "", op_id)
-	elif action_id.begins_with("unpack:"):
-		var rid_u := action_id.trim_prefix("unpack:")
-		res = hubs.unpack_one_to_home(save, cargo_load_vehicle, rid_u, NeighbourHubs.home_storage_cap(bay_builder), op_id)
-	elif action_id == "preset:jacks":
-		res = hubs.load_from_home(save, cargo_load_vehicle, {"fittings": 1, "rope": 1}, "jacks", op_id)
-	elif action_id == "unload_all":
-		var ai_chk := fleet.attempt_manual_unload_ai_hull(save.craft_id, save) if (cargo_load_vehicle == "craft" and fleet != null) else {"ok": true}
-		if not bool(ai_chk.get("ok", true)):
-			res = ai_chk
-		else:
-			res = hubs.unload_to_home(save, cargo_load_vehicle, NeighbourHubs.home_storage_cap(bay_builder), op_id)
+	if tmode == "read_only":
+		res = {"ok": false, "reason": "Moor %s at First Light Wharf Loading Edge or a Remote Staging Site berth to transfer crates." % NeighbourHubs.vehicle_label(cargo_load_vehicle, active_craft_name())}
+	elif tmode == "remote_rack":
+		if action_id.begins_with("pack:"):
+			var rid_r := action_id.trim_prefix("pack:")
+			res = BayEngineering.load_rack_to_vehicle(save, lsite, cargo_load_vehicle, rid_r, 1)
+		elif action_id.begins_with("unpack:"):
+			var rid_ur := action_id.trim_prefix("unpack:")
+			res = BayEngineering.unload_one_from_vehicle_to_rack(save, lsite, cargo_load_vehicle, rid_ur)
+		elif action_id == "preset:jacks":
+			res = {"ok": false, "reason": "Barnacle Jack mixed parcel preset is sealed at First Light Wharf."}
+		elif action_id == "unload_all":
+			res = BayEngineering.unload_vehicle_to_rack(save, lsite, cargo_load_vehicle)
+	else:
+		var op_id := "op_load_%d" % save.next_lot_id
+		save.next_lot_id += 1
+		if action_id.begins_with("pack:"):
+			var rid := action_id.trim_prefix("pack:")
+			res = hubs.load_from_home(save, cargo_load_vehicle, {rid: 1}, "jacks" if rid in ["fittings", "rope"] else "", op_id)
+		elif action_id.begins_with("unpack:"):
+			var rid_u := action_id.trim_prefix("unpack:")
+			res = hubs.unpack_one_to_home(save, cargo_load_vehicle, rid_u, NeighbourHubs.home_storage_cap(bay_builder), op_id)
+		elif action_id == "preset:jacks":
+			res = hubs.load_from_home(save, cargo_load_vehicle, {"fittings": 1, "rope": 1}, "jacks", op_id)
+		elif action_id == "unload_all":
+			var ai_chk := fleet.attempt_manual_unload_ai_hull(save.craft_id, save) if (cargo_load_vehicle == "craft" and fleet != null) else {"ok": true}
+			if not bool(ai_chk.get("ok", true)):
+				res = ai_chk
+			else:
+				res = hubs.unload_to_home(save, cargo_load_vehicle, NeighbourHubs.home_storage_cap(bay_builder), op_id)
 	if bool(res.get("ok", false)):
 		audio_cues.sound("mooring")
 		if logistics != null:
 			logistics.sync_stockpiles(save)
+		if frontier_content != null:
+			frontier_content.sync_from_save(save, bay_builder)
 		_sync_vessel_cargo_visuals()
 		if skiff != null:
 			skiff.sync_visual(clock, 0.0, sky_clock.golden_at(clock))
@@ -1683,7 +2007,7 @@ func _on_cargo_load_action(action_id: String) -> void:
 		flash(msg)
 		if cargo_load_panel != null:
 			cargo_load_panel.set_status(msg)
-			cargo_load_panel.sync_from(save, cargo_load_vehicle, active_craft_name(), NeighbourHubs.home_storage_cap(bay_builder))
+			_sync_cargo_load_panel()
 		_save_now()
 	else:
 		var reason := str(res.get("reason", "Unavailable"))
@@ -1899,6 +2223,7 @@ func _set_hangar_open(opened: bool) -> void:
 		if hangar_open:
 			hangar_panel.reset_status()
 			hangar_panel.sync_from(save, fleet, bay_builder, visitors, hangar_policy_standing, hangar_min_home_stock)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _first_active_ai_craft() -> String:
@@ -2044,6 +2369,7 @@ func _set_sky_harbour_open(opened: bool) -> void:
 			var on_car := pilot_walk != null and pilot_walk.surface_kind == "carrier"
 			var near_act := on_car or sky_harbour.near_active_berth_mast(pilot_walk.pos, bay_builder, 26.0, save)
 			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, on_car, clock, near_act)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _sync_live_vessels_to_save() -> void:
@@ -2072,7 +2398,7 @@ func _set_lanternmouth_desk_open(opened: bool) -> void:
 			_sync_live_vessels_to_save()
 			lanternmouth_desk_panel.reset_status()
 			lanternmouth_desk_panel.sync_from(save)
-	cockpit_hud.set_board_open(lanternmouth_desk_open)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _on_lanternmouth_desk_action(action_id: String) -> void:
@@ -2126,6 +2452,7 @@ func _set_timetable_open(opened: bool) -> void:
 		if timetable_open:
 			timetable_panel.reset_status()
 			timetable_panel.sync_from(save, civic, bay_builder, visitors, clock, sky_clock)
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _on_timetable_action(action_id: String) -> void:
@@ -2207,6 +2534,7 @@ func _set_map_open(opened: bool) -> void:
 		if map_open:
 			_update_hud(0.0)
 			_sync_map_panel()
+	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
 func _on_map_pin_chosen(lbl: String, wp: Vector3) -> void:
@@ -2444,8 +2772,8 @@ func _unload_skiff_cargo() -> int:
 		return 0
 	var cnt: int = skiff.cargo_count
 	skiff.cargo_count = 0
-	save.resources["brass"] = int(save.resources.get("brass", 0)) + cnt * 2
-	save.resources["scrap"] = int(save.resources.get("scrap", 0)) + cnt * 3
+	save.resources["brass"] = mini(99999, int(save.resources.get("brass", 0)) + cnt * 2)
+	save.resources["scrap"] = mini(99999, int(save.resources.get("scrap", 0)) + cnt * 3)
 	if logistics != null:
 		logistics.sync_stockpiles(save)
 	audio_cues.sound("mooring")
@@ -2457,13 +2785,31 @@ func _unload_craft_cargo() -> int:
 	if craft_slung_crates.is_empty():
 		return 0
 	var cnt := craft_slung_crates.size()
+	var totals: Dictionary = {}
+	for pod_raw in craft_slung_crates:
+		var y_dict: Dictionary = {}
+		if pod_raw is Dictionary and (pod_raw as Dictionary).get("yield") is Dictionary and not ((pod_raw as Dictionary)["yield"] as Dictionary).is_empty():
+			y_dict = (pod_raw as Dictionary)["yield"] as Dictionary
+		else:
+			y_dict = {"brass": 2, "scrap": 3}
+		for rk_v in y_dict:
+			var rk := str(rk_v)
+			if save.resources.has(rk):
+				var q := maxi(0, int(y_dict[rk_v]))
+				if q > 0:
+					totals[rk] = int(totals.get(rk, 0)) + q
 	craft_slung_crates.clear()
-	save.resources["brass"] = int(save.resources.get("brass", 0)) + cnt * 2
-	save.resources["scrap"] = int(save.resources.get("scrap", 0)) + cnt * 3
+	if _slung_pod_node != null:
+		_slung_pod_node.visible = false
+	var parts: Array[String] = []
+	for rk_c in totals:
+		var add_q := int(totals[rk_c])
+		save.resources[rk_c] = mini(99999, int(save.resources.get(rk_c, 0)) + add_q)
+		parts.append("+%d %s" % [add_q, str(rk_c).replace("_", " ").capitalize()])
 	if logistics != null:
 		logistics.sync_stockpiles(save)
 	audio_cues.sound("mooring")
-	flash("Unloaded %d grappled Wreck Pod%s at First Light (+%d Brass, +%d Scrap)." % [cnt, "s" if cnt > 1 else "", cnt * 2, cnt * 3])
+	flash("Unloaded %d grappled Wreck Pod%s at First Light (%s)." % [cnt, "s" if cnt > 1 else "", ", ".join(parts)])
 	_save_now()
 	return cnt
 
@@ -2492,26 +2838,28 @@ func _physics_process(dt: float) -> void:
 	keys[KEY_3] = Input.is_physical_key_pressed(control_settings.key_for("tool_3"))
 	keys[KEY_Q] = Input.is_physical_key_pressed(control_settings.key_for("tool_next"))
 	keys[KEY_W] = Input.is_physical_key_pressed(KEY_W)
-	keys[KEY_B] = Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
-	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R)
-	keys[KEY_T] = Input.is_physical_key_pressed(KEY_T)
-	keys[KEY_G] = Input.is_physical_key_pressed(KEY_G)
-	keys[KEY_H] = Input.is_physical_key_pressed(KEY_H)
-	keys[KEY_J] = Input.is_physical_key_pressed(KEY_J)
-	keys[KEY_K] = Input.is_physical_key_pressed(KEY_K)
-	keys[KEY_L] = Input.is_physical_key_pressed(KEY_L)
+	var in_modal := _any_modal_open()
+	keys[KEY_B] = Input.is_physical_key_pressed(KEY_B) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("build_mode"))
+	keys[KEY_R] = Input.is_physical_key_pressed(KEY_R) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("rig_cable"))
+	keys[KEY_T] = (Input.is_physical_key_pressed(KEY_T) or Input.is_physical_key_pressed(control_settings.key_for("visitor_board"))) if visitor_open else (Input.is_physical_key_pressed(KEY_T) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("visitor_board")))
+	keys[KEY_G] = (Input.is_physical_key_pressed(KEY_G) or Input.is_physical_key_pressed(control_settings.key_for("fleet_hangar"))) if hangar_open else (Input.is_physical_key_pressed(KEY_G) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("fleet_hangar")))
+	keys[KEY_H] = Input.is_physical_key_pressed(KEY_H) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("carrier_helm"))
+	keys[KEY_J] = (Input.is_physical_key_pressed(KEY_J) or Input.is_physical_key_pressed(control_settings.key_for("timetable"))) if timetable_open else (Input.is_physical_key_pressed(KEY_J) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("timetable")))
+	keys[KEY_K] = (Input.is_physical_key_pressed(KEY_K) or Input.is_physical_key_pressed(control_settings.key_for("sky_harbour"))) if sky_harbour_open else (Input.is_physical_key_pressed(KEY_K) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("sky_harbour")))
+	keys[KEY_L] = (Input.is_physical_key_pressed(KEY_L) or Input.is_physical_key_pressed(control_settings.key_for("cargo_ledger"))) if cargo_load_open else (Input.is_physical_key_pressed(KEY_L) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("cargo_ledger")))
 	keys[KEY_V] = Input.is_physical_key_pressed(control_settings.key_for("stake_site"))
 	keys[KEY_U] = Input.is_physical_key_pressed(KEY_U)
 	keys[KEY_Y] = Input.is_physical_key_pressed(KEY_Y)
 	keys[KEY_I] = Input.is_physical_key_pressed(KEY_I)
 	keys[KEY_O] = Input.is_physical_key_pressed(KEY_O)
 	keys[KEY_P] = Input.is_physical_key_pressed(KEY_P)
-	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N)
-	keys[KEY_M] = Input.is_physical_key_pressed(control_settings.key_for("chart_table"))
-	keys[KEY_Z] = Input.is_physical_key_pressed(KEY_Z)
+	keys[KEY_N] = Input.is_physical_key_pressed(KEY_N) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("cycle_compass"))
+	keys[KEY_M] = (Input.is_physical_key_pressed(KEY_M) or Input.is_physical_key_pressed(control_settings.key_for("chart_table"))) if map_open else (Input.is_physical_key_pressed(KEY_M) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("chart_table")))
+	keys[KEY_Z] = Input.is_physical_key_pressed(KEY_Z) if in_modal else Input.is_physical_key_pressed(control_settings.key_for("ride_zip"))
 	keys[KEY_CTRL] = Input.is_physical_key_pressed(control_settings.key_for("fire_guns"))
 	keys[KEY_X] = Input.is_physical_key_pressed(control_settings.key_for("deconstruct"))
-	keys[KEY_F9] = Input.is_physical_key_pressed(KEY_F9)
+	keys[KEY_F9] = _dev_studio_cli_enabled and Input.is_physical_key_pressed(KEY_F9)
+	keys[KEY_QUOTELEFT] = Input.is_physical_key_pressed(KEY_QUOTELEFT)
 	keys[KEY_TAB] = Input.is_physical_key_pressed(KEY_TAB)
 	keys[KEY_PAGEUP] = Input.is_physical_key_pressed(KEY_PAGEUP)
 	keys[KEY_PAGEDOWN] = Input.is_physical_key_pressed(KEY_PAGEDOWN)
@@ -2534,6 +2882,8 @@ func _physics_process(dt: float) -> void:
 
 ## One simulation step. `input`: power/nose/turn (flight axes), walk/walk_turn/sprint (on-foot/boat), keys {code: held}.
 func step_input(dt: float, input: Dictionary) -> void:
+	BayEngineering.set_live_vehicles_active(true)
+	_sync_live_vessels_to_save()
 	var keys: Dictionary = input.get("keys", {})
 	var pressed := {}
 	for code in keys:
@@ -2543,6 +2893,27 @@ func step_input(dt: float, input: Dictionary) -> void:
 	for code in pending_ui_keys:
 		pressed[code] = true
 	pending_ui_keys.clear()
+	if _any_modal_open() and audio_cues != null and audio_cues.has_method("set_paused_audio"):
+		audio_cues.set_paused_audio(true)
+	if pause_open:
+		if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+			audio_cues.set_paused_audio(true)
+		if pressed.has(KEY_ESCAPE):
+			_set_pause_open(false)
+			return
+		if pressed.has(KEY_S):
+			_on_pause_action("save_now")
+		elif pressed.has(KEY_B):
+			_on_pause_action("create_backup")
+		elif pressed.has(KEY_R) and save_blocked:
+			_on_pause_action("archive_corrupt")
+		elif pressed.has(KEY_1):
+			_on_pause_action("load_slot:1")
+		elif pressed.has(KEY_2):
+			_on_pause_action("load_slot:2")
+		elif pressed.has(KEY_3):
+			_on_pause_action("load_slot:3")
+		return
 	if pressed.has(KEY_F1) or (settings_open and pressed.has(KEY_ESCAPE)):
 		_set_settings_open(not settings_open)
 		return
@@ -2589,6 +2960,11 @@ func step_input(dt: float, input: Dictionary) -> void:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_M):
 			_set_map_open(false)
 			return
+		if pressed.has(KEY_Z) and map_panel != null:
+			var nsp: float = float(map_panel.toggle_zoom_preset())
+			flash("Chart Zoom -> %s" % ("Inner Archipelago (2.2 km)" if nsp <= 3400.0 else "Full Frontier (6.0 km)"))
+			audio_cues.sound("radio_click")
+			return
 		for mi in 9:
 			if pressed.has(KEY_1 + mi) and map_panel != null:
 				map_panel.trigger_pin_slot(mi)
@@ -2596,6 +2972,9 @@ func step_input(dt: float, input: Dictionary) -> void:
 	if cargo_load_open:
 		if pressed.has(KEY_ESCAPE) or pressed.has(KEY_L):
 			_set_cargo_load_open(false)
+			return
+		if pressed.has(KEY_TAB):
+			_on_cargo_load_action("swap_vehicle")
 			return
 		var pack_keys := ["pack:driftwood", "pack:scrap", "pack:brass", "pack:planks", "pack:rope", "pack:fittings", "pack:caldera_silk", "pack:volcanic_ore", "preset:jacks"]
 		for i in pack_keys.size():
@@ -2724,15 +3103,25 @@ func step_input(dt: float, input: Dictionary) -> void:
 		if pressed.has(KEY_0):
 			_on_timetable_action("toggle_peaceful")
 		return
+	if pressed.has(KEY_ESCAPE) and not town_author and not build_mode and not rig_anchor_id.is_empty():
+		rig_anchor_id = ""
+		flash("Cleared cableway anchor.")
+		return
+	if pressed.has(KEY_ESCAPE) and not town_author and not build_mode and rig_anchor_id.is_empty():
+		_set_pause_open(true)
+		return
+	if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+		audio_cues.set_paused_audio(false)
+	if pressed.has(KEY_QUOTELEFT) and cockpit_hud != null:
+		var exp_on: bool = bool(cockpit_hud.toggle_engineering_details())
+		flash("Engineering Readout: %s" % ("EXPANDED" if exp_on else "COMPACT"))
+		audio_cues.sound("radio_click")
+		_update_hud(0.0)
 	if pressed.has(KEY_J) and not build_mode and not town_author:
 		_set_timetable_open(true)
 		return
 	if pressed.has(KEY_L) and not build_mode and not town_author:
-		var l_veh := _loading_edge_vehicle()
-		if not l_veh.is_empty():
-			_set_cargo_load_open(true, l_veh)
-		else:
-			flash("Moored Skiff or Seaplane at First Light Wharf required to load export parcels.")
+		_set_cargo_load_open(true, _loading_edge_vehicle())
 		return
 	if pressed.has(KEY_M):
 		_set_map_open(not map_open)
@@ -2806,7 +3195,18 @@ func _pickup_crate(crate: Dictionary) -> void:
 	_held_crate = crate
 	pilot_walk.start_carry(str(crate["id"]), str(crate["label"]))
 	audio_cues.sound("mooring")
-	flash("Carrying %s (pace slowed — press F to set down)." % str(crate["label"]))
+	flash("Carrying %s — carry to a Workbench, Warehouse, Rigging Hopper, or Staged Site and press [F] to deposit." % str(crate["label"]))
+
+func _crate_yield_bundle(crate: Dictionary) -> Dictionary:
+	if crate.get("yield") is Dictionary and not (crate["yield"] as Dictionary).is_empty():
+		return (crate["yield"] as Dictionary).duplicate()
+	var cid := str(crate.get("id", ""))
+	if cid == "beach_crate":
+		return {"brass": 1, "scrap": 1}
+	if cid == "lookout_crate":
+		return {"brass": 1, "driftwood": 1}
+	var rk := "scrap" if cid.find("scrap") >= 0 else ("brass" if cid.find("brass") >= 0 else "driftwood")
+	return {rk: 2}
 
 func _drop_held_crate() -> void:
 	if not pilot_walk.is_carrying() or _held_crate.is_empty():
@@ -2814,16 +3214,34 @@ func _drop_held_crate() -> void:
 	var fwd := Vector3(sin(pilot_walk.yaw), 0.0, -cos(pilot_walk.yaw))
 	var drop_p: Vector3 = pilot_walk.pos + fwd * 0.9
 	var cid := str(_held_crate.get("id", ""))
-	var rk := "scrap" if cid.find("scrap") >= 0 else ("brass" if cid.find("brass") >= 0 else "driftwood")
-	# Sprint 02: If dropped beside a Staged Construction Site, hand-deliver carried timber/scrap directly onto the site!
+	var bundle := _crate_yield_bundle(_held_crate)
+	# Sprint 02 + MP-3: If dropped beside a Staged Construction Site, hand-deliver matching resources onto the site and store any remainder!
 	if bay_builder != null:
 		var near_site: Dictionary = bay_builder.nearest_staged_site(drop_p, 6.0)
-		if not near_site.is_empty() and bay_builder.site_accepts_resource(near_site, rk):
-			var d_res: Dictionary = bay_builder.deliver_to_site(str(near_site["id"]), rk, save, 2)
-			if bool(d_res.get("ok", false)):
-				var used_n := int(d_res.get("accepted", 1))
-				if used_n < 2:
-					save.resources[rk] = mini(99999, int(save.resources.get(rk, 0)) + (2 - used_n))
+		if not near_site.is_empty():
+			var any_accepted := false
+			var last_msg := ""
+			var leftover: Dictionary = {}
+			for rk_v in bundle:
+				var rk_s := str(rk_v)
+				var q_v := maxi(0, int(bundle[rk_v]))
+				if q_v <= 0:
+					continue
+				if bay_builder.site_accepts_resource(near_site, rk_s):
+					var d_res: Dictionary = bay_builder.deliver_to_site(str(near_site["id"]), rk_s, save, q_v)
+					if bool(d_res.get("ok", false)):
+						any_accepted = true
+						last_msg = str(d_res.get("msg", "Delivered crate to construction site."))
+						var used_n := int(d_res.get("accepted", 1))
+						if used_n < q_v:
+							leftover[rk_s] = q_v - used_n
+					else:
+						leftover[rk_s] = q_v
+				else:
+					leftover[rk_s] = q_v
+			if any_accepted:
+				for lk in leftover:
+					save.resources[lk] = mini(99999, int(save.resources.get(lk, 0)) + int(leftover[lk]))
 				var n_site: Node3D = _held_crate["node"]
 				if n_site != null and is_instance_valid(n_site):
 					n_site.visible = false
@@ -2833,12 +3251,12 @@ func _drop_held_crate() -> void:
 				_held_crate = {}
 				pilot_walk.drop_carry()
 				audio_cues.sound("mooring")
-				flash(str(d_res.get("msg", "Delivered crate to construction site.")))
+				flash(last_msg)
 				_save_now()
 				return
-	# Sprint D2: If dropped beside a Workbench, Warehouse, or rigged Hopper endpoint, physically deposit it into logistics!
+	# Sprint D2 + MP-3: If dropped beside a Workbench, Warehouse, or rigged Hopper endpoint, physically deposit its multi-resource bundle!
 	if logistics != null:
-		var dep := logistics.deposit_manual_crate(drop_p, rk, 2, save, 6.0)
+		var dep := logistics.deposit_manual_crate_bundle(drop_p, bundle, save, 6.0)
 		if bool(dep.get("ok", false)):
 			var n_dep: Node3D = _held_crate["node"]
 			if n_dep != null and is_instance_valid(n_dep):
@@ -2939,7 +3357,7 @@ func _harvest_tide_rack() -> void:
 	_save_now()
 
 func _any_modal_open() -> bool:
-	return settings_open or map_open or workbench_open or visitor_open or hub_open or cargo_load_open or hangar_open or sky_harbour_open or lanternmouth_desk_open or timetable_open
+	return pause_open or settings_open or map_open or workbench_open or visitor_open or hub_open or cargo_load_open or hangar_open or sky_harbour_open or lanternmouth_desk_open or timetable_open
 
 func _reset_build_pointer_state() -> void:
 	_build_orbiting = false
@@ -2953,6 +3371,7 @@ func _is_pointer_over_hud(screen_pos: Vector2) -> bool:
 	var panels: Array = []
 	if cockpit_hud != null:
 		panels.append(cockpit_hud.build_panel)
+		panels.append(cockpit_hud.company_ribbon)
 		panels.append(cockpit_hud.pills_row)
 		panels.append(cockpit_hud.controls_panel)
 		panels.append(cockpit_hud.controls_btn)
@@ -3222,6 +3641,8 @@ func raycast_build_cursor(screen_pos: Vector2, max_reach := 42.0) -> Dictionary:
 func set_build_mode(enabled: bool) -> void:
 	_reset_build_pointer_state()
 	build_mode = enabled and mode == "foot"
+	if build_mode and cockpit_hud != null:
+		cockpit_hud.set_build_category("all")
 	build_y_offset = 0.0
 	_build_mouse_active = false
 	_build_cam_pan = Vector3.ZERO
@@ -3240,9 +3661,11 @@ func set_build_mode(enabled: bool) -> void:
 			_ghost_arrow.visible = false
 		for c in _socket_markers.get_children():
 			c.queue_free()
+		_refresh_company_ribbon()
 		return
 	_update_build_ghost()
 	_refresh_socket_markers()
+	_refresh_company_ribbon()
 	flash("Build Mode (%s) · RMB Orbit · MMB/Shift+RMB Pan · Wheel Zoom · Q/E Rotate · LMB/F Place · V Stake Site · Esc Exit." % ("TOWN STUDIO" if town_author else "Standard"))
 
 func set_town_author(enabled: bool) -> void:
@@ -3512,6 +3935,7 @@ func _refresh_socket_markers() -> void:
 	ring.outer_radius = 0.44
 	ring.rings = 16
 	ring.ring_segments = 6
+	var by_type: Dictionary = {}
 	for ws in bay_builder.open_world_sockets(kp):
 		var wp: Vector3 = ws["world_pos"]
 		if wp.distance_to(focus_pt) > 44.0 and wp.distance_to(pilot_walk.pos) > 44.0:
@@ -3526,12 +3950,23 @@ func _refresh_socket_markers() -> void:
 			m_st.emission = c_st
 			m_st.emission_energy_multiplier = 1.65
 			ring_mats[stype] = m_st
-		var mi := MeshInstance3D.new()
-		mi.mesh = ring
-		mi.material_override = ring_mats[stype] as StandardMaterial3D
-		mi.position = wp + Vector3.UP * 0.10
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_socket_markers.add_child(mi)
+		if not by_type.has(stype):
+			by_type[stype] = []
+		(by_type[stype] as Array).append(wp + Vector3.UP * 0.10)
+	for stype_k in by_type:
+		var pts_s: Array = by_type[stype_k]
+		var mm_s := MultiMesh.new()
+		mm_s.transform_format = MultiMesh.TRANSFORM_3D
+		mm_s.mesh = ring
+		mm_s.instance_count = pts_s.size()
+		for si in pts_s.size():
+			mm_s.set_instance_transform(si, Transform3D(Basis.IDENTITY, pts_s[si] as Vector3))
+		var mmi_s := MultiMeshInstance3D.new()
+		mmi_s.name = "SocketRings_" + str(stype_k)
+		mmi_s.multimesh = mm_s
+		mmi_s.material_override = ring_mats[stype_k] as StandardMaterial3D
+		mmi_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_socket_markers.add_child(mmi_s)
 
 func _try_stake_active_piece() -> bool:
 	_update_build_ghost()
@@ -4268,23 +4703,13 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 				_build_cam_user_orbited = true
 				_build_cam_yaw = wrapf(_build_cam_yaw + orb_y_b * 1.55 * dt, -PI, PI)
 				_build_cam_pitch = clampf(_build_cam_pitch + orb_p_b * 1.15 * dt, BUILD_CAM_MIN_PITCH, BUILD_CAM_MAX_PITCH)
-		var total_pieces := KitCatalog.all_pieces().size()
-		var total_pages := maxi(1, ceili(float(total_pieces) / 10.0))
 		if pressed.has(KEY_TAB):
-			var next_page := ((build_idx / 10) + 1) % total_pages
-			build_idx = mini(next_page * 10, total_pieces - 1)
-			_refresh_socket_markers()
-			_update_build_ghost()
-		var page_base := (build_idx / 10) * 10
+			_step_build_page(-1 if bool(keys_b.get(KEY_SHIFT, false)) else 1)
 		for i in 9:
-			if pressed.has(KEY_1 + i) and page_base + i < total_pieces:
-				build_idx = page_base + i
-				_refresh_socket_markers()
-				_update_build_ghost()
-		if pressed.has(KEY_0) and page_base + 9 < total_pieces:
-			build_idx = page_base + 9
-			_refresh_socket_markers()
-			_update_build_ghost()
+			if pressed.has(KEY_1 + i):
+				_select_build_slot(i)
+		if pressed.has(KEY_0):
+			_select_build_slot(9)
 		var rot_step_b := (PI * 0.25) if _build_free_snap else (PI * 0.5)
 		if pressed.has(KEY_Q):
 			build_yaw = wrapf(build_yaw - rot_step_b, -PI, PI)
@@ -4325,9 +4750,17 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		elif pressed.has(KEY_2):
 			pilot_walk.set_tool_slot(1)
 		elif pressed.has(KEY_3):
-			pilot_walk.set_tool_slot(2)
+			if pilot_walk.tool_slot == 2:
+				var hi_b := pilot_walk.toggle_lantern_beam()
+				audio_cues.sound("radio_click")
+				flash("Brass Oil Lantern beam raised (24 m night & cave reach)." if hi_b else "Brass Oil Lantern set to warm watch glow (16 m).")
+			else:
+				pilot_walk.set_tool_slot(2)
+				flash("Brass Oil Lantern lit (press [3] or open-air [F] to toggle 24 m high beam).")
 		elif pressed.has(KEY_Q):
-			pilot_walk.cycle_tool(1)
+			var nxt_t := pilot_walk.cycle_tool(1)
+			if nxt_t == 2:
+				flash("Brass Oil Lantern lit (press [F] in open air to toggle 24 m high beam).")
 		elif pressed.has(KEY_R) or pressed.has(UI_KEY_HEAVY_UPGRADE):
 			var keys_f: Dictionary = input.get("keys", {})
 			_try_rig_interact(pressed.has(UI_KEY_HEAVY_UPGRADE) or bool(keys_f.get(KEY_SHIFT, false)))
@@ -4720,9 +5153,14 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			if _try_ride_zipline_or_lift():
 				return
 			if pilot_walk.travel_state == "ground":
-				pilot_walk.swing_tool()
-				audio_cues.sound("radio_click")
-				flash("%s swing." % pilot_walk.active_tool_name())
+				if pilot_walk.tool_slot == 2:
+					var hi := pilot_walk.toggle_lantern_beam()
+					audio_cues.sound("radio_click")
+					flash("Brass Oil Lantern beam raised (24 m night & cave reach)." if hi else "Brass Oil Lantern set to warm watch glow (16 m).")
+				else:
+					pilot_walk.swing_tool()
+					audio_cues.sound("radio_click")
+					flash("%s swing." % pilot_walk.active_tool_name())
 
 	var prev: Vector3 = pilot_walk.pos
 	var prev_state: String = pilot_walk.travel_state
@@ -4870,6 +5308,44 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			pilot_walk.surface_name = _surface_name_at(pilot_walk.pos)
 	if build_mode:
 		_update_build_ghost()
+
+func _step_build_page(delta: int) -> void:
+	var all_p: Array = KitCatalog.all_pieces()
+	if cockpit_hud != null and str(cockpit_hud.build_category) != "all":
+		var filt: Array = cockpit_hud.filtered_build_indices(all_p)
+		if filt.is_empty():
+			return
+		var t_pages := maxi(1, ceili(float(filt.size()) / 10.0))
+		var cur_p := clampi(int(cockpit_hud.build_cat_page), 0, t_pages - 1)
+		var fpos: int = filt.find(build_idx)
+		if fpos >= 0:
+			cur_p = fpos / 10
+		var nxt_p := posmod(cur_p + delta, t_pages)
+		cockpit_hud.build_cat_page = nxt_p
+		build_idx = int(filt[mini(nxt_p * 10, filt.size() - 1)])
+	else:
+		var total_pieces := all_p.size()
+		var total_pages := maxi(1, ceili(float(total_pieces) / 10.0))
+		var next_page := posmod((build_idx / 10) + delta, total_pages)
+		build_idx = mini(next_page * 10, total_pieces - 1)
+	_refresh_socket_markers()
+	_update_build_ghost()
+
+func _select_build_slot(slot_i: int) -> void:
+	var all_p: Array = KitCatalog.all_pieces()
+	if cockpit_hud != null and str(cockpit_hud.build_category) != "all":
+		var filt: Array = cockpit_hud.filtered_build_indices(all_p)
+		var base_f := clampi(int(cockpit_hud.build_cat_page), 0, maxi(0, ceili(float(filt.size()) / 10.0) - 1)) * 10
+		if base_f + slot_i < filt.size():
+			build_idx = int(filt[base_f + slot_i])
+			_refresh_socket_markers()
+			_update_build_ghost()
+	else:
+		var page_base := (build_idx / 10) * 10
+		if page_base + slot_i < all_p.size():
+			build_idx = page_base + slot_i
+			_refresh_socket_markers()
+			_update_build_ghost()
 
 func _kiln_casting_state() -> String:
 	return str((save.kiln_tow as Dictionary).get("casting_state", "floating")) if save != null else "floating"
@@ -5426,6 +5902,11 @@ func _step_craft(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		_save_now()
 
 func _step_world(dt: float) -> void:
+	_sync_live_vessels_to_save()
+	_modal_sync_timer += dt
+	var sync_modals_now := _modal_sync_timer >= 0.20
+	if sync_modals_now:
+		_modal_sync_timer = 0.0
 	var pre_cpos: Vector3 = carrier.pos if carrier != null else Vector3.ZERO
 	var pre_cyaw: float = float(carrier.yaw) if carrier != null else 0.0
 	var plane_was_on_deck: bool = carrier != null and sim != null and mode != "carrier" and sim.on_deck and carrier.is_on_deck(sim.pos)
@@ -5433,6 +5914,7 @@ func _step_world(dt: float) -> void:
 	var pre_plane_lyaw: float = wrapf(sim.yaw - pre_cyaw, -PI, PI) if plane_was_on_deck else 0.0
 	if sky_harbour != null:
 		sky_harbour.step(dt, clock, save, carrier, bay_builder)
+		var sh_event_fired := not sky_harbour.last_event_msg.is_empty() or sky_harbour.pad_changed_flag
 		if not sky_harbour.last_event_msg.is_empty():
 			flash(sky_harbour.last_event_msg)
 			audio_cues.sound("mooring")
@@ -5445,7 +5927,7 @@ func _step_world(dt: float) -> void:
 			if frontier_content != null:
 				frontier_content.sync_from_save(save, bay_builder)
 			_save_now()
-		if sky_harbour_open and sky_harbour_panel != null:
+		if sky_harbour_open and sky_harbour_panel != null and (sync_modals_now or sh_event_fired):
 			var on_car_w := pilot_walk != null and pilot_walk.surface_kind == "carrier"
 			var near_act_w := on_car_w or sky_harbour.near_active_berth_mast(pilot_walk.pos, bay_builder, 26.0, save)
 			sky_harbour_panel.sync_from(save, sky_harbour, bay_builder, on_car_w, clock, near_act_w)
@@ -5539,6 +6021,7 @@ func _step_world(dt: float) -> void:
 			show_radio(civic.last_radio_line, civic.last_radio_speaker if not civic.last_radio_speaker.is_empty() else "tessa")
 			civic.last_radio_line = ""
 			civic.last_radio_speaker = ""
+		var civ_event_fired := not c_sh_msg.is_empty() or not civic.last_event_msg.is_empty() or civic.nav_dirty
 		if not civic.last_event_msg.is_empty():
 			flash(civic.last_event_msg)
 			audio_cues.sound("mooring")
@@ -5546,7 +6029,7 @@ func _step_world(dt: float) -> void:
 		if civic.nav_dirty and visitors != null:
 			civic.nav_dirty = false
 			visitors.rebuild_nav_graph(bay, bay_builder, save)
-		if timetable_open and timetable_panel != null:
+		if timetable_open and timetable_panel != null and (sync_modals_now or civ_event_fired):
 			timetable_panel.sync_from(save, civic, bay_builder, visitors, clock, sky_clock)
 	if power_net != null:
 		power_net.step(dt, clock, sky_clock, save, bay_builder)
@@ -5610,10 +6093,11 @@ func _step_world(dt: float) -> void:
 		var prev_del := fleet.deliveries_total
 		var prev_msg := fleet.last_delivery_msg
 		fleet.step(dt, clock, save, logistics, hubs, visitors, sky_clock, focus_pos(), bay_builder)
-		if (fleet.deliveries_total > prev_del or fleet.last_delivery_msg != prev_msg) and not fleet.last_delivery_msg.is_empty():
+		var flt_event_fired := (fleet.deliveries_total > prev_del or fleet.last_delivery_msg != prev_msg) and not fleet.last_delivery_msg.is_empty()
+		if flt_event_fired:
 			flash(fleet.last_delivery_msg)
 			audio_cues.sound("mooring")
-		if hangar_open and hangar_panel != null:
+		if hangar_open and hangar_panel != null and (sync_modals_now or flt_event_fired):
 			hangar_panel.sync_from(save, fleet, bay_builder, visitors, hangar_policy_standing, hangar_min_home_stock)
 	if hubs != null:
 		hubs.step(save, clock)
@@ -5677,7 +6161,7 @@ func _update_presentation(dt: float) -> void:
 	var wave_roll: float = slope.x * 0.25 if sim.wet else 0.0
 	plane.rotation = Vector3(sim.pitch + sim.plow_pitch + wave_pitch, -sim.yaw, sim.roll + wave_roll)
 	if _slung_pod_node != null:
-		_slung_pod_node.visible = not craft_slung_crates.is_empty() and mode == "craft"
+		_slung_pod_node.visible = not craft_slung_crates.is_empty()
 	_sync_vessel_cargo_visuals()
 	if skiff != null:
 		skiff.sync_visual(clock, dt, sky_clock.golden_at(clock))
@@ -5932,8 +6416,14 @@ func _sync_world_views(dt: float) -> void:
 				var lmr: Dictionary = lm_step["radio"]
 				show_radio(str(lmr["line"]), str(lmr.get("speaker", "mara")), str(lmr.get("loc", "LANTERNMOUTH BAY")))
 			if lm_comm_dirty or bool(lm_step.get("save_dirty", false)):
+				_frontier_vis_dirty = true
 				_save_now()
-		_sync_frontier_visibility()
+		_frontier_vis_timer += dt
+		var has_fclaims := save != null and not (save.frontier_claims as Array).is_empty()
+		if int(f_stat.get("loaded_now", 0)) > 0 or int(f_stat.get("unloaded_now", 0)) > 0 or _frontier_vis_dirty or (has_fclaims and _frontier_vis_timer >= 0.25):
+			_frontier_vis_dirty = false
+			_frontier_vis_timer = 0.0
+			_sync_frontier_visibility()
 	if outposts != null:
 		outposts.tick(dt)
 	living_world.tick(clock, carrier, dt)
@@ -5948,53 +6438,80 @@ func _sync_world_views(dt: float) -> void:
 			fortress_view.sync(fortress, clock, dt, focus_pos())
 	if nav_beacons != null:
 		nav_beacons.tick(clock, fp)
+	_dist_view_accum += dt
+	var sync_distant := _dist_view_accum >= 0.20
+	var dist_dt := _dist_view_accum if sync_distant else dt
+	if sync_distant:
+		_dist_view_accum = 0.0
+	var fp_xz := Vector2(fp.x, fp.z)
 	for hp in _hub_people:
 		var ap: AnimationPlayer = hp.get("anim") as AnimationPlayer
-		if ap != null and is_instance_valid(ap):
+		if ap == null or not is_instance_valid(ap):
+			continue
+		var pr: Node3D = hp.get("root") as Node3D
+		if pr != null and is_instance_valid(pr):
+			var gp := pr.global_position
+			var d2 := fp_xz.distance_squared_to(Vector2(gp.x, gp.z))
+			if d2 <= 220.0 * 220.0:
+				ap.advance(dt * 0.90)
+			elif sync_distant and d2 <= 520.0 * 520.0:
+				ap.advance(dist_dt * 0.90)
+		else:
 			ap.advance(dt * 0.90)
-	if kiln_bay != null and kiln_bay.has_method("sync_kiln_state"):
-		var khs_v: Dictionary = save.hub_states.get("kiln", {}) if save != null else {}
-		var c_st := _kiln_casting_state()
-		var tb_v := str((save.kiln_tow as Dictionary).get("towed_by", "")) if save != null else ""
-		var t_anc: Vector3 = (sim.pos as Vector3) if (c_st == "towed" and tb_v == "craft") else ((skiff.pos as Vector3) if (c_st == "towed" and tb_v == "skiff" and skiff != null) else Vector3.ZERO)
-		kiln_bay.sync_kiln_state(
-			clock,
-			bool(khs_v.get("pump_repaired", false)),
-			int(khs_v.get("ore_bins", 2)),
-			bool(khs_v.get("fuel_divert", false)),
-			int(khs_v.get("fuel_hulk_drums", 2)),
-			c_st,
-			_kiln_casting_pos(),
-			t_anc
-		)
-	else:
-		(hub_views["KilnBay"] as Node3D).call("sync", clock)
-	if far_lantern != null and far_lantern.has_method("sync_raft_state"):
-		var fls_v: Dictionary = save.hub_states.get("far_lantern", {}) if save != null else {}
-		var fl_prio := str(fls_v.get("berth_priority", "unassigned"))
-		var fl_p2 := bool(fls_v.get("second_pontoon", false))
-		var fl_rb := int(fls_v.get("reef_baskets", 2))
-		var fl_comm := (fl_p2 or fl_prio == "ferry") and save != null and (int(save.served_shifts_streak) >= 1 or int(save.tavern_meals) > 0)
-		far_lantern.sync_raft_state(clock, fl_prio, fl_p2, fl_rb, fl_comm)
-	else:
-		(hub_views["FarLantern"] as Node3D).call("sync", clock)
-	if port_orlov != null and port_orlov.has_method("sync_orlov_state"):
-		var ohs_v: Dictionary = save.hub_states.get("orlov", {}) if save != null else {}
-		var opay: Dictionary = hubs.trade_payout("orlov", -1.0, save) if hubs != null else {}
-		port_orlov.sync_orlov_state(clock, false, int(ohs_v.get("awnings_built", 0)), int(opay.get("open_orders", 2)), int(opay.get("payout", 48)))
-	else:
-		(hub_views["PortOrlov"] as Node3D).call("sync", clock, false)
-	var bell_v: Node3D = hub_views.get("Bellwater") as Node3D
-	if bell_v != null and bell_v.has_method("sync_bellwater_state"):
-		var bpay: Dictionary = hubs.trade_payout("bellwater", -1.0, save) if hubs != null else {}
-		bell_v.call("sync_bellwater_state", int(bpay.get("open_orders", 2)), int(bpay.get("payout", 55)), bool(bpay.get("high_demand", true)))
-	if atoll_reef != null and atoll_reef.has_method("sync_atoll_state"):
-		var rcv: Dictionary = save.reef_circuit if save != null else {}
-		var aw_spd := (sky_clock.wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock) + sky_clock.squall_wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock)).length()
-		atoll_reef.sync_atoll_state(clock, int(rcv.get("atoll_baskets", 4)), bool(rcv.get("missed_delivery", false)), bool(rcv.get("second_ferry", false)), aw_spd)
-	(hub_views["BentProp"] as Node3D).call("sync", clock, dt)
-	(hub_views["LivingSlipway"] as Node3D).call("sync", slipway_ambience, clock, dt, sea_mat, false)
-	(hub_views["BlackwaterCove"] as Node3D).call("sync", clock, dt, fp)
+	var c_st := _kiln_casting_state()
+	var near_kiln := (c_st == "towed") or (fp_xz.distance_squared_to(Vector2(1149.0, -261.0)) <= 520.0 * 520.0)
+	if near_kiln or sync_distant:
+		if kiln_bay != null and kiln_bay.has_method("sync_kiln_state"):
+			var khs_v: Dictionary = save.hub_states.get("kiln", {}) if save != null else {}
+			var tb_v := str((save.kiln_tow as Dictionary).get("towed_by", "")) if save != null else ""
+			var t_anc: Vector3 = (sim.pos as Vector3) if (c_st == "towed" and tb_v == "craft") else ((skiff.pos as Vector3) if (c_st == "towed" and tb_v == "skiff" and skiff != null) else Vector3.ZERO)
+			kiln_bay.sync_kiln_state(
+				clock,
+				bool(khs_v.get("pump_repaired", false)),
+				int(khs_v.get("ore_bins", 2)),
+				bool(khs_v.get("fuel_divert", false)),
+				int(khs_v.get("fuel_hulk_drums", 2)),
+				c_st,
+				_kiln_casting_pos(),
+				t_anc
+			)
+		else:
+			(hub_views["KilnBay"] as Node3D).call("sync", clock)
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-1161.0, -568.0)) <= 520.0 * 520.0:
+		if far_lantern != null and far_lantern.has_method("sync_raft_state"):
+			var fls_v: Dictionary = save.hub_states.get("far_lantern", {}) if save != null else {}
+			var fl_prio := str(fls_v.get("berth_priority", "unassigned"))
+			var fl_p2 := bool(fls_v.get("second_pontoon", false))
+			var fl_rb := int(fls_v.get("reef_baskets", 2))
+			var fl_comm := (fl_p2 or fl_prio == "ferry") and save != null and (int(save.served_shifts_streak) >= 1 or int(save.tavern_meals) > 0)
+			far_lantern.sync_raft_state(clock, fl_prio, fl_p2, fl_rb, fl_comm)
+		else:
+			(hub_views["FarLantern"] as Node3D).call("sync", clock)
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-1180.0, -1380.0)) <= 520.0 * 520.0:
+		if port_orlov != null and port_orlov.has_method("sync_orlov_state"):
+			var ohs_v: Dictionary = save.hub_states.get("orlov", {}) if save != null else {}
+			var opay: Dictionary = hubs.trade_payout("orlov", -1.0, save) if hubs != null else {}
+			port_orlov.sync_orlov_state(clock, false, int(ohs_v.get("awnings_built", 0)), int(opay.get("open_orders", 2)), int(opay.get("payout", 48)))
+		else:
+			(hub_views["PortOrlov"] as Node3D).call("sync", clock, false)
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-341.0, -2348.0)) <= 520.0 * 520.0:
+		var bell_v: Node3D = hub_views.get("Bellwater") as Node3D
+		if bell_v != null and bell_v.has_method("sync_bellwater_state"):
+			var bpay: Dictionary = hubs.trade_payout("bellwater", -1.0, save) if hubs != null else {}
+			bell_v.call("sync_bellwater_state", int(bpay.get("open_orders", 2)), int(bpay.get("payout", 55)), bool(bpay.get("high_demand", true)))
+	if sync_distant or fp_xz.distance_squared_to(Vector2(-560.0, -1140.0)) <= 520.0 * 520.0:
+		if atoll_reef != null and atoll_reef.has_method("sync_atoll_state"):
+			var rcv: Dictionary = save.reef_circuit if save != null else {}
+			var aw_spd := (sky_clock.wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock) + sky_clock.squall_wind_at(AtollReef.ATOLL_CENTER + Vector3(0.0, 22.0, 0.0), clock)).length()
+			atoll_reef.sync_atoll_state(clock, int(rcv.get("atoll_baskets", 4)), bool(rcv.get("missed_delivery", false)), bool(rcv.get("second_ferry", false)), aw_spd)
+	var near_jacks := fp_xz.distance_squared_to(Vector2(0.0, 10.0)) <= 360.0 * 360.0
+	if near_jacks or sync_distant:
+		var j_dt := dt if near_jacks else dist_dt
+		(hub_views["BentProp"] as Node3D).call("sync", clock, j_dt)
+		(hub_views["LivingSlipway"] as Node3D).call("sync", slipway_ambience, clock, j_dt, sea_mat, false)
+	var near_bw := fp_xz.distance_squared_to(Vector2(-780.0, 2390.0)) <= 520.0 * 520.0
+	if near_bw or sync_distant:
+		(hub_views["BlackwaterCove"] as Node3D).call("sync", clock, dt if near_bw else dist_dt, fp)
 	var w_int: float = bay_ambience.weld_intensity(clock) if bay_ambience != null and not bay_ambience.weld_arcs.is_empty() else slipway_ambience.weld_arc_intensity(clock)
 	var zep_p: Vector3 = bay_ambience.dirigible_pos if bay_ambience != null and focus_pos().distance_to(FirstLightBay.CENTER) < 350.0 else Slipway.zeppelin_pos(clock)
 	var salv_on: bool = logistics != null and not logistics.links.is_empty()
@@ -6005,56 +6522,81 @@ func _sync_world_views(dt: float) -> void:
 func _first_harbour_hint() -> String:
 	if pilot_walk.travel_state != "ground":
 		return ""
-	var offset: Vector3 = pilot_walk.pos - FirstLightBay.CENTER
-	if absf(offset.x) > 50.0 or offset.z < 0.0 or offset.z > 96.0:
-		return ""
 	var build_key := ControlSettings.key_label(control_settings.key_for("build_mode"))
+	if LanternmouthTerrain.is_in_bounds(pilot_walk.pos, 110.0):
+		var lm_st := LanternmouthController.ensure_state(save)
+		if not bool(lm_st.get("beacon_lit", false)):
+			return "Lanternmouth Bay · Relight Watchfire Head Beacon [F] (1 Scrap, 1 Fuel Drum) or salvage beaches"
+		if not (LanternmouthTerrain.CHUNK_ID in save.frontier_claims):
+			return "Lanternmouth Bay · File Harbour Claim [F] at Lantern Basin (3 Planks, 2 Fittings, 2 Brass)"
+		var surv_lm: Array = lm_st.get("surveyed_anchors", []) as Array
+		if surv_lm.size() < 4:
+			return "Lanternmouth Claimed · Survey Zone Anchors [F] (%d/4) & unload materials [F] into Lantern Basin Rack" % surv_lm.size()
+		return "Lanternmouth Stage %d/3 · %s" % [LanternmouthController.harbour_stage(save), LanternmouthController.next_stage_requirement_text(save)]
+	var offset: Vector3 = pilot_walk.pos - FirstLightBay.CENTER
+	if Vector2(offset.x, offset.z).length() > 320.0:
+		var rsite_f := BayEngineering.site_at_pos(pilot_walk.pos)
+		if not rsite_f.is_empty():
+			var sname_f := str(BayEngineering.site_by_id(rsite_f).get("short", rsite_f))
+			return "%s · Unload Vessel Cargo [F] to Staging Rack (%d/%d) · [%s] Build Power, Industry & Cableways" % [
+				sname_f, BayEngineering.rack_total_count(save, rsite_f), BayEngineering.RACK_CAP, build_key,
+			]
+		return ""
 	if save.tier == "sky_harbour":
 		if sky_harbour != null and sky_harbour.dock_state != "docked":
-			return "[K] Sky Harbour Mast · Press [1] to hail & moor 310 m CSS Sovereign Dawn"
+			return "Tier 5 Sky Harbour · [K] Mast -> [1] Hail & moor 310 m CSS Sovereign Dawn"
 		if sky_harbour != null and sky_harbour.charters_completed == 0:
-			return "[K] CSS Sovereign Dawn Moored · Run Sky-Foundry [2], Bulk Buyer [4], or Board Deck [5]"
-		return "[K] CSS Sovereign Dawn Ready · [5] Board Deck · [H] Take Helm · [J] Company Timetable & Festival"
+			return "Tier 5 Sky Harbour · [K] CSS Sovereign Dawn Moored · Run Sky-Foundry [2], Bulk Buyer [4], or Board Deck [5]"
+		var cs_sh: Dictionary = save.civic_state if save.civic_state is Dictionary else {}
+		if not bool(cs_sh.get("festival_active", false)):
+			return "Long Game [J] Timetable · Complete Evening Crossing [1]/[2] & serve shifts to spark Harbour Festival"
+		if not bool(cs_sh.get("frontier_unlocked", false)):
+			return "Harbour Festival Lit! · Open [J] Timetable -> [8]/[9] Certify Post-Festival Ambition to open the Frontier"
+		if not LanternmouthController.is_discovered(save):
+			return "Frontier Open! · Fly West (~2.6 km, [M] Chart) to discover & claim Lanternmouth Bay Headlands"
+		return "[K] Sovereign Dawn · [H] Helm · [J] Timetable · [M] Fly West to expand Lanternmouth Bay (Stage %d/3)" % LanternmouthController.harbour_stage(save)
 	if save.tier == "trading_port":
 		if save.supply_routes.is_empty():
-			return "[G] Fleet Hangar · Dispatch an AI supply pilot or commission a faster craft"
+			return "Tier 3 Trading Port · [G] Fleet Hangar · Dispatch an AI supply pilot or commission a faster craft"
 		if bay_builder.count_with_tag("market") == 0:
 			if "market_hall" not in save.unlocked_blueprints:
-				return "[N] Fly to Port Orlov for Market Hall plans (+20% home trade payouts)"
+				return "[N] Fly to Port Orlov (22 scrip) for Market Hall plans (+20% home trade payouts)"
 			return "[%s] Build Kit · [Tab] Page 2 · Build [8] Trading Market Hall" % build_key
 		if save.claimed_outposts.is_empty():
-			return "Fly to a glowing Outpost Beacon [F] to claim it & string an aerial cableway [R] home"
+			return "Tier 4 Industrial Network · Claim an Outpost Beacon [F] (2 Pl, 2 Sc, 1 Br) & build Powered Industry [B -> Tab]"
 		if "airship_mast" not in save.unlocked_blueprints:
-			return "[N] Fly to Kiln Bay for Volcanic Ore & the Airship Sky Mast Charter"
-		return "[%s] Build Kit · [Tab] Page 3 · Build [1] Airship Mooring Mast for Tier 5 Sky Harbour" % build_key
+			return "Next -> Tier 5 Sky Harbour · [N] Fly to Kiln Bay (24 scrip) for Volcanic Ore & Airship Sky Mast Charter"
+		return "Next -> Tier 5 Sky Harbour · [%s] Build Kit · [Tab] Page 3 · Build [1] Airship Mooring Mast" % build_key
 	if save.tier == "seaplane_wharf":
 		if "warehouse_depot" not in save.unlocked_blueprints:
-			return "[L] Load fitting & rope onto Skiff at Loading Edge -> [N] Barnacle Jack’s Yard"
+			return "Tier 2 Seaplane Wharf · [L] Pack 1 Fitting + 1 Rope onto Skiff -> [N] Barnacle Jack’s Yard (Warehouse 18 scrip)"
 		if "hangar_slip" not in save.unlocked_blueprints:
-			return "[N] Find Wren’s Grotto for hangar plans · Hangar + warehouse unlock Trading Port"
-		return "[%s] Build a hangar and a warehouse or market to reach Trading Port" % build_key
+			return "Next -> Tier 3 Trading Port · [N] Fly to Wren’s Grotto for hangar plans (20 scrip) · Hangar + Warehouse unlock Tier 3"
+		return "Next -> Tier 3 Trading Port · [%s] Build Twin Seaplane Hangar + Warehouse/Market" % build_key
 	if save.trade_income > 0:
 		if not save.tier in ["derelict_cove", "fishing_slip"]:
 			return ""
 		if save.residents.is_empty() or not "crew_bunkhouse" in save.unlocked_blueprints:
-			return "[T] Visitor Board · Sell goods to hire crew and buy building plans"
+			return "Tier 1 Fishing Slip · [T] Visitor Board · Sell planks to hire crew (20 scrip) & buy Tavern/Bunkhouse plans (15 scrip)"
 		if logistics.links.is_empty():
 			var interact := ControlSettings.key_label(control_settings.key_for("interact"))
 			if save.cable_spools == 0:
-				return "[%s] Workbench · Lay rope [2], then wind cable spools [4] for hauling" % interact
+				return "[%s] Workbench · Lay rope [2], then wind cable spools [4] for automated hauling" % interact
 			return "[R] Anchor at a beach salvage bollard, then [R] at the workbench to haul crates"
-		return "[%s] Build Kit · [Tab] Page 2 · Build the [5] Crew Bunkhouse or [4] Tavern" % build_key
+		return "Next -> Tier 2 Seaplane Wharf · [%s] [Tab] Page 2 · Build [5] Crew Bunkhouse or [4] Lantern Tavern" % build_key
 	if bay_builder.count_with_tag("workbench") == 0:
-		if save.resources["driftwood"] < 7 or save.resources["scrap"] < 4:
-			return "Beach salvage · Driftwood at the end of the wharf · Rusted boiler farther inland"
-		return "[%s] Build Kit · [8] Shipwright Workbench · Aim at the beach or near the old wharf" % build_key
+		var dw_now := int(save.resources.get("driftwood", 0))
+		var sc_now := int(save.resources.get("scrap", 0))
+		if dw_now < 7 or sc_now < 4:
+			return "Beach salvage (Wood %d/7 · Scrap %d/4) · Driftwood off wharf · Rusted boiler inland" % [dw_now, sc_now]
+		return "[%s] Build Kit · [8] Shipwright Workbench (5 Wood, 2 Scrap) · Place on beach or wharf" % build_key
 	if bay_builder.count_with_tag("fuel") == 0:
-		if save.resources["driftwood"] < 2 or save.resources["scrap"] < 2:
-			return "Salvage 2 driftwood and 2 scrap for the fuel dock"
-		return "[%s] Build Kit · [9] Fuel Dock · A lit fuel dock draws a trader" % build_key
+		if int(save.resources.get("driftwood", 0)) < 2 or int(save.resources.get("scrap", 0)) < 2:
+			return "Salvage 2 driftwood and 2 scrap (have %d Wood, %d Scrap) for the Fuel Dock" % [int(save.resources.get("driftwood", 0)), int(save.resources.get("scrap", 0))]
+		return "[%s] Build Kit · [9] Fuel Dock (2 Wood, 2 Scrap) · A lit fuel dock reaches Tier 1 & draws Capt. Mara" % build_key
 	if visitors.visitor_state == "docked":
-		return "[T] Trade with %s · Mill timber on the workbench to sell planks" % visitors.current_captain_name().get_slice(" (", 0)
-	return "The fuel beacon is lit · Watch the water for a trader"
+		return "[T] Trade with %s · Mill timber into Planks [1] at Workbench to earn scrip" % visitors.current_captain_name().get_slice(" (", 0)
+	return "The fuel beacon is lit · Mill Planks at Workbench while Capt. Mara approaches"
 
 func _update_hud(dt: float) -> void:
 	var want_footer := "build" if (mode == "foot" and build_mode) else mode
@@ -6138,11 +6680,29 @@ func _update_hud(dt: float) -> void:
 	cockpit_hud.set_cable_gauge(save.cable_spools, maxi(4, save.cable_spools))
 	var crew_warns: Array[String] = visitors.any_unreachable_warnings() if visitors != null else ([] as Array[String])
 	if visitors != null:
-		cockpit_hud.update_harbour_hud(BayVisitors.tier_label(save.tier), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
+		cockpit_hud.update_harbour_hud(BayVisitors.harbour_display_tier_label(save, bay_builder), save.residents.size(), visitors.max_berths(bay_builder), visitors.visitor_state, visitors.current_captain_name().get_slice(" (", 0), save.shift_index, save.tavern_meals, save.fish_baskets)
 	cockpit_hud.update_logistics_hud(_logistics_summary, save.cable_spools, crew_warns, _power_summary, _industry_summary, _freight_summary, _skycar_summary, _growth_summary)
 	if raids != null:
 		cockpit_hud.update_raid_hud(raids.hud_summary(bay_builder, save))
+	cockpit_hud.update_save_status(save_blocked, last_save_error)
 	cockpit_hud.update_flight_instruments(phase, spd, alt_m, vs_val, thr_val, 1.0, false, (sim.on_step and mode == "craft"), mode == "carrier")
+	var rsite_foot := BayEngineering.site_at_pos(pilot_walk.pos) if mode == "foot" else ""
+	var satchel_pool: Dictionary = BayEngineering.rack_items(save, rsite_foot) if not rsite_foot.is_empty() else save.resources
+	var satchel_lbl := ("%s Rack (%d/%d)" % [str(BayEngineering.site_by_id(rsite_foot).get("short", rsite_foot)), BayEngineering.rack_total_count(save, rsite_foot), BayEngineering.RACK_CAP]) if not rsite_foot.is_empty() else "First Light Stores"
+	var hold_bits := ""
+	if mode == "foot":
+		var hold_parts: Array[String] = []
+		var c_manifest := NeighbourHubs.vehicle_manifest_label(save, "craft")
+		var s_manifest := NeighbourHubs.vehicle_manifest_label(save, "skiff")
+		if not c_manifest.is_empty():
+			hold_parts.append("Craft: " + c_manifest)
+		if not s_manifest.is_empty():
+			hold_parts.append("Skiff: " + s_manifest)
+		if not hold_parts.is_empty():
+			hold_bits = " · ".join(hold_parts)
+		elif int(save.resources.get("caldera_silk", 0)) > 0 or int(save.resources.get("volcanic_ore", 0)) > 0 or int(save.resources.get("ingot_metal", 0)) > 0:
+			hold_bits = "Silk %d · Ore %d · Ingot %d" % [int(save.resources.get("caldera_silk", 0)), int(save.resources.get("volcanic_ore", 0)), int(save.resources.get("ingot_metal", 0))]
+	cockpit_hud.update_ashore_satchel(mode == "foot", satchel_pool, satchel_lbl, save.cable_spools, save.fuel_drums, hold_bits)
 	cockpit_hud.update_belt(mode == "foot" and not build_mode, pilot_walk.tool_slot, [
 		ControlSettings.key_label(control_settings.key_for("tool_1")),
 		ControlSettings.key_label(control_settings.key_for("tool_2")),
@@ -6156,7 +6716,9 @@ func _update_hud(dt: float) -> void:
 		("%sSTAKEABLE ([%s]) · %s · %s" % [site_tag, ControlSettings.key_label(control_settings.key_for("stake_site")), _build_ghost_stake_support, _build_ghost_reason]) if _build_ghost_can_stake else (site_tag + _build_ghost_reason)
 	)
 	var hud_build_pool: Dictionary = BayEngineering.rack_items(save, rsite_hud) if not rsite_hud.is_empty() else save.resources
-	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), hud_build_pool, town_author, _build_ghost_snapped, hud_build_ok, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)))
+	var hud_pool_lbl := ("%s Staging Rack" % str(BayEngineering.site_by_id(rsite_hud).get("short", rsite_hud))) if not rsite_hud.is_empty() else "First Light Warehouse"
+	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), hud_build_pool, town_author, _build_ghost_snapped, hud_build_ok, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)), save.unlocked_blueprints, hud_pool_lbl)
+	_refresh_company_ribbon()
 	var primary := {}
 	var secondary: Array = []
 	var coach := ""
@@ -6214,7 +6776,7 @@ func _update_hud(dt: float) -> void:
 						secondary.append(p_ul)
 				var load_v := _loading_edge_vehicle()
 				if not load_v.is_empty():
-					var p_ld := {"key": KEY_L, "key_label": "L", "verb": "Load / Unload %s Parcel" % (SKIFF_NAME if load_v == "skiff" else active_craft_name())}
+					var p_ld := {"key": KEY_L, "key_label": ControlSettings.key_label(control_settings.key_for("cargo_ledger")), "verb": "Load / Unload %s Parcel" % (SKIFF_NAME if load_v == "skiff" else active_craft_name())}
 					secondary.append(p_ld)
 				if not wb.is_empty() and not _hook_interacts_with_endpoint(wb):
 					var p_wb := {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Open Shipwright Workbench"}
@@ -6384,7 +6946,7 @@ func _update_hud(dt: float) -> void:
 								r_verb = "Lay Funicular Rail Incline (2 Pl, 2 Sc, 1 Spool)"
 							else:
 								r_verb = "Link Line (1 Spool)"
-						var p_rig := {"key": KEY_R, "key_label": "R", "verb": r_verb}
+						var p_rig := {"key": KEY_R, "key_label": ControlSettings.key_label(control_settings.key_for("rig_cable")), "verb": r_verb}
 						if _hook_interacts_with_endpoint(wb):
 							p_rig["key"] = KEY_F
 							p_rig["key_label"] = ControlSettings.key_label(control_settings.key_for("interact"))
@@ -6400,7 +6962,7 @@ func _update_hud(dt: float) -> void:
 									secondary.append({"key": UI_KEY_HEAVY_UPGRADE, "key_label": "Shift+R", "verb": "Upgrade Cableway to Heavy Freight (1 Rc, 1 Ft)"})
 									break
 				if visitors != null and pilot_walk.travel_state == "ground" and visitors.near_visitor_or_desk(pilot_walk.pos, bay_builder):
-					var p_vis := {"key": KEY_T, "key_label": "T", "verb": "Open Visitor Trade & Crew Board"}
+					var p_vis := {"key": KEY_T, "key_label": ControlSettings.key_label(control_settings.key_for("visitor_board")), "verb": "Open Visitor Trade & Crew Board"}
 					if primary.is_empty():
 						primary = p_vis
 					else:
@@ -6436,8 +6998,9 @@ func _update_hud(dt: float) -> void:
 						secondary.append(p_pad)
 				if sky_harbour != null and (sky_harbour.near_mast(pilot_walk.pos, bay_builder, 9.0, save) or (pilot_walk.surface_kind == "carrier" and (sky_harbour.dock_state == "docked" or carrier.near_deck_workshop(pilot_walk.pos, 9.5)))):
 					var near_lm_desk_h := _near_lanternmouth_harbour_desk(pilot_walk.pos, 5.2)
-					var sky_v := "Onboard Sky-Workshop [K]" if pilot_walk.surface_kind == "carrier" else "Sky Harbour Mast [K]"
-					var p_sky := {"key": KEY_K if near_lm_desk_h else KEY_F, "key_label": "K" if near_lm_desk_h else ControlSettings.key_label(control_settings.key_for("interact")), "verb": sky_v}
+					var k_lbl_sky := ControlSettings.key_label(control_settings.key_for("sky_harbour"))
+					var sky_v := ("Onboard Sky-Workshop" if near_lm_desk_h else "Onboard Sky-Workshop [%s]" % k_lbl_sky) if pilot_walk.surface_kind == "carrier" else ("Sky Harbour Mast" if near_lm_desk_h else "Sky Harbour Mast [%s]" % k_lbl_sky)
+					var p_sky := {"key": KEY_K if near_lm_desk_h else KEY_F, "key_label": k_lbl_sky if near_lm_desk_h else ControlSettings.key_label(control_settings.key_for("interact")), "verb": sky_v}
 					if primary.is_empty() and not near_lm_desk_h:
 						primary = p_sky
 					else:
@@ -6450,8 +7013,6 @@ func _update_hud(dt: float) -> void:
 							primary = p_civ
 						else:
 							secondary.append(p_civ)
-					elif save.tier in ["seaplane_wharf", "trading_port", "sky_harbour"]:
-						secondary.append({"key": KEY_J, "key_label": "J", "verb": "Timetable & Civic"})
 				if hubs != null and pilot_walk.travel_state == "ground":
 					if WrensLayout.is_at_wrens_precinct(pilot_walk.pos):
 						if WrensLayout.near_sora_door(pilot_walk.pos, 3.2):
@@ -6532,9 +7093,10 @@ func _update_hud(dt: float) -> void:
 							else:
 								secondary.append(p_haul)
 				if pilot_walk.travel_state == "ground" and not pilot_walk.zip_active:
+					var k_zip_lbl := ControlSettings.key_label(control_settings.key_for("ride_zip"))
 					var zl_p := logistics.nearest_zipline_from(pilot_walk.pos, 7.2) if logistics != null else {}
 					if not zl_p.is_empty():
-						var p_zip := {"key": KEY_Z, "key_label": "Z", "verb": "Ride Zip-Line -> %s" % str(zl_p["to_label"])}
+						var p_zip := {"key": KEY_Z, "key_label": k_zip_lbl, "verb": "Ride Zip-Line -> %s" % str(zl_p["to_label"])}
 						if primary.is_empty():
 							primary = p_zip
 						else:
@@ -6542,27 +7104,25 @@ func _update_hud(dt: float) -> void:
 					else:
 						var lf_p := _nearest_cliff_lift(5.2)
 						if not lf_p.is_empty():
-							var p_lf := {"key": KEY_Z, "key_label": "Z", "verb": "Ride Cliff Hoist (%s)" % str(lf_p["dir_label"])}
+							var p_lf := {"key": KEY_Z, "key_label": k_zip_lbl, "verb": "Ride Cliff Hoist (%s)" % str(lf_p["dir_label"])}
 							if primary.is_empty():
 								primary = p_lf
 							else:
 								secondary.append(p_lf)
 			if pilot_walk.surface_kind == "carrier":
-				var p_hlm := {"key": KEY_H, "key_label": "H", "verb": "Take CSS Sovereign Dawn Helm"}
+				var p_hlm := {"key": KEY_H, "key_label": ControlSettings.key_label(control_settings.key_for("carrier_helm")), "verb": "Take CSS Sovereign Dawn Helm"}
 				if primary.is_empty():
 					primary = p_hlm
 				else:
 					secondary.append(p_hlm)
-			if primary.is_empty():
+			if coach.is_empty() and not build_mode:
 				coach = _first_harbour_hint()
 	elif mode == "carrier":
-		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		primary = {"key": KEY_SPACE, "key_label": "Space/Ctrl", "verb": "Fire 6-Gun Brass Broadside"}
-		secondary.append({"key": KEY_E, "key_label": "E", "verb": "Launch %s from Deck" % active_craft_name()})
-		secondary.append({"key": KEY_H, "key_label": "H", "verb": "Step onto Carrier Deck"})
+		secondary.append({"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": "Launch %s from Deck" % active_craft_name()})
+		secondary.append({"key": KEY_H, "key_label": ControlSettings.key_label(control_settings.key_for("carrier_helm")), "verb": "Step onto Carrier Deck"})
 		coach = "W/S Carrier Throttle · A/D Rudder · ↑/↓ Alt (160–450 m) · Space/Ctrl 6-Gun Broadside"
 	elif mode == "boat":
-		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		var dock := hubs.nearest_hub(skiff.pos)
 		if _kiln_casting_delivery_ready("skiff", skiff.pos, absf(skiff.speed)):
 			primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Deliver Feed-Pump Casting to Ada's Quay"}
@@ -6617,13 +7177,13 @@ func _update_hud(dt: float) -> void:
 			else:
 				coach = "[N] Select a port · Follow its bearing and ease off the motor before trading"
 		if _near_first_light_berth(skiff.pos, 16.0):
-			secondary.append({"key": KEY_L, "key_label": "L", "verb": "Load Skiff Parcel"})
+			secondary.append({"key": KEY_L, "key_label": ControlSettings.key_label(control_settings.key_for("cargo_ledger")), "verb": "Load Skiff Parcel"})
 		if _is_towing_kiln_casting("skiff"):
 			secondary.append({"key": KEY_SHIFT, "key_label": "Shift", "verb": "Release Towed Casting"})
 		if skiff != null and logistics != null:
 			var ep_b := logistics.nearest_endpoint(skiff.pos, 26.0, 16.0)
 			if not ep_b.is_empty():
-				secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_b["label"])})
+				secondary.append({"key": KEY_R, "key_label": ControlSettings.key_label(control_settings.key_for("rig_cable")), "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_b["label"])})
 	elif _kiln_casting_delivery_ready("craft", sim.pos, sim.speed):
 		primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Deliver Feed-Pump Casting to Ada's Quay"}
 	elif sim.wet and _near_floating_kiln_casting(sim.pos):
@@ -6692,13 +7252,12 @@ func _update_hud(dt: float) -> void:
 		var step_v := "Step onto Wren's Sea-Cave Pier" if not WrensLayout.step_ashore_spot(sim.pos, 28.0).is_empty() else ("Step onto Wren's Crown Strip" if (sim.on_deck and WrensLayout.is_on_crown_strip(sim.pos)) else ("Step onto Kiln Crown Airfield" if (sim.on_deck and KilnLayout.is_on_crown_strip(sim.pos)) else ("Step ashore at Kiln Quay" if not KilnLayout.step_ashore_spot(sim.pos, 36.0).is_empty() else ("Step ashore at Far Lantern" if not RaftLayout.step_ashore_spot(sim.pos, 36.0).is_empty() else ("Step ashore at Atoll Pier" if not AtollReef.step_ashore_spot(sim.pos, 54.0).is_empty() else "Step ashore")))))
 		secondary.append({"key": KEY_E, "key_label": ControlSettings.key_label(control_settings.key_for("walk_deck")), "verb": step_v})
 	if mode == "craft" and sim.wet and sim.speed <= TRADE_DOCK_SPEED and _near_first_light_berth(sim.pos, 22.0):
-		secondary.append({"key": KEY_L, "key_label": "L", "verb": "Load %s Parcel" % active_craft_name()})
+		secondary.append({"key": KEY_L, "key_label": ControlSettings.key_label(control_settings.key_for("cargo_ledger")), "verb": "Load %s Parcel" % active_craft_name()})
 	if mode == "craft" and logistics != null:
 		var ep_c := logistics.nearest_endpoint(sim.pos, 42.0, 34.0)
 		if not ep_c.is_empty():
-			secondary.append({"key": KEY_R, "key_label": "R", "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_c["label"])})
+			secondary.append({"key": KEY_R, "key_label": ControlSettings.key_label(control_settings.key_for("rig_cable")), "verb": ("Anchor Cable at %s" if rig_anchor_id.is_empty() else "Link Cableway to %s") % str(ep_c["label"])})
 	if mode == "craft":
-		cockpit_hud.update_build_hud(false, build_idx, KitCatalog.all_pieces(), save.resources, town_author, false, false, "")
 		if nav_beacons != null:
 			var ag: Dictionary = nav_beacons.approach_guidance(sim.pos, sim.yaw, sim.speed, sim.wet, sim.on_deck)
 			cockpit_hud.update_landing_feedback(str(ag["text"]), bool(ag["heavy"]), bool(ag["active"]))
@@ -6711,8 +7270,8 @@ func _update_hud(dt: float) -> void:
 		else:
 			coach = "Aboard · %s · [F] Unload Home" % regional_cargo
 	cockpit_hud.update_prompts(primary, secondary, coach, dt)
-	var tier_cue := BayVisitors.tier_label(save.tier).get_slice(" · ", 1).to_lower()
-	cockpit_hud.cue.text = flash_text if flash_time > 0.0 else ("First Light Bay · %s" % tier_cue if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)])
+	var tier_cue := BayVisitors.harbour_display_tier_label(save, bay_builder).get_slice(" · ", 1).to_lower()
+	cockpit_hud.set_cue_text(flash_text if flash_time > 0.0 else ("First Light Bay · %s" % tier_cue if home_range < 160.0 else "%s · %d m from home" % [str(_current_biome.get("name", "Open sea")), roundi(home_range)]))
 	cockpit_hud.tick_radio(dt)
 
 # ------------------------------------------------------------------------------------------------
@@ -6733,18 +7292,318 @@ func capture_state() -> void:
 	if logistics != null:
 		logistics.sync_to_save()
 	save.craft = sim.snapshot()
+	save.slung_crates.clear()
+	for sc_item in craft_slung_crates:
+		if sc_item is Dictionary:
+			save.slung_crates.append((sc_item as Dictionary).duplicate(true))
 
-func _save_now() -> void:
+func _save_now() -> bool:
 	autosave_timer = 0.0
 	if no_save or save_blocked:
-		return
+		return false
 	capture_state()
 	var err := save.save_file(save_path)
 	if err != OK:
+		last_save_error = "Disk write error (%d)" % err
 		push_warning("Slipway bay save failed (%d) at %s" % [err, save_path])
+		return false
+	last_save_error = ""
+	last_saved_msec = Time.get_ticks_msec()
+	return true
+
+func _tier_name_lookup() -> Dictionary:
+	return {
+		"derelict_cove": "Tier 0 · Derelict Cove",
+		"fishing_slip": "Tier 1 · Fishing Slip",
+		"seaplane_wharf": "Tier 2 · Seaplane Wharf",
+		"trading_port": "Tier 3 · Trading Port",
+		"sky_harbour": "Tier 5 · Sky Harbour",
+	}
+
+func _sync_pause_panel() -> void:
+	if pause_panel == null:
+		return
+	var age_s := 99999 if last_saved_msec < 0 else maxi(0, int((Time.get_ticks_msec() - last_saved_msec) / 1000))
+	pause_panel.sync_from(
+		active_slot, save_blocked, no_save, age_s,
+		BaySave.inspect_all_slots(), BaySave.list_backups(), _tier_name_lookup()
+	)
+
+func _set_pause_open(opened: bool) -> void:
+	_reset_build_pointer_state()
+	pause_open = opened
+	if pause_panel != null:
+		pause_panel.visible = pause_open
+		if pause_open:
+			_sync_pause_panel()
+	_sync_modal_chrome()
+	if audio_cues != null:
+		if audio_cues.has_method("set_paused_audio"):
+			audio_cues.set_paused_audio(pause_open)
+		audio_cues.sound("radio_click")
+
+## Performs a 100% isolated live `BayMain` hot-swap into `slot_idx` (or starts a fresh harbour after auto-backing up!).
+func switch_to_slot(slot_idx: int, force_new_harbour := false) -> Node:
+	if no_save:
+		if pause_panel != null:
+			pause_panel.set_status("Session launched with --no-save — disk writes and slot changes are disabled.", Palette.AMBER_GLOW)
+		return self
+	var s_num := clampi(slot_idx, 1, 3)
+	var target_path := BaySave.slot_path(s_num)
+	if not save_blocked:
+		_save_now()
+	if force_new_harbour and FileAccess.file_exists(target_path):
+		var probe := BaySave.new()
+		var st := probe.load_file(target_path)
+		var pres: Dictionary = BaySave.create_backup_snapshot(target_path, "pre-newgame") if st == "ok" else BaySave.archive_corrupt_file(target_path)
+		if not bool(pres.get("ok", false)):
+			if pause_panel != null:
+				pause_panel.set_status("Aborted New Harbour — could not back up existing logbook: %s" % str(pres.get("reason", "I/O error")), Color("#ff7566"))
+			return self
+		if FileAccess.file_exists(target_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(target_path))
+	if use_profile_slots:
+		BaySave.write_active_slot(s_num)
+	return _hot_swap_bay_main(target_path, s_num)
+
+func restore_backup_snapshot(backup_path: String) -> Node:
+	if no_save:
+		if pause_panel != null:
+			pause_panel.set_status("Session launched with --no-save — disk writes and snapshot restores are disabled.", Palette.AMBER_GLOW)
+		return self
+	var probe := BaySave.new()
+	if probe.load_file(backup_path) != "ok":
+		if pause_panel != null:
+			pause_panel.set_status("Backup '%s' failed validation and was rejected." % backup_path.get_file(), Color("#ff7566"))
+		return self
+	if FileAccess.file_exists(save_path):
+		if not save_blocked:
+			_save_now()
+		var pres: Dictionary = BaySave.create_backup_snapshot(save_path, "pre-restore") if not save_blocked else BaySave.archive_corrupt_file(save_path)
+		if not bool(pres.get("ok", false)):
+			if pause_panel != null:
+				pause_panel.set_status("Aborted Restore — could not back up current logbook: %s" % str(pres.get("reason", "I/O error")), Color("#ff7566"))
+			return self
+	var raw := FileAccess.get_file_as_string(backup_path)
+	var tmp := save_path + ".pending"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		if pause_panel != null:
+			pause_panel.set_status("Could not write restored logbook to disk.", Color("#ff7566"))
+		return self
+	f.store_string(raw)
+	f.close()
+	var rerr := DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(save_path))
+	if rerr != OK:
+		if pause_panel != null:
+			pause_panel.set_status("Could not finalize restored logbook (%d)." % rerr, Color("#ff7566"))
+		return self
+	return _hot_swap_bay_main(save_path, active_slot)
+
+func archive_corrupt_and_enable_saving() -> Dictionary:
+	if no_save:
+		return {"ok": false, "reason": "Session launched with --no-save — disk writes disabled."}
+	if not save_blocked:
+		return {"ok": false, "reason": "Logbook is already healthy."}
+	var ares := BaySave.archive_corrupt_file(save_path)
+	if not bool(ares.get("ok", false)):
+		return ares
+	save_blocked = false
+	load_status = "ok"
+	var saved_ok := _save_now()
+	if cockpit_hud != null:
+		cockpit_hud.update_save_status(save_blocked, last_save_error)
+	return {
+		"ok": saved_ok,
+		"archive_path": str(ares.get("archive_path", "")),
+		"archive_name": str(ares.get("archive_name", "")),
+		"reason": "" if saved_ok else "Archived corrupt file, but new save write failed.",
+	}
+
+func _hot_swap_bay_main(target_path: String, s_num: int) -> Node:
+	var parent_n := get_parent()
+	if parent_n == null:
+		return self
+	if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+		audio_cues.set_paused_audio(false)
+	var packed := load("res://game/bay/bay_main.tscn") as PackedScene
+	var fresh := packed.instantiate()
+	fresh.save_path = target_path
+	fresh.active_slot = s_num
+	fresh.use_profile_slots = use_profile_slots
+	fresh._slot_locked_by_caller = true
+	fresh.no_save = no_save
+	fresh.force_low_cli = force_low_cli
+	fresh.process_mode = process_mode
+	parent_n.remove_child(self)
+	parent_n.add_child(fresh)
+	queue_free()
+	return fresh
+
+func _on_pause_action(action_id: String) -> void:
+	if action_id == "save_now":
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes disabled.", Palette.AMBER_GLOW)
+		elif save_blocked:
+			pause_panel.set_status("Saving blocked to protect corrupt logbook — click 'Archive Corrupt Logbook' first.", Color("#ff7566"))
+		elif _save_now():
+			_sync_pause_panel()
+			pause_panel.set_status("Saved Harbour Logbook cleanly to Slot %d (%s)." % [active_slot, save_path.get_file()], Palette.VERDIGRIS)
+			audio_cues.sound("gate_chime")
+		else:
+			pause_panel.set_status("Save failed: %s" % last_save_error, Color("#ff7566"))
+		return
+	if action_id == "create_backup":
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and snapshots disabled.", Palette.AMBER_GLOW)
+			return
+		if save_blocked:
+			pause_panel.set_status("Snapshots blocked while logbook is corrupt — click 'Archive Corrupt Logbook' [R] first.", Color("#ff7566"))
+			return
+		_save_now()
+		var bres := BaySave.create_backup_snapshot(save_path, "manual")
+		_sync_pause_panel()
+		if bool(bres.get("ok", false)):
+			pause_panel.set_status("Created backup snapshot '%s'." % str(bres.get("name", "")), Palette.VERDIGRIS)
+			audio_cues.sound("gate_chime")
+		else:
+			pause_panel.set_status(str(bres.get("reason", "Backup failed.")), Color("#ff7566"))
+		return
+	if action_id == "archive_corrupt":
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes disabled.", Palette.AMBER_GLOW)
+			return
+		var ares := archive_corrupt_and_enable_saving()
+		_sync_pause_panel()
+		if bool(ares.get("ok", false)):
+			pause_panel.set_status("Archived corrupt logbook to '%s' — saving is now active!" % str(ares.get("archive_name", "")), Palette.VERDIGRIS)
+			audio_cues.sound("gate_chime")
+		else:
+			pause_panel.set_status(str(ares.get("reason", "Archive failed.")), Color("#ff7566"))
+		return
+	if action_id.begins_with("load_slot:"):
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and slot changes are disabled.", Palette.AMBER_GLOW)
+			return
+		var s_num := int(action_id.trim_prefix("load_slot:"))
+		if s_num == active_slot:
+			var cur_msg := "Slot %d is active but corrupt — press [R] to archive & recover." % s_num if save_blocked else "Slot %d is already your active harbour logbook." % s_num
+			pause_panel.set_status(cur_msg, Color("#ff7566") if save_blocked else Palette.BRASS_BRIGHT)
+			return
+		if save_path in BaySave.SLOT_PATHS.values():
+			use_profile_slots = true
+		switch_to_slot(s_num, false)
+		return
+	if action_id.begins_with("new_slot:"):
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and slot changes are disabled.", Palette.AMBER_GLOW)
+			return
+		var s_new := int(action_id.trim_prefix("new_slot:"))
+		if save_path in BaySave.SLOT_PATHS.values():
+			use_profile_slots = true
+		switch_to_slot(s_new, true)
+		return
+	if action_id.begins_with("restore_backup:"):
+		if no_save:
+			pause_panel.set_status("Session launched with --no-save — disk writes and snapshot restores are disabled.", Palette.AMBER_GLOW)
+			return
+		var bp := action_id.trim_prefix("restore_backup:")
+		restore_backup_snapshot(bp)
+		return
+	if action_id == "save_and_quit":
+		_save_now()
+		_stop_all_audio_recursive(self)
+		clear_engine_exit_caches()
+		get_tree().quit(0)
+		return
+	if action_id.begins_with("open:"):
+		var target := action_id.trim_prefix("open:")
+		match target:
+			"map":
+				_set_pause_open(false)
+				_set_map_open(true)
+			"visitors":
+				var in_home_v := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+				if mode != "foot" or not in_home_v:
+					pause_panel.set_status("Step ashore at First Light Wharf to open the home Visitors & Crew Board [T].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_visitor_open(true)
+			"timetable":
+				_set_pause_open(false)
+				_set_timetable_open(true)
+			"fleet":
+				var at_fl_h := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
+				var has_h := bay_builder != null and bay_builder.count_with_tag("hangar") >= 1
+				if mode != "foot" or not at_fl_h or not has_h:
+					pause_panel.set_status("Build a Hangar Slip and stand ashore at First Light Bay to open Fleet Hangar [G].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_hangar_open(true)
+			"sky":
+				if not _can_open_sky_harbour():
+					pause_panel.set_status("Approach an Airship Mooring Mast or step aboard CSS Sovereign Dawn to open Sky Harbour [K].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					_set_sky_harbour_open(true)
+			"cargo":
+				_set_pause_open(false)
+				_set_cargo_load_open(true, _loading_edge_vehicle())
+			"build":
+				if mode != "foot":
+					pause_panel.set_status("Step ashore on foot to enter Build Kit Mode [B].", Palette.AMBER_GLOW)
+				else:
+					_set_pause_open(false)
+					set_build_mode(true)
+			"settings":
+				_set_pause_open(false)
+				_set_settings_open(true)
+		if audio_cues != null and audio_cues.has_method("set_paused_audio"):
+			audio_cues.set_paused_audio(_any_modal_open())
+
+static func _stop_all_audio_recursive(n: Node) -> void:
+	if n is AudioStreamPlayer:
+		var p := n as AudioStreamPlayer
+		p.stream_paused = false
+		p.stop()
+		p.stream = null
+	elif n is AudioStreamPlayer3D:
+		var p3 := n as AudioStreamPlayer3D
+		p3.stream_paused = false
+		p3.stop()
+		p3.stream = null
+	for c in n.get_children():
+		_stop_all_audio_recursive(c)
+
+func _exit_tree() -> void:
+	BayEngineering.set_live_vehicles_active(false)
+	_stop_all_audio_recursive(self)
+	if pilot_walk != null:
+		pilot_walk.floor_query = Callable()
+		pilot_walk.zip_on_finish = Callable()
+	if frontier != null:
+		frontier.set_poi_builder(Callable())
+	if shore != null:
+		shore.world = null
+
+static func clear_engine_exit_caches() -> void:
+	var ArchClass = preload("res://game/terrain/archipelago.gd")
+	var UiCraftClass = preload("res://game/ui_craft.gd")
+	ArchClass.clear_static_caches()
+	LanternmouthTerrain.clear_static_caches()
+	KitVisuals.clear_static_caches()
+	KitCatalog.clear_static_caches()
+	UiCraftClass.clear_static_caches()
+	BayVisitors.clear_static_caches()
+	BayFleet.clear_static_caches()
+	BayEngineering.clear_dynamic_sites()
+	FirstLightBay.extra_surfaces.clear()
+	FirstLightBay.extra_sockets.clear()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_save_now()
+		_stop_all_audio_recursive(self)
+		clear_engine_exit_caches()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_build_pointer_state()

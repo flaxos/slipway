@@ -420,23 +420,48 @@ func _build_hangar_yard_props() -> void:
 	if _npr != null:
 		_npr.convert_subtree(hangar_props_root)
 
+static var _craft_templates: Dictionary = {}
+
+static func clear_static_caches() -> void:
+	_craft_templates.clear()
+
+static func _set_owner_recursive(node: Node, owner_node: Node) -> void:
+	for c in node.get_children():
+		c.owner = owner_node
+		_set_owner_recursive(c, owner_node)
+
 static func load_craft_model(craft_id: String, props_out: Array[Node3D]) -> Node3D:
 	var sp: Dictionary = CRAFT_SPECS.get(craft_id, CRAFT_SPECS["albatross"])
 	var path := str(sp["glb"])
-	var doc := GLTFDocument.new()
-	var st := GLTFState.new()
 	var root := Node3D.new()
 	root.name = "Model_" + craft_id
-	if doc.append_from_file(path, st) == OK:
-		var loaded := doc.generate_scene(st) as Node3D
-		if loaded != null:
-			root.add_child(loaded)
-			for detail in loaded.find_children("CloseDetail*", "MeshInstance3D", true, false):
-				detail.visibility_range_end = 90.0
-				detail.visibility_range_end_margin = 12.0
-			for candidate in loaded.find_children("Prop*", "Node3D", true, false):
-				if not candidate.name.contains("_"):
-					props_out.append(candidate)
+	var loaded: Node3D = null
+	if _craft_templates.has(path):
+		var tmpl := _craft_templates[path] as PackedScene
+		if tmpl != null:
+			loaded = tmpl.instantiate() as Node3D
+	else:
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(path, st) == OK:
+			var parsed := doc.generate_scene(st) as Node3D
+			if parsed != null:
+				for detail in parsed.find_children("CloseDetail*", "MeshInstance3D", true, false):
+					detail.visibility_range_end = 90.0
+					detail.visibility_range_end_margin = 12.0
+				_set_owner_recursive(parsed, parsed)
+				var packed := PackedScene.new()
+				if packed.pack(parsed) == OK:
+					_craft_templates[path] = packed
+					loaded = packed.instantiate() as Node3D
+					parsed.free()
+				else:
+					loaded = parsed
+	if loaded != null:
+		root.add_child(loaded)
+		for candidate in loaded.find_children("Prop*", "Node3D", true, false):
+			if not candidate.name.contains("_"):
+				props_out.append(candidate)
 	return root
 
 static func ensure_hull_states(save) -> void:

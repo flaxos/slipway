@@ -107,6 +107,13 @@ var _fish_skiff_root: Node3D
 var _fish_skiff_body: StaticBody3D
 var _fish_skiff_label: Label3D
 var _cached_bed_survey: Dictionary = {"total_beds": 0, "accessible_beds": 0, "blocked_beds": 0, "blocked_names": [], "bunk_positions": []}
+var _bed_cache_nav_rev := -1
+var _bed_cache_topo_rev := -1
+var _step_flying_map: Dictionary = {}
+var _step_maint_map: Dictionary = {}
+var _step_sky_pax_map: Dictionary = {}
+var _step_sky_op_map: Dictionary = {}
+var _in_step := false
 
 var _plane_root: Node3D
 var _plane_props: Array[Node3D] = []
@@ -415,6 +422,10 @@ func bed_survey(bay_builder) -> Dictionary:
 	}
 
 func max_berths(bay_builder) -> int:
+	var cur_nav_rev: int = int(nav_graph.revision) if nav_graph != null else -1
+	var cur_topo_rev: int = int(bay_builder.topology_revision) if (bay_builder != null and bay_builder.get("topology_revision") != null) else -1
+	if _bed_cache_nav_rev >= 0 and cur_nav_rev == _bed_cache_nav_rev and cur_topo_rev == _bed_cache_topo_rev:
+		return int(_cached_bed_survey.get("accessible_beds", 0))
 	return int(bed_survey(bay_builder)["accessible_beds"])
 
 func has_reachable_tavern(bay_builder) -> bool:
@@ -709,6 +720,50 @@ static func tier_label(tier: String) -> String:
 		"trading_port": return "Tier 3 · Trading Port"
 		"sky_harbour": return "Tier 5 · Sky Harbour"
 		_: return "Tier 0 · Derelict Cove"
+
+static func is_tier4_industrial_port(save, bay_builder = null) -> bool:
+	if save == null or save.tier != "trading_port":
+		return false
+	if not (save.claimed_outposts as Array).is_empty():
+		return true
+	if save.industry_stations is Dictionary and not (save.industry_stations as Dictionary).is_empty():
+		return true
+	if bay_builder != null and bay_builder.count_with_tag("industry_station") > 0:
+		return true
+	return false
+
+static func harbour_display_tier_label(save, bay_builder = null) -> String:
+	if is_tier4_industrial_port(save, bay_builder):
+		return "Tier 4 · Industrial Port"
+	return tier_label(save.tier if save != null else "derelict_cove")
+
+static func next_tier_checklist_text(save, bay_builder = null) -> String:
+	if save == null:
+		return ""
+	var built_n := _inner_completed_count(bay_builder) if bay_builder != null else (save.pieces as Array).size()
+	var fuel_n := _count_inner_with_tag(bay_builder, "fuel") if bay_builder != null else 0
+	var social_n := (_count_inner_with_tag(bay_builder, "tavern") + _count_inner_with_tag(bay_builder, "bunkhouse")) if bay_builder != null else 0
+	var hangar_n := _count_inner_with_tag(bay_builder, "hangar") if bay_builder != null else 0
+	var trade_n := (_count_inner_with_tag(bay_builder, "market") + _count_inner_with_tag(bay_builder, "warehouse")) if bay_builder != null else 0
+	var mast_n := _count_inner_with_tag(bay_builder, "airship_mast") if bay_builder != null else 0
+	if save.tier == "derelict_cove":
+		return "Milestone -> Tier 1 Fishing Slip: Build 2 harbour pieces (%d/2) incl. Workbench or Fuel Dock" % mini(2, built_n)
+	if save.tier == "fishing_slip":
+		return "Milestone -> Tier 2 Seaplane Wharf: Fuel Dock (%d/1) · Tavern/Bunkhouse (%d/1) · Crew (%d/1)" % [
+			mini(1, fuel_n), mini(1, social_n), mini(1, (save.residents as Array).size()),
+		]
+	if save.tier == "seaplane_wharf":
+		return "Milestone -> Tier 3 Trading Port: Twin Seaplane Hangar (%d/1) + Warehouse or Market Hall (%d/1)" % [
+			mini(1, hangar_n), mini(1, trade_n),
+		]
+	if save.tier == "trading_port":
+		if not is_tier4_industrial_port(save, bay_builder):
+			return "Milestone -> Tier 4 Industrial Port: Claim 1 Outpost Beacon [F] or build 1 Powered Industry Station [B -> Tab]"
+		var has_mast_bp: bool = "airship_mast" in (save.unlocked_blueprints as Array)
+		return "Milestone -> Tier 5 Sky Harbour: Kiln Sky Mast Charter (%s) & build Airship Mooring Mast (%d/1)" % [
+			"OWNED ✓" if has_mast_bp else "24 scrip at Kiln", mini(1, mast_n),
+		]
+	return "Tier 5 Sky Harbour ✓ · Hail Sovereign Dawn [K] · Spark Festival [J] -> Frontier & Lanternmouth"
 
 static func _tier_rank(t: String) -> int:
 	var idx := BaySave.TIERS.find(t)
@@ -1416,6 +1471,11 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 	var cur_sig := _nav_signature(bay_builder, save)
 	if nav_graph == null or nav_graph.nodes.is_empty() or cur_sig != _last_nav_sig:
 		rebuild_nav_graph(bay_node, bay_builder, save)
+	_step_flying_map = active_flight_pilot_ids(save)
+	_step_maint_map = active_maint_crew_ids(save)
+	_step_sky_pax_map = active_skycar_passenger_ids(save)
+	_step_sky_op_map = active_skycar_operator_ids(save)
+	_in_step = true
 	# Sprint MA-5: Hand off any passengers who just disembarked a Skycar cabin onto the destination Boarding Platform!
 	if skycars != null and skycars.has_method("consume_disembarked_events"):
 		var disembarks: Array = skycars.consume_disembarked_events()
@@ -1454,7 +1514,12 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 					cn_d["state"] = "BLOCKED_CARRY" if has_carry else "IDLE"
 					cn_d["task"] = ("Holding %s (Skycar closed)" % str(cn_d.get("carry_res", "")).capitalize()) if has_carry else "Safely disembarked (Skycar closed)"
 				break
-	_cached_bed_survey = bed_survey(bay_builder)
+	var cur_nav_rev: int = int(nav_graph.revision) if nav_graph != null else -1
+	var cur_topo_rev: int = int(bay_builder.topology_revision) if (bay_builder != null and bay_builder.get("topology_revision") != null) else -1
+	if cur_nav_rev != _bed_cache_nav_rev or cur_topo_rev != _bed_cache_topo_rev or cur_nav_rev < 0:
+		_cached_bed_survey = bed_survey(bay_builder)
+		_bed_cache_nav_rev = cur_nav_rev
+		_bed_cache_topo_rev = cur_topo_rev
 	_step_fish_seller(dt, clock, save, bay_builder)
 	_step_bed_accessibility(save)
 	_step_shift_clock(clock, save, bay_builder, bay_node)
@@ -1512,6 +1577,7 @@ func step(dt: float, clock: float, save, bay_builder, bay_node, raids = null, lo
 
 	for ci in _crew_nodes.size():
 		_step_resident_ai(_crew_nodes[ci], ci, dt, clock, save, bay_builder, bay_node, raids, logistics, skycars, industry)
+	_in_step = false
 
 func _step_fish_seller(dt: float, clock: float, save, bay_builder) -> void:
 	if save == null:
@@ -1966,10 +2032,10 @@ func _step_resident_ai(cn: Dictionary, idx: int, dt: float, clock: float, save, 
 		spark_m.visible = false
 	# Sprint 07 + MA-5 · Exclusive active duty: Flight pilot, Hangar maint mechanic, Skycar passenger, or Skycar operator!
 	var rid_ai := str(cn.get("id", ""))
-	var flying_map := active_flight_pilot_ids(save)
-	var maint_map := active_maint_crew_ids(save)
-	var sky_pax_map := active_skycar_passenger_ids(save)
-	var sky_op_map := active_skycar_operator_ids(save)
+	var flying_map := _step_flying_map if _in_step else active_flight_pilot_ids(save)
+	var maint_map := _step_maint_map if _in_step else active_maint_crew_ids(save)
+	var sky_pax_map := _step_sky_pax_map if _in_step else active_skycar_passenger_ids(save)
+	var sky_op_map := _step_sky_op_map if _in_step else active_skycar_operator_ids(save)
 	if flying_map.has(rid_ai):
 		var rt_f: Dictionary = flying_map[rid_ai]
 		cn["stationed"] = false
@@ -2903,3 +2969,7 @@ func near_visitor_or_desk(foot_pos: Vector3, bay_builder) -> bool:
 				if absf(p.y - foot_pos.y) <= 2.6 and Vector2(p.x - foot_pos.x, p.z - foot_pos.z).length() <= 5.2:
 					return true
 	return false
+
+static func clear_static_caches() -> void:
+	_aviator_tmpl = null
+	_aviator_checked = false

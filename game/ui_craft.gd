@@ -171,3 +171,6 @@ static func make_recessed_style(pad_x := 10, pad_y := 7, border := Palette.BRASS
 	s.content_margin_top = float(pad_y)
 	s.content_margin_bottom = float(pad_y)
 	return s
+
+static func clear_static_caches() -> void:
+	_cache.clear()

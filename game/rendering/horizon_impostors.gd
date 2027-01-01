@@ -137,19 +137,32 @@ func apply_hlod_pass(hub_roots: Dictionary) -> int:
 	return hlod_tagged_count
 
 func _tag_subtree(node: Node) -> void:
-	if node is MeshInstance3D:
+	if node is GPUParticles3D:
+		var gp := node as GPUParticles3D
+		if gp.visibility_range_end <= 0.0:
+			gp.visibility_range_end = 580.0
+			gp.visibility_range_end_margin = 70.0
+			hlod_tagged_count += 1
+	elif node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null and mi.visibility_range_end <= 0.0:
+			var ov := mi.material_override
+			var is_beacon_glow := (ov is StandardMaterial3D and (ov as StandardMaterial3D).emission_enabled) or (ov is ShaderMaterial and str((ov as ShaderMaterial).shader.resource_path).contains("lighthouse"))
 			var aabb := mi.mesh.get_aabb()
 			var max_dim := maxf(aabb.size.x * absf(mi.scale.x), maxf(aabb.size.y * absf(mi.scale.y), aabb.size.z * absf(mi.scale.z)))
-			if max_dim < 1.8:
-				mi.visibility_range_end = 950.0
-				mi.visibility_range_end_margin = 90.0
+			if max_dim < 0.55 and not is_beacon_glow:
+				mi.visibility_range_end = 165.0
+				mi.visibility_range_end_margin = 25.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				hlod_tagged_count += 1
-			elif max_dim < 7.5:
-				mi.visibility_range_end = 2400.0
-				mi.visibility_range_end_margin = 180.0
+			elif max_dim < 1.8:
+				mi.visibility_range_end = 950.0 if is_beacon_glow else 520.0
+				mi.visibility_range_end_margin = 65.0
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				hlod_tagged_count += 1
+			elif max_dim < 7.5 and not is_beacon_glow:
+				mi.visibility_range_end = 1850.0
+				mi.visibility_range_end_margin = 160.0
 				hlod_tagged_count += 1
 	for c in node.get_children():
 		_tag_subtree(c)

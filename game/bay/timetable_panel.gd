@@ -145,8 +145,8 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 	var q_up := bool(cs.get("queue_board_up", false)) and int(save.missed_shifts_streak) >= 2
 	var fc: Dictionary = sky_clock.forecast_at(clock) if sky_clock != null else {"label": "Fair skies"}
 
-	_head_lbl.text = "%s  ·  Shift #%d  ·  Timetable: %s  ·  Festival: %s  ·  Collective Purse: %ds  ·  Lit Windows: %d  ·  Sky: %s" % [
-		BayVisitors.tier_label(save.tier), int(save.shift_index),
+	_head_lbl.text = "%s  ·  Shift #%d  ·  Timetable: %s  ·  Festival: %s  ·  Collective Purse: %d scrip  ·  Lit Windows: %d  ·  Sky: %s" % [
+		BayVisitors.harbour_display_tier_label(save, bay_builder), int(save.shift_index),
 		"OPEN" if t_open else "UNPOSTED",
 		"LIT ✓" if fest else "PENDING",
 		int(cs.get("collective_budget", 0)), int(cs.get("lit_windows", 0)),
@@ -155,7 +155,10 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 
 	var nav_g = visitors.nav_graph if visitors != null else null
 	var sum_lines := BayCivic.return_summary_lines(save, bay_builder, nav_g)
-	_summary_lbl.text = "RETURN BRIEF · " + (" | ".join(sum_lines) if not sum_lines.is_empty() else "Harbour calm — all lines & households accounted for.")
+	var ms_line := BayVisitors.next_tier_checklist_text(save, bay_builder)
+	_summary_lbl.text = "%s  |  RETURN BRIEF · %s" % [
+		ms_line, (" | ".join(sum_lines) if not sum_lines.is_empty() else "Harbour calm — all lines & households accounted for."),
+	]
 
 	# Permanent Timetable readout (Fleet + Evening Crossing + Shift & Next-Two Weather Windows + Queue Board status)
 	var live_r := 0
@@ -198,9 +201,9 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 	elif not shift_avail:
 		b1.text = "[1] Branch A · Shift #%d Evening Crossing Complete (Next opens Shift #%d)" % [int(save.shift_index), int(save.shift_index) + 1]
 	elif rots >= BayCivic.EVENING_ROTATIONS_REQUIRED:
-		b1.text = "[1] Branch A · Run Scheduled Shift #%d Evening Crossing (Rested Pilot + Fuel -> +10s)" % int(save.shift_index)
+		b1.text = "[1] Branch A · Run Scheduled Shift #%d Evening Crossing (Rested Pilot + Fuel -> +10 scrip)" % int(save.shift_index)
 	else:
-		b1.text = "[1] Branch A · Run Evening Crossing (%d/3 · Rested Pilot + Fuel -> +10s & Lit Window)" % rots
+		b1.text = "[1] Branch A · Run Evening Crossing (%d/3 · Rested Pilot + Fuel -> +10 scrip & Lit Window)" % rots
 	b1.add_theme_stylebox_override("normal", _plate_warn if ev_duty > 0.0 else (_plate_ok if can_a else _plate_off))
 
 	# [2] Branch B
@@ -222,7 +225,7 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 	else:
 		var lots_l := int(cs.get("lee_market_stock", 0))
 		var can_lt := lots_l > 0 and int(save.resources.get("planks", 0)) >= 1 and int(save.resources.get("rope", 0)) >= 1 and int(cs.get("collective_budget", 0)) >= BayCivic.LEE_MARKET_PAY
-		b2.text = "[2] Branch B · Lee Sheltered Crossing Market (1 Pl + 1 Rp -> +18s · %d/3 left · Squall-Proof)" % lots_l
+		b2.text = "[2] Branch B · Lee Sheltered Crossing Market (1 Pl + 1 Rp -> +18 scrip · %d/3 left · Squall-Proof)" % lots_l
 		b2.add_theme_stylebox_override("normal", _plate_ok if can_lt else _plate_off)
 
 	# [3] Decline chapter
@@ -230,8 +233,8 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 	var b3_locked := lfst in ["complete", "declined"] or ev_duty > 0.0 or lee_st != "none"
 	b3.text = "[3] Evening Crossing Prompt — %s" % (
 		"COMPLETED ✓" if lfst == "complete" else (
-			"DECLINED (No penalty; choose [1] or [2] anytime)" if lfst == "declined" else (
-				"IN PROGRESS (Wait for crossing / build)" if (ev_duty > 0.0 or lee_st != "none") else "Decline Evening Crossing Prompt (Free Play, Zero Penalty)"
+			"DECLINED (Festival & Frontier paused — choose [1] or [2] anytime to resume)" if lfst == "declined" else (
+				"IN PROGRESS (Wait for crossing / build)" if (ev_duty > 0.0 or lee_st != "none") else "Decline Evening Crossing (Free Play · pauses Harbour Festival until [1]/[2] chosen)"
 			)
 		)
 	)
@@ -315,9 +318,11 @@ func sync_from(save, civic, bay_builder, visitors, clock: float, sky_clock) -> v
 		var amb_done := bool(cs.get("ambition_complete", false))
 		var amb_prog := int(cs.get("ambition_progress", 0))
 		var amb_lock := amb_done or amb_prog > 0
-		b8.text = "[8] Ambition: %s%s" % [
+		var hull_warn := " (⚠ Requires 1 hull; you own %d — press [8] to switch)" % save.owned_craft.size() if (pfc == "compact_owner" and save.owned_craft.size() > 1 and not amb_done) else ""
+		b8.text = "[8] Ambition: %s%s%s" % [
 			str(amb.get("name", "Pick Post-Festival Ambition")) if not pfc.is_empty() else "Pick Post-Festival Ambition",
 			" (Certified ✓)" if amb_done else (" (In Progress %d/%d)" % [amb_prog, int(amb.get("target", 3))] if amb_prog > 0 else ""),
+			hull_warn,
 		]
 		b8.add_theme_stylebox_override("normal", _plate_off if amb_lock else _plate_ok)
 		if amb_done:

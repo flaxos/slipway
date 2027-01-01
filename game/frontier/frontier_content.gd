@@ -993,11 +993,10 @@ func interact_f(pos: Vector3, reach: float, save, free_author := false) -> Dicti
 				return {"ok": false, "reason": "Chart Lanternmouth Bay first before filing a harbour claim!"}
 			if not (save.civic_state is Dictionary) or not bool((save.civic_state as Dictionary).get("frontier_unlocked", false)):
 				return {"ok": false, "reason": "Frontier Expansion locked — celebrate Harbour Festival & complete a Post-Festival Ambition in Timetable [J] first!"}
-			for k in OUTPOST_CLAIM_COST:
-				if int(save.resources.get(k, 0)) < int(OUTPOST_CLAIM_COST[k]):
-					return {"ok": false, "reason": "Need 3 Planks, 2 Fittings & 2 Brass to claim %s" % ("Lanternmouth Bay" if cid == LanternmouthTerrain.CHUNK_ID else "Frontier Island")}
-			for k in OUTPOST_CLAIM_COST:
-				save.resources[k] = int(save.resources[k]) - int(OUTPOST_CLAIM_COST[k])
+			var poi_pos: Vector3 = m.get("pos", pos) as Vector3
+			if not BayEngineering.can_afford_expedition(save, poi_pos, OUTPOST_CLAIM_COST, 210.0):
+				return {"ok": false, "reason": "Need 3 Planks, 2 Fittings & 2 Brass (aboard nearby craft/skiff or First Light stores) to claim %s" % ("Lanternmouth Bay" if cid == LanternmouthTerrain.CHUNK_ID else "Frontier Island")}
+			BayEngineering.debit_expedition_cost(save, poi_pos, OUTPOST_CLAIM_COST, 210.0)
 		if not save.frontier_claims.has(cid):
 			save.frontier_claims.append(cid)
 		ensure_settlement(save, cid)
