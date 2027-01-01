@@ -2,6 +2,7 @@ extends SceneTree
 ## MP-5 asset wiring, badge inspection states and streaming ropeway geometry.
 ## Native: ./play.sh [--low] --resolution 1280x720 --script tests/mp5_visual_antislop_craft_test.gd -- --capture-dir=/tmp/mp5
 
+const BayFreight := preload("res://game/bay/bay_freight.gd")
 const Bay := preload("res://game/bay/bay_main.tscn")
 const FirstLight := preload("res://game/bay/first_light_bay.gd")
 const FreightRig := preload("res://game/bay/bay_logistics.gd")
@@ -40,6 +41,78 @@ func _shot(bay, filename: String, where: Vector3, focus: Vector3) -> void:
 	var frame := root.get_texture().get_image()
 	var saved := frame.save_png(capture_dir.path_join(filename))
 	_check(frame.get_size() == Vector2i(1280, 720) and saved == OK, "Captured " + filename)
+
+func _frontier_segments(cable: MultiMeshInstance3D, rope: Dictionary) -> Array[PackedVector3Array]:
+	var segments: Array[PackedVector3Array] = []
+	for i in cable.multimesh.instance_count:
+		if DisplayServer.get_name() == "headless":
+			# The dummy renderer does not retain MultiMesh instance transforms.
+			var count := cable.multimesh.instance_count
+			segments.append(PackedVector3Array([
+				FreightRig._frontier_catenary(rope["p0"], rope["p1"], rope["sag"], float(i) / count),
+				FreightRig._frontier_catenary(rope["p0"], rope["p1"], rope["sag"], float(i + 1) / count),
+			]))
+		else:
+			var segment := cable.global_transform * cable.multimesh.get_instance_transform(i)
+			var offset := segment.basis.y / 2.0
+			segments.append(PackedVector3Array([segment.origin - offset, segment.origin + offset]))
+	return segments
+
+func _check_loaded_trolleys(bay, line: Dictionary, rope: Dictionary, samples: Array,
+		cable: MultiMeshInstance3D = null) -> void:
+	var segments: Array[PackedVector3Array] = []
+	var rope_radius := 0.0
+	if cable != null:
+		segments = _frontier_segments(cable, rope)
+		rope_radius = (cable.multimesh.mesh as CylinderMesh).top_radius
+	var step_s := 0.1
+	var travel: float = step_s * BayFreight.HEAVY_LINK_SPEED_MULT / bay.logistics.span_seconds(line)
+	var maximum_error := 0.0
+	for sample in samples:
+		line["flow_forward"] = sample[3]
+		line["progress"] = sample[1]
+		line["progress_2"] = sample[2]
+		bay.logistics.step(step_s, 7.0, null)
+		if cable == null:
+			segments.clear()
+			for seg: MeshInstance3D in rope["segs"]:
+				var offset := seg.global_basis.y / 2.0
+				segments.append(PackedVector3Array([seg.global_position - offset, seg.global_position + offset]))
+				rope_radius = (seg.mesh as CylinderMesh).top_radius * seg.scale.x
+		_check(is_equal_approx(line["progress"], sample[1] + travel)
+			and is_equal_approx(line["progress_2"], sample[2] + travel)
+			and line["carrying"] == "driftwood" and line["carrying_2"] == "planks",
+			"Both loaded trolleys advance at freight speed (%s)" % sample[0])
+		var seated := true
+		var p0: Vector3 = rope["p0"]
+		var run: Vector3 = rope["p1"] - p0
+		run.y = 0.0
+		for key in ["crate", "crate_2"]:
+			var trolley: Node3D = rope[key]
+			var progress: float = line["progress"] if key == "crate" else line["progress_2"]
+			var expected := progress if sample[3] else 1.0 - progress
+			var shown := (trolley.global_position - p0).dot(run) / run.length_squared()
+			seated = seated and absf(shown - expected) < 0.03
+			var wheels := trolley.find_children("TrolleyWheel*", "MeshInstance3D", true, false)
+			seated = seated and trolley.visible and wheels.size() == 2
+			for wheel: MeshInstance3D in wheels:
+				var closest := Vector3.ZERO
+				var minimum := INF
+				for segment in segments:
+					var point := Geometry3D.get_closest_point_to_segment(wheel.global_position, segment[0], segment[1])
+					var distance := point.distance_to(wheel.global_position)
+					if distance < minimum:
+						minimum = distance
+						closest = point
+				# The mesh is a 12-sided, bevelled wheel of nominal radius 0.22 m.
+				var error := absf(minimum - (0.22 + rope_radius))
+				maximum_error = maxf(maximum_error, error)
+				seated = seated and error <= 0.018
+				seated = seated and absf((closest - wheel.global_position).dot(trolley.global_basis.x)) < 0.025
+			var load := trolley.find_child("CargoCrate", true, false) as Node3D
+			seated = seated and load != null and load.global_basis.y.normalized().dot(Vector3.UP) > 0.99
+		_check(seated, "Both wheels on both trolleys sit on the cable with hanging cargo (%s)" % sample[0])
+	print("MP-5 maximum wheel contact error: %.2f cm" % (maximum_error * 100.0))
 
 func _run() -> void:
 	if not capture_dir.is_empty():
@@ -117,9 +190,11 @@ func _run() -> void:
 		and mid.y < p0.lerp(p1, 0.5).y - 2.5
 		and mid.is_equal_approx(FreightRig._frontier_catenary(p1, p0, 3.0, 0.5)),
 		"Steel span follows the same sagging catenary in both travel directions")
-	bay.logistics.endpoints["mp5_a"] = {"anchor": p0}
-	bay.logistics.endpoints["mp5_b"] = {"anchor": p1}
-	bay.logistics.links.append({"id": "mp5_rope", "from_id": "mp5_a", "to_id": "mp5_b", "heavy": true})
+	bay.logistics.endpoints["mp5_a"] = {"anchor": p0, "pos": p0}
+	bay.logistics.endpoints["mp5_b"] = {"anchor": p1, "pos": p1}
+	var line := {"id": "mp5_rope", "from_id": "mp5_a", "to_id": "mp5_b", "heavy": true,
+		"active": true, "carrying": "driftwood", "carrying_2": "planks"}
+	bay.logistics.links.append(line)
 	bay.logistics.rebuild_visuals()
 	var rope: Dictionary = bay.logistics._link_nodes["mp5_rope"]
 	var cable := (rope["root"] as Node3D).get_node("FrontierSteelCatenary") as MultiMeshInstance3D
@@ -127,8 +202,27 @@ func _run() -> void:
 		and (rope["crate"] as Node3D).has_node("CableTrolleyGLB")
 		and (rope["crate_2"] as Node3D).get_child_count() > 0,
 		"Frontier line batches its steel span and both loads have pulley trolleys")
+	_check_loaded_trolleys(bay, line, rope, [
+		["uphill", 0.85, 0.65, true],
+		["downhill", 0.30, 0.05, false],
+	], cable)
+	var level_end := Vector3(p1.x, p0.y, p1.z)
+	bay.logistics.endpoints["mp5_b"] = {"anchor": level_end, "pos": level_end}
+	bay.logistics.rebuild_visuals()
+	rope = bay.logistics._link_nodes["mp5_rope"]
+	cable = (rope["root"] as Node3D).get_node("FrontierSteelCatenary") as MultiMeshInstance3D
+	_check_loaded_trolleys(bay, line, rope, [["sag", 0.49, 0.54, true]], cable)
 	bay.logistics.sync_frontier_visual_visibility(bay.frontier)
 	_check(not (rope["root"] as Node3D).visible, "Unloaded Frontier chunks hide the whole rig")
+
+	var local_a := Vector3(5.0, 3.0, 5.0)
+	var local_b := Vector3(17.0, 6.0, 7.0)
+	bay.logistics.endpoints["mp5_a"] = {"anchor": local_a, "pos": local_a}
+	bay.logistics.endpoints["mp5_b"] = {"anchor": local_b, "pos": local_b}
+	bay.logistics.rebuild_visuals()
+	rope = bay.logistics._link_nodes["mp5_rope"]
+	_check_loaded_trolleys(bay, line, rope, [["swaying local cable", 0.44, 0.26, true]])
+	(rope["root"] as Node3D).hide()
 
 	var radio = bay.cockpit_hud.radio_card
 	var seen := {}

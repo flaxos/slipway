@@ -2935,4 +2935,11 @@ XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low --resolution 1280x720 --audio-drive
 
 - MA-7 passed **49/49** on the full headless replay with a longer timeout, LB-5 passed **150/150**, and shoreline traversal passed **144/144**. The loop-metrics replay reached Tier 5, with a 36.6 s first build, a 44.1 s first visitor, a 60.0 s rig haul and a 48.0 s raid warning.
 
-[PR #45](https://github.com/flaxos/slipway/pull/45) is open for independent visual and code audit. Human hands-on evaluation remains separate. MP-6 follows the MP-5 audit.
+### MP-5 audit follow-up · freight trolley contact
+
+- The native audit at `5c1a88c` found one wheel on each loaded Frontier trolley at 38–39 mm clear of nominal contact while its opposite wheel cut into the cable. Both wheel frames now align to the rendered cable across their wheelbase. The hanging cargo keeps its gentle sway independently of the frame. Freight progression and delivery use the existing simulation.
+- The MP-5 regression drives both loaded trolleys through `BayLogistics.step` and checks transport progress, wheel seating and hanging cargo on the uphill and downhill steep span, the bottom of a level span's sag, and a swaying local span. The headless path checks the steel catenary's segment endpoints. Native checks read the rendered MultiMesh transforms.
+- The updated MP-5 fixture passed **25/25 headless** and **27/27 in each native preset** via the commands above. The independent steep-span probe measured all four wheels at 342.0–342.4 mm from the heavy cable centerline in both native presets, within 8.1 mm of the 350 mm nominal contact distance. The 1280 × 720 contact sheets pair the two loaded trolleys. [Forward+ High](evidence/mp5-visual-craft/high-freight-sheave-contact.webp) · [Compatibility Low](evidence/mp5-visual-craft/low-freight-sheave-contact.webp).
+- Targeted adjacent headless replays passed with disposable data. Rigging logistics verified five active lines, five deliveries, the automated haul-to-build loop and four persisted links after cold reload. FM-4 passed **49/49** with Frontier campaign cold reload and MA-4 passed **57/57** with dual-trolley freight and mid-haul cold reload. Reusable tech, NPR and shore traversal (**144/144**) also passed.
+
+[PR #45](https://github.com/flaxos/slipway/pull/45) remains open for independent re-audit. Human hands-on evaluation is pending. MP-6 follows the MP-5 audit.
