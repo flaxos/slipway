@@ -2942,4 +2942,33 @@ XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low --resolution 1280x720 --audio-drive
 - The updated MP-5 fixture passed **25/25 headless** and **27/27 in each native preset** via the commands above. The independent steep-span probe measured all four wheels at 342.0–342.4 mm from the heavy cable centerline in both native presets, within 8.1 mm of the 350 mm nominal contact distance. The 1280 × 720 contact sheets pair the two loaded trolleys. [Forward+ High](evidence/mp5-visual-craft/high-freight-sheave-contact.webp) · [Compatibility Low](evidence/mp5-visual-craft/low-freight-sheave-contact.webp).
 - Targeted adjacent headless replays passed with disposable data. Rigging logistics verified five active lines, five deliveries, the automated haul-to-build loop and four persisted links after cold reload. FM-4 passed **49/49** with Frontier campaign cold reload and MA-4 passed **57/57** with dual-trolley freight and mid-haul cold reload. Reusable tech, NPR and shore traversal (**144/144**) also passed.
 
-[PR #45](https://github.com/flaxos/slipway/pull/45) remains open for independent re-audit. Human hands-on evaluation is pending. MP-6 follows the MP-5 audit.
+[PR #45](https://github.com/flaxos/slipway/pull/45) merged to `main` at `8ba31c2`. Human hands-on evaluation is pending. MP-6 starts from that merge.
+
+## Sprint `MP-6` — Civilian career integration
+
+The release replay continues a single disposable Slot 1 from the normal-input First Light opening through the first trader and Tier 5. It checks pause and manual save, a fresh Slot 2 and return to the original career, the Far Lantern engineering charter, the Cargo Ledger and chart scale, a carried-cost Caldera claim, and Lanternmouth Stage 3 with a realized Ochre Ironworks charter and a cold scene reload.
+
+The expedition fixture grants the post-Festival civic prerequisite, a civilian commuter, engineering plans and warehouse stock. It keeps the earned First Light structures, residents, receipts and balance. The Caldera mooring and some Lanternmouth test positions and haul legs use deterministic placement. The LB-5 replay simulates the western flight, coastal traversal, local construction and production with the existing gameplay systems.
+
+Replay with a fresh isolated data directory and use the checkout's launcher.
+
+    XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-mp6.XXXXXX)" \
+      ./play.sh --headless --resolution 1280x720 --verbose --script tests/mp6_mega_polish_release_test.gd
+
+The full fresh-career headless replay passed **107/107** checks under `--verbose` with no ObjectDB leak reported. The opening took 17.80 simulated seconds to first construction and 25.20 to the first trader. The Tier 2–5 flight loop took 819.7 simulated seconds with zero shore contacts. The replay also checked zero contacts on the 5.1 km Lanternmouth flight and exact warehouse, hold and rack conservation for the Caldera claim and six Lanternmouth construction hauls. The standalone LB-5 regression passed **151/151**.
+
+### Native RTX 3060 evidence
+
+Godot 4.4.1, NVIDIA driver 595.112.13, 1280 × 720. The normal `play.sh` scene booted on Forward+ High and Compatibility Low for 180 frames each with `--no-save` and isolated user data. The native benchmark used `tests/bay_benchmark.gd`, `--disable-vsync`, 300 warmup frames and three runs of 600 measured frames per scene. Headless regressions were running during the benchmarks. Times are elapsed frame times reported by the benchmark script.
+
+| Scene | High median / p95 (ms) | Low median / p95 (ms) |
+| --- | ---: | ---: |
+| First Light Bay | 5.40–6.34 / 11.81–12.85 | 8.89–9.54 / 13.57–14.33 |
+| Kiln Bay | 4.63–5.09 / 11.19–11.67 | 7.10–7.26 / 11.70–12.04 |
+| Far Lantern Raft | 3.80–4.06 / 9.38–10.11 | 5.55–6.07 / 10.02–11.47 |
+| Lanternmouth Bay | 2.56–2.91 / 8.27–8.55 | 2.69–2.84 / 7.41–7.60 |
+| First Light chase sweep | 6.66–7.30 / 13.07–14.04 | 10.23–10.80 / 15.07–16.13 |
+
+From the earned disposable Tier 5 save, the expedition and slot replay passed **106/106** gameplay checks on both native presets. Low emitted two shutdown texture leak messages of 349,524 bytes each on both integrated attempts. An extra rendered teardown frame did not resolve them. The standalone native Low save-slot suite passed **39/39** and the standalone Lanternmouth suite passed **151/151**, with neither emitting those messages. The integrated Low shutdown warning remains open.
+
+A genuine developed pre-PR #43 Lanternmouth player save was unavailable. Acceptance for that historical player state remains open. Human UAT and independent review are separate gates.

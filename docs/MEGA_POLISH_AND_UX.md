@@ -105,7 +105,8 @@
   - Generate a Studio Ghibli-inspired **Painted Maritime Character Portrait Atlas** (`image-generator`, logged in `docs/ASSET_LICENCES.md`) and wire `RadioCard` portraits replacing geometric circle-and-arc stick smileys.
 - **Verification:** `tests/mp5_visual_antislop_craft_test.gd` + `npr_pipeline_test`, `g3_bay_showcase_test`, `fm4`, `ma7`, `lb5` + `1280×720` High & Low before/after captures + Independent Audit `GO`.
 
-### Sprint `MP-6` · Full End-to-End Integration, 71-Suite Regression Sweep, RTX 3060 Benchmarks & Stacked PR #44
-- **Scope:**
-  - Authoritative end-to-end suite `tests/mp6_mega_polish_release_test.gd` proving fresh Minute-1 onboarding → Pause/Multi-Slot Save/Load → Mid-Game custody/blueprints → Anywhere Cargo & Zoomable Chart → Frontier Caldera → Lanternmouth Stage 3 Harbour (`0` `ObjectDB` leaks, `0` contacts, `100%` conservation).
-  - Full **71 / 71 repository test suite sweep (`0` failures)** under isolated `/dev/shm` `XDG_DATA_HOME`, uncapped RTX 3060 High & Low benchmarks, Round 2 Independent Final Audit `VERDICT: GO`, docs/ledger reconciliation, and stacked **PR #44** against `feat/lanternmouth-bay`.
+### Sprint `MP-6` · Civilian career integration and release verification
+
+- Replay onboarding, pause and multiple logbooks, custody and blueprints, the Cargo Ledger and zoomable Chart, a Caldera Frontier claim, and Lanternmouth through Stage 3 and a cold reload. Use the same disposable career across the journey. Identify fixture setup separately from earned progression.
+- Run all 71 repository suites using isolated saves and run uncapped High and Low benchmarks on the RTX 3060. Record failures, skips, leak diagnostics and any unavailable evidence in the campaign ledger.
+- Open a new pull request against `main` after PR #45. Record independent review, migration acceptance and human UAT separately from automated and native checks.
