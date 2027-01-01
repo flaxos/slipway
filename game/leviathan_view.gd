@@ -3,6 +3,9 @@ extends Node3D
 ## twin armored-silk catamaran gasbags, starboard brass bridge island, 4 arrestor cables,
 ## 4 spinning turbo-propulsors, armored gun sponsons, glowing saloon portholes, and 2 slung escort skiffs.
 
+const SOVEREIGN_ENVELOPE = preload("res://game/assets/props/mp5_sovereign_envelope.glb")
+const SOVEREIGN_FINS = preload("res://game/assets/props/mp5_sovereign_fins.glb")
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Palette = preload("res://game/palette.gd")
@@ -77,51 +80,26 @@ func _build_carrier() -> void:
 	var hull_slate := _mat("lev_slate", Color("#3b4754"), 0.62, 0.38)
 	var deck_wood: Material = LivingWorld.make_timber_material(Color("#694a34"), 0.58)
 	var brass := _mat("lev_brass", Palette.BRASS, 0.34, 0.72)
-	var bag_ivory: Material = LivingWorld.make_silk_material(Color("#f0e4ca"), Color("#a63c2d"), Color("#d99c42"), 0.0, 0.24)
-	var bag_crimson: Material = LivingWorld.make_silk_material(Color("#f0e4ca"), Color("#a63c2d"), Color("#d99c42"), 1.0, 0.14)
+	var bag_crimson := LivingWorld.make_silk_material(Color("#f0e4ca"), Color("#a63c2d"), Color("#d99c42"), 1.0, 0.14)
 	var cream := _mat("lev_paint", Palette.PARCHMENT, 0.86)
 	var glow_amber := _mat("lev_amber", Palette.AMBER_GLOW, 0.35, 0.0, 1.65)
 	var glow_green := _mat("lev_green", Color("#54f0b0"), 0.35, 0.0, 1.55)
 	var flag_mat := _mat("lev_flag", Color("#c94332"), 0.82)
 	flag_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	# 1) Twin Colossal 310 m Catamaran Lift Envelopes flanking the central Flight Deck (zero overhead obstruction!)
-	var env_mesh := SphereMesh.new()
-	env_mesh.radius = 24.0
-	env_mesh.height = 48.0
-	env_mesh.radial_segments = 24
-	env_mesh.rings = 14
+	# Two authored 310 m fabric envelopes flank the original landable deck.
 	for side in [-1.0, 1.0]:
-		var x_bag: float = float(side) * 34.0
-		var bag := MeshInstance3D.new()
-		bag.mesh = env_mesh
-		bag.material_override = bag_ivory
+		var x_bag: float = side * 34.0
+		var bag := SOVEREIGN_ENVELOPE.instantiate() as Node3D
+		bag.name = "SovereignEnvelopePort" if side < 0.0 else "SovereignEnvelopeStarboard"
 		bag.position = Vector3(x_bag, 4.0, 0.0)
-		bag.scale = Vector3(0.95, 0.92, 6.45)  # 310 m full bow-to-stern length!
 		add_child(bag)
-		# Crimson Charter trim stripe + brass nose cone & stern fins
-		var stripe := MeshInstance3D.new()
-		stripe.mesh = env_mesh
-		stripe.material_override = bag_crimson
-		stripe.position = Vector3(x_bag, 4.0, 0.0)
-		stripe.scale = Vector3(0.98, 0.24, 6.20)
-		add_child(stripe)
-		_cyl(self, 0.6, 5.2, 16.0, Vector3(x_bag, 4.0, -154.0), brass, 10, Vector3(-PI * 0.5, 0, 0))
-		_box(self, Vector3(22.0, 1.2, 34.0), Vector3(x_bag + side * 14.0, 4.0, 122.0), bag_crimson)
-		_box(self, Vector3(1.2, 30.0, 34.0), Vector3(x_bag, 20.0, 122.0), bag_crimson)
-		# Riveted brass hull girdle ribs along both colossal hulls
-		for z_rib in [-95.0, -45.0, 5.0, 55.0, 100.0]:
-			var rib := TorusMesh.new()
-			rib.inner_radius = 21.5
-			rib.outer_radius = 23.6
-			rib.rings = 20
-			rib.ring_segments = 6
-			var rm := MeshInstance3D.new()
-			rm.mesh = rib
-			rm.material_override = brass
-			rm.position = Vector3(x_bag, 4.0, z_rib)
-			rm.rotation.x = PI * 0.5
-			add_child(rm)
+		var fins := SOVEREIGN_FINS.instantiate() as Node3D
+		fins.position = bag.position
+		fins.scale.x = side
+		add_child(fins)
+		_cyl(self, 0.6, 5.2, 16.0, Vector3(x_bag, 4.0, -154.0), brass, 10,
+			Vector3(-PI * 0.5, 0, 0))
 
 	# 2) Central Armored Keel, Twin-Deck Saloon Hull & Underslung Hangar Belly
 	_box(self, Vector3(44.0, 22.0, 188.0), Vector3(0, 8.0, 0.0), hull_iron)
@@ -303,7 +281,7 @@ func _build_carrier() -> void:
 	_deck_workshop_light.omni_range = 16.0
 	_deck_workshop_light.position = Leviathan.WORKSHOP_LOCAL + Vector3(-2.6, 2.4, 0.0)
 	add_child(_deck_workshop_light)
-	_deck_workshop_label = Label3D.new()
+	_deck_workshop_label = WorldSign.new()
 	_deck_workshop_label.name = "DeckWorkshopSign"
 	_deck_workshop_label.text = "ONBOARD SKY-WORKSHOP [F / K]\nLOAD & REFIT FINITE STORES"
 	_deck_workshop_label.font_size = 24

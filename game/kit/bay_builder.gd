@@ -3,6 +3,7 @@ extends Node3D
 ## Provides magnetic socket snapping, ghost collision validation, 100%-refund deconstruction,
 ## walkable platform/ramp elevation queries, and JSON Town Prefab export/import round-trips.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const KitPiece = preload("res://game/kit/kit_piece.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -153,7 +154,7 @@ func _build_staged_node(kit_id: String, delivered: Dictionary, assembly_progress
 		mi.position = Vector3(-0.42 + float(idx % 2) * 0.78, 0.26 + float(layer) * 0.44, -0.38 + float(idx / 2) * 0.76)
 		mi.visible = false
 		stack_root.add_child(mi)
-	var lbl := Label3D.new()
+	var lbl := WorldSign.new()
 	lbl.name = "ScaffoldLabel"
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 24
@@ -192,10 +193,10 @@ func _refresh_staged_node_visuals(root: Node3D, kit_id: String, delivered: Dicti
 		if needs.is_empty():
 			var pct := roundi(clampf(assembly_progress, 0.0, 1.0) * 100.0)
 			lbl.text = "SITE: %s\nMATERIALS READY (%d/%d) · [F] Assemble (%d%%)" % [str(piece.display_name), total_deliv, total_cost, pct]
-			lbl.modulate = Color("#7ef5c4")
+			(lbl as WorldSign).set_sign_color(Color("#7ef5c4"))
 		else:
 			lbl.text = "SITE: %s (%d/%d)\nNeeds: %s" % [str(piece.display_name), total_deliv, total_cost, ", ".join(needs)]
-			lbl.modulate = Color("#ffd57a")
+			(lbl as WorldSign).set_sign_color(Color("#ffd57a"))
 
 func _attach_piece_collider(vis: Node3D, kit_id: String) -> void:
 	var piece := KitCatalog.get_piece(kit_id)

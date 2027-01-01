@@ -8,6 +8,7 @@ extends Node3D
 ##
 ## Tests drive `step_input(dt, input)` directly; `_physics_process` only gathers keyboard input.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Flight = preload("res://game/flight.gd")
 const ShoreContact = preload("res://game/shore_contact.gd")
 const SkyClock = preload("res://game/sky_clock.gd")
@@ -370,7 +371,7 @@ func solid_box(size: Vector3, where: Vector3, tint: Color) -> MeshInstance3D:
 	return solid
 
 func place_sign(where: Vector3, caption: String) -> Label3D:
-	var sign := Label3D.new()
+	var sign := WorldSign.new()
 	sign.text = caption
 	sign.font_size = 38
 	sign.outline_size = 5
@@ -772,7 +773,8 @@ func _make_plane() -> void:
 	else:
 		box(_regional_cargo_node, Vector3(1.18, 0.72, 1.48), Vector3(0.0, -0.58, 0.42), Color("#9d6b3f"))
 		box(_regional_cargo_node, Vector3(1.24, 0.12, 1.54), Vector3(0.0, -0.34, 0.42), Palette.BRASS)
-	_craft_parcel_label = Label3D.new()
+	_craft_parcel_label = WorldSign.new()
+	_craft_parcel_label.visibility_range_end = 32.0
 	_craft_parcel_label.text = ""
 	_craft_parcel_label.font_size = 34
 	_craft_parcel_label.pixel_size = 0.0075
@@ -3641,6 +3643,10 @@ func raycast_build_cursor(screen_pos: Vector2, max_reach := 42.0) -> Dictionary:
 func set_build_mode(enabled: bool) -> void:
 	_reset_build_pointer_state()
 	build_mode = enabled and mode == "foot"
+	if build_mode:
+		cam.set_meta(&"building", true)
+	else:
+		cam.remove_meta(&"building")
 	if build_mode and cockpit_hud != null:
 		cockpit_hud.set_build_category("all")
 	build_y_offset = 0.0

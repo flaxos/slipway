@@ -4,6 +4,7 @@ extends Node3D
 ## Extends NeighbourHubs, BayPower, BayFreight, BaySkycars, BayFleet, BayCivic, BayAmbience & BaySave
 ## without creating any competing economy or duplicate state.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
@@ -531,7 +532,7 @@ func _build_waterfall_flumes() -> void:
 		n.position = spec["pos"] as Vector3
 		n.rotation.y = float(spec["yaw"])
 		_flume_root.add_child(n)
-		var lbl := Label3D.new()
+		var lbl := WorldSign.new()
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		lbl.text = str(spec["label"])
 		lbl.font_size = 24
@@ -566,7 +567,7 @@ func _build_district_scaffolds() -> void:
 		sign_n.rotation.y = float(s_spec["yaw"])
 		d_root.add_child(sign_n)
 
-		var sign_lbl := Label3D.new()
+		var sign_lbl := WorldSign.new()
 		sign_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		sign_lbl.font_size = 24
 		sign_lbl.pixel_size = 0.0085
@@ -793,7 +794,7 @@ func sync_from_save(save) -> void:
 				int(rec.get("commutes", 0)),
 				BUDGET_MULTS[lvl] * 100.0,
 			]
-			lbl.modulate = Color("#7cf2ca") if lvl >= 2 else (Palette.AMBER_GLOW if lvl == 1 else Color("#dce5df"))
+			(lbl as WorldSign).set_sign_color(Color("#7cf2ca") if lvl >= 2 else (Palette.AMBER_GLOW if lvl == 1 else Color("#dce5df")))
 
 func sync_atmosphere(day: float, gold: float, _twi: float) -> void:
 	var dusk_boost := lerpf(1.45, 0.55, clampf(day - gold * 0.55, 0.0, 1.0))

@@ -3,6 +3,7 @@ extends Node3D
 ## Assembly Commissioning Through Real Use, and Reusable Proven Blueprints.
 ## Extends BayBuilder, BayLogistics, and BaySave cleanly without duplicating construction or cargo state.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -1143,7 +1144,7 @@ func _build_remote_sites() -> void:
 			rack_holder.add_child(mi)
 			crates.append(mi)
 
-		var lbl := Label3D.new()
+		var lbl := WorldSign.new()
 		lbl.name = "RackLabel"
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		lbl.font_size = 22
@@ -1183,7 +1184,7 @@ func _build_remote_sites() -> void:
 		vein.material_override = deposit_brass
 		vein.position = Vector3(0.0, 1.05, 0.0)
 		dep_holder.add_child(vein)
-		var dep_lbl := Label3D.new()
+		var dep_lbl := WorldSign.new()
 		dep_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		dep_lbl.font_size = 20
 		dep_lbl.pixel_size = 0.0068
@@ -1226,10 +1227,10 @@ func sync_from_save(save) -> void:
 					if int(items[k]) > 0:
 						parts.append("%d %s" % [int(items[k]), str(k).substr(0, 2).to_upper()])
 				lbl.text = "%s STAGING RACK (%d/%d)\n%s" % [str(s["short"]), tot, RACK_CAP, " · ".join(parts)]
-				lbl.modulate = Color("#7ff5c8")
+				(lbl as WorldSign).set_sign_color(Color("#7ff5c8"))
 			else:
 				lbl.text = "%s STAGING RACK (0/%d)\nFly & unload materials [F]" % [str(s["short"]), RACK_CAP]
-				lbl.modulate = Color("#ffd98a")
+				(lbl as WorldSign).set_sign_color(Color("#ffd98a"))
 		var dep_lbl := vis["deposit_label"] as Label3D
 		if dep_lbl != null:
 			var left := deposit_charges_left(save, sid)

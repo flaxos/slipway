@@ -5,6 +5,7 @@ extends Node3D
 ## hauls real resources continuously along swaying catenary cables with animated brass pulley blocks
 ## and moving timber cargo crates, while flagging unconnected stub lines clearly as IDLE.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
@@ -34,6 +35,15 @@ const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay 
 const MAX_OUTPOST_SPAN_M := 420.0 ## Long-span inter-island & cliff-top aerial cableways
 const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
 const ROPE_SEGMENTS := 12
+const HEAVY_ROPE_SCALE := 1.65
+const FRONTIER_ROPE_SEGMENTS := 32
+const FRONTIER_ROPE_RADIUS := 0.10
+const FRONTIER_HEAVY_ROPE_RADIUS := 0.13
+# Contact dimensions of cable_trolley.glb, authored in art/kit-buildings/build.py.
+const TROLLEY_HALF_WHEELBASE := 0.36
+const TROLLEY_AXLE_HEIGHT := 0.06
+const TROLLEY_WHEEL_RADIUS := 0.22
+const TROLLEY_RIM_SEATING := 0.008
 
 var links: Array[Dictionary] = []
 var remote_deposit_dirty := false
@@ -553,7 +563,7 @@ func _rebuild_crane_and_pad_visuals() -> void:
 			cr.position = Vector3(0.0, -2.15, 2.25)
 			cr.visible = false
 			arm.add_child(cr)
-			var lbl := Label3D.new()
+			var lbl := WorldSign.new()
 			lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			lbl.font_size = 20
 			lbl.pixel_size = 0.010
@@ -1745,13 +1755,18 @@ func _rebuild_visuals() -> void:
 		_visual_root.add_child(root)
 
 		var is_heavy_l := bool(l.get("heavy", false))
+		var midpoint := p0.lerp(p1, 0.5)
+		var frontier_span := Vector2(midpoint.x, midpoint.z).length() >= 4000.0
 		var segs: Array[MeshInstance3D] = []
-		for _s in ROPE_SEGMENTS:
-			var sm := MeshInstance3D.new()
-			sm.mesh = _cyl_mesh
-			sm.material_override = _heavy_rope_mat if is_heavy_l else _rope_mat
-			root.add_child(sm)
-			segs.append(sm)
+		if frontier_span:
+			_build_frontier_cable(root, p0, p1, sag, is_heavy_l)
+		else:
+			for _s in ROPE_SEGMENTS:
+				var sm := MeshInstance3D.new()
+				sm.mesh = _cyl_mesh
+				sm.material_override = _heavy_rope_mat if is_heavy_l else _rope_mat
+				root.add_child(sm)
+				segs.append(sm)
 
 		var pulleys: Array[MeshInstance3D] = []
 		var lanterns: Array[MeshInstance3D] = []
@@ -1772,11 +1787,7 @@ func _rebuild_visuals() -> void:
 
 		var crate := Node3D.new()
 		crate.name = "CableTrolleyMount"
-		var trolley_glb := KitVisuals.build_hero_prop("cable_trolley")
-		if trolley_glb != null:
-			trolley_glb.name = "CableTrolleyGLB"
-			crate.add_child(trolley_glb)
-		else:
+		if not _add_trolley_carriage(crate):
 			var c_box := MeshInstance3D.new()
 			c_box.mesh = _crate_mesh
 			c_box.material_override = _crate_mat
@@ -1795,10 +1806,7 @@ func _rebuild_visuals() -> void:
 		if is_heavy_l:
 			crate2 = Node3D.new()
 			crate2.name = "CableTrolleyMount2"
-			var t2_glb := KitVisuals.build_hero_prop("cable_trolley")
-			if t2_glb != null:
-				crate2.add_child(t2_glb)
-			else:
+			if not _add_trolley_carriage(crate2):
 				var c2_box := MeshInstance3D.new()
 				c2_box.mesh = _crate_mesh
 				c2_box.material_override = _brass_mat
@@ -1815,12 +1823,125 @@ func _rebuild_visuals() -> void:
 			"crate": crate,
 			"crate_2": crate2,
 			"heavy": is_heavy_l,
+			"frontier_span": frontier_span,
+			"rope_radius": _cable_radius(is_heavy_l, frontier_span),
+			"half_wheelbase_t": minf(0.5, TROLLEY_HALF_WHEELBASE / maxf(span, 0.001)),
 			"p0": p0,
 			"p1": p1,
 			"sag": sag,
 		}
 	if _npr != null and _visual_root != null:
 		_npr.convert_subtree(_visual_root)
+
+func _cable_radius(heavy: bool, frontier: bool) -> float:
+	if frontier:
+		return FRONTIER_HEAVY_ROPE_RADIUS if heavy else FRONTIER_ROPE_RADIUS
+	return _cyl_mesh.top_radius * (HEAVY_ROPE_SCALE if heavy else 1.0)
+
+func _add_trolley_carriage(mount: Node3D) -> bool:
+	var carriage := KitVisuals.build_hero_prop("cable_trolley")
+	if carriage == null:
+		return false
+	carriage.name = "CableTrolleyGLB"
+	mount.add_child(carriage)
+	var suspension := Node3D.new()
+	suspension.name = "Suspension"
+	suspension.position.y = -0.18 # Top of the hanger stem, inside the carriage bar.
+	var hanging_parts := carriage.get_children()
+	carriage.add_child(suspension)
+	for node in hanging_parts:
+		var part := node as Node3D
+		if part.name.begins_with("HangerStem") or part.name.begins_with("SlingRope") \
+				or part.name.begins_with("CargoCrate") or part.name.begins_with("Crate"):
+			part.owner = null
+			part.reparent(suspension, false)
+			part.position -= suspension.position
+	return true
+
+func _trolley_cable_point(visual: Dictionary, u: float) -> Vector3:
+	var frontier: bool = visual["frontier_span"]
+	var count := FRONTIER_ROPE_SEGMENTS if frontier else ROPE_SEGMENTS
+	var index := mini(floori(u * count), count - 1)
+	var weight := u * count - index
+	if frontier:
+		var p0: Vector3 = visual["p0"]
+		var p1: Vector3 = visual["p1"]
+		var sag: float = visual["sag"]
+		var a := _frontier_catenary(p0, p1, sag, float(index) / count)
+		var b := _frontier_catenary(p0, p1, sag, float(index + 1) / count)
+		return a.lerp(b, weight)
+	var segment: MeshInstance3D = visual["segs"][index]
+	return segment.position + segment.basis.y * (weight - 0.5)
+
+func _pose_trolley(mount: Node3D, visual: Dictionary, u: float, clock: float, phase: float) -> void:
+	var span: Vector3 = visual["p1"] - visual["p0"]
+	var heading := Vector3(span.x, 0.0, span.z).normalized()
+	var yaw := atan2(heading.x, heading.z)
+	var swing := Vector3(sin(clock * 2.2 + phase) * 0.08, yaw, cos(clock * 1.9 + phase) * 0.06)
+	var suspension := mount.get_node_or_null("CableTrolleyGLB/Suspension") as Node3D
+	if suspension == null:
+		mount.position = _trolley_cable_point(visual, u)
+		mount.rotation = swing
+		return
+
+	# Straddle progress with the wheelbase and seat the frame on the rendered cable.
+	# Keep both wheels inside the span while the load is at an end pulley.
+	var half_base: float = visual["half_wheelbase_t"]
+	var center := clampf(u, half_base, 1.0 - half_base)
+	var a := _trolley_cable_point(visual, center - half_base)
+	var b := _trolley_cable_point(visual, center + half_base)
+	var tangent := (b - a).normalized()
+	if tangent.is_zero_approx():
+		return
+	var right := Vector3.UP.cross(tangent).normalized()
+	if right.is_zero_approx():
+		right = Vector3.RIGHT
+	var normal := tangent.cross(right).normalized()
+	var clearance: float = visual["rope_radius"] + TROLLEY_WHEEL_RADIUS - TROLLEY_RIM_SEATING
+	mount.transform = Transform3D(Basis(right, normal, tangent),
+		a.lerp(b, 0.5) + normal * (clearance - TROLLEY_AXLE_HEIGHT))
+	# Freight hangs from the bar and can swing independently of the seated wheels.
+	suspension.basis = mount.basis.transposed() * Basis.from_euler(swing)
+
+static func _frontier_catenary(p0: Vector3, p1: Vector3, sag: float, t: float) -> Vector3:
+	var point := p0.lerp(p1, t)
+	var run := Vector2(p1.x - p0.x, p1.z - p0.z).length()
+	if run < 0.1 or t <= 0.0 or t >= 1.0:
+		return point
+	# Solve the horizontal origin from the rise between the two anchors.
+	# The span-squared estimate of a gives the desired sag for shallow spans.
+	var a := maxf(run * 0.6, run * run / (8.0 * sag))
+	var half := run / (2.0 * a)
+	var tilt := asinh((p1.y - p0.y) / (2.0 * a * sinh(half)))
+	point.y = p0.y + a * (cosh(run * t / a - half + tilt) - cosh(tilt - half))
+	return point
+
+func _build_frontier_cable(root: Node3D, p0: Vector3, p1: Vector3, sag: float, heavy: bool) -> void:
+	var cable := CylinderMesh.new()
+	cable.top_radius = _cable_radius(heavy, true)
+	cable.bottom_radius = cable.top_radius
+	cable.radial_segments = 7
+	cable.height = 1.0
+	var lengths := MultiMesh.new()
+	lengths.transform_format = MultiMesh.TRANSFORM_3D
+	lengths.mesh = cable
+	lengths.instance_count = FRONTIER_ROPE_SEGMENTS
+	var last := p0
+	for i in FRONTIER_ROPE_SEGMENTS:
+		var t := float(i + 1) / FRONTIER_ROPE_SEGMENTS
+		var point := _frontier_catenary(p0, p1, sag, t)
+		var beam := _span_transform(last, point)
+		# Overlap the joins slightly so grazing light never exposes a slit.
+		beam.basis.y *= 1.012
+		lengths.set_instance_transform(i, beam)
+		last = point
+	var visual := MultiMeshInstance3D.new()
+	visual.name = "FrontierSteelCatenary"
+	visual.multimesh = lengths
+	var steel := _std(Color("#515453"), 0.65, 0.32)
+	visual.material_override = steel
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(visual)
 
 func _curve_point(p0: Vector3, p1: Vector3, sag: float, t: float, clock: float) -> Vector3:
 	var p := p0.lerp(p1, t)
@@ -1830,19 +1951,17 @@ func _curve_point(p0: Vector3, p1: Vector3, sag: float, t: float, clock: float) 
 	return p
 
 func _place_span(seg: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	seg.visible = a.distance_squared_to(b) >= 0.0001
+	if seg.visible:
+		seg.transform = _span_transform(a, b)
+
+static func _span_transform(a: Vector3, b: Vector3) -> Transform3D:
 	var dir := b - a
-	var length := dir.length()
-	if length < 0.01:
-		seg.visible = false
-		return
-	seg.visible = true
-	seg.position = (a + b) * 0.5
-	var up := dir / length
+	var up := dir.normalized()
 	var ref := Vector3.FORWARD if absf(up.dot(Vector3.UP)) > 0.9 else Vector3.UP
 	var right := up.cross(ref).normalized()
 	var fwd := right.cross(up).normalized()
-	seg.basis = Basis(right, up, fwd)
-	seg.scale = Vector3(1.0, length, 1.0)
+	return Transform3D(Basis(right, dir, fwd), a.lerp(b, 0.5))
 
 func sync_endpoint_health(bay_builder) -> void:
 	if bay_builder == null:
@@ -2640,13 +2759,13 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			var need_rope_xform := moving_now or hauling_now or int(vn.get("last_sway_step", -9999)) != sway_step
 			if need_rope_xform:
 				vn["last_sway_step"] = sway_step
-				for i in ROPE_SEGMENTS:
+				for i in segs.size():
 					var t0 := float(i) / float(ROPE_SEGMENTS)
 					var t1 := float(i + 1) / float(ROPE_SEGMENTS)
 					_place_span(segs[i], _curve_point(p0, p1, sag, t0, clock), _curve_point(p0, p1, sag, t1, clock))
 					if is_hvy_v and (segs[i] as MeshInstance3D).visible:
 						var hs := (segs[i] as MeshInstance3D).scale
-						(segs[i] as MeshInstance3D).scale = Vector3(1.65, hs.y, 1.65)
+						(segs[i] as MeshInstance3D).scale = Vector3(HEAVY_ROPE_SCALE, hs.y, HEAVY_ROPE_SCALE)
 			for p in vn["pulleys"]:
 				var pm: MeshInstance3D = p
 				pm.look_at(p1 if p == vn["pulleys"][0] else p0, Vector3.UP)
@@ -2658,24 +2777,18 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			for lm in vn["lanterns"]:
 				var lmm: MeshInstance3D = lm
 				lmm.material_override = lcol_mat
+			var forward := bool(l.get("flow_forward", true))
 			var crate: Node3D = vn["crate"]
 			crate.visible = hauling_now
 			if hauling_now:
 				var u := float(l["progress"])
-				if not bool(l.get("flow_forward", true)):
-					u = 1.0 - u
-				crate.position = _curve_point(p0, p1, sag, u, clock)
-				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
-			var crate2 = vn.get("crate_2")
-			if crate2 is Node3D:
-				var has_c2 := not str(l.get("carrying_2", "")).is_empty()
-				(crate2 as Node3D).visible = has_c2
-				if has_c2:
-					var u2 := float(l.get("progress_2", 0.0))
-					if not bool(l.get("flow_forward", true)):
-						u2 = 1.0 - u2
-					(crate2 as Node3D).position = _curve_point(p0, p1, sag, u2, clock)
-					(crate2 as Node3D).rotation = Vector3(sin(clock * 2.2 + 1.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9 + 1.2) * 0.06)
+				_pose_trolley(crate, vn, u if forward else 1.0 - u, clock, 0.0)
+			var crate2 := vn.get("crate_2") as Node3D
+			if crate2 != null:
+				crate2.visible = not str(l.get("carrying_2", "")).is_empty()
+				if crate2.visible:
+					var u := float(l.get("progress_2", 0.0))
+					_pose_trolley(crate2, vn, u if forward else 1.0 - u, clock, 1.2)
 
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!
 	var held_cranes := _step_cranes(dt, clock, save, stationed_map, builder, rain_intensity, quieted_eids, power_net)

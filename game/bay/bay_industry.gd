@@ -5,11 +5,19 @@ extends Node3D
 ## with physical input hoppers, visible 6-slot finite output racks, maintenance wear/repair,
 ## strict zero-loss conservation, and live spinning Rotor_* machinery.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
 const BayPower = preload("res://game/bay/bay_power.gd")
 const Palette = preload("res://game/palette.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
+
+const RACK_PROPS := {
+	"crate": preload("res://game/assets/props/mp5_rack_crate.glb"),
+	"planks": preload("res://game/assets/props/mp5_rack_planks.glb"),
+	"ingots": preload("res://game/assets/props/mp5_rack_ingots.glb"),
+	"brass": preload("res://game/assets/props/mp5_rack_brass.glb"),
+}
 
 const OUTPUT_RACK_CAP := 6
 const INPUT_BUF_CAP := 16
@@ -803,7 +811,7 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 		# 3. Animate physical Rotor_* sub-mesh ONLY while actively running & sync 6-slot 3D Output Rack visuals!
 		var root_n: Node3D = p.get("node") as Node3D
 		if root_n != null and is_instance_valid(root_n):
-			_sync_station_visual(pid, p, st, running)
+			_sync_station_visual(pid, p, st, running, pw_q)
 			if running and dt > 0.0:
 				var rcfg: Dictionary = ROTOR_BY_STATION.get(kid, {})
 				var sv_r: Dictionary = _station_visuals.get(pid, {})
@@ -834,16 +842,12 @@ func step(dt: float, save, builder, power_net, logistics = null) -> void:
 				r.queue_free()
 			_station_visuals.erase(pid)
 
-static func _crate_color(mat_id: String) -> Color:
+static func _rack_prop(mat_id: String) -> String:
 	match mat_id:
-		"planks", "driftwood": return Color("#c89352")
-		"coal_coke": return Color("#2d3035")
-		"hemp_fibre", "rope": return Color("#b9a06a")
-		"ingot_metal", "shafts": return Color("#7d8e9e")
-		"brass", "gears", "fittings": return Palette.BRASS_BRIGHT
-		"reinforced_cable": return Color("#53798c")
-		"fuel_drums": return Color("#38a88e")
-		_: return Color("#a68862")
+		"driftwood", "planks": return "planks"
+		"ingot_metal", "shafts": return "ingots"
+		"brass", "gears", "fittings": return "brass"
+		_: return "crate"
 
 func _apply_tint(mi: MeshInstance3D, col: Color, emissive := false) -> void:
 	if mi == null or not is_instance_valid(mi):
@@ -860,7 +864,7 @@ func _apply_tint(mi: MeshInstance3D, col: Color, emissive := false) -> void:
 		if emissive:
 			std.emission = col
 
-func _sync_station_visual(pid: String, rec: Dictionary, st: Dictionary, running: bool) -> void:
+func _sync_station_visual(pid: String, rec: Dictionary, st: Dictionary, running: bool, power: Dictionary) -> void:
 	var vis: Dictionary = _station_visuals.get(pid, {})
 	if vis.is_empty() or vis.get("root") == null or not is_instance_valid(vis["root"]):
 		vis = _build_station_visual(pid, rec)
@@ -872,28 +876,44 @@ func _sync_station_visual(pid: String, rec: Dictionary, st: Dictionary, running:
 		if rec_node != null and is_instance_valid(rec_node):
 			vis_root.visible = rec_node.visible
 	var rack: Array = st["output_rack"]
-	var crates: Array = vis["crates"]
-	for i in crates.size():
-		var mi := crates[i] as MeshInstance3D
-		if i < rack.size():
-			mi.visible = true
-			_apply_tint(mi, _crate_color(str(rack[i])), false)
-		else:
-			mi.visible = false
+	var slots: Array = vis["crates"]
+	for i in slots.size():
+		var slot := slots[i] as Node3D
+		slot.visible = i < rack.size()
+		if not slot.visible:
+			continue
+		var prop_id := _rack_prop(str(rack[i]))
+		if i >= 3:
+			var below := _rack_prop(str(rack[i - 3]))
+			var height := 0.321 if below == "crate" else (0.144 if below == "planks" else 0.196)
+			slot.position.y = float(vis["rack_top_y"]) + height
+		if slot.has_meta(&"cargo_prop") and slot.get_meta(&"cargo_prop") == prop_id:
+			continue
+		for child in slot.get_children():
+			slot.remove_child(child)
+			child.queue_free()
+		var parcel := (RACK_PROPS[prop_id] as PackedScene).instantiate() as Node3D
+		slot.add_child(parcel)
+		slot.set_meta(&"cargo_prop", prop_id)
+		if _npr != null:
+			_npr.convert_subtree(slot)
 	var halted := str(st.get("halted_reason", ""))
 	var col := Color("#6df2c2") if (running and halted.is_empty()) else (Palette.AMBER_GLOW if (halted == "OUTPUT RACK FULL" or halted.begins_with("WORN")) else (Color("#8cd4ff") if halted.begins_with("MISSING") else Color("#ff725e")))
 	_apply_tint(vis.get("lamp") as MeshInstance3D, col, true)
-	var lbl: Label3D = vis["label"] as Label3D
-	if lbl != null and is_instance_valid(lbl):
-		var kid := str(rec["kit_id"])
-		var dname := str(KitCatalog.get_piece(kid).display_name).to_upper()
-		var rspec: Dictionary = RECIPES[str(st["recipe_id"])]
-		var pct := roundi(float(st.get("progress", 0.0)) * 100.0)
-		var wear_p := roundi(float(st.get("maintenance_wear", 0.0)) * 100.0)
-		var line1 := "%s · RUNNING %d%%" % [dname, pct] if (running and halted.is_empty()) else ("%s · %s" % [dname, halted if not halted.is_empty() else "IDLE"])
-		var line2 := "%s · Out %d/%d · Wear %d%% [F]" % [str(rspec["label"]), rack.size(), OUTPUT_RACK_CAP, wear_p]
-		lbl.text = line1 + "\n" + line2
-		lbl.modulate = col
+	var lbl := vis["label"] as WorldSign
+	var kit := KitCatalog.get_piece(str(rec["kit_id"]))
+	var status := "Running" if (running and halted.is_empty()) else (
+		halted.capitalize() if not halted.is_empty() else "Idle")
+	var pct := roundi(float(st.get("progress", 0.0)) * 100.0)
+	var wear := roundi(float(st.get("maintenance_wear", 0.0)) * 100.0)
+	var recipe: Dictionary = RECIPES[str(st["recipe_id"])]
+	var drive := str(power.get("status", "")).capitalize()
+	var detail := "%s · %d%% · Out %d/%d · Wear %d%%" % [recipe["label"], pct, rack.size(), OUTPUT_RACK_CAP, wear]
+	if not drive.is_empty():
+		detail += "\n%s · %d Tq · %.2fx" % [drive, roundi(float(power.get("torque", 0.0))), float(power.get("speed_mult", 0.0))]
+	lbl.set_content("%s · %s" % [kit.display_name, status], detail + " [F]")
+	lbl.set_sign_color(col)
+
 
 func _build_station_visual(pid: String, rec: Dictionary) -> Dictionary:
 	var root := Node3D.new()
@@ -902,26 +922,17 @@ func _build_station_visual(pid: String, rec: Dictionary) -> Dictionary:
 	root.rotation.y = -float(rec.get("yaw", 0.0))
 	add_child(root)
 
-	var cm := BoxMesh.new()
-	cm.size = Vector3(0.40, 0.34, 0.40)
-	var crates: Array[MeshInstance3D] = []
-	var crate_mats: Array[StandardMaterial3D] = []
-	# 6 physical output slots seated flush on each station's OutRackBase (foundry top=0.50m, others=0.32m; col 0..2 span x=0.30..1.58, 18cm clear of beacon at x=1.82!)
-	var rack_top_y := 0.50 if str(rec.get("kit_id", "")) == "foundry_furnace" else 0.32
+	var crates: Array[Node3D] = []
+	# Three stacks sit on the rack plinth. The upper parcels rest on actual cargo.
+	var rack_top_y := 0.50 if str(rec["kit_id"]) == "foundry_furnace" else 0.32
 	for i in OUTPUT_RACK_CAP:
-		var mi := MeshInstance3D.new()
-		mi.mesh = cm
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("#c89352")
-		mat.roughness = 0.72
-		mi.material_override = mat
+		var slot := Node3D.new()
+		slot.name = "RackSlot%d" % i
 		var col_i := i % 3
-		var row_i := i / 3
-		mi.position = Vector3(0.50 + float(col_i) * 0.44, rack_top_y + 0.17 + float(row_i) * 0.34, 0.82)
-		mi.visible = false
-		root.add_child(mi)
-		crates.append(mi)
-		crate_mats.append(mat)
+		slot.position = Vector3(0.50 + float(col_i) * 0.44, rack_top_y, 0.82)
+		slot.visible = false
+		root.add_child(slot)
+		crates.append(slot)
 
 	# Status beacon lantern mounted on grounded brass stanchion clear of all 6 crate slots (x=1.82 vs rightmost crate edge 1.58!)
 	var post := MeshInstance3D.new()
@@ -955,7 +966,10 @@ func _build_station_visual(pid: String, rec: Dictionary) -> Dictionary:
 	lamp.material_override = lmat
 	root.add_child(lamp)
 
-	var lbl := Label3D.new()
+	var lbl := WorldSign.new()
+	lbl.name = "MachineStatusBadge"
+	lbl.visibility_range_end = 26.0
+	lbl.fade_distance = 8.0
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 18
 	lbl.pixel_size = 0.0056
@@ -967,13 +981,10 @@ func _build_station_visual(pid: String, rec: Dictionary) -> Dictionary:
 
 	if _npr != null:
 		_npr.convert_subtree(root)
-	# Ensure per-instance materials so Forward+ _toon_cache ShaderMaterial tinting never bleeds across crates or stations!
-	for mi_c in crates:
-		if mi_c.material_override != null:
-			mi_c.material_override = mi_c.material_override.duplicate()
+	# Status lamp tint varies per station after NPR conversion.
 	if lamp.material_override != null:
 		lamp.material_override = lamp.material_override.duplicate()
-	var entry := {"root": root, "crates": crates, "crate_mats": crate_mats, "lamp": lamp, "lamp_mat": lmat, "label": lbl}
+	var entry := {"root": root, "crates": crates, "rack_top_y": rack_top_y, "lamp": lamp, "label": lbl}
 	_station_visuals[pid] = entry
 	return entry
 

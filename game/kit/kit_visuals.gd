@@ -2,6 +2,7 @@ extends RefCounted
 ## Builds stylized Studio Ghibli KitPiece 3D geometry + build-mode ghosts & socket rings.
 ## Reuses hand-painted kit_atlas_painted.png when present, paired with weathered timber & metal shaders.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
@@ -353,7 +354,7 @@ static func build_piece_node(kit_id: String, as_ghost := false, ghost_valid := t
 			_cyl(root, 0.32, 0.32, 0.85, Vector3(-1.1, 0.34, 1.15), roof, 10, Vector3(PI * 0.5, 0.35, 0))
 			_cyl(root, 0.32, 0.32, 0.85, Vector3(-0.1, 0.34, 1.35), copper, 10, Vector3(0, 0, PI * 0.5))
 			if not as_ghost:
-				var fuel_lbl := Label3D.new()
+				var fuel_lbl := WorldSign.new()
 				fuel_lbl.text = "STARTER FUEL RESERVE"
 				fuel_lbl.font_size = 24
 				fuel_lbl.pixel_size = 0.0065

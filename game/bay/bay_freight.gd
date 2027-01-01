@@ -4,6 +4,7 @@ extends Node3D
 ## Steep-Grade Counterweight / Torque Physics, Flight-Corridor Clearance, and Real-Load Commissioning.
 ## Plugs directly into BayLogistics, BayPower, BayBuilder, BayEngineering, and BaySave (zero duplicate state!).
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -1157,7 +1158,7 @@ func _rebuild_incline_visual(inc: Dictionary, builder) -> void:
 
 	# Midpoint status beacon & label over the upper terminal
 	var hi_p := pa if pa.y >= pb.y else pb
-	var lbl := Label3D.new()
+	var lbl := WorldSign.new()
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 18
 	lbl.pixel_size = 0.0062
@@ -1260,7 +1261,7 @@ func _sync_incline_visual(inc: Dictionary, pa: Vector3, pb: Vector3, dt: float, 
 			tier, comm_s, st_s, gr_pct, cw_s, int(inc.get("deliveries", 0)), wear_p
 		]
 		var col := Color("#6df2c2") if bool(st.get("powered", false)) and not st_s.begins_with("WORN") and not st_s.begins_with("BUFFER") else (Palette.AMBER_GLOW if st_s.begins_with("WORN") or st_s.begins_with("BUFFER") or st_s.begins_with("HAND") else Color("#ff725e"))
-		lbl.modulate = col
+		(lbl as WorldSign).set_sign_color(col)
 
 ## FM-2: Hides/shows Frontier Funicular tracks, rolling stock & labels cleanly with evicted Frontier chunks!
 func sync_visual_visibility(builder) -> Dictionary:

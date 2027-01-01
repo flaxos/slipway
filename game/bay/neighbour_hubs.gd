@@ -6,6 +6,7 @@ extends Node3D
 ## Barnacle Jack's Yard tracks persistent washer repair, finite washed timber lots, bounded
 ## stock-curve fitting quotes, locked bids, idempotent receipts, and a live moving timber carriage.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Region = preload("res://game/region.gd")
 const Blackwater = preload("res://game/world/blackwater_layout.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
@@ -593,7 +594,7 @@ func setup(npr_pipeline) -> void:
 		lantern.position = Vector3(0, 3.3, 0)
 		marker.add_child(lantern)
 		_beacon_lamps[str(h["id"])] = lantern
-		var lbl := Label3D.new()
+		var lbl := WorldSign.new()
 		lbl.text = str(h["name"])
 		lbl.font_size = 38
 		lbl.pixel_size = 0.0085
@@ -710,7 +711,7 @@ func _build_jacks_living_yard() -> void:
 	jacks_washer_omni.omni_range = 8.0
 	jacks_washer_omni.position = Vector3(1.18, 3.15, 1.20)
 	washer_base.add_child(jacks_washer_omni)
-	jacks_washer_sign = Label3D.new()
+	jacks_washer_sign = WorldSign.new()
 	jacks_washer_sign.text = "WASHER BROKEN · 1/SHIFT"
 	jacks_washer_sign.font_size = 36
 	jacks_washer_sign.pixel_size = 0.0082
@@ -784,10 +785,10 @@ func sync_hub_visuals(save, clock: float, dt: float) -> void:
 	if jacks_washer_sign != null:
 		if repaired:
 			jacks_washer_sign.text = "WASHER LIVE · %d LOT%s" % [lots, "" if lots == 1 else "S"]
-			jacks_washer_sign.modulate = Color("#b8f5c8")
+			(jacks_washer_sign as WorldSign).set_sign_color(Color("#b8f5c8"))
 		else:
 			jacks_washer_sign.text = "WASHER DOWN · NEED 1 FITTING"
-			jacks_washer_sign.modulate = Color("#ffb380")
+			(jacks_washer_sign as WorldSign).set_sign_color(Color("#ffb380"))
 	if repaired:
 		_jacks_drum_spin += dt * 2.8
 		_jacks_carriage_phase += dt * 0.55
@@ -830,7 +831,7 @@ func sync_boom_beacons(clock: float, save = null) -> void:
 		var lbl: Label3D = _beacon_labels.get(hid)
 		if lbl != null and is_instance_valid(lbl):
 			lbl.text = "%s\nHIGH DEMAND · %ds" % [str(h["name"]), q_val] if high_d else str(h["name"])
-			lbl.modulate = Color("#ffd97d") if high_d else Palette.BRASS_BRIGHT
+			(lbl as WorldSign).set_sign_color(Color("#ffd97d") if high_d else Palette.BRASS_BRIGHT)
 		var lamp: MeshInstance3D = _beacon_lamps.get(hid)
 		if lamp != null and is_instance_valid(lamp):
 			lamp.scale = Vector3.ONE * (1.20 + 0.12 * pulse if high_d else 1.0)
