@@ -3,6 +3,7 @@ extends RefCounted
 ## Single source of truth for `bay.lanternmouth_state` schema, validation, persistent fog-of-discovery,
 ## early pre-claim survey/beacon/beach jobs, finite coastal salvage caches, and streamed visual markers.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const LanternmouthTerrain = preload("res://game/lanternmouth/lanternmouth_terrain.gd")
 const Palette = preload("res://game/palette.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
@@ -1452,13 +1453,13 @@ func sync_visuals(save, lm_node: Node3D, clock: float, dt := 0.0, npr = null) ->
 				c_str = "CEDARSTRAND GUILD" if crealized else "CEDARSTRAND GUILD (RETURN TO BUILD)"
 			if blockaded:
 				_harbour_desk_label.text = "LANTERN BASIN DESK · BLOCKADED\nMEND HARBOUR WITH TIER-1 KIT"
-				_harbour_desk_label.modulate = Color("#ff8866")
+				(_harbour_desk_label as WorldSign).set_sign_color(Color("#ff8866"))
 			elif not ("inner_bay" in surv):
 				_harbour_desk_label.text = "LANTERN BASIN HARBOUR DESK\nSURVEY INNER BAY ANCHOR [F] TO OPEN"
-				_harbour_desk_label.modulate = Color("#ffd180")
+				(_harbour_desk_label as WorldSign).set_sign_color(Color("#ffd180"))
 			else:
 				_harbour_desk_label.text = "LANTERN BASIN HARBOUR · STAGE %d\n%s · [F] TRADE" % [hstg, c_str]
-				_harbour_desk_label.modulate = Color("#ffe394")
+				(_harbour_desk_label as WorldSign).set_sign_color(Color("#ffe394"))
 	if _stage1_root != null and is_instance_valid(_stage1_root):
 		_stage1_root.visible = is_lm_claimed and hstg >= 1
 	if _stage2_root != null and is_instance_valid(_stage2_root):
@@ -1651,7 +1652,7 @@ func _mount_nav_and_salvage_markers(lm_node: Node3D) -> Node3D:
 		orb.material_override = amat
 		orb.position = Vector3(0.0, 4.0, 0.0)
 		anode.add_child(orb)
-		var albl := Label3D.new()
+		var albl := WorldSign.new()
 		albl.text = "%s ANCHOR" % str(za["short"])
 		albl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		albl.font_size = 20
@@ -1754,7 +1755,7 @@ func _mount_nav_and_salvage_markers(lm_node: Node3D) -> Node3D:
 			coil.material_override = rope_m
 			coil.position = Vector3(0.85, 0.64, 0.55)
 			dnode.add_child(coil)
-		var dlbl := Label3D.new()
+		var dlbl := WorldSign.new()
 		dlbl.text = str(dspec["label"])
 		dlbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		dlbl.font_size = 18
@@ -1844,7 +1845,8 @@ func _mount_living_harbour_layers(root: Node3D, wood_m: StandardMaterial3D, bras
 		desk_glb.rotation.y = 0.15
 		LanternmouthTerrain._tag_prop_lod(desk_glb, 1600.0)
 		_harbour_desk_root.add_child(desk_glb)
-	_harbour_desk_label = Label3D.new()
+	_harbour_desk_label = WorldSign.new()
+	_harbour_desk_label.visibility_range_end = 80.0
 	_harbour_desk_label.name = "HarbourDeskSign"
 	_harbour_desk_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_harbour_desk_label.font_size = 20
@@ -1947,7 +1949,7 @@ func _mount_living_harbour_layers(root: Node3D, wood_m: StandardMaterial3D, bras
 	q_light.omni_range = 28.0
 	q_light.position = brazier.position + Vector3(0.0, 0.8, 0.0)
 	_charter_quarry_root.add_child(q_light)
-	var q_sign := Label3D.new()
+	var q_sign := WorldSign.new()
 	q_sign.text = "OCHRE IRONWORKS · QUARRY CHARTER"
 	q_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	q_sign.font_size = 20
@@ -1981,7 +1983,7 @@ func _mount_living_harbour_layers(root: Node3D, wood_m: StandardMaterial3D, bras
 	t_light.omni_range = 26.0
 	t_light.position = t_beacon.position + Vector3(0.0, 0.6, 0.0)
 	_charter_timber_root.add_child(t_light)
-	var t_sign := Label3D.new()
+	var t_sign := WorldSign.new()
 	t_sign.text = "CEDARSTRAND GUILD · MARITIME CHARTER"
 	t_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	t_sign.font_size = 20

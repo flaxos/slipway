@@ -11,6 +11,7 @@ extends Node3D
 ##   subtle upward approach flares, sequentially pulsing golden-amber flank lines guiding
 ##   landing direction, and vermilion rollout/stop gates) plus live HUD approach guidance.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const Region = preload("res://game/region.gd")
 const Biomes = preload("res://game/biomes.gd")
@@ -583,7 +584,9 @@ func _build_lighthouse(spec: Dictionary) -> void:
 		Contact.solid(root, cs, Vector3(0.0, (tower_h + 6.0) * 0.5, 0.0), Contact.LAYER)
 		var stxt := str(spec.get("sign_text", ""))
 		if not stxt.is_empty():
-			var lbl := Label3D.new()
+			var lbl := WorldSign.new()
+			lbl.visibility_range_end = 560.0
+			lbl.fade_distance = 112.0
 			lbl.text = stxt
 			lbl.font_size = 44
 			lbl.outline_size = 6

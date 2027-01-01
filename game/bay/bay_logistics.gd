@@ -5,6 +5,7 @@ extends Node3D
 ## hauls real resources continuously along swaying catenary cables with animated brass pulley blocks
 ## and moving timber cargo crates, while flagging unconnected stub lines clearly as IDLE.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
@@ -34,6 +35,7 @@ const MAX_SPAN_M := 145.0       ## Max grounded cable span between adjacent bay 
 const MAX_OUTPOST_SPAN_M := 420.0 ## Long-span inter-island & cliff-top aerial cableways
 const ENDPOINT_REACH_M := 6.5   ## On-foot anchoring radius around an endpoint
 const ROPE_SEGMENTS := 12
+const FRONTIER_ROPE_SEGMENTS := 32
 
 var links: Array[Dictionary] = []
 var remote_deposit_dirty := false
@@ -553,7 +555,7 @@ func _rebuild_crane_and_pad_visuals() -> void:
 			cr.position = Vector3(0.0, -2.15, 2.25)
 			cr.visible = false
 			arm.add_child(cr)
-			var lbl := Label3D.new()
+			var lbl := WorldSign.new()
 			lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			lbl.font_size = 20
 			lbl.pixel_size = 0.010
@@ -1745,13 +1747,18 @@ func _rebuild_visuals() -> void:
 		_visual_root.add_child(root)
 
 		var is_heavy_l := bool(l.get("heavy", false))
+		var midpoint := p0.lerp(p1, 0.5)
+		var frontier_span := Vector2(midpoint.x, midpoint.z).length() >= 4000.0
 		var segs: Array[MeshInstance3D] = []
-		for _s in ROPE_SEGMENTS:
-			var sm := MeshInstance3D.new()
-			sm.mesh = _cyl_mesh
-			sm.material_override = _heavy_rope_mat if is_heavy_l else _rope_mat
-			root.add_child(sm)
-			segs.append(sm)
+		if frontier_span:
+			_build_frontier_cable(root, p0, p1, sag, is_heavy_l)
+		else:
+			for _s in ROPE_SEGMENTS:
+				var sm := MeshInstance3D.new()
+				sm.mesh = _cyl_mesh
+				sm.material_override = _heavy_rope_mat if is_heavy_l else _rope_mat
+				root.add_child(sm)
+				segs.append(sm)
 
 		var pulleys: Array[MeshInstance3D] = []
 		var lanterns: Array[MeshInstance3D] = []
@@ -1775,6 +1782,8 @@ func _rebuild_visuals() -> void:
 		var trolley_glb := KitVisuals.build_hero_prop("cable_trolley")
 		if trolley_glb != null:
 			trolley_glb.name = "CableTrolleyGLB"
+			if frontier_span:
+				trolley_glb.position.y = 0.15
 			crate.add_child(trolley_glb)
 		else:
 			var c_box := MeshInstance3D.new()
@@ -1797,6 +1806,8 @@ func _rebuild_visuals() -> void:
 			crate2.name = "CableTrolleyMount2"
 			var t2_glb := KitVisuals.build_hero_prop("cable_trolley")
 			if t2_glb != null:
+				if frontier_span:
+					t2_glb.position.y = 0.15
 				crate2.add_child(t2_glb)
 			else:
 				var c2_box := MeshInstance3D.new()
@@ -1815,12 +1826,53 @@ func _rebuild_visuals() -> void:
 			"crate": crate,
 			"crate_2": crate2,
 			"heavy": is_heavy_l,
+			"frontier_span": frontier_span,
 			"p0": p0,
 			"p1": p1,
 			"sag": sag,
 		}
 	if _npr != null and _visual_root != null:
 		_npr.convert_subtree(_visual_root)
+
+static func _frontier_catenary(p0: Vector3, p1: Vector3, sag: float, t: float) -> Vector3:
+	var point := p0.lerp(p1, t)
+	var run := Vector2(p1.x - p0.x, p1.z - p0.z).length()
+	if run < 0.1 or t <= 0.0 or t >= 1.0:
+		return point
+	# Solve the horizontal origin from the rise between the two anchors.
+	# The span-squared estimate of a gives the desired sag for shallow spans.
+	var a := maxf(run * 0.6, run * run / (8.0 * sag))
+	var half := run / (2.0 * a)
+	var tilt := asinh((p1.y - p0.y) / (2.0 * a * sinh(half)))
+	point.y = p0.y + a * (cosh(run * t / a - half + tilt) - cosh(tilt - half))
+	return point
+
+func _build_frontier_cable(root: Node3D, p0: Vector3, p1: Vector3, sag: float, heavy: bool) -> void:
+	var cable := CylinderMesh.new()
+	cable.top_radius = 0.13 if heavy else 0.10
+	cable.bottom_radius = cable.top_radius
+	cable.radial_segments = 7
+	cable.height = 1.0
+	var lengths := MultiMesh.new()
+	lengths.transform_format = MultiMesh.TRANSFORM_3D
+	lengths.mesh = cable
+	lengths.instance_count = FRONTIER_ROPE_SEGMENTS
+	var last := p0
+	for i in FRONTIER_ROPE_SEGMENTS:
+		var t := float(i + 1) / FRONTIER_ROPE_SEGMENTS
+		var point := _frontier_catenary(p0, p1, sag, t)
+		var beam := _span_transform(last, point)
+		# Overlap the joins slightly so grazing light never exposes a slit.
+		beam.basis.y *= 1.012
+		lengths.set_instance_transform(i, beam)
+		last = point
+	var visual := MultiMeshInstance3D.new()
+	visual.name = "FrontierSteelCatenary"
+	visual.multimesh = lengths
+	var steel := _std(Color("#515453"), 0.65, 0.32)
+	visual.material_override = steel
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(visual)
 
 func _curve_point(p0: Vector3, p1: Vector3, sag: float, t: float, clock: float) -> Vector3:
 	var p := p0.lerp(p1, t)
@@ -1830,19 +1882,17 @@ func _curve_point(p0: Vector3, p1: Vector3, sag: float, t: float, clock: float) 
 	return p
 
 func _place_span(seg: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	seg.visible = a.distance_squared_to(b) >= 0.0001
+	if seg.visible:
+		seg.transform = _span_transform(a, b)
+
+static func _span_transform(a: Vector3, b: Vector3) -> Transform3D:
 	var dir := b - a
-	var length := dir.length()
-	if length < 0.01:
-		seg.visible = false
-		return
-	seg.visible = true
-	seg.position = (a + b) * 0.5
-	var up := dir / length
+	var up := dir.normalized()
 	var ref := Vector3.FORWARD if absf(up.dot(Vector3.UP)) > 0.9 else Vector3.UP
 	var right := up.cross(ref).normalized()
 	var fwd := right.cross(up).normalized()
-	seg.basis = Basis(right, up, fwd)
-	seg.scale = Vector3(1.0, length, 1.0)
+	return Transform3D(Basis(right, dir, fwd), a.lerp(b, 0.5))
 
 func sync_endpoint_health(bay_builder) -> void:
 	if bay_builder == null:
@@ -2636,11 +2686,12 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 			var sag: float = vn["sag"]
 			var segs: Array = vn["segs"]
 			var is_hvy_v := bool(vn.get("heavy", false))
+			var frontier_span := bool(vn.get("frontier_span", false))
 			var sway_step := int(clock * 6.0)
 			var need_rope_xform := moving_now or hauling_now or int(vn.get("last_sway_step", -9999)) != sway_step
 			if need_rope_xform:
 				vn["last_sway_step"] = sway_step
-				for i in ROPE_SEGMENTS:
+				for i in segs.size():
 					var t0 := float(i) / float(ROPE_SEGMENTS)
 					var t1 := float(i + 1) / float(ROPE_SEGMENTS)
 					_place_span(segs[i], _curve_point(p0, p1, sag, t0, clock), _curve_point(p0, p1, sag, t1, clock))
@@ -2664,7 +2715,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 				var u := float(l["progress"])
 				if not bool(l.get("flow_forward", true)):
 					u = 1.0 - u
-				crate.position = _curve_point(p0, p1, sag, u, clock)
+				crate.position = _frontier_catenary(p0, p1, sag, u) if frontier_span else _curve_point(p0, p1, sag, u, clock)
 				crate.rotation = Vector3(sin(clock * 2.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9) * 0.06)
 			var crate2 = vn.get("crate_2")
 			if crate2 is Node3D:
@@ -2674,7 +2725,7 @@ func step(dt: float, clock: float, save, preview_from_id := "", preview_to_pos :
 					var u2 := float(l.get("progress_2", 0.0))
 					if not bool(l.get("flow_forward", true)):
 						u2 = 1.0 - u2
-					(crate2 as Node3D).position = _curve_point(p0, p1, sag, u2, clock)
+					(crate2 as Node3D).position = _frontier_catenary(p0, p1, sag, u2) if frontier_span else _curve_point(p0, p1, sag, u2, clock)
 					(crate2 as Node3D).rotation = Vector3(sin(clock * 2.2 + 1.2) * 0.08, atan2(p1.x - p0.x, p1.z - p0.z), cos(clock * 1.9 + 1.2) * 0.06)
 
 	# 3. Slewing Wharf Cranes swing crates from adjacent sources/relays onto staged site pads / depots!

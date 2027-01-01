@@ -15,6 +15,8 @@ uniform float primary_scale = 0.022;
 uniform float detail_scale = 0.082;
 uniform float normal_strength = 2.60;
 uniform float grass_amount = 1.0;
+uniform vec4 base_tint : source_color = vec4(0.52, 0.42, 0.34, 0.0);
+uniform float frontier_wet_rock = 0.0;
 uniform vec3 masonry_tint = vec3(0.32, 0.33, 0.30);
 
 varying vec3 world_point;
@@ -95,7 +97,7 @@ void fragment() {
 	vec3 sb_sand = vec3(0.88, 0.75, 0.45);
 
 	// 2) Caldera Hot Springs: dark volcanic basalt, glowing ochre sulfur tuff, sage-gold mesa caps
-	vec3 ca_rock = mix(vec3(0.11, 0.15, 0.17), vec3(0.38, 0.26, 0.16), strata_mix);
+	vec3 ca_rock = mix(vec3(0.19, 0.145, 0.125), vec3(0.42, 0.30, 0.20), strata_mix);
 	vec3 ca_earth = vec3(0.46, 0.31, 0.17);
 	vec3 ca_grass_a = vec3(0.24, 0.34, 0.20);
 	vec3 ca_grass_b = vec3(0.50, 0.48, 0.26);
@@ -123,6 +125,12 @@ void fragment() {
 
 	float earth_shoulder = smoothstep(0.24, 0.60, wn.y) * smoothstep(14.0, 42.0, p.y) * grass_amount;
 	rock_col = mix(rock_col, earth_col, earth_shoulder * 0.62);
+	// Keep the regional strata and let a local material tint shift the exposed rock.
+	vec3 local_tint = base_tint.rgb;
+	if (!OUTPUT_IS_SRGB) {
+		local_tint = pow(local_tint, vec3(1.0 / 2.2));
+	}
+	rock_col = mix(rock_col, local_tint * mix(0.69, 1.26, strata_mix), base_tint.a * 0.23);
 	// Dressed masonry override for viaducts/piers (grass_amount == 0)
 	rock_col = mix(masonry_tint * mix(0.84, 1.12, band_b), rock_col, clamp(grass_amount, 0.0, 1.0));
 
@@ -136,6 +144,8 @@ void fragment() {
 	// Dark wet surf rock on sheer sea-level rock (suppressed on sandy beaches)
 	float surf_wet = (1.0 - smoothstep(-1.0, 11.5, p.y)) * (1.0 - beach_mask * 0.85);
 	vec3 wet_rock = mix(vec3(0.06, 0.11, 0.14), vec3(0.22, 0.10, 0.08), w_pirate);
+	vec3 frontier_basalt = max(local_tint * mix(0.58, 0.83, strata_mix), vec3(0.16, 0.105, 0.085));
+	wet_rock = mix(wet_rock, frontier_basalt, frontier_wet_rock);
 	rock_col = mix(rock_col, wet_rock, surf_wet * 0.72);
 
 	// Sculpted sky-catch & deep crevice relief from scanned normal map + drifting cloud shadows
@@ -158,9 +168,14 @@ void fragment() {
 	float c2 = cos(cuv.y * 2.9 - cuv.x * 1.3 + cos(cuv.x * 0.8)) * 0.5 + 0.5;
 	float cloud_sh = smoothstep(0.58, 0.84, c1 * 0.58 + c2 * 0.42);
 	color *= mix(1.0, 0.78, cloud_sh * smoothstep(6.0, 45.0, cam_dist * 0.25 + p.y));
+	// Approximate diffuse sky bounce where wet rock falls below the toon ramp.
+	// Keep it local and retain strata variation, including in cast shadow.
+	vec3 bounce = max(color * 0.52, frontier_basalt * 0.49);
 	if (!OUTPUT_IS_SRGB) {
 		color = pow(max(color, vec3(0.0)), vec3(2.2));
+		bounce = pow(bounce, vec3(2.2));
 	}
+	EMISSION = bounce * surf_wet * frontier_wet_rock;
 
 	float rough_rock = mix(mix(0.54, 0.96, r_norm), mix(0.28, 0.72, r_norm), surf_wet);
 	ROUGHNESS = mix(0.94, mix(rough_rock, 0.93, flatness), detail_fade);

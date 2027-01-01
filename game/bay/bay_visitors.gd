@@ -2,6 +2,7 @@ extends Node3D
 ## Sprint P5 · Visiting Seaplanes, Tier 1-2 Harbour Upgrades, Trade-Only Scrip & Resident Crew.
 ## Guarantees: ZERO scrip is awarded outside explicit visitor trade contracts.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const BaySave = preload("res://game/bay/bay_save.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
@@ -150,7 +151,7 @@ func _build_fish_seller_skiff() -> void:
 		h.material_override = _std(Color("#2d6964"), 0.72)
 		h.position = Vector3(0.0, 0.35, 0.0)
 		_fish_skiff_root.add_child(h)
-	_fish_skiff_label = Label3D.new()
+	_fish_skiff_label = WorldSign.new()
 	_fish_skiff_label.text = "REEF FISH SKIFF [F]\n2 Baskets (6 scrip / 2 Wood)"
 	_fish_skiff_label.font_size = 32
 	_fish_skiff_label.pixel_size = 0.0072

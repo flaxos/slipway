@@ -14,6 +14,7 @@ extends Node3D
 ##     preserving lit settled houses & earned harbour titles, automatically reopening on restored shift
 ##   - Recurring Funded Service Challenges, Fresh Post-Festival Ambitions & Frontier Gate readiness
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const BayVisitors = preload("res://game/bay/bay_visitors.gd")
 const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
@@ -496,7 +497,7 @@ func _build_visual_scaffolding() -> void:
 		var fy := FirstLightBay.DECK_Y + 5.6 - sin((float(fi) / 6.0) * PI) * 0.75
 		_box(_festival_root, Vector3(0.42, 0.50, 0.42), FirstLightBay.CENTER + Vector3(0.0, fy, fz), glow if fi % 2 == 0 else glow_red)
 	# Festival Harbour Title Banner high above Wharf T-Head Arch (clearly readable on airborne final!)
-	var flbl := Label3D.new()
+	var flbl := WorldSign.new()
 	flbl.text = "FIRST LIGHT HARBOUR FESTIVAL\nTIMETABLE OPEN"
 	flbl.font_size = 52
 	flbl.pixel_size = 0.015
@@ -598,7 +599,7 @@ func _build_visual_scaffolding() -> void:
 		lbarge.rotation.y = PI * 0.5
 		lbarge.scale = Vector3.ONE * 1.15
 		_lee_built.add_child(lbarge)
-	_lee_label = Label3D.new()
+	_lee_label = WorldSign.new()
 	_lee_label.text = "LEE-SIDE INTERCHANGE\nSHELTERED CROSSING MARKET"
 	_lee_label.font_size = 34
 	_lee_label.pixel_size = 0.0080
@@ -656,7 +657,7 @@ func _build_visual_scaffolding() -> void:
 		else:
 			_box(built, Vector3(5.4, 3.2, 3.6), Vector3(0.0, 1.6, 0.0), timber)
 		proot.add_child(built)
-		var plbl := Label3D.new()
+		var plbl := WorldSign.new()
 		plbl.text = str(sp["name"]).to_upper()
 		plbl.font_size = 26
 		plbl.pixel_size = 0.0064
@@ -693,7 +694,7 @@ func _build_visual_scaffolding() -> void:
 	_box(_queue_board_root, Vector3(0.32, 0.36, 0.32), Vector3(0.0, 3.06, 0.0), glow_red)
 	_queue_slate_labels.clear()
 	for side_s in [1.0, -1.0]:
-		var sl := Label3D.new()
+		var sl := WorldSign.new()
 		sl.text = "HARBOUR QUEUE BOARD\n2 MISSED SHIFTS\nSERVE NEXT SHIFT TO REOPEN"
 		sl.font_size = 24
 		sl.pixel_size = 0.0046
@@ -716,7 +717,7 @@ func _build_visual_scaffolding() -> void:
 	_box(_satellite_beacon_root, Vector3(4.6, 2.8, 3.6), Vector3(0.0, 1.4, 0.0), timber)
 	_cyl(_satellite_beacon_root, 0.45, 0.55, 4.8, Vector3(1.4, 3.2, 0.0), brass)
 	_box(_satellite_beacon_root, Vector3(1.1, 1.1, 1.1), Vector3(1.4, 5.8, 0.0), glow)
-	_satellite_label = Label3D.new()
+	_satellite_label = WorldSign.new()
 	_satellite_label.text = "SATELLITE FOUNDRY WORKS\nREBUILT BY DELIVERY"
 	_satellite_label.font_size = 38
 	_satellite_label.pixel_size = 0.011

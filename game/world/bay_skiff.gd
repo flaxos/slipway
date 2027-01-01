@@ -3,6 +3,7 @@ extends Node3D
 ## Supports Sprint P1 seamless traversal (`dock -> boat -> plane -> deck`),
 ## swell-following buoyancy, brass outboard wake, and visible seated aviator helm.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const LivingWorld = preload("res://game/living_world.gd")
 const OceanSwell = preload("res://game/ocean_swell.gd")
 const Palette = preload("res://game/palette.gd")
@@ -259,7 +260,8 @@ func _build_visual() -> void:
 	_box(_parcel_timber_vis, Vector3(0.76, 0.48, 0.09), Vector3(0.0, 0.20, -0.36), vermilion)
 	_box(_parcel_timber_vis, Vector3(0.76, 0.48, 0.09), Vector3(0.0, 0.20, 0.36), vermilion)
 	# Stencilled parcel tag readable right over the gunwale
-	_parcel_tag_lbl = Label3D.new()
+	_parcel_tag_lbl = WorldSign.new()
+	_parcel_tag_lbl.visibility_range_end = 32.0
 	_parcel_tag_lbl.text = ""
 	_parcel_tag_lbl.font_size = 32
 	_parcel_tag_lbl.pixel_size = 0.0065

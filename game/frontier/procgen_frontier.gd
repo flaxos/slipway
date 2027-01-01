@@ -60,7 +60,7 @@ func _build_biome_rock_mats() -> void:
 	var base := shared_rock_material()
 	var tints := {
 		Biomes.SUNBREAK: Color("#7e8a70"),
-		Biomes.CALDERA: Color("#5e4838"),
+		Biomes.CALDERA: Color("#7d604c"),
 		Biomes.PIRATE_REEF: Color("#a85234"),
 		Biomes.CITADEL: Color("#4a5d76"),
 	}
@@ -68,6 +68,7 @@ func _build_biome_rock_mats() -> void:
 		if base is ShaderMaterial:
 			var dup := (base as ShaderMaterial).duplicate() as ShaderMaterial
 			dup.set_shader_parameter("base_tint", tints[bid])
+			dup.set_shader_parameter("frontier_wet_rock", 1.0)
 			_rock_mats[bid] = dup
 		else:
 			var sm := StandardMaterial3D.new()

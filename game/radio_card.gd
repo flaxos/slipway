@@ -1,179 +1,114 @@
 extends PanelContainer
-## Styled character radio & quayside dialogue card with procedural vector portraits.
+## Styled character radio & quayside dialogue card with painted cast portraits.
 
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
 
+const PORTRAIT_ATLAS := preload("res://game/assets/portraits/mp5_maritime_cast.webp")
+const PORTRAIT_CELL := 128
+
 const CAST := {
 	"jack": {
+		"portrait": 0,
 		"name": "Barnacle Jack",
 		"role": "Harbour Master · First Slip",
 		"accent": Color("#e8a855"),
-		"coat": Color("#8b5a3c"),
-		"hat": Color("#46595b"),
-		"hair": Color("#d8d0c2"),
-		"skin": Color("#e5bc96"),
-		"prop": "goggles",
 	},
 	"wren": {
+		"portrait": 1,
 		"name": "Wren",
 		"role": "Slipway Machinist · Grotto",
 		"accent": Color("#d96b4e"),
-		"coat": Color("#4c6f65"),
-		"hat": Color("#b84b39"),
-		"hair": Color("#4b352a"),
-		"skin": Color("#e8bfa0"),
-		"prop": "bandana",
 	},
 	"sora": {
+		"portrait": 2,
 		"name": "Sora",
 		"role": "Master Weaver · Wren's High Loom",
 		"accent": Color("#f0b53e"),
-		"coat": Color("#9c3329"),
-		"hat": Color("#d49a38"),
-		"hair": Color("#2d2428"),
-		"skin": Color("#e6be9c"),
-		"prop": "bandana",
 	},
 	"iona": {
+		"portrait": 3,
 		"name": "Iona Vale",
 		"role": "Chief Rigger · Sheltered Slip",
 		"accent": Color("#6fc2b4"),
-		"coat": Color("#2f636b"),
-		"hat": Color("#2a4d54"),
-		"hair": Color("#3a2b28"),
-		"skin": Color("#dfb394"),
-		"prop": "hood",
 	},
 	"ada": {
+		"portrait": 4,
 		"name": "Ada",
 		"role": "Boiler Foreman · Kiln Works",
 		"accent": Color("#e6854d"),
-		"coat": Color("#9c4f3d"),
-		"hat": Color("#3c4b4a"),
-		"hair": Color("#2e2625"),
-		"skin": Color("#cf9a78"),
-		"prop": "visor",
 	},
 	"tessa": {
+		"portrait": 5,
 		"name": "Tessa",
 		"role": "Harbormaster · Far Lantern Raft",
 		"accent": Color("#66c4b8"),
-		"coat": Color("#3b6e6c"),
-		"hat": Color("#c89342"),
-		"hair": Color("#4a3428"),
-		"skin": Color("#e0b692"),
-		"prop": "souwester",
 	},
 	"mara": {
+		"portrait": 6,
 		"name": "Mara",
 		"role": "Ferry Skipper · Cinder Bell",
 		"accent": Color("#f2b563"),
-		"coat": Color("#2c586b"),
-		"hat": Color("#224252"),
-		"hair": Color("#5c3a2b"),
-		"skin": Color("#e3b490"),
-		"prop": "captain",
 	},
 	"nell": {
+		"portrait": 7,
 		"name": "Nell",
 		"role": "Ferry Pilot · Fleet Crew",
 		"accent": Color("#89ba84"),
-		"coat": Color("#547855"),
-		"hat": Color("#6b4c38"),
-		"hair": Color("#c98a4a"),
-		"skin": Color("#ecc6a6"),
-		"prop": "aviator",
 	},
 	"plover": {
+		"portrait": 8,
 		"name": "Plover",
 		"role": "Launch Skipper · Outer Reach",
 		"accent": Color("#88b8c9"),
-		"coat": Color("#48626e"),
-		"hat": Color("#cfa04e"),
-		"hair": Color("#6d5948"),
-		"skin": Color("#dfb18e"),
-		"prop": "souwester",
 	},
 	"vance": {
+		"portrait": 9,
 		"name": "Factor Vance",
 		"role": "Harbourmaster · Port Orlov",
 		"accent": Color("#e6b355"),
-		"coat": Color("#b8843b"),
-		"hat": Color("#38474c"),
-		"hair": Color("#4a3d33"),
-		"skin": Color("#e3ba98"),
-		"prop": "monocle",
 	},
 	"sera": {
+		"portrait": 10,
 		"name": "Captain Sera",
 		"role": "Red-Pennant Ace · Corsair",
 		"accent": Color("#e86452"),
-		"coat": Color("#b53d3d"),
-		"hat": Color("#542b29"),
-		"hair": Color("#2b1e1c"),
-		"skin": Color("#e6bc9c"),
-		"prop": "corsair",
 	},
 	"tomas": {
+		"portrait": 11,
 		"name": "Tomas",
 		"role": "Harbour Shipwright · First Light",
 		"accent": Color("#6cc9b0"),
-		"coat": Color("#395466"),
-		"hat": Color("#486970"),
-		"hair": Color("#3b2d24"),
-		"skin": Color("#d6a37e"),
-		"prop": "beanie",
 	},
 	"maren": {
+		"portrait": 12,
 		"name": "Maren",
 		"role": "Rigging & Crane Hand · First Light",
 		"accent": Color("#e8a84a"),
-		"coat": Color("#3b6482"),
-		"hat": Color("#cfa04e"),
-		"hair": Color("#4a3326"),
-		"skin": Color("#e4ba96"),
-		"prop": "souwester",
 	},
 	"nora": {
+		"portrait": 13,
 		"name": "Nora",
 		"role": "Commuter Hand · Reef Crossing",
 		"accent": Color("#7be0b4"),
-		"coat": Color("#4c6f65"),
-		"hat": Color("#b84b39"),
-		"hair": Color("#3d2b24"),
-		"skin": Color("#e2b895"),
-		"prop": "bandana",
 	},
 	"porter_bram": {
+		"portrait": 14,
 		"name": "Bram",
 		"role": "Reef Commuter · Wharf Shipwright",
 		"accent": Color("#88b8c9"),
-		"coat": Color("#546e68"),
-		"hat": Color("#6b4c38"),
-		"hair": Color("#4a3628"),
-		"skin": Color("#d8a782"),
-		"prop": "beanie",
 	},
 	"bram": {
+		"portrait": 15,
 		"name": "Gunner Bram",
 		"role": "Dorsal & Deck Turret Chief",
 		"accent": Color("#e8a84a"),
-		"coat": Color("#4a3628"),
-		"hat": Color("#323840"),
-		"hair": Color("#473428"),
-		"skin": Color("#d9a982"),
-		"prop": "goggles",
 	},
 	"bruno": {
+		"portrait": 16,
 		"name": "Bruno",
 		"role": "Quartermaster · Blackwater Cave",
 		"accent": Color("#f0b23a"),
-		"coat": Color("#8c3b2b"),
-		"hat": Color("#2b241f"),
-		"hair": Color("#3a2c24"),
-		"skin": Color("#dca882"),
-		"prop": "captain",
 	},
 }
 
@@ -345,92 +280,20 @@ func tick_card(dt: float, hud_visible: bool) -> void:
 		visible = false
 
 class _PortraitBadge extends Control:
-	var spec: Dictionary = {}
+	var cell := -1
+	var accent: Color
 
 	func set_character(character: Dictionary) -> void:
-		spec = character
+		cell = character["portrait"]
+		accent = character["accent"]
 		queue_redraw()
 
 	func _draw() -> void:
-		if spec.is_empty():
+		if cell < 0:
 			return
-		var w := size.x
-		var h := size.y
-		var cx := w * 0.5
-		var accent: Color = spec["accent"]
-		var coat: Color = spec["coat"]
-		var hat: Color = spec["hat"]
-		var hair: Color = spec["hair"]
-		var skin: Color = spec["skin"]
-		var prop: String = str(spec.get("prop", ""))
-
-		# Medallion backdrop
-		draw_rect(Rect2(0, 0, w, h), Color("#173638"), true)
-		draw_circle(Vector2(cx, h * 0.44), w * 0.43, accent.darkened(0.62))
-		# Shoulders / coat
-		draw_circle(Vector2(cx, h * 1.04), w * 0.44, coat)
-		# Scarf / collar detail
-		if prop == "captain" or prop == "aviator":
-			draw_rect(Rect2(cx - 10, h * 0.68, 20, 7), Color("#f0e1c0"), true)
-		elif prop == "corsair":
-			draw_rect(Rect2(cx - 12, h * 0.66, 24, 8), Color("#d6423a"), true)
-			draw_rect(Rect2(cx + 5, h * 0.72, 8, 12), Color("#b5302a"), true)
-		elif prop == "monocle":
-			draw_rect(Rect2(cx - 10, h * 0.68, 20, 7), Color("#f5e3be"), true)
-		elif prop == "hood":
-			draw_circle(Vector2(cx, h * 0.48), 16.5, coat.darkened(0.18))
-		# Neck + face
-		draw_rect(Rect2(cx - 4.5, h * 0.57, 9, 10), skin.darkened(0.12), true)
-		draw_circle(Vector2(cx, h * 0.45), 11.5, skin)
-		# Hair back / sides
-		draw_arc(Vector2(cx, h * 0.43), 12.2, PI * 0.95, PI * 2.05, 16, hair, 4.5)
-		if prop == "goggles":
-			# Jack's weathered beard
-			draw_arc(Vector2(cx, h * 0.48), 10.5, 0.25, PI - 0.25, 14, hair, 5.0)
-		# Eyes & warm smile
-		draw_circle(Vector2(cx - 4.0, h * 0.44), 1.4, Color("#1f2d2e"))
-		draw_circle(Vector2(cx + 4.0, h * 0.44), 1.4, Color("#1f2d2e"))
-		draw_arc(Vector2(cx, h * 0.49), 4.0, 0.25, PI - 0.25, 10, Color("#6e4334"), 1.3)
-		# Distinctive headwear / props
-		match prop:
-			"captain":
-				draw_rect(Rect2(cx - 12, h * 0.24, 24, 6), hat, true)
-				draw_rect(Rect2(cx - 14, h * 0.30, 28, 3.5), hat.darkened(0.35), true)
-				draw_rect(Rect2(cx - 11, h * 0.28, 22, 2.0), accent, true)
-			"visor":
-				draw_rect(Rect2(cx - 12, h * 0.24, 24, 7), hat, true)
-				draw_rect(Rect2(cx - 13, h * 0.31, 26, 3.0), accent, true)
-			"bandana":
-				draw_rect(Rect2(cx - 12, h * 0.26, 24, 6), hat, true)
-				draw_circle(Vector2(cx + 12, h * 0.30), 3.0, hat)
-			"goggles":
-				draw_rect(Rect2(cx - 12, h * 0.23, 24, 7), hat, true)
-				draw_circle(Vector2(cx - 5, h * 0.29), 3.4, accent)
-				draw_circle(Vector2(cx + 5, h * 0.29), 3.4, accent)
-				draw_circle(Vector2(cx - 5, h * 0.29), 1.8, Color("#88c4c2"))
-				draw_circle(Vector2(cx + 5, h * 0.29), 1.8, Color("#88c4c2"))
-			"aviator":
-				draw_arc(Vector2(cx, h * 0.41), 12.5, PI, TAU, 16, hat, 5.5)
-				draw_circle(Vector2(cx - 4.5, h * 0.30), 3.2, Color("#d4a24e"))
-				draw_circle(Vector2(cx + 4.5, h * 0.30), 3.2, Color("#d4a24e"))
-			"souwester":
-				draw_colored_polygon(PackedVector2Array([
-					Vector2(cx - 16, h * 0.34), Vector2(cx - 10, h * 0.21),
-					Vector2(cx + 10, h * 0.21), Vector2(cx + 16, h * 0.34),
-				]), hat)
-			"monocle":
-				draw_rect(Rect2(cx - 12, h * 0.23, 24, 6), hat, true)
-				draw_rect(Rect2(cx - 14, h * 0.29, 28, 3.0), accent, true)
-				draw_arc(Vector2(cx + 4.2, h * 0.44), 3.6, 0.0, TAU, 14, accent, 1.4)
-				draw_line(Vector2(cx + 7.8, h * 0.45), Vector2(cx + 8.5, h * 0.64), accent, 1.0)
-			"corsair":
-				draw_arc(Vector2(cx, h * 0.41), 12.6, PI, TAU, 16, hat, 5.2)
-				draw_circle(Vector2(cx - 4.5, h * 0.29), 3.3, Color("#e8c87a"))
-				draw_circle(Vector2(cx + 4.5, h * 0.29), 3.3, Color("#e8c87a"))
-				draw_circle(Vector2(cx - 4.5, h * 0.29), 1.8, Color("#9ad5d2"))
-				draw_circle(Vector2(cx + 4.5, h * 0.29), 1.8, Color("#9ad5d2"))
-			"beanie":
-				draw_arc(Vector2(cx, h * 0.39), 12.4, PI, TAU, 16, hat, 6.2)
-				draw_rect(Rect2(cx - 12.5, h * 0.29, 25, 4.2), accent, true)
-		# Brass frame border
-		draw_rect(Rect2(0.5, 0.5, w - 1.0, h - 1.0), accent, false, 2.0)
+		var rect := Rect2(Vector2.ZERO, size)
+		@warning_ignore("integer_division")
+		var offset := Vector2(cell % 3, cell / 3) * PORTRAIT_CELL
+		var tile := Rect2(offset, Vector2.ONE * PORTRAIT_CELL)
+		draw_texture_rect_region(PORTRAIT_ATLAS, rect, tile)
+		draw_rect(rect.grow(-0.5), accent, false, 1.0)

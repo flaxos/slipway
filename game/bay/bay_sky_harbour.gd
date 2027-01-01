@@ -10,6 +10,7 @@ extends Node3D
 ##   - Multi-berth switching (First Light Mast / Kiln Crown High-Rim Mast / Port Orlov Berth)
 ##   - Wind Hold (SkyClock.squall_level > 0.35) & measured low-volume tender comparison
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const Leviathan = preload("res://game/leviathan_carrier.gd")
 const Palette = preload("res://game/palette.gd")
@@ -419,7 +420,7 @@ func setup(npr_pipeline) -> void:
 		cmi.visible = false
 		_pad_root.add_child(cmi)
 		_pad_crate_nodes.append(cmi)
-	_pad_label = Label3D.new()
+	_pad_label = WorldSign.new()
 	_pad_label.name = "MastPadSign"
 	_pad_label.text = "MAST GROUND PAD · 0/4"
 	_pad_label.font_size = 24
@@ -471,7 +472,7 @@ func setup(npr_pipeline) -> void:
 		barge_glb.add_child(bb)
 	barge_glb.name = "BulkBuyerBargeGLB"
 	_barge_root.add_child(barge_glb)
-	_barge_label = Label3D.new()
+	_barge_label = WorldSign.new()
 	_barge_label.name = "BulkBuyerSign"
 	_barge_label.text = "BULK BUYER BARGE"
 	_barge_label.font_size = 28
@@ -1335,13 +1336,13 @@ func _sync_pad_lift_barge_visuals(save, carrier, bay_builder, clock: float) -> v
 			if _pad_label != null:
 				if hr == "pad_full":
 					_pad_label.text = "MAST GROUND PAD · %d/%d FULL!\nLIFT HELD — RIG CABLE [R] OR PICK UP [F]" % [pad.size(), PAD_CAP]
-					_pad_label.modulate = Color("#ff8866")
+					(_pad_label as WorldSign).set_sign_color(Color("#ff8866"))
 				elif hr == "wind_hold":
 					_pad_label.text = "MAST GROUND PAD · %d/%d\nWIND HOLD — SQUALL ACTIVE" % [pad.size(), PAD_CAP]
-					_pad_label.modulate = Color("#ffba5a")
+					(_pad_label as WorldSign).set_sign_color(Color("#ffba5a"))
 				else:
 					_pad_label.text = "MAST GROUND PAD [F / R] · %d/%d CRATES\nSOVEREIGN DAWN -> %s" % [pad.size(), PAD_CAP, pad_lbl_dest]
-					_pad_label.modulate = Color("#ffe394")
+					(_pad_label as WorldSign).set_sign_color(Color("#ffe394"))
 	if _lift_car_root != null:
 		var lit: Dictionary = st["lift_in_transit"]
 		var show_lift := built and (bid_now == "first_light" or is_fr_now) and active_mp != Vector3.ZERO and pp != Vector3.ZERO and bool(lit.get("active", false))

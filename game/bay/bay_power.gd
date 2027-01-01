@@ -6,6 +6,7 @@ extends Node3D
 ## Simulates torque, speed class, rotation direction, transmission loss, shared-source overload/jam,
 ## diegetic 3D pressure/torque gauges, live rotor spinning, and safe hand-crank fallback preserving cargo.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
@@ -1126,10 +1127,11 @@ func _animate_rotors_and_gauges(dt: float, pieces: Dictionary, save) -> void:
 					if jmat != null:
 						jmat.albedo_color = col
 						jmat.emission = col
-				var lbl: Label3D = g["label"] as Label3D
+				var lbl: WorldSign = g["label"] as WorldSign
 				if lbl != null and is_instance_valid(lbl):
-					lbl.modulate = col
-					lbl.text = _format_gauge_text(pid, kid, st, ps)
+					lbl.set_sign_color(col)
+					var lines := _format_gauge_text(pid, kid, st, ps).split("\n", false, 1)
+					lbl.set_content(lines[0], lines[1])
 		elif _gauge_visuals.has(pid):
 			var old_g: Dictionary = _gauge_visuals[pid]
 			var old_r: Node3D = old_g.get("root") as Node3D
@@ -1342,15 +1344,20 @@ func _ensure_gauge(pid: String, rec: Dictionary) -> Dictionary:
 	jewel.material_override = jmat
 	root.add_child(jewel)
 
-	var lbl := Label3D.new()
-	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.font_size = 20
-	lbl.pixel_size = 0.0062
-	lbl.modulate = Color("#6df2c2")
-	lbl.outline_modulate = Color("#181410")
-	lbl.outline_size = 6
-	lbl.position = Vector3(0.0, 1.05, 0.0)
-	root.add_child(lbl)
+	# Industry owns the text badge for its stations. Keep the mechanical dial here.
+	var lbl: WorldSign
+	if not KitCatalog.get_piece(kid).function_tags.has("industry_station"):
+		lbl = WorldSign.new()
+		lbl.visibility_range_end = 26.0
+		lbl.fade_distance = 8.0
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 20
+		lbl.pixel_size = 0.0062
+		lbl.modulate = Color("#6df2c2")
+		lbl.outline_modulate = Color("#181410")
+		lbl.outline_size = 6
+		lbl.position = Vector3(0.0, 1.05, 0.0)
+		root.add_child(lbl)
 
 	if _npr != null:
 		_npr.convert_subtree(root)

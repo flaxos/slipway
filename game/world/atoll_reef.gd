@@ -5,6 +5,7 @@ extends Node3D
 ## old coral terraces, white-washed rainwater cistern roofs, fish racks, market canoes, weather station,
 ## deep-water safe bypass, and live reef-tender / second-ferry circuit feeding First Light's fish seller.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -331,7 +332,7 @@ func _ready() -> void:
 	# Deep Safe Bypass outer marker buoy in wide-open eastern sea channel (local +175, +10 -> World (-385, -1130))
 	_cyl(self, 0.85, 1.25, 4.2, Vector3(175.0, 1.6, 10.0), copper_m, 8, false)
 	_box(self, Vector3(1.2, 1.3, 1.2), Vector3(175.0, 4.2, 10.0), green_m)
-	var byp_lbl := Label3D.new()
+	var byp_lbl := WorldSign.new()
 	byp_lbl.text = "REEF DEEP BYPASS\nCLEAR SEA CHANNEL"
 	byp_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	byp_lbl.font_size = 34
@@ -360,7 +361,7 @@ func _ready() -> void:
 		_box(second_ferry, Vector3(0.18, 0.85, 4.4), Vector3(lx, 1.9, 0.0), lamp_m)
 
 	# Crisp high-contrast lagoon title label
-	atoll_sign = Label3D.new()
+	atoll_sign = WorldSign.new()
 	atoll_sign.text = "CORAL ATOLL\nREEF LAGOON & FISH PIER"
 	atoll_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	atoll_sign.font_size = 34

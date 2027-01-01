@@ -5,6 +5,7 @@ extends Node3D
 ##   - "haven": Defended Corsair Pirate Havens (airborne intercept / guns [Ctrl] -> +Brass/Scrap/Fittings)
 ##   - "outpost": Claimable Frontier Islands (3 Planks, 2 Fittings, 2 Brass -> ongoing regional supply drops)
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
 const BayFleet = preload("res://game/bay/bay_fleet.gd")
@@ -574,7 +575,7 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 			mi.visible = false
 			rack_holder.add_child(mi)
 			crates.append(mi)
-		var rack_lbl := Label3D.new()
+		var rack_lbl := WorldSign.new()
 		rack_lbl.name = "FrontierRackLabel"
 		rack_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		rack_lbl.font_size = 22
@@ -635,7 +636,7 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		vein_mi.material_override = dep_brass_m
 		vein_mi.position = Vector3(0.0, 1.08, 0.0)
 		dep_holder.add_child(vein_mi)
-		var dep_lbl := Label3D.new()
+		var dep_lbl := WorldSign.new()
 		dep_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		dep_lbl.font_size = 20
 		dep_lbl.pixel_size = 0.0068
@@ -756,7 +757,9 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 		lv3_lamp.position = bas_pos + Vector3(0.0, 4.1, 0.0)
 		lv3_root.add_child(lv3_lamp)
 
-		var hold_lbl := Label3D.new()
+		var hold_lbl := WorldSign.new()
+		hold_lbl.visibility_range_end = 90.0
+		hold_lbl.fade_distance = 18.0
 		hold_lbl.name = "FrontierHoldSign"
 		hold_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		hold_lbl.font_size = 22
@@ -780,7 +783,8 @@ func build_chunk_poi(chunk_root: Node3D, spec: Dictionary) -> Dictionary:
 			if geo_glb != null:
 				geo_holder.add_child(geo_glb)
 				geo_rotor = _find_rotor_recursive(geo_glb, "Rotor_VentWheel")
-			var geo_lbl := Label3D.new()
+			var geo_lbl := WorldSign.new()
+			geo_lbl.visibility_range_end = 38.0
 			geo_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			geo_lbl.font_size = 20
 			geo_lbl.pixel_size = 0.0068

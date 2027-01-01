@@ -2917,3 +2917,20 @@ XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low --resolution 1280x720 --script test
 - `first_trader_test --trade-journey` passed from a fresh logbook. First build took 17.80 s, first visitor took 25.20 s, two-span cargo delivery took 7.20 s, and Jack's skiff round trip took 136.50 s. The replay built the warehouse and restored the loaded skiff on cold reload. Its build helper now pans exposed targets clear of the larger inspector before placing pieces.
 - Lanternmouth discovery and travel passed **105/105**, including earlier save-schema migrations, and Lanternmouth settlement passed **116/116**. The search found no genuine pre-#43 player save with a developed claim on `chunk_-6_1`. Migration of that historic player state remains unverified.
 - Human hands-on testing remains open for shortcut discoverability, long-session chart and cargo readability, and build-camera comfort. The native captures and automated input replay cover the specified fixtures.
+
+## Sprint `MP-5` — Frontier terrain, world signs and maritime craft
+
+- Frontier wet rock has a warm biome tint and a small diffuse fill in the deepest toon shadows. The original shoal and collision geometry provide the same traversal. Industrial stations keep the brass power dial and use one 26 m world badge for production and power. Within 16 m and in the camera's look cone, or with the Build camera, that badge expands to show the recipe, load, wear and available torque. World signs use local fade distances.
+- Frontier freight ropes and their pulley trolleys follow a shared catenary. Each steel span occupies one MultiMesh. Rack slots now show stacked cargo by material, and First Light's sleepers, instanced pines, Sovereign Dawn's envelopes and fins, and RadioCard's 17 portraits use the new assets in the [licence ledger](ASSET_LICENCES.md#mp-5-visual-craft).
+- Godot 4.4.1 and RTX 3060 evidence uses disposable data, 1280 × 720 Forward+ High and Compatibility Low. Normal `play.sh` booted both presets. [High baseline and MP-5](evidence/mp5-visual-craft/high-frontier-before-after.webp) · [Low baseline and MP-5](evidence/mp5-visual-craft/low-frontier-before-after.webp) · [High First Light details](evidence/mp5-visual-craft/high-first-light-details.webp) · [Low First Light details](evidence/mp5-visual-craft/low-first-light-details.webp).
+- `mp5_visual_antislop_craft_test` passed **17/17 headless**, **19/19 High**, and **19/19 Low**. `npr_pipeline_test` passed headless. `g3_bay_showcase_test` passed headless and in both native presets. The full FM-4 campaign passed **49/49 headless**, **53/53 High**, and **53/53 Low**, including Frontier freight and commuter service and rare-save recovery. The Low FM-4 run reported two 349,524-byte GL texture shutdown diagnostics, also present on the matched PR #44 Low baseline.
+
+```sh
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh -- --no-save
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low -- --no-save
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/mp5_visual_antislop_craft_test.gd
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --resolution 1280x720 --audio-driver Dummy --script tests/mp5_visual_antislop_craft_test.gd -- --capture-dir="$(mktemp -d)"
+XDG_DATA_HOME="$(mktemp -d)" ./play.sh --low --resolution 1280x720 --audio-driver Dummy --script tests/mp5_visual_antislop_craft_test.gd -- --capture-dir="$(mktemp -d)"
+```
+
+Independent visual and code audit remains open. Human hands-on evaluation remains separate. MP-6 follows the MP-5 audit and targeted regression results.

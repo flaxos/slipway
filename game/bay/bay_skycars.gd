@@ -6,6 +6,7 @@ extends Node3D
 ## real simulated multi-modal transit (zero cloning/teleporting), bounded commuter fares (trade_receipts),
 ## severe-squall safe closure & cabin recall, and power-loss brake hold with hand-crank evacuation recovery.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Palette = preload("res://game/palette.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const KitVisuals = preload("res://game/kit/kit_visuals.gd")
@@ -1337,7 +1338,8 @@ func _build_line_visual(ln: Dictionary, builder) -> void:
 		# Hang cabin body below cab_pivot placed directly on the steel track cable so roll sway pivots naturally on the sheaves!
 		glb.position = Vector3(0.0, -CABIN_HANGER_DROP_M, 0.0)
 		cab_pivot.add_child(glb)
-		var badge := Label3D.new()
+		var badge := WorldSign.new()
+		badge.visibility_range_end = 32.0
 		badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		badge.font_size = 18
 		badge.pixel_size = 0.0068
@@ -1381,7 +1383,7 @@ func _build_line_visual(ln: Dictionary, builder) -> void:
 	}
 
 static func _make_station_label(parent: Node3D, pos: Vector3) -> Label3D:
-	var lbl := Label3D.new()
+	var lbl := WorldSign.new()
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 20
 	lbl.pixel_size = 0.0072
@@ -1513,7 +1515,7 @@ func _update_line_visuals(ln: Dictionary, pts: Array[Vector3], ra: Dictionary, r
 		var lbl: Label3D = vis.get(k) as Label3D
 		if lbl != null and is_instance_valid(lbl):
 			lbl.text = txt
-			lbl.modulate = col
+			(lbl as WorldSign).set_sign_color(col)
 	_tint_jewel(vis.get("jewel_a") as MeshInstance3D, col)
 	_tint_jewel(vis.get("jewel_b") as MeshInstance3D, col)
 

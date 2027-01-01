@@ -5,6 +5,7 @@ extends Node3D
 ## Finite Surveyed Scheduled Journeys (8-stage state machine), Strip-to-Strip Crown Express,
 ## Standing Order Guardrails, Divert / Take Over / Relief, and Near/Distant Visibility Parity.
 
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const FirstLightBay = preload("res://game/bay/first_light_bay.gd")
 const WrensLayout = preload("res://game/world/wrens_grotto_layout.gd")
 const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
@@ -330,7 +331,7 @@ func _build_second_overnight_berth() -> void:
 	omni.omni_range = 10.0
 	omni.position = Vector3(-6.2, 3.4, -4.2)
 	second_berth_root.add_child(omni)
-	var lbl := Label3D.new()
+	var lbl := WorldSign.new()
 	lbl.text = "OVERNIGHT BERTH #2 · HANGAR SLIP"
 	lbl.font_size = 36
 	lbl.pixel_size = 0.0085
@@ -398,7 +399,7 @@ func _build_hangar_yard_props() -> void:
 	maint_spark_node.visible = false
 	hangar_props_root.add_child(maint_spark_node)
 
-	maint_label = Label3D.new()
+	maint_label = WorldSign.new()
 	maint_label.text = "HANGAR MAINTENANCE BAY · READY"
 	maint_label.font_size = 28
 	maint_label.pixel_size = 0.0085
@@ -1151,7 +1152,7 @@ func rebuild_from_save(save, bay_builder) -> void:
 		var props: Array[Node3D] = []
 		var node := load_craft_model(cid, props)
 		# Add diegetic callsign & stage badge on flying AI aircraft!
-		var tag := Label3D.new()
+		var tag := WorldSign.new()
 		tag.name = "FlightCallsign"
 		tag.font_size = 28
 		tag.pixel_size = 0.012

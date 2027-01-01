@@ -6,6 +6,9 @@ extends Node3D
 ## Everything is authored in local metres around CENTER; walkable surfaces are exposed as rectangles
 ## so the on-foot controller can stand on the beach and wharf but never wander into the sea.
 
+const COASTAL_SLEEPER = preload("res://game/assets/props/mp5_coastal_sleeper.glb")
+const COASTAL_PINE = preload("res://game/assets/props/mp5_coastal_pine.glb")
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Archipelago = preload("res://game/terrain/archipelago.gd")
 const TerrainStamp = preload("res://game/terrain/terrain_stamp.gd")
 const LivingWorld = preload("res://game/living_world.gd")
@@ -670,7 +673,8 @@ func _build_loading_edge() -> void:
 		sample_crate.position = Vector3(-1.42, DECK_Y + 0.10, 19.9)
 		sample_crate.scale = Vector3.ONE * 0.78
 		le.add_child(sample_crate)
-	var lbl_w := Label3D.new()
+	var lbl_w := WorldSign.new()
+	lbl_w.visibility_range_end = 38.0
 	lbl_w.text = "LOADING EDGE [L]\nSKIFF PARCELS"
 	lbl_w.font_size = 34
 	lbl_w.pixel_size = 0.0072
@@ -681,7 +685,8 @@ func _build_loading_edge() -> void:
 	# East T-Head Seaplane Loading Edge stripe (x=+6.32, z=6.6..12.6)
 	_box(le, Vector3(0.32, 0.04, 6.0), Vector3(6.28, DECK_Y + 0.02, 9.6), vermilion)
 	_box(le, Vector3(0.12, 0.05, 5.6), Vector3(5.98, DECK_Y + 0.02, 9.6), cream)
-	var lbl_e := Label3D.new()
+	var lbl_e := WorldSign.new()
+	lbl_e.visibility_range_end = 38.0
 	lbl_e.text = "AIRCRAFT CARGO [L]"
 	lbl_e.font_size = 32
 	lbl_e.pixel_size = 0.0070
@@ -709,7 +714,9 @@ func _build_apron_and_switchback() -> void:
 			var t_st := float(st) / 4.0
 			var sz_st := lerpf(57.4, 52.8, t_st)
 			var sy_st := maxf(lerpf(BEACH_Y - 0.06, 0.08, t_st), beach_height_at(sx, sz_st) + 0.06)
-			_box(ap, Vector3(4.4, 0.34, 1.25), Vector3(sx, sy_st - 0.14, sz_st), stone)
+			var sleeper := COASTAL_SLEEPER.instantiate() as Node3D
+			sleeper.position = Vector3(sx, sy_st - 0.14, sz_st)
+			ap.add_child(sleeper)
 	# Leeward net drying racks on west shore frontage (-20, BEACH_Y, 61.5 — squarely on dry sand!)
 	for ri in 2:
 		var rx := -17.5 - float(ri) * 3.8
@@ -744,7 +751,7 @@ func _build_apron_and_switchback() -> void:
 			_box(bn, Vector3(0.68, 0.44, 0.56), Vector3(0, 0.22, 0), _rust)
 			_box(bn, Vector3(0.72, 0.08, 0.60), Vector3(0, 0.42, 0), brass)
 		tide_rack_bundles.append(bn)
-	tide_rack_label = Label3D.new()
+	tide_rack_label = WorldSign.new()
 	tide_rack_label.text = "PUBLIC TIDE CATCH [F]\n3/6 WASHED LOTS"
 	tide_rack_label.font_size = 34
 	tide_rack_label.pixel_size = 0.0076
@@ -818,7 +825,7 @@ func _build_apron_and_switchback() -> void:
 	_weather_flag_hi = _box(_weather_flag_piv, Vector3(1.65, 0.48, 0.05), Vector3(0.88, 0.0, 0.0), _std(Color("#4ca696"), 0.85))
 	_weather_flag_lo = _box(_weather_flag_piv, Vector3(1.35, 0.42, 0.05), Vector3(0.74, -0.62, 0.0), _std(Color("#e8a84a"), 0.85))
 	_weather_flag_lo.visible = false
-	_weather_flag_lbl = Label3D.new()
+	_weather_flag_lbl = WorldSign.new()
 	_weather_flag_lbl.text = "FAIR SKIES"
 	_weather_flag_lbl.font_size = 30
 	_weather_flag_lbl.pixel_size = 0.0068
@@ -838,7 +845,7 @@ func _build_apron_and_switchback() -> void:
 		_dry_shelter_node.add_child(sh_glb)
 	else:
 		_box(_dry_shelter_node, Vector3(2.2, 2.6, 3.6), Vector3(0, 1.3, 0), _timber)
-	var sh_lbl := Label3D.new()
+	var sh_lbl := WorldSign.new()
 	sh_lbl.text = "MAREN'S DRY PASSENGER STOP"
 	sh_lbl.font_size = 30
 	sh_lbl.pixel_size = 0.0066
@@ -873,18 +880,18 @@ func sync_weather_flags(forecast: Dictionary, clock: float) -> void:
 		_weather_flag_lo.visible = true
 		_set_flag_color(_weather_flag_lo, Color("#f0a23a"))
 		_weather_flag_lbl.text = "RAIN SQUALL · COVER HOOKS"
-		_weather_flag_lbl.modulate = Color("#ff9880")
+		(_weather_flag_lbl as WorldSign).set_sign_color(Color("#ff9880"))
 	elif st == "warning":
 		_set_flag_color(_weather_flag_hi, Color("#f0a23a"))
 		_weather_flag_lo.visible = true
 		_set_flag_color(_weather_flag_lo, Color("#e8dec5"))
 		_weather_flag_lbl.text = "RAIN IN ~%ds" % ceili(float(forecast.get("seconds_until_rain", 60.0)))
-		_weather_flag_lbl.modulate = Color("#ffe09c")
+		(_weather_flag_lbl as WorldSign).set_sign_color(Color("#ffe09c"))
 	else:
 		_set_flag_color(_weather_flag_hi, Color("#4ca696"))
 		_weather_flag_lo.visible = false
 		_weather_flag_lbl.text = "FAIR SKIES"
-		_weather_flag_lbl.modulate = Color("#c8f4df")
+		(_weather_flag_lbl as WorldSign).set_sign_color(Color("#c8f4df"))
 
 func sync_society_visuals(save, bay_builder, npr_pipeline = null) -> void:
 	if save == null:
@@ -937,10 +944,10 @@ func sync_tide_rack_visuals(stock: Array) -> void:
 				sc += 1
 		if stock.is_empty():
 			tide_rack_label.text = "PUBLIC TIDE CATCH [F]\nEMPTY · NEXT TIDE"
-			tide_rack_label.modulate = Color("#ffd0a0")
+			(tide_rack_label as WorldSign).set_sign_color(Color("#ffd0a0"))
 		else:
 			tide_rack_label.text = "PUBLIC TIDE CATCH [F]\n%d Wood · %d Scrap (%d/%d)" % [dw, sc, stock.size(), TIDE_RACK_CAP]
-			tide_rack_label.modulate = Color("#c8f4df")
+			(tide_rack_label as WorldSign).set_sign_color(Color("#c8f4df"))
 
 func _build_ruins() -> void:
 	# Collapsed beach shack: three standing walls, a fallen gable and a sagging roof.
@@ -1076,7 +1083,9 @@ func _build_sign() -> void:
 	add_child(post)
 	_cyl(post, 0.1, 0.12, 3.2, Vector3(0, 1.6, 0), _timber_dark, 6)
 	_box(post, Vector3(3.6, 0.9, 0.12), Vector3(0, 2.8, 0), _timber, Vector3(0, 0, -0.06))
-	var label := Label3D.new()
+	var label := WorldSign.new()
+	label.visibility_range_end = 96.0
+	label.fade_distance = 19.200000000000003
 	label.text = "FIRST LIGHT BAY"
 	label.font_size = 64
 	label.pixel_size = 0.0075
@@ -1088,45 +1097,11 @@ func _build_sign() -> void:
 	post.add_child(label)
 
 func _build_bay_flora_and_dressing() -> void:
-	# 1) Stylized Mediterranean Ghibli umbrella pines perched along First Light Bay's cove cliffs & ridges (1 MultiMesh).
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.22; trunk.bottom_radius = 0.36; trunk.height = 4.6; trunk.radial_segments = 7
-	var t_arr := trunk.get_mesh_arrays()
-	var t_v: PackedVector3Array = t_arr[Mesh.ARRAY_VERTEX]
-	var t_n: PackedVector3Array = t_arr[Mesh.ARRAY_NORMAL]
-	var t_i: PackedInt32Array = t_arr[Mesh.ARRAY_INDEX]
-	for idx in t_i:
-		st.set_color(Color("#5d412c"))
-		st.set_normal(t_n[idx])
-		# Extend root base -1.6 m below origin so trees seated on cliff edges never float!
-		st.add_vertex(t_v[idx] + Vector3(0.0, 0.7, 0.0))
-	var canopy_tiers := [
-		[Vector3(-0.6, 2.3, 0.35), Vector3(1.6, 0.85, 1.5), Color("#335c38")],
-		[Vector3(0.55, 2.5, -0.35), Vector3(1.5, 0.82, 1.45), Color("#3c6b3f")],
-		[Vector3(0.0, 3.2, 0.0), Vector3(2.35, 1.02, 2.25), Color("#477c45")],
-		[Vector3(-0.7, 3.7, 0.4), Vector3(1.85, 0.88, 1.75), Color("#588f4c")],
-		[Vector3(0.65, 3.8, -0.3), Vector3(1.75, 0.84, 1.65), Color("#67a052")],
-		[Vector3(0.0, 4.3, 0.0), Vector3(1.35, 0.68, 1.35), Color("#78b05c")],
-	]
-	for tier in canopy_tiers:
-		var sp := SphereMesh.new()
-		sp.radius = 1.0; sp.height = 1.7; sp.radial_segments = 8; sp.rings = 4
-		var s_arr := sp.get_mesh_arrays()
-		var s_v: PackedVector3Array = s_arr[Mesh.ARRAY_VERTEX]
-		var s_n: PackedVector3Array = s_arr[Mesh.ARRAY_NORMAL]
-		var s_i: PackedInt32Array = s_arr[Mesh.ARRAY_INDEX]
-		var off: Vector3 = tier[0] as Vector3
-		var sc: Vector3 = tier[1] as Vector3
-		var col: Color = tier[2] as Color
-		for idx in s_i:
-			var v := Vector3(s_v[idx].x * sc.x, s_v[idx].y * sc.y, s_v[idx].z * sc.z) + off
-			var g := clampf(0.76 + (s_v[idx].y + 0.8) * 0.22, 0.62, 1.16)
-			st.set_color(Color(col.r * g, col.g * g, col.b * g, 1.0))
-			st.set_normal(s_n[idx])
-			st.add_vertex(v)
-	var pine_mesh := st.commit()
+	# The authored pine is combined into a single vertex-painted surface for instancing.
+	var pine_prop := COASTAL_PINE.instantiate() as Node3D
+	var pine_geometry := pine_prop.find_children("*", "MeshInstance3D")[0] as MeshInstance3D
+	var pine_mesh := pine_geometry.mesh
+	pine_prop.free()
 
 	var tree_spots := [
 		# Grounded cleanly on beach rear fringe (y = BEACH_Y - 0.1), Lookout/Overlook plateaus (y = 10.6 / 24.0), and Headland/Back-Cliff rims!

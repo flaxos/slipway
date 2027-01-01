@@ -1,6 +1,7 @@
 extends Node3D
 ## Models use Grotto-local coordinates. The flight model keeps its current
 ## arcade approach rules. These coarse shapes describe the structures to Godot.
+const WorldSign = preload("res://game/rendering/world_sign.gd")
 const Contact = preload("res://game/shore_contact.gd")
 const ASSETS := "res://game/assets/wrens-grotto/"
 const CAGE_AT := Vector3(11, 2.1, -4.5)
@@ -371,7 +372,7 @@ func _build_sprint04_grotto_precinct() -> void:
 	_add_box_mat(s4_root, Vector3(2.6, 6.2, 4.4), Vector3(13.2, py + 2.8, -13.2), basalt_wet, Vector3(-0.12, 0.15, 0.0))
 	for lp in [Vector3(16.8, py + 2.6, -5.2), Vector3(17.8, py + 2.7, -9.8), Vector3(14.4, py + 2.5, -12.6)]:
 		_add_box_mat(s4_root, Vector3(0.32, 0.42, 0.32), lp, glow)
-	var cave_lbl := Label3D.new()
+	var cave_lbl := WorldSign.new()
 	cave_lbl.text = "SEA-CAVE WALK · FUNICULAR LIFT [F]"
 	cave_lbl.font_size = 38
 	cave_lbl.pixel_size = 0.0085
@@ -409,7 +410,7 @@ func _build_sprint04_grotto_precinct() -> void:
 		s4_root.add_child(mid_stn)
 	else:
 		_add_cyl_mat(s4_root, 1.1, 1.1, 3.0, _to_local(WrensLayout.FUNICULAR_MID) + Vector3(2.8, 1.5, 0.0), copper, 12)
-	var mid_lbl := Label3D.new()
+	var mid_lbl := WorldSign.new()
 	mid_lbl.text = "CONDENSATE TANK · MID-STOP"
 	mid_lbl.font_size = 32
 	mid_lbl.pixel_size = 0.0078
@@ -462,7 +463,7 @@ func _build_sprint04_grotto_precinct() -> void:
 	loom_frame_omni.omni_range = 9.0
 	loom_frame_omni.position = Vector3(-4.22, 3.15, 1.55)
 	loom_node.add_child(loom_frame_omni)
-	loom_status_sign = Label3D.new()
+	loom_status_sign = WorldSign.new()
 	loom_status_sign.text = "SORA'S HIGH LOOM · 2 SILK LOTS"
 	loom_status_sign.font_size = 42
 	loom_status_sign.pixel_size = 0.009
@@ -584,7 +585,7 @@ func _build_sprint04_grotto_precinct() -> void:
 	crown_windsock.position = view_loc + Vector3(2.2, 5.05, 1.6)
 	s4_root.add_child(crown_windsock)
 	_add_cyl_mat(crown_windsock, 0.20, 0.42, 2.1, Vector3(1.05, 0.0, 0.0), vermilion, 8, Vector3(0.0, 0.0, PI * 0.5))
-	var crown_lbl := Label3D.new()
+	var crown_lbl := WorldSign.new()
 	crown_lbl.text = "WREN'S CROWN STRIP · STAIRS TO SORA'S LOOM"
 	crown_lbl.font_size = 42
 	crown_lbl.pixel_size = 0.009
@@ -651,13 +652,13 @@ func sync_loom_state(clock: float, silk_lots: int, frame_broken: bool, refurbish
 	if loom_status_sign != null:
 		if frame_broken:
 			loom_status_sign.text = "SORA'S HIGH LOOM · FRAME SERVICE DUE (1/SHIFT) · %d LOT%s" % [silk_lots, "" if silk_lots == 1 else "S"]
-			loom_status_sign.modulate = Color("#ffb380")
+			(loom_status_sign as WorldSign).set_sign_color(Color("#ffb380"))
 		elif refurbished:
 			loom_status_sign.text = "SORA'S HIGH LOOM · REFURBISHED · %d SILK LOT%s" % [silk_lots, "" if silk_lots == 1 else "S"]
-			loom_status_sign.modulate = Color("#b8f5c8")
+			(loom_status_sign as WorldSign).set_sign_color(Color("#b8f5c8"))
 		else:
 			loom_status_sign.text = "SORA'S HIGH LOOM · %d SILK LOT%s" % [silk_lots, "" if silk_lots == 1 else "S"]
-			loom_status_sign.modulate = Color("#ffe599")
+			(loom_status_sign as WorldSign).set_sign_color(Color("#ffe599"))
 	var chim_base := _to_local(WrensLayout.CHIMNEY_TOP_POS)
 	for ci in chimney_puffs.size():
 		var pm := chimney_puffs[ci]
