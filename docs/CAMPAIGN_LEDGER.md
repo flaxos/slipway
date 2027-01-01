@@ -2973,4 +2973,21 @@ From the earned disposable Tier 5 save, the expedition and slot replay passed **
 
 A genuine developed pre-PR #43 Lanternmouth player save was unavailable. Acceptance for that historical player state remains open. Human UAT and independent review are separate gates.
 
-**Headless sweep checkpoint.** 61/70 existing suites exited successfully, with 0 non-timeout failures and 6 outstanding first-run results at this checkpoint. MP-6 passed separately. Initial 420-second timeouts were recorded for sprint06_shared_crossing_and_phase2_review_test, sprint07_two_wakes_test, sprint08_workshop_over_bay_phase3_review_test. The timed-out suites were restarted with fresh saves and a 900-second limit. The full sweep and pull request are pending.
+### Regression checkpoint
+
+**70/71 suites have a clean headless result across the checkpoint**, including MP-6 and the targeted terrain rerun. The existing successful suites were carried forward from the pre-fix revision. Sprints 03, 06, 07 and 08 passed **147/147**, **194/194**, **139/139** and **141/141**, respectively. The sweep records and retries are in `/tmp/slipway-mp6-native.STPLZV` on the RTX 3060 machine.
+
+- **Terrain stamps.** MP-1 (`62b6ad00`) cleared First Light's built-in surface and socket registrations immediately after the landmass registered them. Session startup now keeps those registrations. New landmasses still reset them, and the stamp manager still loads each save's authored stamps. The regression reports placement failure without indexing an empty result. The post-fix suite exited 0 through `play.sh` with isolated data. It verified both clifftop builds, the sea cave, the collision-free sea arch flight and cold reload. The result is in `/tmp/slipway-mp6-focus-14ziytgk/terrain.log`.
+- **Sprint 09.** The 420-second run reached **60/60** Part A checks and completed the Owner-Operated campaign with zero contacts before timing out. Its suite was identical to `main` at this checkpoint. Historical full native runs took 645.0 seconds in Low and 675.2 seconds in High. A clean current run of all three campaigns and the comparison is still required.
+- **Compatibility teardown.** A 320 × 200 sky-only probe on the same RTX 3060 and Godot 4.4.1 reproduced both 349,524-byte shutdown warnings by freeing a newly added sky before a render. With a rendered frame before freeing it, the probe exited 0 with no warnings. The probe used the existing dawn shader and no MP-6 gameplay code. The engine allocates two radiance textures when it processes dirty skies. The matching signature narrows the investigation to sky lifetime. The triggering transition in the integrated replay and clean integrated Native Low teardown remain unverified. The probe and logs are under `/tmp/slipway-mp6-sky.Az966v` in `transient.gd`, `transient-burst.log` and `transient-wait.log`. [Godot 4.4.1 Compatibility sky implementation](https://github.com/godotengine/godot/blob/4.4.1-stable/drivers/gles3/rasterizer_scene_gles3.cpp#L503-L559).
+
+The first terrain retry encountered memory pressure. The clean retry completed after pressure subsided. The machine had about 3.4 GiB free on disk and 4.9 GiB available RAM at the end of focused checks. The full Sprint 09 and integrated native reruns remain pending under the current resource limit. When sufficient headroom is available, run these separately using the existing import cache and fresh disposable data, with no captures. Check the Low output for shutdown warnings even if the gameplay assertions pass.
+
+    XDG_DATA_HOME="$(mktemp -d /tmp/slipway-s9.XXXXXX)" \
+      timeout -k 10s 1200s ./play.sh --headless --script tests/sprint09_last_ferry_week_test.gd
+
+    XDG_DATA_HOME="$(mktemp -d /tmp/slipway-mp6-low.XXXXXX)" \
+      timeout -k 10s 1200s ./play.sh --low --audio-driver Dummy --resolution 1280x720 \
+      --script tests/mp6_mega_polish_release_test.gd
+
+The pull request remains pending. A genuine developed Lanternmouth save from before PR #43 and human UAT remain open.

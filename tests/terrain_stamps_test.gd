@@ -105,12 +105,14 @@ func run() -> void:
 	tap(KEY_B)
 	tap(KEY_0)  # watch_lantern_shack (4 dw, 2 sc)
 	tap(KEY_F)
-	check(scene.bay_builder.count_with_tag("lookout") == 1, "Placed Harbour Watch Shack directly on stamped Cliff Bluff Terrace")
-	var cliff_piece: Vector3 = scene.bay_builder.pieces_with_tag("lookout")[0]["pos"]
-	check(cliff_piece.y >= 10.0, "Clifftop build piece grounded at Lookout Bluff altitude (%.1fm)" % cliff_piece.y)
+	var lookout_pieces: Array = scene.bay_builder.pieces_with_tag("lookout")
+	check(lookout_pieces.size() == 1, "Placed Harbour Watch Shack directly on stamped Cliff Bluff Terrace")
 	tap(KEY_B)
-	_frame_cam(cliff_piece + Vector3(0, 2.0, 0), cliff_piece + Vector3(-14.0, 7.0, -18.0))
-	await capture("w1-01-bluff-terrace-cliff-build")
+	if not lookout_pieces.is_empty():
+		var cliff_piece: Vector3 = lookout_pieces[0]["pos"]
+		check(cliff_piece.y >= 10.0, "Clifftop build piece grounded at Lookout Bluff altitude (%.1fm)" % cliff_piece.y)
+		_frame_cam(cliff_piece + Vector3(0, 2.0, 0), cliff_piece + Vector3(-14.0, 7.0, -18.0))
+		await capture("w1-01-bluff-terrace-cliff-build")
 
 	# 2. Verify high West Overlook Plateau (y=24m) walkability + Town Author cliff base placement
 	scene.town_author = true

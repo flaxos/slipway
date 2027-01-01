@@ -956,8 +956,6 @@ func _start_session(args: PackedStringArray) -> void:
 	lanternmouth.reset_session_state()
 	BayEngineering.clear_dynamic_sites()
 	BayEngineering.set_live_vehicles_active(true)
-	FirstLightBay.extra_surfaces.clear()
-	FirstLightBay.extra_sockets.clear()
 	if not no_save:
 		if save_path == BaySave.DEFAULT_PATH and not _slot_locked_by_caller:
 			use_profile_slots = true
