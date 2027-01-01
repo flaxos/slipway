@@ -241,16 +241,8 @@ func _place_lm_piece(scene: Node, kit_id: String, wpos: Vector3, yaw := 0.0, ass
 			scene.power_net.step(0.05, float(scene.clock), scene.sky_clock, scene.save, scene.bay_builder)
 	return rec
 
-func _seed_frontier_ready_save(scene: Node, spath: String) -> void:
-	scene.save_path = spath
-	if FileAccess.file_exists(spath):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(spath))
-	scene.save = BaySave.new()
-	scene.save.peaceful_harbour = false
-	scene.clock = 210.0
-	scene.save.clock = scene.clock
-	scene.save.tier = "sky_harbour"
-	scene.save.civic_state = {
+static func _frontier_ready_civic_state() -> Dictionary:
+	return {
 		"evening_pilot_id": "", "evening_rotations": 0, "evening_duty_left_s": 0.0, "evening_last_shift_run": -1,
 		"evening_pending_oid": "", "last_rotation_clock": -999.0, "lit_windows": 2,
 		"lee_build_state": "built", "lee_build_progress": 1.0, "lee_market_stock": 3,
@@ -260,6 +252,17 @@ func _seed_frontier_ready_save(scene: Node, spath: String) -> void:
 		"post_festival_choice": "compact_owner", "ambition_progress": 1, "ambition_complete": true,
 		"frontier_unlocked": true, "challenges_completed": 0, "active_challenge": {},
 	}
+
+func _seed_frontier_ready_save(scene: Node, spath: String) -> void:
+	scene.save_path = spath
+	if FileAccess.file_exists(spath):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(spath))
+	scene.save = BaySave.new()
+	scene.save.peaceful_harbour = false
+	scene.clock = 210.0
+	scene.save.clock = scene.clock
+	scene.save.tier = "sky_harbour"
+	scene.save.civic_state = _frontier_ready_civic_state()
 	var bps: Array[String] = [
 		"hangar_slip", "market_hall", "warehouse_depot", "airship_mast", "crew_bunkhouse", "tavern_hall",
 		"sail_windmill", "steam_boiler_engine", "diesel_generator_engine", "flywheel_governor",
@@ -605,11 +608,7 @@ func _initialize() -> void:
 			low_mode = true
 	call_deferred("_run")
 
-func _run() -> void:
-	var main_save := "user://lb5-release-campaign-%d.json" % OS.get_process_id()
-	var scene := await _boot_scene(main_save)
-	_seed_frontier_ready_save(scene, main_save)
-
+func _play_lanternmouth_campaign(scene: Node, main_save: String, commuter_id := "crew_ivo") -> void:
 	# ------------------------------------------------------------------
 	# PART 1: Ordinary-Input Western Flight, Discovery, Real Outer-Beach Walk/Swim/Reboard & Collision Parity!
 	# ------------------------------------------------------------------
@@ -885,7 +884,7 @@ func _run() -> void:
 		check(bool((zdict_all[str(zid_chk)] as Dictionary).get("commissioned", false)), "2. Zone commissioned with real infrastructure: %s" % str(zid_chk))
 
 	# Staff Skycar + Foundry with exclusive Pioneers, extract real finite Quarry ore -> smelt on full Windmill power -> capture clifftop vista!
-	for pc in ["crew_maren", "crew_tomas", "crew_ivo"]:
+	for pc in ["crew_maren", "crew_tomas", commuter_id]:
 		FrontierContent.add_pioneer_crew(scene.save, pc)
 	for cn in scene.visitors._crew_nodes:
 		var cid_n := str(cn.get("id", ""))
@@ -893,7 +892,7 @@ func _run() -> void:
 			cn["pos"] = _lm_world(74.0, -129.0)
 		elif cid_n == "crew_tomas":
 			cn["pos"] = _lm_world(82.0, -127.0)
-		elif cid_n == "crew_ivo":
+		elif cid_n == commuter_id:
 			cn["pos"] = _lm_world(78.0, -128.0)
 		if cn.get("node") is Node3D:
 			(cn["node"] as Node3D).position = cn["pos"]
@@ -913,10 +912,10 @@ func _run() -> void:
 	var captured_cliff := false
 	for _s in 560:
 		scene._physics_process(0.1)
-		if not captured_cliff and not capture_dir.is_empty() and BaySkycars.is_resident_on_any_cabin(scene.save, "crew_ivo"):
+		if not captured_cliff and not capture_dir.is_empty() and BaySkycars.is_resident_on_any_cabin(scene.save, commuter_id):
 			var cp_now := -1.0
 			for cb_r in (sc_line.get("cabins", []) as Array):
-				if cb_r is Dictionary and ("crew_ivo" in ((cb_r as Dictionary).get("passengers", []) as Array)):
+				if cb_r is Dictionary and (commuter_id in ((cb_r as Dictionary).get("passengers", []) as Array)):
 					cp_now = float((cb_r as Dictionary).get("progress", 0.0))
 					break
 			if cp_now >= 0.46 and cp_now <= 0.62:
@@ -953,7 +952,13 @@ func _run() -> void:
 			BayEngineering.deposit_crate_to_rack(scene.save, lm_site, q1, 1)
 	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_quarry_ore", scene.clock).get("ok", false)), "2. Shift 1 Ochre Ore export (mined)")
 	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_ingot_metal", scene.clock).get("ok", false)), "2. Shift 1 Ingot Metal export (smelted)")
-	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_fish_catch", scene.clock).get("ok", false)), "2. Shift 1 Fish Catch export")
+	var fishery := LanternmouthController.south_deposit_world_pos("lanternmouth_fish") + Vector3(0.0, 0.2, 0.0)
+	var fish_before: int = scene.save.fish_baskets
+	for _harvest in 2:
+		scene.lanternmouth.interact_f(fishery, "foot", scene.save, sc_clk(scene), scene.frontier.get_lanternmouth_node())
+	check(scene.save.fish_baskets == fish_before + 2, "2. Shift 1 harvested two baskets at the local fishery")
+	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_fish_catch", scene.clock).get("ok", false))
+		and scene.save.fish_baskets == fish_before, "2. Shift 1 Fish Catch export debits two baskets")
 	# Shift 2: restock finite quarry vein + harvest real fishery + smelt 2nd batch!
 	scene.clock = maxf(float(scene.clock) + 4.0, float(scene.save.shift_next_clock) + 5.0)
 	scene.save.clock = scene.clock
@@ -970,9 +975,8 @@ func _run() -> void:
 	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_quarry_ore", scene.clock).get("ok", false)), "2. Shift 2 Ochre Ore export #1")
 	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_quarry_ore", scene.clock).get("ok", false)), "2. Shift 2 Ochre Ore export #2")
 	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_ingot_metal", scene.clock).get("ok", false)), "2. Shift 2 Ingot Metal export")
-	var fsh_w2 := LanternmouthController.south_deposit_world_pos("lanternmouth_fish") + Vector3(0.0, 0.2, 0.0)
 	for _fh2 in 2:
-		scene.lanternmouth.interact_f(fsh_w2, "foot", scene.save, sc_clk(scene), scene.frontier.get_lanternmouth_node())
+		scene.lanternmouth.interact_f(fishery, "foot", scene.save, sc_clk(scene), scene.frontier.get_lanternmouth_node())
 	check(bool(LanternmouthController.execute_trade_order(scene.save, "export_fish_catch", scene.clock).get("ok", false)), "2. Shift 2 Fish Catch export (harvested)")
 	await _step_scene(scene, 4)
 	check(LanternmouthController.harbour_stage(scene.save) == 3, "2. Reached Stage 3 Thriving Lanternmouth Harbour organically via 100% physical production")
@@ -1032,6 +1036,13 @@ func _run() -> void:
 	var rel_main := BaySave.new()
 	check(rel_main.load_file(main_save) == "ok", "2. Cold reload of main LB-5 Stage 3 save succeeded")
 	check(LanternmouthController.harbour_stage(rel_main) == 3 and LanternmouthController.is_charter_realized(rel_main), "2. Cold reload preserved Stage 3 + realized Ochre Ironworks Charter")
+
+func _run() -> void:
+	var main_save := "user://lb5-release-campaign-%d.json" % OS.get_process_id()
+	var scene := await _boot_scene(main_save)
+	_seed_frontier_ready_save(scene, main_save)
+
+	await _play_lanternmouth_campaign(scene, main_save)
 
 	# ------------------------------------------------------------------
 	# PART 3: Competing Operating-Week Development Path Comparison (quarry_foundry vs timber_fishery)!
