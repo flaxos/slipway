@@ -118,6 +118,7 @@ var _last_sky_sample := -100.0
 
 # World
 var sky_env: Environment
+var _sky_material: ShaderMaterial
 var sunlight: DirectionalLight3D
 var sea_mat: ShaderMaterial
 var cloud_mat: ShaderMaterial
@@ -435,13 +436,16 @@ func _make_world() -> void:
 	var world := WorldEnvironment.new()
 	var env := Environment.new()
 	sky_env = env
-	var sky := Sky.new()
-	var palette := ShaderMaterial.new()
-	palette.shader = preload("res://game/dawn_sky.gdshader")
-	palette.set_shader_parameter("upper", Palette.SKY.darkened(0.16))
-	palette.set_shader_parameter("lower", Palette.DAWN.darkened(0.07))
-	sky.sky_material = palette
-	env.sky = sky
+	_sky_material = ShaderMaterial.new()
+	_sky_material.shader = preload("res://game/dawn_sky.gdshader")
+	_sky_material.set_shader_parameter("upper", Palette.SKY.darkened(0.16))
+	_sky_material.set_shader_parameter("lower", Palette.DAWN.darkened(0.07))
+	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		# Godot 4.4.1 leaves freed, unprocessed skies in Compatibility's dirty list.
+		# A bay replaced before its first draw should never queue a sky there.
+		RenderingServer.frame_pre_draw.connect(_attach_sky, CONNECT_ONE_SHOT)
+	else:
+		_attach_sky()
 	env.background_mode = Environment.BG_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.04
@@ -6291,7 +6295,7 @@ func _update_conditions(force: bool) -> void:
 	var mist: float = maxf(sky_clock.mist_at(clock), squall * 0.42)
 	var sun_y := lerpf(0.058, 0.42, clampf(day * (1.0 - gold * 0.64), 0.0, 1.0))
 	var sun_dir := Vector3(-0.62 - 0.14 * gold, sun_y, -0.76 + 0.12 * gold).normalized()
-	var sky_mat := sky_env.sky.sky_material as ShaderMaterial
+	var sky_mat := _sky_material
 	sky_mat.set_shader_parameter("linear_space", 1.0 if npr.is_forward_plus() else 0.0)
 	sky_mat.set_shader_parameter("daylight", day)
 	sky_mat.set_shader_parameter("golden", gold)
@@ -7579,7 +7583,14 @@ static func _stop_all_audio_recursive(n: Node) -> void:
 	for c in n.get_children():
 		_stop_all_audio_recursive(c)
 
+func _attach_sky() -> void:
+	var sky := Sky.new()
+	sky.sky_material = _sky_material
+	sky_env.sky = sky
+
 func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_attach_sky):
+		RenderingServer.frame_pre_draw.disconnect(_attach_sky)
 	BayEngineering.set_live_vehicles_active(false)
 	_stop_all_audio_recursive(self)
 	if pilot_walk != null:
