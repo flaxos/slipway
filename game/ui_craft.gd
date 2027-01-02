@@ -158,13 +158,117 @@ static func make_plate_style(bg: Color, border: Color, pad_x := 12, pad_y := 6, 
 ## Recessed dark glass / recessed sub-section box for inset charts, rows, and dial wells.
 static func make_recessed_style(pad_x := 10, pad_y := 7, border := Palette.BRASS_DIM) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = Color("#0c1015", 0.92)
+	s.bg_color = Color("#0c1015", 0.94)
 	s.border_color = border
 	s.border_blend = true
 	s.border_width_top = 2
 	s.border_width_left = 2
 	s.border_width_right = 1
 	s.border_width_bottom = 1
+	s.set_corner_radius_all(3)
+	s.content_margin_left = float(pad_x)
+	s.content_margin_right = float(pad_x)
+	s.content_margin_top = float(pad_y)
+	s.content_margin_bottom = float(pad_y)
+	return s
+
+## Stamped walnut-and-brass keycap badge (`[F]`, `[1]..[0]`, `[T]`, `[F8]`) matching Stitch DESIGN.md.
+static func make_keycap_style(active := false, locked := false) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color("#14171c", 0.98) if active else (Color("#171a20", 0.88) if locked else Color("#2a2018", 0.98))
+	s.border_color = Palette.AMBER_GLOW if active else (Palette.BRASS_DIM if locked else Palette.BRASS_BRIGHT)
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(2)
+	s.content_margin_left = 5.0
+	s.content_margin_right = 5.0
+	s.content_margin_top = 1.0
+	s.content_margin_bottom = 1.0
+	return s
+
+## Stitch status-coded hardware card plate (`selected`, `ready`, `missing`, `locked`, `hover`, `walnut`, `neutral`).
+static func make_card_plate_style(state := "neutral", pad_x := 6, pad_y := 5) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.set_corner_radius_all(3)
+	s.border_blend = false
+	s.border_width_top = 2
+	s.border_width_left = 2
+	s.border_width_right = 2
+	s.border_width_bottom = 3
+	match state:
+		"selected":
+			s.bg_color = Color("#2e2217", 0.98)
+			s.border_color = Palette.AMBER_GLOW
+			s.shadow_color = Color(1.0, 0.68, 0.29, 0.22)
+			s.shadow_size = 5
+			s.shadow_offset = Vector2(0, 1)
+		"ready":
+			s.bg_color = Color("#13211f", 0.96)
+			s.border_color = Palette.VERDIGRIS
+			s.shadow_color = Color(0.02, 0.03, 0.05, 0.50)
+			s.shadow_size = 3
+			s.shadow_offset = Vector2(0, 2)
+		"missing":
+			s.bg_color = Color("#211518", 0.95)
+			s.border_color = Palette.CRIMSON
+			s.shadow_color = Color(0.02, 0.03, 0.05, 0.50)
+			s.shadow_size = 3
+			s.shadow_offset = Vector2(0, 2)
+		"locked":
+			s.bg_color = Color("#14171c", 0.84)
+			s.border_color = Color("#5e4b2c", 0.88)
+			s.border_width_top = 1
+			s.border_width_left = 1
+			s.border_width_right = 1
+			s.border_width_bottom = 2
+		"hover":
+			s.bg_color = Color("#2a313a", 0.98)
+			s.border_color = Palette.BRASS_BRIGHT
+			s.shadow_color = Color(0.02, 0.03, 0.05, 0.55)
+			s.shadow_size = 4
+			s.shadow_offset = Vector2(0, 2)
+		"walnut":
+			s.bg_color = Color("#2a2018", 0.97)
+			s.border_color = Palette.BRASS
+			s.shadow_color = Color(0.02, 0.03, 0.05, 0.50)
+			s.shadow_size = 4
+			s.shadow_offset = Vector2(0, 2)
+		_:
+			s.bg_color = Color("#1c2128", 0.95)
+			s.border_color = Palette.BRASS_DIM
+			s.shadow_color = Color(0.02, 0.03, 0.05, 0.48)
+			s.shadow_size = 3
+			s.shadow_offset = Vector2(0, 2)
+	s.content_margin_left = float(pad_x)
+	s.content_margin_right = float(pad_x)
+	s.content_margin_top = float(pad_y)
+	s.content_margin_bottom = float(pad_y)
+	return s
+
+## Warm walnut header / footer band with 2 px burnished brass divider rule for Stitch Ledger modals.
+static func make_walnut_band_style(is_header := true, pad_x := 14, pad_y := 8) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color("#2a2018", 0.98)
+	s.border_color = Palette.BRASS
+	if is_header:
+		s.border_width_bottom = 2
+		s.corner_radius_top_left = 3
+		s.corner_radius_top_right = 3
+	else:
+		s.border_width_top = 2
+		s.corner_radius_bottom_left = 3
+		s.corner_radius_bottom_right = 3
+	s.content_margin_left = float(pad_x)
+	s.content_margin_right = float(pad_x)
+	s.content_margin_top = float(pad_y)
+	s.content_margin_bottom = float(pad_y)
+	return s
+
+## Compact recessed status / scrip / tier pill badge.
+static func make_tag_badge_style(bg: Color, border: Color, pad_x := 8, pad_y := 3) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(1)
 	s.set_corner_radius_all(3)
 	s.content_margin_left = float(pad_x)
 	s.content_margin_right = float(pad_x)

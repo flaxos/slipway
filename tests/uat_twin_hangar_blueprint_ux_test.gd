@@ -114,8 +114,11 @@ func _run() -> void:
 	# =========================================================================
 	_tap(scene, KEY_T)
 	var vp_row4: String = (scene.visitor_panel._rows["bp_tier2_social"] as Button).text
-	_check(scene.visitor_open and "Twin Seaplane Hangar" in vp_row4 and "Wren's Grotto" in vp_row4 and "20 scrip" in vp_row4,
-		"1b. Visitor Board [T] row [4] explicitly points Tier 2 player to Twin Seaplane Hangar at Wren's Grotto (20 scrip): '%s'" % vp_row4)
+	var vp_rect: Rect2 = scene.visitor_panel.get_global_rect()
+	_check(scene.visitor_open and "Twin Seaplane Hangar" in vp_row4 and "Wren's Grotto" in vp_row4 and "20 scrip" in vp_row4
+		and vp_rect.position.x >= 0.0 and vp_rect.end.x <= 1280.0 and vp_rect.position.y >= 42.0 and vp_rect.end.y <= 720.0,
+		"1b. Visitor Board [T] Stitch 2-column ledger fits 1280x720 below Ribbon (%s) & points to Twin Seaplane Hangar at Wren's Grotto (20 scrip)" % str(vp_rect))
+	await _capture("uat-hangar-00-visitor-crew-ledger.png")
 	_tap(scene, KEY_4)
 	_check(scene.save.scrip == 45 and str(scene._active_compass_target().get("name", "")) == "Wren's Grotto",
 		"1c. Pressing [4] on Visitor Board spends 0 scrip and pins Wren's Grotto on the Compass")
