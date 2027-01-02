@@ -6,6 +6,7 @@ signal build_piece_selected(global_idx: int)
 signal build_page_stepped(delta: int)
 signal build_category_selected(cat_id: String)
 signal build_milestone_selected(kit_id: String)
+signal boss_mode_toggled()
 
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
@@ -95,6 +96,7 @@ var _build_cat_buttons: Dictionary = {}
 var _build_prev_btn: Button
 var _build_next_btn: Button
 var _build_milestone_btn: Button
+var _build_boss_btn: Button
 var _milestone_kit_id := ""
 var build_category := "all"
 var build_cat_page := 0
@@ -819,6 +821,19 @@ func _build_kit_panel() -> void:
 	)
 	cat_row.add_child(_build_milestone_btn)
 
+	_build_boss_btn = Button.new()
+	_build_boss_btn.text = "[F8] Boss"
+	_build_boss_btn.tooltip_text = "Toggle Boss Mode [F8]: Free Build & All Blueprints (plus Boss Supply Crate in [Esc] Pause Menu)"
+	_build_boss_btn.focus_mode = Control.FOCUS_NONE
+	_build_boss_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_build_boss_btn.add_theme_font_size_override("font_size", 10)
+	_build_boss_btn.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	_build_boss_btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+	_build_boss_btn.add_theme_stylebox_override("normal", cat_off)
+	_build_boss_btn.add_theme_stylebox_override("hover", cat_hov)
+	_build_boss_btn.pressed.connect(func() -> void: boss_mode_toggled.emit())
+	cat_row.add_child(_build_boss_btn)
+
 	_build_stock_lbl = Label.new()
 	_build_stock_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_build_stock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -913,7 +928,7 @@ func slot_global_index(slot_i: int) -> int:
 		return _build_slot_indices[slot_i]
 	return -1
 
-func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse", milestone_spec: Dictionary = {}) -> void:
+func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse", milestone_spec: Dictionary = {}, boss_mode := false) -> void:
 	_build_visible = shown
 	if action_tray != null:
 		action_tray.offset_left = 20 if _build_visible else 330
@@ -924,17 +939,25 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible and not _board_open
 	if not build_panel.visible:
 		return
+	var free_b := town_author or boss_mode
+	if _build_boss_btn != null:
+		_build_boss_btn.visible = not town_author
+		var b_lbl := "★ BOSS [F8]" if boss_mode else "[F8] Boss"
+		if _build_boss_btn.text != b_lbl:
+			_build_boss_btn.text = b_lbl
+		_build_boss_btn.add_theme_stylebox_override("normal", _primary_normal if boss_mode else _cat_pill_off)
+		_build_boss_btn.add_theme_color_override("font_color", Palette.LANTERN if boss_mode else Palette.PARCHMENT_DIM)
 	_milestone_kit_id = str(milestone_spec.get("kit_id", "")) if not town_author else ""
 	if _build_milestone_btn != null:
 		_build_milestone_btn.visible = not _milestone_kit_id.is_empty()
 		if _build_milestone_btn.visible:
 			var mkp: Resource = KitCatalog.get_piece(_milestone_kit_id)
-			var m_locked := mkp != null and bool(mkp.requires_blueprint) and not (_milestone_kit_id in unlocked_blueprints)
+			var m_locked := (not free_b) and mkp != null and bool(mkp.requires_blueprint) and not (_milestone_kit_id in unlocked_blueprints)
 			var m_short := str(milestone_spec.get("short", "Milestone"))
 			var m_txt := "★ %s%s" % [("🔒 " if m_locked else ""), m_short]
 			if _build_milestone_btn.text != m_txt:
 				_build_milestone_btn.text = m_txt
-			var m_tip := ("%s — 🔒 Buy blueprint at %s (click to pin Compass & inspect)" % [str(mkp.display_name), KitCatalog.blueprint_source_label(_milestone_kit_id)]) if m_locked else (("%s (%s) — click to select immediately" % [str(mkp.display_name), str(mkp.cost_text())]) if mkp != null else m_short)
+			var m_tip := ("%s — 🔒 Buy blueprint at %s (click to pin Compass & inspect)" % [str(mkp.display_name), KitCatalog.blueprint_source_label(_milestone_kit_id)]) if m_locked else (("%s (%s) — click to select immediately" % [str(mkp.display_name), "BOSS FREE" if boss_mode else str(mkp.cost_text())]) if mkp != null else m_short)
 			if _build_milestone_btn.tooltip_text != m_tip:
 				_build_milestone_btn.tooltip_text = m_tip
 			var m_idx := KitCatalog.index_of(_milestone_kit_id)
@@ -955,20 +978,37 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var is_c: bool = (str(cid_k) == build_category)
 		cb.add_theme_stylebox_override("normal", _cat_pill_on if is_c else _cat_pill_off)
 		cb.add_theme_color_override("font_color", Palette.LANTERN if is_c else Palette.PARCHMENT_DIM)
-	var prefix := "TOWN STUDIO [F9] FREE" if town_author else "BUILD KIT"
+	var prefix := "TOWN STUDIO [F9] FREE" if town_author else ("BUILD KIT ★ BOSS MODE" if boss_mode else "BUILD KIT")
 	var snap_txt := "SNAP LOCKED" if snapped else "FREE PLACE (Alt: Free)"
 	var active_kp: Resource = catalog_items[active_idx] if (active_idx >= 0 and active_idx < catalog_items.size()) else null
 	var piece_name := str(active_kp.display_name) if active_kp != null else ""
 	var rot_tag := "%d°" % (posmod(yaw_deg, 360))
 	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
 	_build_status_lbl.text = "%s (%d/%d) · %s [%s] · %s" % [prefix, page + 1, total_pages, piece_name, rot_tag, st_txt]
-	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT)))
+	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if free_b else Palette.BRASS_BRIGHT)))
 	if _build_inspect_lbl != null and active_kp != null:
 		var sum_s := str(active_kp.summary)
-		var is_act_locked := (not town_author) and bool(active_kp.requires_blueprint) and not (str(active_kp.id) in unlocked_blueprints)
-		var lock_bit := ("🔒 Blueprint: %s" % KitCatalog.blueprint_source_label(str(active_kp.id))) if is_act_locked else ("✓ Free" if town_author else ("✓ Ready (%s)" % str(active_kp.cost_text()) if _can_afford_piece(active_kp, res) else "Need: %s" % str(active_kp.cost_text())))
-		_set_lbl(_build_inspect_lbl, "%s  ·  %s  ·  Pool: %s" % [sum_s, lock_bit, pool_label])
-		_set_lbl_col(_build_inspect_lbl, Color("#ffae82") if is_act_locked else (Color("#8ef0cb") if (town_author or _can_afford_piece(active_kp, res)) else Palette.SAND_GOLD))
+		var is_remote_pool := (pool_label != "First Light Warehouse")
+		var is_act_locked := (not free_b) and bool(active_kp.requires_blueprint) and not (str(active_kp.id) in unlocked_blueprints)
+		var can_aff := _can_afford_piece(active_kp, res)
+		if is_act_locked:
+			_set_lbl(_build_inspect_lbl, "%s  ·  🔒 Blueprint: %s  ·  Pool: %s" % [sum_s, KitCatalog.blueprint_source_label(str(active_kp.id)), pool_label])
+			_set_lbl_col(_build_inspect_lbl, Color("#ffae82"))
+		elif town_author:
+			_set_lbl(_build_inspect_lbl, "%s  ·  ✓ Free  ·  Pool: %s" % [sum_s, pool_label])
+			_set_lbl_col(_build_inspect_lbl, Color("#8ef0cb"))
+		elif boss_mode:
+			var b_guide := KitCatalog.missing_materials_guide(active_kp, res, is_remote_pool)
+			var norm_note := ("Normal how-to: %s" % str(b_guide["first_how"])) if not bool(b_guide["ready"]) else sum_s
+			_set_lbl(_build_inspect_lbl, "★ BOSS FREE (Normal: %s)  ·  %s" % [str(active_kp.cost_text()), norm_note])
+			_set_lbl_col(_build_inspect_lbl, Palette.LANTERN)
+		elif can_aff:
+			_set_lbl(_build_inspect_lbl, "%s  ·  ✓ Ready (%s)  ·  Pool: %s" % [sum_s, str(active_kp.cost_text()), pool_label])
+			_set_lbl_col(_build_inspect_lbl, Color("#8ef0cb"))
+		else:
+			var m_guide := KitCatalog.missing_materials_guide(active_kp, res, is_remote_pool)
+			_set_lbl(_build_inspect_lbl, "Missing: %s  ·  HOW TO GET: %s  ·  ([F8] Boss Mode)" % [str(m_guide["missing_short"]), str(m_guide["all_how"])])
+			_set_lbl_col(_build_inspect_lbl, Palette.SAND_GOLD)
 	var ind_sum := int(res.get("ingot_metal", 0)) + int(res.get("gears", 0)) + int(res.get("shafts", 0)) + int(res.get("reinforced_cable", 0)) + int(res.get("coal_coke", 0))
 	if page >= 3 or build_category in ["power", "industry", "rigging"] or ind_sum > 0:
 		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d | In:%d Gr:%d Sh:%d Rc:%d Ck:%d" % [
@@ -1016,10 +1056,10 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var kp: Resource = catalog_items[idx]
 		var key_n := str((i + 1) % 10)
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
-		var is_locked := (not town_author) and bool(kp.requires_blueprint) and not (str(kp.id) in unlocked_blueprints)
-		var afford := town_author or _can_afford_piece(kp, res)
-		var ctxt: String = "Free" if town_author else str(kp.cost_text())
-		if not town_author and kp.cost.size() >= 3:
+		var is_locked := (not free_b) and bool(kp.requires_blueprint) and not (str(kp.id) in unlocked_blueprints)
+		var afford := free_b or _can_afford_piece(kp, res)
+		var ctxt: String = "Free" if free_b else str(kp.cost_text())
+		if not free_b and kp.cost.size() >= 3:
 			var abbr := {
 				"driftwood": "Dw", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft",
 				"hemp_fibre": "Hf", "ingot_metal": "In", "gears": "Gr", "shafts": "Sh", "reinforced_cable": "Rc", "coal_coke": "Ck",
@@ -1030,7 +1070,11 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 			ctxt = " ".join(cp)
 		var lock_p := "🔒 " if is_locked else ""
 		b.text = "[%s] %s%s (%s)" % [key_n, lock_p, sname, ctxt]
-		b.tooltip_text = "%s — %s%s" % [str(kp.display_name), str(kp.summary), (" · 🔒 " + KitCatalog.blueprint_source_label(str(kp.id))) if is_locked else ""]
+		var how_tip := ""
+		if not free_b and not is_locked and not afford:
+			var bg_tip := KitCatalog.missing_materials_guide(kp, res, pool_label != "First Light Warehouse")
+			how_tip = " · Missing %s -> %s" % [str(bg_tip["missing_short"]), str(bg_tip["all_how"])]
+		b.tooltip_text = "%s — %s%s%s" % [str(kp.display_name), str(kp.summary), (" · 🔒 " + KitCatalog.blueprint_source_label(str(kp.id))) if is_locked else "", how_tip]
 		var on := (idx == active_idx)
 		if on:
 			b.add_theme_stylebox_override("normal", _primary_normal)

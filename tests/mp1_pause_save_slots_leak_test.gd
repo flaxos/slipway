@@ -175,7 +175,11 @@ func _run() -> void:
 		scene.apply_low_preset()
 	check(BaySave.read_active_slot() == 2, "2. slipway-profile-v1.json persisted active_slot == 2")
 	check(int(scene.save.scrip) == 0 and scene.bay_builder.placed.size() == 0, "2. Slot 2 booted completely fresh (0 scrip, 0 pieces)")
-	check(not scene.lanternmouth._away_from_lm and FirstLightBay.extra_surfaces.is_empty() and not scene.save_blocked, "2. Zero state bleed across live slot switch (_away_from_lm, extra_surfaces, save_blocked reset)")
+	var has_synthetic_bleed := false
+	for surf in FirstLightBay.extra_surfaces:
+		if surf is Array and surf.size() >= 6 and str(surf[5]) == "SyntheticTestStamp":
+			has_synthetic_bleed = true
+	check(not scene.lanternmouth._away_from_lm and not has_synthetic_bleed and FirstLightBay.extra_surfaces.size() == 3 and not scene.save_blocked, "2. Zero state bleed across live slot switch (_away_from_lm, extra_surfaces rebuilt without SyntheticTestStamp, save_blocked reset)")
 
 	# Place 1 piling in Slot 2, save, and create a manual Backup Snapshot [B]!
 	scene.save.resources["driftwood"] = 6

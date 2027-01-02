@@ -939,26 +939,27 @@ func _overlaps_civic_structure(piece: Resource, pos: Vector3, bay_save) -> Strin
 			return "Civic Market Pavilion"
 	return ""
 
-func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = [], bay_save = null) -> Dictionary:
+func can_place(piece: Resource, pos: Vector3, town_author := false, resources := {}, unlocked_bps: Array = [], bay_save = null, boss_free := false) -> Dictionary:
 	if piece == null:
 		return {"ok": false, "reason": "No piece selected", "support": ""}
 	if not town_author:
-		if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
-			return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
-		if bay_save != null:
-			BayEngineering.sync_frontier_sites(bay_save)
-		var rsite := BayEngineering.site_at_pos(pos)
-		if not rsite.is_empty():
-			# Remote engineering sites strictly require physical flown/staged materials in the local Staging Rack (ZERO home teleport!)
-			var rpool := BayEngineering.rack_items(bay_save, rsite)
-			for k in piece.cost:
-				if int(rpool.get(k, 0)) < int(piece.cost[k]):
-					var sname := str(BayEngineering.site_by_id(rsite).get("short", rsite))
-					return {"ok": false, "reason": "%s Staging Rack needs %s — fly & unload materials [F]" % [sname, piece.cost_text()], "support": ""}
-		else:
-			for k in piece.cost:
-				if int(resources.get(k, 0)) < int(piece.cost[k]):
-					return {"ok": false, "reason": "Need %s" % piece.cost_text(), "support": ""}
+		if not boss_free:
+			if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
+				return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
+			if bay_save != null:
+				BayEngineering.sync_frontier_sites(bay_save)
+			var rsite := BayEngineering.site_at_pos(pos)
+			if not rsite.is_empty():
+				# Remote engineering sites strictly require physical flown/staged materials in the local Staging Rack (ZERO home teleport!)
+				var rpool := BayEngineering.rack_items(bay_save, rsite)
+				for k in piece.cost:
+					if int(rpool.get(k, 0)) < int(piece.cost[k]):
+						var sname := str(BayEngineering.site_by_id(rsite).get("short", rsite))
+						return {"ok": false, "reason": "%s Staging Rack needs %s — fly & unload materials [F]" % [sname, piece.cost_text()], "support": ""}
+			else:
+				for k in piece.cost:
+					if int(resources.get(k, 0)) < int(piece.cost[k]):
+						return {"ok": false, "reason": "Need %s" % piece.cost_text(), "support": ""}
 		if not is_in_buildable_zone(pos, bay_save):
 			return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Remote Site", "support": ""}
 	# Prevent stacking identical footprints on top of one another (unless vertical rig mount on complete deck or piling under complete deck)
@@ -978,10 +979,10 @@ func can_place(piece: Resource, pos: Vector3, town_author := false, resources :=
 		return {"ok": true, "reason": "", "support": str(sup["label"])}
 	return {"ok": true, "reason": "", "support": "FREE AUTHOR"}
 
-func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save = null, allow_staged_ground_base := false) -> Dictionary:
+func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save = null, allow_staged_ground_base := false, boss_free := false) -> Dictionary:
 	if piece == null:
 		return {"ok": false, "reason": "No piece selected", "support": ""}
-	if bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
+	if not boss_free and bool(piece.get("requires_blueprint")) and not (str(piece.id) in unlocked_bps):
 		return {"ok": false, "reason": "Blueprint required — buy at %s" % KitCatalog.blueprint_source_label(str(piece.id)), "support": ""}
 	if not is_in_buildable_zone(pos, bay_save):
 		return {"ok": false, "reason": "Outside buildable bay / claimed Outpost / Frontier Island", "support": ""}
@@ -1000,10 +1001,10 @@ func can_stake(piece: Resource, pos: Vector3, unlocked_bps: Array = [], bay_save
 		return {"ok": false, "reason": str(sup["reason"]), "support": str(sup["label"])}
 	return {"ok": true, "reason": "", "support": str(sup["label"])}
 
-func stake_site(kit_id: String, pos: Vector3, yaw: float, bay_save = null, allow_staged_ground_base := false) -> Dictionary:
+func stake_site(kit_id: String, pos: Vector3, yaw: float, bay_save = null, allow_staged_ground_base := false, boss_free := false) -> Dictionary:
 	var piece := KitCatalog.get_piece(kit_id)
 	var bps: Array = bay_save.unlocked_blueprints if bay_save != null else []
-	var chk := can_stake(piece, pos, bps, bay_save, allow_staged_ground_base)
+	var chk := can_stake(piece, pos, bps, bay_save, allow_staged_ground_base, boss_free)
 	if not bool(chk["ok"]):
 		return {}
 	var pid := make_piece_id(_next_seq)
@@ -1138,14 +1139,14 @@ func assemble_site(pid: String, bay_save = null, amount := 1.0) -> Dictionary:
 	sync_to_save(bay_save)
 	return {"ok": true, "completed": false, "progress": prog, "msg": "Assembling %s (%d%%)..." % [str(piece.display_name), roundi(prog * 100.0)]}
 
-func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false, bay_save = null) -> Dictionary:
+func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false, bay_save = null, boss_free := false) -> Dictionary:
 	var piece := KitCatalog.get_piece(kit_id)
 	var res: Dictionary = bay_save.resources if bay_save != null else {}
 	var bps: Array = bay_save.unlocked_blueprints if bay_save != null else []
-	var chk := can_place(piece, pos, town_author, res, bps, bay_save)
+	var chk := can_place(piece, pos, town_author, res, bps, bay_save, boss_free)
 	if not bool(chk["ok"]):
 		return {}
-	if not town_author and bay_save != null:
+	if not town_author and not boss_free and bay_save != null:
 		if bay_save != null:
 			BayEngineering.sync_frontier_sites(bay_save)
 		var rsite := BayEngineering.site_at_pos(pos)
@@ -1158,6 +1159,8 @@ func place_piece(kit_id: String, pos: Vector3, yaw: float, town_author := false,
 	var pid := make_piece_id(_next_seq)
 	_next_seq += 1
 	var rec := _spawn_entry(pid, kit_id, pos, yaw, piece.max_hp)
+	if boss_free and not town_author:
+		rec["boss_free"] = true
 	recompute_support(bay_save)
 	sync_to_save(bay_save)
 	bay_changed.emit()
@@ -1182,7 +1185,7 @@ func deconstruct_piece(pid: String, bay_save = null, refund := true, town_author
 			continue
 		var rec: Dictionary = placed[i]
 		var piece := KitCatalog.get_piece(str(rec["kit_id"]))
-		if refund and piece != null and bay_save != null:
+		if refund and not bool(rec.get("boss_free", false)) and piece != null and bay_save != null:
 			BayEngineering.sync_frontier_sites(bay_save)
 			var rsite := BayEngineering.site_at_pos(rec["pos"] as Vector3)
 			if str(rec.get("state", "complete")) == "staged":

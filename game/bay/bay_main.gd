@@ -184,6 +184,7 @@ var map_panel: BayMapPanel
 var pause_panel: PauseMenuPanel
 var modal_scrim: ColorRect
 var _dev_studio_cli_enabled := false
+var boss_mode := false
 var pause_open := false
 var visitor_open := false
 var hub_open := false
@@ -856,6 +857,8 @@ func _make_hud() -> void:
 	layer.add_child(modal_scrim)
 	var all_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
 	_dev_studio_cli_enabled = ("--dev" in all_args) or ("--studio" in all_args)
+	if "--boss" in all_args:
+		boss_mode = true
 	settings_panel = SettingsPanel.new()
 	layer.add_child(settings_panel)
 	settings_panel.sync_from(control_settings)
@@ -949,8 +952,12 @@ func _make_hud() -> void:
 	cockpit_hud.build_milestone_selected.connect(func(kit_id: String) -> void:
 		_on_build_milestone_selected(kit_id)
 	)
+	cockpit_hud.boss_mode_toggled.connect(func() -> void:
+		set_boss_mode(not boss_mode)
+	)
 	settings_panel.settings_changed.connect(_on_controls_changed)
 	settings_panel.peaceful_toggled.connect(_on_peaceful_toggled)
+	settings_panel.boss_toggled.connect(set_boss_mode)
 	settings_panel.close_requested.connect(func() -> void: _set_settings_open(false))
 
 # ------------------------------------------------------------------------------------------------
@@ -1715,25 +1722,85 @@ func _on_build_milestone_selected(kit_id: String) -> void:
 	if kp == null:
 		return
 	_focus_build_kit_id(kit_id, true)
-	var is_locked := (not town_author) and bool(kp.requires_blueprint) and not (kit_id in save.unlocked_blueprints)
+	var is_locked := (not town_author) and (not boss_mode) and bool(kp.requires_blueprint) and not (kit_id in save.unlocked_blueprints)
 	if is_locked:
 		var v_hid := KitCatalog.blueprint_vendor_hub_id(kit_id)
 		var v_name := _pin_hub_by_id(v_hid)
 		var pin_note := " [Compass -> %s]" % v_name if not v_name.is_empty() else ""
 		flash("%s requires blueprint — buy at %s%s ( trade [F] -> [3] )." % [str(kp.display_name), KitCatalog.blueprint_source_label(kit_id), pin_note])
 		audio_cues.sound("radio_click")
-	else:
-		flash("Selected %s (%s) — snap to water/wharf & LMB/[F] Place or [V] Stake Site." % [str(kp.display_name), str(kp.cost_text())])
+	elif boss_mode:
+		flash("★ BOSS MODE · Selected %s (FREE) — snap to water/wharf & LMB/[F] Place!" % str(kp.display_name))
 		audio_cues.sound("radio_click")
+	else:
+		var mg_m := KitCatalog.missing_materials_guide(kp, save.resources)
+		if not bool(mg_m["ready"]):
+			flash("Selected %s — Missing %s · %s (or [F8] Boss Mode)." % [str(kp.display_name), str(mg_m["missing_short"]), str(mg_m["first_how"])])
+		else:
+			flash("Selected %s (%s) — snap to water/wharf & LMB/[F] Place or [V] Stake Site." % [str(kp.display_name), str(kp.cost_text())])
+		audio_cues.sound("radio_click")
+
+func set_boss_mode(enabled: bool) -> void:
+	boss_mode = enabled
+	if settings_panel != null:
+		settings_panel.sync_boss(boss_mode)
+	if pause_open:
+		_sync_pause_panel()
+	if build_mode:
+		_update_build_ghost()
+	_refresh_company_ribbon()
+	_update_hud(0.0)
+	if audio_cues != null:
+		audio_cues.sound("gate_chime" if boss_mode else "radio_click")
+	if boss_mode:
+		flash("★ BOSS MODE ON [F8] — Free Build & All Blueprints active! (Open [Esc] Pause Menu -> 'Boss Supply Crate' for +24 Stock & +200 Scrip.)")
+	else:
+		flash("Boss Mode OFF — standard material costs & blueprint progression active.")
+
+func grant_boss_supplies() -> void:
+	if save == null:
+		return
+	boss_mode = true
+	for rk in [
+		"driftwood", "scrap", "brass", "planks", "rope", "fittings",
+		"caldera_silk", "volcanic_ore", "hemp_fibre", "ingot_metal",
+		"gears", "shafts", "reinforced_cable", "coal_coke",
+	]:
+		save.resources[rk] = maxi(int(save.resources.get(rk, 0)), 24)
+	save.cable_spools = maxi(int(save.cable_spools), 12)
+	save.fuel_drums = maxi(int(save.fuel_drums), 8)
+	for bp_id in [
+		"tavern_hall", "crew_bunkhouse", "warehouse_depot", "hangar_slip",
+		"market_hall", "outpost_beacon", "airship_mast", "covered_pier",
+	]:
+		if not (bp_id in save.unlocked_blueprints):
+			save.unlocked_blueprints.append(bp_id)
+	save.scrip += 200
+	save.trade_income += 200
+	save.receipts_compacted_gross += 200
+	if logistics != null:
+		logistics.sync_stockpiles(save)
+	if settings_panel != null:
+		settings_panel.sync_boss(boss_mode)
+	if build_mode:
+		_update_build_ghost()
+	_refresh_company_ribbon()
+	_update_hud(0.0)
+	_save_now()
+	if pause_open:
+		_sync_pause_panel()
+	if audio_cues != null:
+		audio_cues.sound("gate_chime")
+	flash("★ Boss Supply Crate delivered! +24 All Materials, +12 Spools, +8 Fuel, All Blueprints & +200 Scrip.")
 
 func _refresh_company_ribbon() -> void:
 	if cockpit_hud == null or control_settings == null:
 		return
 	var in_home_rib := mode == "foot" and pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
 	var has_hangar_rib := bay_builder != null and bay_builder.count_with_tag("hangar") >= 1
-	var hangar_bp_rib := save != null and ("hangar_slip" in save.unlocked_blueprints) and not has_hangar_rib
+	var hangar_bp_rib := save != null and (boss_mode or ("hangar_slip" in save.unlocked_blueprints)) and not has_hangar_rib
 	var has_mast_rib := sky_harbour != null and sky_harbour.has_mast(bay_builder)
-	var mast_bp_rib := save != null and ("airship_mast" in save.unlocked_blueprints) and not has_mast_rib
+	var mast_bp_rib := save != null and (boss_mode or ("airship_mast" in save.unlocked_blueprints)) and not has_mast_rib
 	var act_rib := "menu" if pause_open else ("chart" if map_open else ("cargo" if cargo_load_open else ("harbour" if visitor_open else ("civic" if timetable_open else ("fleet" if hangar_open else ("sky" if sky_harbour_open else ("build" if build_mode else "")))))))
 	cockpit_hud.update_company_ribbon({
 		"active": act_rib,
@@ -1830,10 +1897,17 @@ func _on_ribbon_action(cmd_id: String) -> void:
 				var has_h := bay_builder != null and bay_builder.count_with_tag("hangar") >= 1
 				var at_fl_h := pilot_walk != null and Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
 				if not has_h:
-					if save != null and ("hangar_slip" in save.unlocked_blueprints):
+					if save != null and (boss_mode or ("hangar_slip" in save.unlocked_blueprints)):
 						if mode == "foot" and at_fl_h:
 							_focus_build_kit_id("hangar_slip", true)
-							flash("Twin Seaplane Hangar plans unlocked! Snap ghost to water/wharf & LMB/[F] Place or [V] Stake Site.")
+							if boss_mode:
+								flash("★ BOSS MODE · Twin Seaplane Hangar selected (FREE)! Snap to water/wharf & LMB/[F] Place.")
+							else:
+								var mg_hf := KitCatalog.missing_materials_guide(KitCatalog.get_piece("hangar_slip"), save.resources)
+								if not bool(mg_hf["ready"]):
+									flash("Twin Hangar needs %s · %s (or [F8] Boss Mode)." % [str(mg_hf["missing_short"]), str(mg_hf["first_how"])])
+								else:
+									flash("Twin Seaplane Hangar plans unlocked! Snap ghost to water/wharf & LMB/[F] Place or [V] Stake Site.")
 						else:
 							flash("Twin Seaplane Hangar plans unlocked! Step ashore at First Light Bay [E] and press [B] -> ★ Twin Hangar to build it.")
 					else:
@@ -1852,11 +1926,11 @@ func _on_ribbon_action(cmd_id: String) -> void:
 				_close_all_modals()
 				var has_m := sky_harbour != null and sky_harbour.has_mast(bay_builder)
 				if not has_m:
-					if save != null and ("airship_mast" in save.unlocked_blueprints):
+					if save != null and (boss_mode or ("airship_mast" in save.unlocked_blueprints)):
 						var can_build_sky := mode == "foot" and pilot_walk != null and bay_builder != null and bay_builder.is_in_buildable_zone(pilot_walk.pos, save)
 						if can_build_sky:
 							_focus_build_kit_id("airship_mast", true)
-							flash("Airship Sky Mast Charter unlocked! Place or stake Airship Mooring Mast [LMB/F or V] to open Sky Harbour [K].")
+							flash("★ BOSS MODE · Airship Mooring Mast selected (FREE)!" if boss_mode else "Airship Sky Mast Charter unlocked! Place or stake Airship Mooring Mast [LMB/F or V] to open Sky Harbour [K].")
 						else:
 							flash("Airship Sky Mast Charter unlocked! Step ashore at First Light Bay or a claimed Frontier Harbour and press [B] -> ★ Sky Mast to build it.")
 					else:
@@ -1876,6 +1950,7 @@ func _set_settings_open(opened: bool) -> void:
 	if opened:
 		settings_panel.sync_from(control_settings)
 		settings_panel.sync_peaceful(save.peaceful_harbour)
+		settings_panel.sync_boss(boss_mode)
 	_sync_modal_chrome()
 	audio_cues.sound("radio_click")
 
@@ -2931,7 +3006,7 @@ func _physics_process(dt: float) -> void:
 	var raw_turn := float(Input.is_physical_key_pressed(control_settings.key_for("turn_right"))) - float(Input.is_physical_key_pressed(control_settings.key_for("turn_left")))
 	var axes: Dictionary = control_settings.apply_axes(raw_power, raw_nose, raw_turn)
 	var keys := {}
-	for code in [KEY_F1, KEY_ESCAPE]:
+	for code in [KEY_F1, KEY_F8, KEY_ESCAPE]:
 		keys[code] = Input.is_physical_key_pressed(code)
 	keys[KEY_E] = Input.is_physical_key_pressed(control_settings.key_for("walk_deck"))
 	keys[KEY_F] = Input.is_physical_key_pressed(control_settings.key_for("interact"))
@@ -2997,6 +3072,9 @@ func step_input(dt: float, input: Dictionary) -> void:
 	for code in pending_ui_keys:
 		pressed[code] = true
 	pending_ui_keys.clear()
+	if pressed.has(KEY_F8) and ( settings_panel == null or not settings_panel.is_listening() ):
+		set_boss_mode(not boss_mode)
+		return
 	if _any_modal_open() and audio_cues != null and audio_cues.has_method("set_paused_audio"):
 		audio_cues.set_paused_audio(true)
 	if pause_open:
@@ -3981,11 +4059,11 @@ func _update_build_ghost() -> void:
 	_build_ghost_snap_pos = snap.get("socket_pos", Vector3.ZERO) as Vector3
 	_build_ghost_socket_type = str(snap.get("socket_type", "structural"))
 	_build_ghost_auto_rot = bool(snap.get("auto_rotated", false))
-	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints, save)
+	var chk: Dictionary = bay_builder.can_place(kp, _build_ghost_pos, town_author, save.resources, save.unlocked_blueprints, save, boss_mode)
 	_build_ghost_valid = bool(chk["ok"])
 	_build_ghost_reason = str(chk["reason"])
 	_build_ghost_support = str(chk.get("support", ""))
-	var stake_chk: Dictionary = bay_builder.can_stake(kp, _build_ghost_pos, save.unlocked_blueprints, save) if not town_author else {"ok": false, "support": ""}
+	var stake_chk: Dictionary = bay_builder.can_stake(kp, _build_ghost_pos, save.unlocked_blueprints, save, false, boss_mode) if not town_author else {"ok": false, "support": ""}
 	_build_ghost_can_stake = bool(stake_chk.get("ok", false))
 	_build_ghost_stake_support = str(stake_chk.get("support", ""))
 	var ghost_ok_vis := _build_ghost_valid or _build_ghost_can_stake
@@ -4081,12 +4159,12 @@ func _try_stake_active_piece() -> bool:
 	var kp: Resource = _active_kit_piece()
 	if kp == null:
 		return false
-	var chk: Dictionary = bay_builder.can_stake(kp, _build_ghost_pos, save.unlocked_blueprints, save)
+	var chk: Dictionary = bay_builder.can_stake(kp, _build_ghost_pos, save.unlocked_blueprints, save, false, boss_mode)
 	if not bool(chk["ok"]):
 		flash(str(chk.get("reason", "Cannot stake construction site here.")))
 		audio_cues.sound("radio_click")
 		return false
-	var rec: Dictionary = bay_builder.stake_site(str(kp.id), _build_ghost_pos, _build_ghost_yaw, save)
+	var rec: Dictionary = bay_builder.stake_site(str(kp.id), _build_ghost_pos, _build_ghost_yaw, save, false, boss_mode)
 	if rec.is_empty():
 		return false
 	npr.convert_subtree(rec.get("node"))
@@ -4273,16 +4351,24 @@ func _try_place_active_piece() -> bool:
 	_update_build_ghost()
 	var kp: Resource = _active_kit_piece()
 	if kp == null or not _build_ghost_valid:
-		if kp != null and (not town_author) and bool(kp.requires_blueprint) and not (str(kp.id) in save.unlocked_blueprints):
-			var v_hid_p := KitCatalog.blueprint_vendor_hub_id(str(kp.id))
-			var v_name_p := _pin_hub_by_id(v_hid_p)
-			var pin_suffix := " [Compass -> %s]" % v_name_p if not v_name_p.is_empty() else ""
-			flash("Locked Blueprint: buy %s at %s%s." % [str(kp.display_name), KitCatalog.blueprint_source_label(str(kp.id)), pin_suffix])
-			audio_cues.sound("radio_click")
-			return false
+		if kp != null and (not town_author) and (not boss_mode):
+			if bool(kp.requires_blueprint) and not (str(kp.id) in save.unlocked_blueprints):
+				var v_hid_p := KitCatalog.blueprint_vendor_hub_id(str(kp.id))
+				var v_name_p := _pin_hub_by_id(v_hid_p)
+				var pin_suffix := " [Compass -> %s]" % v_name_p if not v_name_p.is_empty() else ""
+				flash("Locked Blueprint: buy %s at %s%s." % [str(kp.display_name), KitCatalog.blueprint_source_label(str(kp.id)), pin_suffix])
+				audio_cues.sound("radio_click")
+				return false
+			var rsite_p := BayEngineering.site_at_pos(_build_ghost_pos)
+			var pool_p: Dictionary = BayEngineering.rack_items(save, rsite_p) if not rsite_p.is_empty() else save.resources
+			var m_guide_p := KitCatalog.missing_materials_guide(kp, pool_p, not rsite_p.is_empty())
+			if not bool(m_guide_p["ready"]):
+				flash("Missing %s — %s (or [V] Stake Site / [F8] Boss Mode)." % [str(m_guide_p["missing_short"]), str(m_guide_p["first_how"])])
+				audio_cues.sound("radio_click")
+				return false
 		flash(_build_ghost_reason if not _build_ghost_reason.is_empty() else "Cannot place here.")
 		return false
-	var rec: Dictionary = bay_builder.place_piece(str(kp.id), _build_ghost_pos, _build_ghost_yaw, town_author, save)
+	var rec: Dictionary = bay_builder.place_piece(str(kp.id), _build_ghost_pos, _build_ghost_yaw, town_author, save, boss_mode)
 	if rec.is_empty():
 		return false
 	npr.convert_subtree(rec.get("node"))
@@ -4904,10 +4990,14 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 		elif pressed.has(KEY_G):
 			var fl_g := Vector2(pilot_walk.pos.x - FirstLightBay.CENTER.x, pilot_walk.pos.z - FirstLightBay.CENTER.z).length() <= 145.0
 			if bay_builder == null or bay_builder.count_with_tag("hangar") < 1:
-				if fl_g and ("hangar_slip" in save.unlocked_blueprints):
+				if fl_g and (boss_mode or ("hangar_slip" in save.unlocked_blueprints)):
 					_focus_build_kit_id("hangar_slip", true)
-					flash("Twin Seaplane Hangar plans unlocked! Snap ghost to water/wharf & LMB/[F] Place or [V] Stake Site.")
-				elif "hangar_slip" in save.unlocked_blueprints:
+					if boss_mode:
+						flash("★ BOSS MODE · Twin Seaplane Hangar selected (FREE)! Snap to water/wharf & LMB/[F] Place.")
+					else:
+						var mg_gk := KitCatalog.missing_materials_guide(KitCatalog.get_piece("hangar_slip"), save.resources)
+						flash(("Twin Hangar needs %s · %s (or [F8] Boss Mode)." % [str(mg_gk["missing_short"]), str(mg_gk["first_how"])]) if not bool(mg_gk["ready"]) else "Twin Seaplane Hangar plans unlocked! Snap ghost to water/wharf & LMB/[F] Place or [V] Stake Site.")
+				elif boss_mode or ("hangar_slip" in save.unlocked_blueprints):
 					flash("Return to First Light Bay and press [B] -> ★ Twin Hangar to build your Twin Seaplane Hangar.")
 				else:
 					_pin_hub_by_id("wrens")
@@ -4919,10 +5009,10 @@ func _step_foot(dt: float, input: Dictionary, pressed: Dictionary) -> void:
 			return
 		elif pressed.has(KEY_K):
 			if sky_harbour == null or not sky_harbour.has_mast(bay_builder):
-				if "airship_mast" in save.unlocked_blueprints:
+				if boss_mode or ("airship_mast" in save.unlocked_blueprints):
 					if bay_builder != null and bay_builder.is_in_buildable_zone(pilot_walk.pos, save):
 						_focus_build_kit_id("airship_mast", true)
-						flash("Airship Sky Mast Charter unlocked! Place or stake Airship Mooring Mast [LMB/F or V] to open Sky Harbour [K].")
+						flash("★ BOSS MODE · Airship Mooring Mast selected (FREE)!" if boss_mode else "Airship Sky Mast Charter unlocked! Place or stake Airship Mooring Mast [LMB/F or V] to open Sky Harbour [K].")
 					else:
 						flash("Airship Sky Mast Charter unlocked! Return to First Light Bay or a claimed Frontier Harbour and press [B] -> ★ Sky Mast to build it.")
 				else:
@@ -6699,30 +6789,60 @@ func _first_harbour_hint() -> String:
 		if save.supply_routes.is_empty():
 			return "Tier 3 Trading Port · [G] Fleet Hangar · Dispatch an AI supply pilot or commission a faster craft"
 		if bay_builder.count_with_tag("market") == 0:
-			if "market_hall" not in save.unlocked_blueprints:
+			if not boss_mode and ("market_hall" not in save.unlocked_blueprints):
 				return "[N] Fly to Port Orlov (22 scrip) for Market Hall plans (+20% home trade payouts)"
-			return "[%s] Build Kit · [Tab] Page 2 · Build [8] Trading Market Hall" % build_key
+			if not boss_mode:
+				var mkt_g := KitCatalog.missing_materials_guide(KitCatalog.get_piece("market_hall"), save.resources)
+				if not bool(mkt_g["ready"]):
+					return "Market Hall needs %s · %s" % [str(mkt_g["missing_short"]), str(mkt_g["first_how"])]
+			return "[%s] Build Mode -> ★ Market Hall ([Tab] Page 2 -> [8] Trading Market Hall)" % build_key
 		if save.claimed_outposts.is_empty():
 			return "Tier 4 Industrial Network · Claim an Outpost Beacon [F] (2 Pl, 2 Sc, 1 Br) & build Powered Industry [B -> Tab]"
-		if "airship_mast" not in save.unlocked_blueprints:
+		if not boss_mode and ("airship_mast" not in save.unlocked_blueprints):
 			return "Next -> Tier 5 Sky Harbour · [N] Fly to Kiln Bay (24 scrip) for Volcanic Ore & Airship Sky Mast Charter"
-		return "Next -> Tier 5 Sky Harbour · [%s] Build Kit · [Tab] Page 3 · Build [1] Airship Mooring Mast" % build_key
+		if not boss_mode:
+			var mast_g := KitCatalog.missing_materials_guide(KitCatalog.get_piece("airship_mast"), save.resources)
+			if not bool(mast_g["ready"]):
+				return "Sky Mast needs %s · %s" % [str(mast_g["missing_short"]), str(mast_g["first_how"])]
+		return "Next -> Tier 5 Sky Harbour · [%s] Build Mode -> ★ Sky Mast ([Tab] Page 3 -> [1] Airship Mooring Mast)" % build_key
 	if save.tier == "seaplane_wharf":
-		if "warehouse_depot" not in save.unlocked_blueprints:
+		if (boss_mode or ("hangar_slip" in save.unlocked_blueprints)) and bay_builder.count_with_tag("hangar") == 0:
+			if not boss_mode:
+				var hg_c := KitCatalog.missing_materials_guide(KitCatalog.get_piece("hangar_slip"), save.resources)
+				if not bool(hg_c["ready"]):
+					return "Twin Hangar needs %s · %s" % [str(hg_c["missing_short"]), str(hg_c["first_how"])]
+			if ("warehouse_depot" not in save.unlocked_blueprints) and ("market_hall" not in save.unlocked_blueprints) and not boss_mode:
+				return "Ready -> [%s] Build ★ Twin Hangar now, then visit Barnacle Jack's (Warehouse 18 scrip) for Tier 3" % build_key
+		if not boss_mode and ("warehouse_depot" not in save.unlocked_blueprints) and bay_builder.count_with_tag("warehouse") == 0 and bay_builder.count_with_tag("market") == 0:
+			if int(save.resources.get("fittings", 0)) < 1 or int(save.resources.get("rope", 0)) < 1:
+				var jack_steps: Array[String] = []
+				if int(save.resources.get("fittings", 0)) < 1:
+					jack_steps.append(KitCatalog.resource_source_hint("fittings", save.resources))
+				if int(save.resources.get("rope", 0)) < 1:
+					jack_steps.append(KitCatalog.resource_source_hint("rope", save.resources))
+				return "Next -> Jack's Warehouse (18 scrip) · %s -> [L] Pack onto Skiff" % " · ".join(jack_steps)
 			return "Tier 2 Seaplane Wharf · [L] Pack 1 Fitting + 1 Rope onto Skiff -> [N] Barnacle Jack’s Yard (Warehouse 18 scrip)"
-		if "hangar_slip" not in save.unlocked_blueprints:
-			return "Next -> Tier 3 Trading Port · [N] Fly to Wren’s Grotto for Twin Hangar plans (20 scrip) · Hangar + Warehouse unlock Tier 3"
+		if not boss_mode and ("hangar_slip" not in save.unlocked_blueprints):
+			return "Next -> Tier 3 Trading Port · [N] Fly to Wren’s Grotto for Twin Seaplane hangar plans (20 scrip) · Hangar + Warehouse unlock Tier 3"
+		if not boss_mode and bay_builder.count_with_tag("warehouse") == 0 and bay_builder.count_with_tag("market") == 0:
+			var wh_g := KitCatalog.missing_materials_guide(KitCatalog.get_piece("warehouse_depot"), save.resources)
+			if not bool(wh_g["ready"]):
+				return "Warehouse needs %s · %s" % [str(wh_g["missing_short"]), str(wh_g["first_how"])]
 		return "Next -> Tier 3 Trading Port · [%s] Build Mode -> ★ Twin Hangar ([Tab] Page 2 -> [7]) + Warehouse/Market" % build_key
 	if save.trade_income > 0:
 		if not save.tier in ["derelict_cove", "fishing_slip"]:
 			return ""
-		if save.residents.is_empty() or not "crew_bunkhouse" in save.unlocked_blueprints:
+		if save.residents.is_empty() or (not boss_mode and not ("crew_bunkhouse" in save.unlocked_blueprints)):
 			return "Tier 1 Fishing Slip · [T] Visitor Board · Sell planks to hire crew (20 scrip) & buy Tavern/Bunkhouse plans (15 scrip)"
 		if logistics.links.is_empty():
 			var interact := ControlSettings.key_label(control_settings.key_for("interact"))
 			if save.cable_spools == 0:
 				return "[%s] Workbench · Lay rope [2], then wind cable spools [4] for automated hauling" % interact
 			return "[R] Anchor at a beach salvage bollard, then [R] at the workbench to haul crates"
+		if not boss_mode:
+			var bk_g := KitCatalog.missing_materials_guide(KitCatalog.get_piece("crew_bunkhouse"), save.resources)
+			if not bool(bk_g["ready"]):
+				return "Next -> Tier 2 · Bunkhouse needs %s · %s" % [str(bk_g["missing_short"]), str(bk_g["first_how"])]
 		return "Next -> Tier 2 Seaplane Wharf · [%s] [Tab] Page 2 · Build [5] Crew Bunkhouse or [4] Lantern Tavern" % build_key
 	if bay_builder.count_with_tag("workbench") == 0:
 		var dw_now := int(save.resources.get("driftwood", 0))
@@ -6857,7 +6977,7 @@ func _update_hud(dt: float) -> void:
 	)
 	var hud_build_pool: Dictionary = BayEngineering.rack_items(save, rsite_hud) if not rsite_hud.is_empty() else save.resources
 	var hud_pool_lbl := ("%s Staging Rack" % str(BayEngineering.site_by_id(rsite_hud).get("short", rsite_hud))) if not rsite_hud.is_empty() else "First Light Warehouse"
-	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), hud_build_pool, town_author, _build_ghost_snapped, hud_build_ok, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)), save.unlocked_blueprints, hud_pool_lbl, _active_milestone_build_spec())
+	cockpit_hud.update_build_hud(mode == "foot" and build_mode, build_idx, KitCatalog.all_pieces(), hud_build_pool, town_author, _build_ghost_snapped, hud_build_ok, hud_build_msg, roundi(rad_to_deg(_build_ghost_yaw)), save.unlocked_blueprints, hud_pool_lbl, _active_milestone_build_spec(), boss_mode)
 	_refresh_company_ribbon()
 	var primary := {}
 	var secondary: Array = []
@@ -6866,7 +6986,7 @@ func _update_hud(dt: float) -> void:
 		if build_mode:
 			var active_kp: Resource = _active_kit_piece()
 			if active_kp != null and _build_ghost_valid:
-				primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Place %s (%s)" % [str(active_kp.display_name), "Free" if town_author else active_kp.cost_text()]}
+				primary = {"key": KEY_F, "key_label": ControlSettings.key_label(control_settings.key_for("interact")), "verb": "Place %s (%s)" % [str(active_kp.display_name), "Free" if (town_author or boss_mode) else active_kp.cost_text()]}
 			if active_kp != null and not town_author and _build_ghost_can_stake:
 				var stake_pill := {"key": KEY_V, "key_label": ControlSettings.key_label(control_settings.key_for("stake_site")), "verb": "Stake %s Site (deliver to pad)" % str(active_kp.display_name)}
 				if primary.is_empty():
@@ -7486,7 +7606,7 @@ func _sync_pause_panel() -> void:
 	var age_s := 99999 if last_saved_msec < 0 else maxi(0, int((Time.get_ticks_msec() - last_saved_msec) / 1000))
 	pause_panel.sync_from(
 		active_slot, save_blocked, no_save, age_s,
-		BaySave.inspect_all_slots(), BaySave.list_backups(), _tier_name_lookup()
+		BaySave.inspect_all_slots(), BaySave.list_backups(), _tier_name_lookup(), boss_mode
 	)
 
 func _set_pause_open(opened: bool) -> void:
@@ -7601,6 +7721,14 @@ func _hot_swap_bay_main(target_path: String, s_num: int) -> Node:
 	return fresh
 
 func _on_pause_action(action_id: String) -> void:
+	if action_id == "toggle_boss":
+		set_boss_mode(not boss_mode)
+		pause_panel.set_status("★ Boss Mode ENABLED [F8] — Free Build & All Blueprints active!" if boss_mode else "Boss Mode DISABLED — standard material costs & blueprints active.", Palette.LANTERN if boss_mode else Palette.VERDIGRIS)
+		return
+	if action_id == "boss_supply_crate":
+		grant_boss_supplies()
+		pause_panel.set_status("★ Boss Supply Crate delivered! +24 All Materials, +12 Spools, +8 Fuel, All Blueprints & +200 Scrip.", Palette.LANTERN)
+		return
 	if action_id == "save_now":
 		if no_save:
 			pause_panel.set_status("Session launched with --no-save — disk writes disabled.", Palette.AMBER_GLOW)

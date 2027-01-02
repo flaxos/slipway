@@ -21,6 +21,8 @@ var _status_lbl: Label
 var _recover_btn: Button
 var _save_now_btn: Button
 var _backup_btn: Button
+var _boss_toggle_btn: Button
+var _boss_crate_btn: Button
 var _slot_cards: Array[Dictionary] = []
 var _backup_rows: Array[Dictionary] = []
 var _no_backups_lbl: Label
@@ -57,8 +59,8 @@ func _ready() -> void:
 	_card.anchor_bottom = 0.5
 	_card.offset_left = -484
 	_card.offset_right = 484
-	_card.offset_top = -310
-	_card.offset_bottom = 310
+	_card.offset_top = -300
+	_card.offset_bottom = 300
 	_card.mouse_filter = Control.MOUSE_FILTER_STOP
 	_card.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 18, 14, true))
 	add_child(_card)
@@ -100,9 +102,17 @@ func _ready() -> void:
 	left_frame.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(12, 10, Palette.BRASS_DIM))
 	body.add_child(left_frame)
 
+	var left_scroll := ScrollContainer.new()
+	left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_frame.add_child(left_scroll)
+
 	var left_col := VBoxContainer.new()
-	left_col.add_theme_constant_override("separation", 7)
-	left_frame.add_child(left_col)
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 5)
+	left_scroll.add_child(left_col)
 
 	_lbl(left_col, "SESSION & SAVE CONTROLS", 12, Palette.BRASS_BRIGHT)
 
@@ -129,6 +139,28 @@ func _ready() -> void:
 		action_chosen.emit("create_backup")
 	)
 	left_col.add_child(_backup_btn)
+
+	var boss_row := HBoxContainer.new()
+	boss_row.add_theme_constant_override("separation", 6)
+	left_col.add_child(boss_row)
+
+	_boss_toggle_btn = _make_btn("[F8] ★ Boss: OFF", _plate_normal)
+	_boss_toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_boss_toggle_btn.tooltip_text = "Toggle Boss Mode [F8]: Free Build & All Blueprints Unlocked"
+	_boss_toggle_btn.pressed.connect(func() -> void:
+		_clear_armed()
+		action_chosen.emit("toggle_boss")
+	)
+	boss_row.add_child(_boss_toggle_btn)
+
+	_boss_crate_btn = _make_btn("★ Supply Crate", _plate_warn)
+	_boss_crate_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_boss_crate_btn.tooltip_text = "Grant +24 of all build/craft materials, +12 spools, +8 fuel, all blueprints & +200 scrip"
+	_boss_crate_btn.pressed.connect(func() -> void:
+		_clear_armed()
+		action_chosen.emit("boss_supply_crate")
+	)
+	boss_row.add_child(_boss_crate_btn)
 
 	left_col.add_child(HSeparator.new())
 	_lbl(left_col, "QUICK COMPANY SCREENS", 12, Palette.BRASS_BRIGHT)
@@ -320,8 +352,12 @@ static func _format_backup_summary(binfo: Dictionary, tier_names: Dictionary) ->
 		int(binfo.get("scrip", 0)), int(binfo.get("residents", 0)), int(binfo.get("pieces", 0)),
 	]
 
-func sync_from(active_slot: int, save_blocked: bool, no_save: bool, last_saved_age_s: int, slot_summaries: Array, backups: Array, tier_names: Dictionary) -> void:
+func sync_from(active_slot: int, save_blocked: bool, no_save: bool, last_saved_age_s: int, slot_summaries: Array, backups: Array, tier_names: Dictionary, boss_mode := false) -> void:
 	_clear_armed()
+	if _boss_toggle_btn != null:
+		_boss_toggle_btn.text = "[F8] ★ Boss: ON (Free)" if boss_mode else "[F8] ★ Boss: OFF"
+		_boss_toggle_btn.add_theme_stylebox_override("normal", _plate_warn if boss_mode else _plate_normal)
+		_boss_toggle_btn.add_theme_color_override("font_color", Palette.LANTERN if boss_mode else Palette.PARCHMENT)
 	if _recover_btn != null:
 		_recover_btn.visible = save_blocked and not no_save
 	if _save_now_btn != null:

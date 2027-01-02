@@ -5,6 +5,7 @@ extends PanelContainer
 
 signal settings_changed()
 signal peaceful_toggled(enabled: bool)
+signal boss_toggled(enabled: bool)
 signal close_requested()
 
 const Palette = preload("res://game/palette.gd")
@@ -20,6 +21,7 @@ var slider_labels: Dictionary = {}
 var bind_buttons: Dictionary = {}
 var quality_button: Button
 var peaceful_button: Button
+var boss_button: Button
 
 var _plate_off: StyleBoxFlat
 var _plate_on: StyleBoxFlat
@@ -124,6 +126,16 @@ func _ready() -> void:
 		peaceful_toggled.emit(next_p)
 	)
 	left_col.add_child(peaceful_button)
+
+	boss_button = _make_btn("[OFF]  ★ Boss Mode [F8] (Free Build & Blueprints)")
+	boss_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	boss_button.pressed.connect(func() -> void:
+		var next_b: bool = not _boss_flag
+		sync_boss(next_b)
+		status_label.text = "Boss Mode %s — %s." % ["ENABLED [F8]" if next_b else "DISABLED", "free build & all blueprints unlocked (use Esc -> Boss Supply Crate for +stock/scrip)" if next_b else "standard costs & blueprints active"]
+		boss_toggled.emit(next_b)
+	)
+	left_col.add_child(boss_button)
 
 	# RIGHT PANEL: 14 Customisable Key Bindings in a crisp 2-column riveted grid
 	var right_frame := PanelContainer.new()
@@ -319,6 +331,7 @@ func sync_from(settings: ControlSettings) -> void:
 		quality_button.add_theme_color_override("font_color", Palette.PARCHMENT if is_low else Color("#b8f5dc"))
 
 var _peaceful_flag := false
+var _boss_flag := false
 
 func sync_peaceful(enabled: bool) -> void:
 	_peaceful_flag = enabled
@@ -326,3 +339,10 @@ func sync_peaceful(enabled: bool) -> void:
 		peaceful_button.text = "[ON ]  Peaceful Harbour (Raids Disabled)" if enabled else "[OFF]  Peaceful Harbour (Raids Enabled)"
 		peaceful_button.add_theme_stylebox_override("normal", _plate_on if enabled else _plate_off)
 		peaceful_button.add_theme_color_override("font_color", Color("#b8f5dc") if enabled else Palette.PARCHMENT)
+
+func sync_boss(enabled: bool) -> void:
+	_boss_flag = enabled
+	if boss_button != null:
+		boss_button.text = "[ON ]  ★ Boss Mode [F8] (Free Build & Blueprints)" if enabled else "[OFF]  ★ Boss Mode [F8] (Free Build & Blueprints)"
+		boss_button.add_theme_stylebox_override("normal", _plate_listen if enabled else _plate_off)
+		boss_button.add_theme_color_override("font_color", Palette.AMBER_GLOW if enabled else Palette.PARCHMENT)

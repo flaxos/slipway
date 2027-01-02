@@ -16,7 +16,9 @@ const KilnLayout = preload("res://game/world/kiln_bay_layout.gd")
 const KitCatalog = preload("res://game/kit/kit_catalog.gd")
 const NeighbourHubs = preload("res://game/bay/neighbour_hubs.gd")
 const BayEngineering = preload("res://game/bay/bay_engineering.gd")
+const Workbench = preload("res://game/kit/workbench.gd")
 const TEMP_CONTROLS_SAVE := "user://test-uat-hangar-controls-v1.json"
+const TEMP_BOSS_SAVE := "user://test-uat-boss-roundtrip-v1.json"
 
 var failures := 0
 var passes := 0
@@ -57,6 +59,7 @@ func _init() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	root.size = Vector2i(1280, 720)
 	var all_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
 	for a in all_args:
 		if str(a).begins_with("--capture-dir="):
@@ -86,7 +89,8 @@ func _run() -> void:
 
 	# Seed realistic Tier 2 Seaplane Wharf UAT state (Workbench + Fuel Dock + Bunkhouse built, Tavern/Bunkhouse plans owned, 45 scrip)
 	scene.save.scrip = 45
-	scene.save.trade_income = 40
+	scene.save.trade_income = 45
+	scene.save.receipts_compacted_gross = 45
 	scene.save.unlocked_blueprints.assign(["tavern_hall", "crew_bunkhouse"])
 	scene.save.resources["driftwood"] = 12
 	scene.save.resources["scrap"] = 10
@@ -97,7 +101,7 @@ func _run() -> void:
 	scene.bay_builder.place_piece("workbench_shed", FirstLightBay.CENTER + Vector3(-14.0, FirstLightBay.DECK_Y, 18.0), 0.0, true, scene.save)
 	scene.bay_builder.place_piece("fuel_pump_dock", FirstLightBay.CENTER + Vector3(8.0, FirstLightBay.DECK_Y, 14.0), 0.0, true, scene.save)
 	scene.bay_builder.place_piece("crew_bunkhouse", FirstLightBay.CENTER + Vector3(-18.0, FirstLightBay.DECK_Y, 24.0), 0.0, true, scene.save)
-	scene.save.residents.append({"id": "crew_mira", "name": "Mira", "role": "Dockhand", "job": "hauler"})
+	scene.save.residents.append({"id": "crew_maren", "name": "Maren", "role": "Dockhand", "job": "rigging"})
 	scene.logistics.refresh_endpoints(scene.bay, scene.bay_builder, scene.outposts, scene.save, scene.sky_harbour)
 	scene.visitors.evaluate_tier(scene.save, scene.bay_builder, scene.bay)
 	_step_in(scene)
@@ -357,6 +361,73 @@ func _run() -> void:
 	_check(scene.hangar_open and scene.hangar_panel.visible,
 		"5f. Pressing [G] now opens Fleet Hangar Ops cleanly")
 	await _capture("uat-hangar-04-placed-hangar-fleet-open.png")
+	_tap(scene, KEY_ESCAPE)
+
+	# =========================================================================
+	# BLOCK 6: Early-Stage Missing-Material 'HOW TO GET' Hints + Boss Mode [F8] & Supply Crate
+	# =========================================================================
+	# Simulate missing-materials UAT state on Trading Market Hall (needs 4 Planks, 2 Fittings, 1 Caldera Silk)
+	# and Twin Hangar / Fittings when short on Brass & Fittings!
+	scene.save.unlocked_blueprints.append("market_hall")
+	scene.save.resources["planks"] = 2
+	scene.save.resources["driftwood"] = 4
+	scene.save.resources["fittings"] = 0
+	scene.save.resources["brass"] = 0
+	scene.save.resources["scrap"] = 2
+	scene.save.resources["caldera_silk"] = 0
+	var wb_chk: Dictionary = Workbench.can_craft("craft_fittings", scene.save)
+	_check(not bool(wb_chk.get("ok", true)) and "Brass Wreck Pods" in str(wb_chk.get("reason", "")),
+		"6a. Workbench [3] Forge Brass Fittings explains how to find missing Brass: '%s'" % str(wb_chk.get("reason", "")))
+
+	scene._focus_build_kit_id("market_hall", true)
+	var insp_howto: String = hud._build_inspect_lbl.text
+	var bp_rect2: Rect2 = hud.build_panel.get_global_rect()
+	var inst_rect2: Rect2 = hud.instruments_panel.get_global_rect()
+	_check("Missing:" in insp_howto and "HOW TO GET:" in insp_howto and "Mill Planks at Workbench" in insp_howto and "[F8] Boss Mode" in insp_howto
+		and bp_rect2.end.x < inst_rect2.position.x - 4.0,
+		"6b. Build Mode Inspector shows exact missing counts + HOW TO GET recipe hints + [F8] Boss Mode while clearing instruments_panel (%s)" % insp_howto)
+	_tap(scene, KEY_F)
+	_check("Missing " in scene.flash_text and "Workbench" in scene.flash_text,
+		"6c. Pressing [F] on an unaffordable ghost flashes actionable HOW TO GET crafting instructions: '%s'" % scene.flash_text)
+	await _capture("uat-hangar-05-missing-materials-howto.png")
+
+	# Toggle Boss Mode [F8] -> places locked/unaffordable Airship Mooring Mast for 0 materials, & deconstruct [X] refunds 0 phantom stock!
+	var planks_pre_boss := int(scene.save.resources["planks"])
+	_tap(scene, KEY_F8)
+	_check(scene.boss_mode and hud._build_boss_btn.text == "★ BOSS [F8]" and (hud._ribbon_buttons["sky"] as Button).text == "🔨Sky",
+		"6d. Pressing [F8] enables Boss Mode ('★ BOSS [F8]' pill + '🔨Sky' unlocked)")
+	await _capture("uat-hangar-06-boss-mode-active.png")
+
+	var mast_pos: Vector3 = FirstLightBay.CENTER + Vector3(-12.0, FirstLightBay.DECK_Y, 16.0)
+	var mast_rec: Dictionary = scene.bay_builder.place_piece("airship_mast", mast_pos, 0.0, false, scene.save, scene.boss_mode)
+	_check(not mast_rec.is_empty() and int(scene.save.resources["planks"]) == planks_pre_boss,
+		"6e. Boss Mode placed locked/unaffordable Airship Mooring Mast on valid deck support spending 0 materials")
+	var dec_mast: Dictionary = scene.bay_builder.deconstruct_piece(str(mast_rec["id"]), scene.save, true, false, scene.logistics)
+	_check(not dec_mast.is_empty() and int(scene.save.resources["planks"]) == planks_pre_boss,
+		"6f. Deconstructing a Boss-placed piece refunds 0 phantom materials (strict conservation)")
+
+	# Pause Menu [Esc] -> Boss Supply Crate (+24 Stock, All Blueprints & +200 reconciled Scrip) -> BaySave round-trip validation!
+	_tap(scene, KEY_ESCAPE) # Exit Build Mode
+	_tap(scene, KEY_ESCAPE) # Open Pause Menu
+	var p_rect: Rect2 = scene.pause_panel._card.get_global_rect()
+	_check(scene.pause_open and p_rect.position.y >= 0.0 and p_rect.end.y <= 720.0,
+		"6g. Pause Menu with Boss Mode controls fits cleanly inside 1280x720 (%s)" % str(p_rect))
+	var scrip_pre_crate := int(scene.save.scrip)
+	scene._on_pause_action("boss_supply_crate")
+	scene.capture_state()
+	var save_err: int = scene.save.save_file(TEMP_BOSS_SAVE)
+	var reload_probe := BaySave.new()
+	var reload_st: String = reload_probe.load_file(TEMP_BOSS_SAVE)
+	if FileAccess.file_exists(TEMP_BOSS_SAVE):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEMP_BOSS_SAVE))
+	_check(save_err == OK and reload_st == "ok"
+		and int(scene.save.scrip) == scrip_pre_crate + 200
+		and int(scene.save.resources["fittings"]) >= 24
+		and int(scene.save.resources["brass"]) >= 24
+		and ("airship_mast" in scene.save.unlocked_blueprints),
+		"6h. Boss Supply Crate grants +24 stock, all blueprints & +200 scrip passing strict BaySave save/load validation (err=%d, st=%s)" % [save_err, reload_st])
+	_tap(scene, KEY_F8)
+	_check(not scene.boss_mode, "6i. Pressing [F8] toggles Boss Mode cleanly back OFF")
 	_tap(scene, KEY_ESCAPE)
 
 	# Clean teardown (`0` ObjectDB leaks!)
