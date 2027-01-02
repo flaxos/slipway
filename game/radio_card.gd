@@ -131,7 +131,8 @@ func _ready() -> void:
 	anchor_right = 1.0
 	anchor_top = 0.0
 	anchor_bottom = 0.0
-	offset_left = -396
+	grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	offset_left = -408
 	offset_right = -20
 	offset_top = 50
 	offset_bottom = 166
@@ -180,6 +181,8 @@ func _ready() -> void:
 	channel_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	channel_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	channel_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	channel_badge.clip_text = true
+	channel_badge.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	header.add_child(channel_badge)
 
 	dismiss_btn = Button.new()
@@ -207,6 +210,8 @@ func _ready() -> void:
 	role_label = Label.new()
 	role_label.add_theme_font_size_override("font_size", 11)
 	role_label.add_theme_color_override("font_color", Color("#9abfb2"))
+	role_label.clip_text = true
+	role_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(role_label)
 
 	body_label = Label.new()

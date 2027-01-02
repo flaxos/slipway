@@ -14,95 +14,259 @@ const BayArchipelagoGrowth = preload("res://game/bay/bay_archipelago_growth.gd")
 var _title_lbl: Label
 var _sub_lbl: Label
 var _manifest_lbl: Label
+var _scrip_pill_lbl: Label
 var _status_lbl: Label
 var _btns: Dictionary = {}
+var _btn_views: Dictionary = {}
 var _plate_ok: StyleBoxFlat
 var _plate_off: StyleBoxFlat
 var _plate_hover: StyleBoxFlat
+var _plate_bp: StyleBoxFlat
+var _key_on: StyleBoxFlat
+var _key_off: StyleBoxFlat
 
 func _ready() -> void:
 	anchor_left = 0.5
 	anchor_right = 0.5
 	anchor_top = 0.5
 	anchor_bottom = 0.5
-	offset_left = -415
-	offset_right = 415
-	offset_top = -312
-	offset_bottom = 290
+	offset_left = -500
+	offset_right = 500
+	offset_top = -282
+	offset_bottom = 302
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 16, 10, true))
+	add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 8, true))
 
-	_plate_ok = UiCraft.make_plate_style(Color("#25453d", 0.96), Palette.VERDIGRIS, 10, 4, true, false)
-	_plate_off = UiCraft.make_plate_style(Color(Palette.IRON_PANEL, 0.94), Palette.BRASS_DIM, 10, 4, false, false)
-	_plate_hover = UiCraft.make_plate_style(Color(Palette.WALNUT, 0.99), Palette.BRASS_BRIGHT, 10, 4, false, false)
+	_plate_ok = UiCraft.make_card_plate_style("ready", 10, 6)
+	_plate_off = UiCraft.make_card_plate_style("neutral", 10, 6)
+	_plate_hover = UiCraft.make_card_plate_style("hover", 10, 6)
+	_plate_bp = UiCraft.make_card_plate_style("selected", 10, 6)
+	_key_on = UiCraft.make_keycap_style(false, false)
+	_key_off = UiCraft.make_keycap_style(false, true)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 5)
+	col.add_theme_constant_override("separation", 6)
 	add_child(col)
 
+	# 1. WALNUT & BRASS PORT HEADER BAND
+	var header_band := PanelContainer.new()
+	header_band.add_theme_stylebox_override("panel", UiCraft.make_walnut_band_style(true, 14, 8))
+	col.add_child(header_band)
+
 	var head := HBoxContainer.new()
-	col.add_child(head)
+	head.add_theme_constant_override("separation", 12)
+	header_band.add_child(head)
+
+	var head_left := VBoxContainer.new()
+	head_left.add_theme_constant_override("separation", 3)
+	head_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(head_left)
+
 	_title_lbl = Label.new()
-	_title_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	_title_lbl.add_theme_color_override("font_color", Palette.PARCHMENT)
 	_title_lbl.add_theme_font_size_override("font_size", 15)
-	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(_title_lbl)
+	_title_lbl.clip_text = true
+	_title_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	head_left.add_child(_title_lbl)
+
+	_sub_lbl = Label.new()
+	_sub_lbl.clip_text = true
+	_sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_sub_lbl.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	_sub_lbl.add_theme_font_size_override("font_size", 11)
+	head_left.add_child(_sub_lbl)
+
+	var head_right := HBoxContainer.new()
+	head_right.add_theme_constant_override("separation", 8)
+	head_right.alignment = BoxContainer.ALIGNMENT_END
+	head.add_child(head_right)
+
+	var scrip_well := PanelContainer.new()
+	scrip_well.add_theme_stylebox_override("panel", UiCraft.make_tag_badge_style(Color("#0c1015", 0.96), Palette.BRASS_BRIGHT, 10, 4))
+	head_right.add_child(scrip_well)
+	_scrip_pill_lbl = Label.new()
+	_scrip_pill_lbl.text = "● 0 SCRIP"
+	_scrip_pill_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_scrip_pill_lbl.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	_scrip_pill_lbl.add_theme_font_size_override("font_size", 12)
+	scrip_well.add_child(_scrip_pill_lbl)
 
 	var close_b := Button.new()
-	close_b.text = "F / Esc · Depart"
+	close_b.text = "[F / Esc] Depart"
 	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	close_b.add_theme_font_size_override("font_size", 11)
 	close_b.add_theme_color_override("font_color", Palette.PARCHMENT)
+	close_b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
 	close_b.add_theme_stylebox_override("normal", _plate_off)
 	close_b.add_theme_stylebox_override("hover", _plate_hover)
 	close_b.pressed.connect(func() -> void: close_requested.emit())
-	head.add_child(close_b)
+	head_right.add_child(close_b)
 
-	_sub_lbl = Label.new()
-	_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_sub_lbl.custom_minimum_size.x = 760
-	_sub_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
-	_sub_lbl.add_theme_font_size_override("font_size", 12)
-	col.add_child(_sub_lbl)
-
+	# Vessel Hold Custody Strip
+	var manifest_well := PanelContainer.new()
+	manifest_well.add_theme_stylebox_override("panel", UiCraft.make_tag_badge_style(Color("#12161c", 0.94), Palette.BRASS_DIM, 10, 4))
+	col.add_child(manifest_well)
 	_manifest_lbl = Label.new()
-	_manifest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_manifest_lbl.custom_minimum_size.x = 760
+	_manifest_lbl.clip_text = true
+	_manifest_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_manifest_lbl.add_theme_color_override("font_color", Color("#ffd88a"))
 	_manifest_lbl.add_theme_font_size_override("font_size", 12)
-	col.add_child(_manifest_lbl)
+	manifest_well.add_child(_manifest_lbl)
 
-	var scroller := ScrollContainer.new()
-	scroller.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	col.add_child(scroller)
+	# 2. TWO-COLUMN STITCH RECESSED LEDGER BODY
+	var body_cols := HBoxContainer.new()
+	body_cols.add_theme_constant_override("separation", 12)
+	body_cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(body_cols)
 
-	var btn_box := VBoxContainer.new()
-	btn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_box.add_theme_constant_override("separation", 4)
-	scroller.add_child(btn_box)
+	var left_well := PanelContainer.new()
+	left_well.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_well.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_well.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(12, 10, Palette.BRASS_DIM))
+	body_cols.add_child(left_well)
 
+	var left_col := VBoxContainer.new()
+	left_col.add_theme_constant_override("separation", 6)
+	left_well.add_child(left_col)
+
+	var left_kicker := Label.new()
+	left_kicker.text = "⚓  FREIGHT EXCHANGE & MARKET QUOTES"
+	left_kicker.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	left_kicker.add_theme_font_size_override("font_size", 11)
+	left_col.add_child(left_kicker)
+	var sep_l := ColorRect.new()
+	sep_l.color = Color(Palette.BRASS_DIM, 0.55)
+	sep_l.custom_minimum_size.y = 1
+	left_col.add_child(sep_l)
+
+	var left_scroll := ScrollContainer.new()
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_col.add_child(left_scroll)
+	var left_btns := VBoxContainer.new()
+	left_btns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_btns.add_theme_constant_override("separation", 5)
+	left_scroll.add_child(left_btns)
+
+	var right_well := PanelContainer.new()
+	right_well.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_well.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_well.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(12, 10, Palette.BRASS_DIM))
+	body_cols.add_child(right_well)
+
+	var right_col := VBoxContainer.new()
+	right_col.add_theme_constant_override("separation", 6)
+	right_well.add_child(right_col)
+
+	var right_kicker := Label.new()
+	right_kicker.text = "📐  BLUEPRINTS, SPECIALISTS & PORT WORKS"
+	right_kicker.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	right_kicker.add_theme_font_size_override("font_size", 11)
+	right_col.add_child(right_kicker)
+	var sep_r := ColorRect.new()
+	sep_r.color = Color(Palette.BRASS_DIM, 0.55)
+	sep_r.custom_minimum_size.y = 1
+	right_col.add_child(sep_r)
+
+	# Highlighted Walnut Blueprint Card at top of Right Column
+	var bp_card := PanelContainer.new()
+	bp_card.add_theme_stylebox_override("panel", UiCraft.make_card_plate_style("walnut", 8, 6))
+	right_col.add_child(bp_card)
+	var bp_box := VBoxContainer.new()
+	bp_box.add_theme_constant_override("separation", 4)
+	bp_card.add_child(bp_box)
+	var bp_tag := Label.new()
+	bp_tag.text = "REGIONAL ENGINEERING CHARTER"
+	bp_tag.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	bp_tag.add_theme_font_size_override("font_size", 9)
+	bp_box.add_child(bp_tag)
+
+	var right_scroll := ScrollContainer.new()
+	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right_col.add_child(right_scroll)
+	var right_btns := VBoxContainer.new()
+	right_btns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_btns.add_theme_constant_override("separation", 5)
+	right_scroll.add_child(right_btns)
+
+	var left_ids := ["specialty", "trade", "lock_quote", "sell_industrial", "urgent_dispatch"]
 	for aid in ["specialty", "trade", "blueprint", "recruit", "lock_quote", "repair_frame", "kiln_divert", "kiln_fuel", "raft_spare", "raft_tender_vote", "raft_biofuel", "sell_industrial", "urgent_dispatch"]:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.focus_mode = Control.FOCUS_NONE
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.add_theme_font_size_override("font_size", 11)
-		btn.add_theme_color_override("font_color", Palette.PARCHMENT)
-		btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+		btn.custom_minimum_size = Vector2(0, 40)
+		btn.clip_text = true
+		btn.add_theme_font_size_override("font_size", 1)
+		btn.add_theme_color_override("font_color", Color(0, 0, 0, 0))
+		btn.add_theme_color_override("font_hover_color", Color(0, 0, 0, 0))
+		btn.add_theme_color_override("font_pressed_color", Color(0, 0, 0, 0))
 		btn.add_theme_stylebox_override("normal", _plate_ok)
 		btn.add_theme_stylebox_override("hover", _plate_hover)
+		btn.add_theme_stylebox_override("pressed", _plate_bp)
 		btn.pressed.connect(func() -> void: action_chosen.emit(aid))
-		btn_box.add_child(btn)
+
+		var bm := MarginContainer.new()
+		bm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bm.add_theme_constant_override("margin_left", 8)
+		bm.add_theme_constant_override("margin_right", 8)
+		bm.add_theme_constant_override("margin_top", 4)
+		bm.add_theme_constant_override("margin_bottom", 5)
+		bm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(bm)
+
+		var brow := HBoxContainer.new()
+		brow.add_theme_constant_override("separation", 8)
+		brow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bm.add_child(brow)
+
+		var kbox := PanelContainer.new()
+		kbox.add_theme_stylebox_override("panel", _key_on)
+		kbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		kbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		brow.add_child(kbox)
+
+		var klbl := Label.new()
+		klbl.text = "1"
+		klbl.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		klbl.add_theme_font_size_override("font_size", 11)
+		klbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		kbox.add_child(klbl)
+
+		var blbl := Label.new()
+		blbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		blbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		blbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		blbl.add_theme_color_override("font_color", Palette.PARCHMENT)
+		blbl.add_theme_font_size_override("font_size", 11)
+		blbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		brow.add_child(blbl)
+
+		if aid == "blueprint":
+			bp_box.add_child(btn)
+		elif aid in left_ids:
+			left_btns.add_child(btn)
+		else:
+			right_btns.add_child(btn)
 		_btns[aid] = btn
+		_btn_views[aid] = {"kbox": kbox, "klbl": klbl, "body": blbl}
+
+	# 3. WALNUT & BRASS FOOTER BAND
+	var footer_band := PanelContainer.new()
+	footer_band.add_theme_stylebox_override("panel", UiCraft.make_walnut_band_style(false, 14, 6))
+	col.add_child(footer_band)
 
 	_status_lbl = Label.new()
-	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_lbl.custom_minimum_size.x = 760
-	_status_lbl.text = "Press [1-5] for Cargo Load, Delivery Sale, Blueprint, Crew Recruit, or Quote Lock."
+	_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_lbl.clip_text = true
+	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status_lbl.text = "Press [1-5] for Cargo Load, Delivery Sale, Blueprint, Crew Recruit, or Quote Lock · [F / Esc] Depart."
 	_status_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	_status_lbl.add_theme_font_size_override("font_size", 11)
-	col.add_child(_status_lbl)
+	footer_band.add_child(_status_lbl)
 	hide()
 
 func set_status(msg: String) -> void:
@@ -138,7 +302,9 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 	var d_lvl := int(pay_info.get("district_level", BayArchipelagoGrowth.district_level(save, hid)))
 	var b_mult := float(pay_info.get("budget_mult", BayArchipelagoGrowth.budget_multiplier(save, hid)))
 	var lv_tag := "  ·  LV %d (%.0f%%)" % [d_lvl, b_mult * 100.0] if d_lvl > 0 else ""
-	_title_lbl.text = "%s  ·  %s%s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), lv_tag, hd_tag]
+	_title_lbl.text = "⚓  %s  ·  %s%s%s" % [str(hub["name"]).to_upper(), str(hub["subtitle"]), lv_tag, hd_tag]
+	if _scrip_pill_lbl != null:
+		_scrip_pill_lbl.text = "● %d SCRIP" % int(save.scrip)
 
 	var orders := int(pay_info.get("open_orders", 0))
 	var budget := int(pay_info.get("budget", 0))
@@ -289,8 +455,11 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		if not str(uid) in save.unlocked_blueprints:
 			bp_owned = false
 	var bp_btn: Button = _btns["blueprint"]
-	bp_btn.text = "[3] %s — %s" % [str(bp["label"]), "OWNED ✓" if bp_owned else "%d scrip" % int(bp["cost_scrip"])]
-	bp_btn.add_theme_stylebox_override("normal", _plate_ok if (not bp_owned and save.scrip >= int(bp["cost_scrip"])) else _plate_off)
+	if bp_owned and not ("hangar_slip" in save.unlocked_blueprints):
+		bp_btn.text = "[3] %s — OWNED ✓ (Next: Twin Hangar Plans at Wren's Grotto · 20 scrip)" % str(bp["label"])
+	else:
+		bp_btn.text = "[3] %s — %s" % [str(bp["label"]), "OWNED ✓" if bp_owned else "%d scrip" % int(bp["cost_scrip"])]
+	bp_btn.add_theme_stylebox_override("normal", _plate_bp if (not bp_owned and save.scrip >= int(bp["cost_scrip"])) else _plate_off)
 
 	var rec_owned := false
 	for res in save.residents:
@@ -474,6 +643,29 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		else:
 			ud_btn.text = "[U] %s -> +%d scrip (+3t District Growth)" % [str(udisp["label"]), int(udisp["scrip"])]
 		ud_btn.add_theme_stylebox_override("normal", _plate_ok if ud_ready else _plate_off)
+
+	for aid_v in _btns:
+		var b_v: Button = _btns[aid_v]
+		if not b_v.visible:
+			continue
+		var vw_h: Dictionary = _btn_views.get(aid_v, {})
+		if vw_h.is_empty():
+			continue
+		var raw_t := b_v.text
+		var k_s := "?"
+		var body_s := raw_t
+		if raw_t.begins_with("["):
+			var rb := raw_t.find("]")
+			if rb > 1:
+				k_s = raw_t.substr(1, rb - 1)
+				body_s = raw_t.substr(rb + 1).strip_edges()
+		var is_active_plate := (b_v.get_theme_stylebox("normal") != _plate_off)
+		(vw_h["klbl"] as Label).text = k_s
+		(vw_h["klbl"] as Label).add_theme_color_override("font_color", Palette.AMBER_GLOW if is_active_plate else Palette.PARCHMENT_DIM)
+		(vw_h["kbox"] as PanelContainer).add_theme_stylebox_override("panel", _key_on if is_active_plate else _key_off)
+		(vw_h["body"] as Label).text = body_s
+		(vw_h["body"] as Label).add_theme_color_override("font_color", Palette.PARCHMENT if is_active_plate else Palette.PARCHMENT_DIM)
+		b_v.tooltip_text = raw_t
 
 	if _status_lbl != null and _status_lbl.text.begins_with("Physical custody active:"):
 		var u_suf := " · [U] Urgent Air Dispatch." if show_ud else "."

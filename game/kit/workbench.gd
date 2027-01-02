@@ -2,6 +2,8 @@ extends RefCounted
 ## Sprint P3 · Shipwright Workbench crafting recipes.
 ## Turns salvaged driftwood, scrap & brass into Planks, Rope, Brass Fittings, Cable Spools & Hull Repairs.
 
+const KitCatalog = preload("res://game/kit/kit_catalog.gd")
+
 const RECIPES := [
 	{
 		"id": "craft_planks",
@@ -61,8 +63,16 @@ static func can_craft(recipe_id: String, bay_save) -> Dictionary:
 		return {"ok": false, "reason": "Unknown recipe"}
 	var ins: Dictionary = rec["inputs"]
 	for k in ins:
-		if int(bay_save.resources.get(k, 0)) < int(ins[k]):
-			return {"ok": false, "reason": "Need %d %s" % [int(ins[k]), str(k).capitalize()]}
+		var have_n := int(bay_save.resources.get(k, 0))
+		var need_n := int(ins[k])
+		if have_n < need_n:
+			return {
+				"ok": false,
+				"reason": "Need %d %s (have %d) — %s" % [
+					need_n, KitCatalog.resource_display_name(str(k)), have_n,
+					KitCatalog.resource_source_hint(str(k), bay_save.resources),
+				],
+			}
 	return {"ok": true, "reason": ""}
 
 static func craft(recipe_id: String, bay_save, bay_builder = null) -> Dictionary:

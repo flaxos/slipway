@@ -2989,3 +2989,47 @@ Sprint 09 and the Native Low replay ran sequentially using the existing import c
     XDG_DATA_HOME="$(mktemp -d /tmp/slipway-mp6-low.XXXXXX)" \
       timeout -k 10s 1200s ./play.sh --low --audio-driver Dummy --resolution 1280x720 \
       --script tests/mp6_mega_polish_release_test.gd
+
+
+## Live UAT Polish — Twin Seaplane Hangar & Regional Blueprint Discoverability + `MP-5`/`MP-6` Audit Sign-Off
+
+### Version & files
+- **Branch:** `fix/uat-hangar-blueprint-ux-and-mp6-audit` (based on `main` `ba7c2bd`, following merges of PRs #43–#46).
+- **Modified & added files:**
+  - `game/kit/kit_catalog.gd` (`KitCatalog.index_of`, `KitCatalog.blueprint_vendor_hub_id`, preserving exact 51-piece `0..50` order & hotkeys)
+  - `game/cockpit_hud.gd` (Frame-1 `★ Twin Hangar` / Tier 0–5 milestone quick-select button, `[Tab] ▶` page button, `"Twin Hangar"` short name across `Docks [0]`, `Harbour [7]`, and `All (2/6) [7]`, plus `🔨Fleet` / `🔨Sky` blueprint-ready Company Command Ribbon states)
+  - `game/bay/visitor_board_panel.gd` & `game/bay/hub_panel.gd` (Tier-2+ `[T]` Visitor Board row `[4]` regional blueprint progression guide + 0-scrip Compass pin; Barnacle Jack's `[3]` cross-pointer to Wren's Grotto once Warehouse is owned)
+  - `game/bay/neighbour_hubs.gd` & `game/world/wrens_grotto_layout.gd` (unified `"Blueprint: Twin Seaplane Hangar"` at Wren's Grotto and `"Blueprint: Trading Port Pack (Market Hall + Twin Hangar)"` at Port Orlov; unambiguous `%d scrip` 3D demand beacons; eastern lantern water-lane berth `x in [82..215]` + `WrensLayout.is_wrens_trade_zone` excluding `MA-1` `site_wrens_west_shelf`)
+  - `game/bay/bay_main.gd` (`_pin_hub_by_id`, `_focus_build_kit_id`, `_active_milestone_build_spec`, `🔨Fleet`/`KEY_G` and buildable-zone-guarded `🔨Sky`/`KEY_K` 1-click Build Mode selection, on-foot `[F]` trade access on Wren's Sea-Cave Pier / High Loom Terrace / Crown Strip and Kiln Crown Airfield below `MA-1..MA-6` machine/site/deposit priority, and `crown_hub_ready` guard preventing loaded trade aircraft on Wren's/Kiln Crown Strips from dumping cargo onto cliff staging racks)
+  - `game/radio_card.gd` (`GROW_DIRECTION_BEGIN`, `offset_left = -408, offset_right = -20`, and `clip_text` / ellipsis trimming on `channel_badge` and `role_label` so long chapter headers stay flush at `x <= 1260` inside `1280×720`)
+  - `game/kit/kit_catalog.gd`, `game/kit/workbench.gd`, & `game/kit/workbench_panel.gd` (`KitCatalog.resource_display_name`, `KitCatalog.resource_source_hint`, `KitCatalog.missing_materials_guide` live stock- & recipe-aware `"HOW TO GET"` gathering/crafting hints across Build Mode, unaffordable ghost clicks, persistent on-foot Tier 1–4 coach hints, and Shipwright Workbench recipes + Brass discovery tips)
+  - `game/kit/bay_builder.gd`, `game/cockpit_hud.gd`, `game/bay/pause_menu_panel.gd`, `game/settings_panel.gd`, & `game/bay/bay_main.gd` (`[F8]` Boss Mode toggle in-game / Build Bar `[F8] Boss` / `Esc` Pause Menu / `F1` Settings / `--boss` CLI flag waiving material costs & blueprint locks while preserving real ground/water/structural snapping and `boss_free` 0-refund conservation on `[X]` deconstruct; `Esc -> ★ Supply Crate` reconciled `+24` resources / `+12` spools / `+8` fuel / all blueprints / `+200` scrip)
+  - `game/ui_craft.gd`, `game/cockpit_hud.gd`, `game/bay/visitor_board_panel.gd`, & `game/bay/hub_panel.gd` (ported the **Stitch Maritime Hardware UI** layouts & hierarchy into Godot: 10-column color-coded Build Kit Dock `[1]..[0]` with stamped walnut keycaps, verdigris/crimson/amber/locked card plates, and recessed `#0C1015` `"HOW TO GET"` inspector well; recessed `ASHORE SATCHEL` stock well; compact Top-Left haven plaque, recessed Top-Center Compass target pill, and Top-Right Company Command Ribbon with live `SCRIP` well; and Two-Column Walnut-and-Iron Maritime Ledgers for both `[T]` First Light Visitor/Blueprint/Crew Board and `[F]` Regional Port Trade Boards)
+  - `tests/uat_twin_hangar_blueprint_ux_test.gd`, `tests/mp1_pause_save_slots_leak_test.gd`, & `docs/evidence/uat-twin-hangar-ux/{high,low}/uat-hangar-00..06.png`
+
+### Disposable launch & automated verification commands (never touches `user://slipway-bay-v1.json`)
+
+```sh
+XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-uat.XXXXXX)" ./play.sh -- --no-save
+XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-uat.XXXXXX)" ./play.sh -- --no-save --boss
+XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-uat.XXXXXX)" ./play.sh --low -- --no-save
+XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-uat.XXXXXX)" ./play.sh --headless --verbose --script tests/uat_twin_hangar_blueprint_ux_test.gd
+XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-uat.XXXXXX)" ./play.sh --audio-driver Dummy --resolution 1280x720 --script tests/uat_twin_hangar_blueprint_ux_test.gd -- --capture-dir=docs/evidence/uat-twin-hangar-ux/high
+XDG_DATA_HOME="$(mktemp -d /dev/shm/slipway-uat.XXXXXX)" ./play.sh --low --audio-driver Dummy --resolution 1280x720 --script tests/uat_twin_hangar_blueprint_ux_test.gd -- --low --capture-dir=docs/evidence/uat-twin-hangar-ux/low
+```
+
+### Automated tests, native graphical evidence & loop metrics
+- **`tests/uat_twin_hangar_blueprint_ux_test.gd`:** Passed **`44/44` headless `--verbose`** (`0` `ObjectDB` leaks, normal player saves/profiles verified untouched), **`44/44` Native `1280×720` Vulkan Forward+ High**, and **`44/44` Native `1280×720` OpenGL Compatibility Low**.
+- **Native RTX 3060 `1280×720` captures (all 14 visually inspected):**
+  - Forward+ High: [00 Stitch 2-Col Visitor & Crew Ledger](evidence/uat-twin-hangar-ux/high/uat-hangar-00-visitor-crew-ledger.png) · [01 Locked Milestone & 10-Card Build Dock](evidence/uat-twin-hangar-ux/high/uat-hangar-01-locked-milestone-and-inspector.png) · [02 Stitch 2-Col Wren's Port Board](evidence/uat-twin-hangar-ux/high/uat-hangar-02-wrens-pier-hangar-blueprint.png) · [03 `🔨Fleet` & `★ Twin Hangar` Selected](evidence/uat-twin-hangar-ux/high/uat-hangar-03-build-twin-hangar-selected.png) · [04 Placed Hangar & Fleet Open](evidence/uat-twin-hangar-ux/high/uat-hangar-04-placed-hangar-fleet-open.png) · [05 Missing Materials `HOW TO GET` Guide](evidence/uat-twin-hangar-ux/high/uat-hangar-05-missing-materials-howto.png) · [06 `[F8]` Boss Mode Active](evidence/uat-twin-hangar-ux/high/uat-hangar-06-boss-mode-active.png)
+  - Compatibility Low: [00 Stitch 2-Col Visitor & Crew Ledger](evidence/uat-twin-hangar-ux/low/uat-hangar-00-visitor-crew-ledger.png) · [01 Locked Milestone & 10-Card Build Dock](evidence/uat-twin-hangar-ux/low/uat-hangar-01-locked-milestone-and-inspector.png) · [02 Stitch 2-Col Wren's Port Board](evidence/uat-twin-hangar-ux/low/uat-hangar-02-wrens-pier-hangar-blueprint.png) · [03 `🔨Fleet` & `★ Twin Hangar` Selected](evidence/uat-twin-hangar-ux/low/uat-hangar-03-build-twin-hangar-selected.png) · [04 Placed Hangar & Fleet Open](evidence/uat-twin-hangar-ux/low/uat-hangar-04-placed-hangar-fleet-open.png) · [05 Missing Materials `HOW TO GET` Guide](evidence/uat-twin-hangar-ux/low/uat-hangar-05-missing-materials-howto.png) · [06 `[F8]` Boss Mode Active](evidence/uat-twin-hangar-ux/low/uat-hangar-06-boss-mode-active.png)
+- **Targeted regression suites:** `mp1_pause_save_slots_leak_test` (`39/39`), `terrain_stamps_test`, `mp3_onboarding_custody_progression_test` (`48/48`), `mp4_ui_navigation_build_map_test` (`38/38`), `mp5_visual_antislop_craft_test` (`25/25`), `salvage_workbench_test` (`full loop = 60.3 s < 600 s`), `kit_build_test` (`first piece = 9.4 s`), `build_camera_and_snap_test`, `visitors_residents_test`, `neighbour_hubs_test`, `first_trader_test` (`first_piece = 18.10 s < 180 s`, `first_visitor = 25.50 s < 900 s`, `trade = 22 scrip`), `first_trader_test -- --trade-journey` (`Jack's round trip = 136.50 s`, warehouse built), `ma1_engineering_construction_test` (`79/79`), `ma6_connected_archipelago_test` (`128/128`), `sprint04_cloth_from_wall_test` (`141/141`), `sprint05_caldera_breathes_test` (`108/108`), and `sprint07_two_wakes_test` (`139/139`) — all green with isolated `XDG_DATA_HOME`.
+- **Independent Read-Only Audit (`MP-5`, `MP-6`, and UAT Twin Hangar / Blueprint UX):**
+  - Scope A (`MP-5`, PR #45 `8ba31c2`): **`GO`** (`0` P0, `0` P1, `0` P2; all 6 High/Low WebP comparison sheets signed off).
+  - Scope B (`MP-6`, PR #46 `ba7c2bd`): **`GO`** (`0` P0, `0` P1, `0` P2).
+  - Scope C (`UAT Twin Hangar & Blueprint Discoverability`): Round 1 caught `site_wrens_west_shelf` precinct `[F]` priority, loaded-aircraft Crown Strip `[F]` rack-dump overlap, `RadioCard` chapter-header right-edge overflow, and Kiln Crown on-foot / `🔨Sky` buildable-zone parity; all 4 fixed and verified in Round 2 -> **`VERDICT: GO`** (`0` P0, `0` P1, `0` P2).
+
+### Deferred human validation & next dependency
+- **Human UAT (optional, non-blocking):** Live hands-on player UAT of buying the Twin Seaplane Hangar plans at Wren's Grotto (`20 scrip`) or Port Orlov (`22 scrip`), clicking `🔨Fleet` or `[B] -> ★ Twin Hangar`, and commissioning the Fleet Hangar in the user's own session (`./play.sh`).
+- **Historical save note (carried forward from `MP-4`/`MP-6`):** A pre-PR #43 real player save with developed procedural `chunk_-6_1` structures remains unavailable for empirical migration testing.
+- **Next dependency:** None — `MP-1` through `MP-6` and the Live UAT Twin Hangar / Blueprint Discoverability Polish are complete and audited (`GO`).

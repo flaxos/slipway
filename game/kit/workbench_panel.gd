@@ -110,7 +110,11 @@ func sync_from(bay_save) -> void:
 		var in_parts: Array[String] = []
 		for k in rec["inputs"]:
 			in_parts.append("%d %s" % [int(rec["inputs"][k]), str(k).capitalize()])
-		var ok: bool = bool(Workbench.can_craft(rid, bay_save)["ok"])
+		var chk: Dictionary = Workbench.can_craft(rid, bay_save)
+		var ok: bool = bool(chk["ok"])
 		btn.text = "[%d]  %s   —   Cost: %s" % [i + 1, str(rec["name"]), ", ".join(in_parts)]
+		btn.tooltip_text = str(rec["summary"]) if ok else str(chk.get("reason", ""))
 		btn.add_theme_stylebox_override("normal", _plate_ok if ok else _plate_off)
 		btn.add_theme_color_override("font_color", Color("#b8f5dc") if ok else Palette.PARCHMENT_DIM)
+	if _status_lbl != null and _status_lbl.text.begins_with("Press [1-6]") and int(r.get("brass", 0)) == 0:
+		_status_lbl.text = "Tip: Need Brass for Fittings [3]? Deposit Copper Beach/Lookout Crates here [F] or grapple offshore Brass Wreck Pods in Skiff/Plane [F]."

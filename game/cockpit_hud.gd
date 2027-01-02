@@ -5,6 +5,8 @@ signal ribbon_action_requested(cmd_id: String)
 signal build_piece_selected(global_idx: int)
 signal build_page_stepped(delta: int)
 signal build_category_selected(cat_id: String)
+signal build_milestone_selected(kit_id: String)
+signal boss_mode_toggled()
 
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
@@ -40,14 +42,18 @@ var cargo_badge: Label
 var compass_panel: PanelContainer
 var compass_tape: _CompassTape
 var compass_target: Label
+var _compass_dot: Label
 var company_ribbon: PanelContainer
 var _ribbon_buttons: Dictionary = {}
+var _ribbon_scrip_lbl: Label
 var _last_ribbon_sig := ""
 var _ribbon_pill_on: StyleBoxFlat
 var _ribbon_pill_ok: StyleBoxFlat
 var _ribbon_pill_lock: StyleBoxFlat
+var _ribbon_pill_alert: StyleBoxFlat
 var _cat_pill_on: StyleBoxFlat
 var _cat_pill_off: StyleBoxFlat
+var _haven_dot: Label
 var engineering_details_open := false
 var _eng_toggle_btn: Button
 
@@ -73,10 +79,12 @@ var outfit_badge: Label
 var weapons_badge: Label
 var reticle: _BrassReticle
 var _flight_dials_row: HBoxContainer
+var _flight_dials_well: PanelContainer
 var _flight_bars_row: HBoxContainer
-var _satchel_box: VBoxContainer
+var _satchel_box: PanelContainer
 var _satchel_row1: Label
 var _satchel_row2: Label
+var _satchel_row3: Label
 var _satchel_hold: Label
 var _satchel_on_foot := false
 
@@ -90,9 +98,13 @@ var _build_status_lbl: Label
 var _build_stock_lbl: Label
 var _build_inspect_lbl: Label
 var _build_buttons: Array[Button] = []
+var _build_card_views: Array[Dictionary] = []
 var _build_cat_buttons: Dictionary = {}
 var _build_prev_btn: Button
 var _build_next_btn: Button
+var _build_milestone_btn: Button
+var _build_boss_btn: Button
+var _milestone_kit_id := ""
 var build_category := "all"
 var build_cat_page := 0
 var _build_slot_indices: Array[int] = []
@@ -109,7 +121,13 @@ var _primary_hover: StyleBoxFlat
 var _secondary_normal: StyleBoxFlat
 var _secondary_hover: StyleBoxFlat
 var _build_afford_style: StyleBoxFlat
+var _build_missing_style: StyleBoxFlat
+var _build_selected_style: StyleBoxFlat
 var _build_locked_style: StyleBoxFlat
+var _build_card_hover_style: StyleBoxFlat
+var _keycap_active_style: StyleBoxFlat
+var _keycap_normal_style: StyleBoxFlat
+var _keycap_locked_style: StyleBoxFlat
 var _coach_style: StyleBoxFlat
 var _last_pill_sig := ""
 var _pulse_time := 0.0
@@ -131,6 +149,10 @@ func _set_lbl_col(lbl: Label, col: Color) -> void:
 
 func set_cue_text(txt: String) -> void:
 	_set_lbl(cue, txt)
+	if cue != null:
+		var show_c := not txt.strip_edges().is_empty()
+		if cue.visible != show_c:
+			cue.visible = show_c
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -155,19 +177,26 @@ func _ready() -> void:
 	_sync_visibility()
 
 func _build_styles() -> void:
-	# Tactile forged dark-iron & burnished brass hardware plates with directional bevels & drop shadows!
-	_primary_normal = UiCraft.make_plate_style(Color("#362619", 0.97), Palette.BRASS_BRIGHT, 16, 7, true, false)
-	_primary_hover = UiCraft.make_plate_style(Color("#473321", 0.99), Color("#ffe8ad"), 16, 7, true, false)
-	_secondary_normal = UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS, 10, 5, false, false)
-	_secondary_hover = UiCraft.make_plate_style(Color("#2d3540", 0.98), Palette.BRASS_BRIGHT, 10, 5, false, false)
-	_build_afford_style = UiCraft.make_plate_style(Color("#1c3831", 0.96), Palette.VERDIGRIS, 8, 4, false, false)
-	_build_locked_style = UiCraft.make_plate_style(Color("#181b20", 0.90), Color("#6d6253"), 8, 4, false, false)
-	_ribbon_pill_on = UiCraft.make_plate_style(Color("#382819", 0.98), Palette.LANTERN, 3, 1, true, false)
-	_ribbon_pill_ok = UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS, 3, 1, false, false)
-	_ribbon_pill_lock = UiCraft.make_plate_style(Color("#16191e", 0.88), Color("#5c564c"), 3, 1, false, false)
-	_cat_pill_on = UiCraft.make_plate_style(Color("#382819", 0.98), Palette.LANTERN, 6, 2, true, false)
-	_cat_pill_off = UiCraft.make_plate_style(Color("#1b2027", 0.94), Palette.BRASS_DIM, 6, 2, false, false)
-	_coach_style = UiCraft.make_plate_style(Color("#151a20", 0.92), Palette.BRASS_DIM, 14, 5, true, false)
+	# Tactile forged dark-iron, walnut & burnished brass Stitch hardware plates with directional bevels!
+	_primary_normal = UiCraft.make_plate_style(Color("#362619", 0.98), Palette.BRASS_BRIGHT, 14, 6, true, false)
+	_primary_hover = UiCraft.make_plate_style(Color("#473321", 0.99), Color("#ffe8ad"), 14, 6, true, false)
+	_secondary_normal = UiCraft.make_plate_style(Color("#1c2128", 0.96), Palette.BRASS_DIM, 10, 5, false, false)
+	_secondary_hover = UiCraft.make_plate_style(Color("#2a313a", 0.99), Palette.BRASS_BRIGHT, 10, 5, false, false)
+	_build_selected_style = UiCraft.make_card_plate_style("selected", 5, 4)
+	_build_afford_style = UiCraft.make_card_plate_style("ready", 5, 4)
+	_build_missing_style = UiCraft.make_card_plate_style("missing", 5, 4)
+	_build_locked_style = UiCraft.make_card_plate_style("locked", 5, 4)
+	_build_card_hover_style = UiCraft.make_card_plate_style("hover", 5, 4)
+	_keycap_active_style = UiCraft.make_keycap_style(true, false)
+	_keycap_normal_style = UiCraft.make_keycap_style(false, false)
+	_keycap_locked_style = UiCraft.make_keycap_style(false, true)
+	_ribbon_pill_on = UiCraft.make_plate_style(Color("#2e2217", 0.99), Palette.BRASS_BRIGHT, 4, 1, true, false)
+	_ribbon_pill_ok = UiCraft.make_plate_style(Color("#1c2128", 0.96), Palette.BRASS, 4, 1, false, false)
+	_ribbon_pill_lock = UiCraft.make_plate_style(Color("#15181d", 0.88), Color("#5c5243"), 4, 1, false, false)
+	_ribbon_pill_alert = UiCraft.make_plate_style(Color("#2a2018", 0.99), Palette.AMBER_GLOW, 4, 1, false, false)
+	_cat_pill_on = UiCraft.make_plate_style(Color("#2a2018", 0.99), Palette.BRASS_BRIGHT, 7, 2, false, false)
+	_cat_pill_off = UiCraft.make_plate_style(Color("#14171c", 0.95), Palette.BRASS_DIM, 7, 2, false, false)
+	_coach_style = UiCraft.make_plate_style(Color("#14181f", 0.94), Palette.BRASS, 14, 5, true, false)
 
 func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -183,45 +212,57 @@ func _panel_style(bg: Color, border: Color, border_w: int, radius: int, pad_x: i
 
 func _build_top_left() -> void:
 	hud_panel = PanelContainer.new()
-	hud_panel.position = Vector2(20, 14)
-	hud_panel.custom_minimum_size = Vector2(416, 0)
-	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 16, 11, true))
+	hud_panel.position = Vector2(16, 10)
+	hud_panel.custom_minimum_size = Vector2(396, 0)
+	hud_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	hud_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 12, 8, true))
 	add_child(hud_panel)
 
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 3)
-	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.mouse_filter = Control.MOUSE_FILTER_PASS
 	hud_panel.add_child(stack)
 
 	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 8)
-	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_theme_constant_override("separation", 6)
+	top_row.mouse_filter = Control.MOUSE_FILTER_PASS
 	stack.add_child(top_row)
 
+	_haven_dot = Label.new()
+	_haven_dot.text = "●"
+	_haven_dot.add_theme_color_override("font_color", Palette.VERDIGRIS)
+	_haven_dot.add_theme_font_size_override("font_size", 11)
+	top_row.add_child(_haven_dot)
+
 	var title := Label.new()
-	title.text = "SLIPWAY & SPIRE"
-	title.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	title.text = "FIRST LIGHT BAY"
+	title.add_theme_color_override("font_color", Palette.PARCHMENT)
 	title.add_theme_font_size_override("font_size", 13)
 	top_row.add_child(title)
+
+	var dot_sep := Label.new()
+	dot_sep.text = "·"
+	dot_sep.add_theme_color_override("font_color", Palette.BRASS_DIM)
+	dot_sep.add_theme_font_size_override("font_size", 12)
+	top_row.add_child(dot_sep)
 
 	craft_badge = Label.new()
 	craft_badge.text = "ALBATROSS"
 	craft_badge.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
-	craft_badge.add_theme_font_size_override("font_size", 12)
+	craft_badge.add_theme_font_size_override("font_size", 11)
 	craft_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(craft_badge)
 
 	cargo_badge = Label.new()
-	cargo_badge.add_theme_color_override("font_color", Palette.PARCHMENT)
-	cargo_badge.add_theme_font_size_override("font_size", 12)
+	cargo_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
+	cargo_badge.add_theme_font_size_override("font_size", 11)
 	cargo_badge.visible = false
 	top_row.add_child(cargo_badge)
 
 	scrip_badge = Label.new()
 	scrip_badge.text = "0 scrip"
-	scrip_badge.add_theme_color_override("font_color", Palette.AMBER_GLOW)
-	scrip_badge.add_theme_font_size_override("font_size", 13)
+	scrip_badge.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	scrip_badge.add_theme_font_size_override("font_size", 12)
 	top_row.add_child(scrip_badge)
 
 	_eng_toggle_btn = Button.new()
@@ -230,22 +271,13 @@ func _build_top_left() -> void:
 	_eng_toggle_btn.focus_mode = Control.FOCUS_NONE
 	_eng_toggle_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_eng_toggle_btn.add_theme_font_size_override("font_size", 10)
-	_eng_toggle_btn.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	_eng_toggle_btn.add_theme_color_override("font_color", Palette.AMBER_GLOW)
 	_eng_toggle_btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
-	_eng_toggle_btn.add_theme_stylebox_override("normal", UiCraft.make_plate_style(Color("#222830", 0.92), Palette.BRASS_DIM, 5, 1, false, false))
+	_eng_toggle_btn.add_theme_stylebox_override("normal", _keycap_normal_style)
 	_eng_toggle_btn.add_theme_stylebox_override("hover", UiCraft.make_plate_style(Color("#35291c", 0.98), Palette.BRASS_BRIGHT, 5, 1, false, false))
 	_eng_toggle_btn.pressed.connect(func() -> void: toggle_engineering_details())
 	_eng_toggle_btn.visible = false
 	top_row.add_child(_eng_toggle_btn)
-	hud_panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	stack.mouse_filter = Control.MOUSE_FILTER_PASS
-	top_row.mouse_filter = Control.MOUSE_FILTER_PASS
-
-	region_badge = Label.new()
-	region_badge.text = "SUNBREAK SHOALS  ·  SAFE HAVEN"
-	region_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
-	region_badge.add_theme_font_size_override("font_size", 11)
-	stack.add_child(region_badge)
 
 	harbour_badge = Label.new()
 	harbour_badge.text = "FIRST LIGHT · TIER 0 DERELICT COVE"
@@ -253,31 +285,39 @@ func _build_top_left() -> void:
 	harbour_badge.add_theme_font_size_override("font_size", 11)
 	stack.add_child(harbour_badge)
 
-	cue = Label.new()
-	cue.custom_minimum_size.x = 388
-	cue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cue.add_theme_color_override("font_color", Palette.PARCHMENT)
-	cue.add_theme_font_size_override("font_size", 14)
-	stack.add_child(cue)
+	var sub_row := HBoxContainer.new()
+	sub_row.add_theme_constant_override("separation", 8)
+	sub_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(sub_row)
 
-	var meta_row := HBoxContainer.new()
-	meta_row.add_theme_constant_override("separation", 8)
-	meta_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(meta_row)
-
-	notice = Label.new()
-	notice.custom_minimum_size.x = 270
-	notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	notice.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
-	notice.add_theme_font_size_override("font_size", 12)
-	meta_row.add_child(notice)
+	region_badge = Label.new()
+	region_badge.text = "SUNBREAK SHOALS  ·  SAFE HAVEN"
+	region_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	region_badge.add_theme_color_override("font_color", Palette.VERDIGRIS)
+	region_badge.add_theme_font_size_override("font_size", 10)
+	sub_row.add_child(region_badge)
 
 	weather_badge = Label.new()
-	weather_badge.add_theme_color_override("font_color", Palette.BRASS)
-	weather_badge.add_theme_font_size_override("font_size", 11)
-	weather_badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	meta_row.add_child(weather_badge)
+	weather_badge.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	weather_badge.add_theme_font_size_override("font_size", 10)
+	weather_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	sub_row.add_child(weather_badge)
+
+	cue = Label.new()
+	cue.custom_minimum_size.x = 372
+	cue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cue.add_theme_color_override("font_color", Palette.PARCHMENT)
+	cue.add_theme_font_size_override("font_size", 13)
+	cue.visible = false
+	stack.add_child(cue)
+
+	notice = Label.new()
+	notice.custom_minimum_size.x = 372
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	notice.add_theme_font_size_override("font_size", 11)
+	notice.visible = false
+	stack.add_child(notice)
 
 	logistics_badge = Label.new()
 	logistics_badge.add_theme_color_override("font_color", Color("#7be0b4"))
@@ -302,29 +342,52 @@ func _build_compass() -> void:
 	compass_panel = PanelContainer.new()
 	compass_panel.anchor_left = 0.5
 	compass_panel.anchor_right = 0.5
-	compass_panel.offset_left = -168
-	compass_panel.offset_right = 168
-	compass_panel.offset_top = 14
-	compass_panel.offset_bottom = 76
+	compass_panel.offset_left = -152
+	compass_panel.offset_right = 152
+	compass_panel.offset_top = 8
+	compass_panel.offset_bottom = 66
 	compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	compass_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 14, 9, true))
+	compass_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 6, false))
 	add_child(compass_panel)
 
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 2)
+	stack.add_theme_constant_override("separation", 3)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	compass_panel.add_child(stack)
 
 	compass_tape = _CompassTape.new()
-	compass_tape.custom_minimum_size = Vector2(302, 24)
+	compass_tape.custom_minimum_size = Vector2(280, 21)
 	compass_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(compass_tape)
 
+	var target_center := HBoxContainer.new()
+	target_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	target_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(target_center)
+
+	var target_well := PanelContainer.new()
+	target_well.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_well.add_theme_stylebox_override("panel", UiCraft.make_tag_badge_style(Color("#0c1015", 0.94), Color(Palette.BRASS, 0.78), 8, 1))
+	target_center.add_child(target_well)
+
+	var target_row := HBoxContainer.new()
+	target_row.add_theme_constant_override("separation", 5)
+	target_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_well.add_child(target_row)
+
+	_compass_dot = Label.new()
+	_compass_dot.text = "●"
+	_compass_dot.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	_compass_dot.add_theme_font_size_override("font_size", 10)
+	_compass_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_row.add_child(_compass_dot)
+
 	compass_target = Label.new()
 	compass_target.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	compass_target.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
-	compass_target.add_theme_font_size_override("font_size", 12)
-	stack.add_child(compass_target)
+	compass_target.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	compass_target.add_theme_font_size_override("font_size", 11)
+	compass_target.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_row.add_child(compass_target)
 
 func _build_company_ribbon() -> void:
 	company_ribbon = PanelContainer.new()
@@ -334,31 +397,30 @@ func _build_company_ribbon() -> void:
 	company_ribbon.anchor_top = 0.0
 	company_ribbon.anchor_bottom = 0.0
 	company_ribbon.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	company_ribbon.offset_left = -454
-	company_ribbon.offset_right = -20
-	company_ribbon.offset_top = 8
-	company_ribbon.offset_bottom = 42
+	company_ribbon.offset_left = -476
+	company_ribbon.offset_right = -16
+	company_ribbon.offset_top = 6
+	company_ribbon.offset_bottom = 40
 	company_ribbon.mouse_filter = Control.MOUSE_FILTER_STOP
-	company_ribbon.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 4, 1, false))
+	company_ribbon.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 5, 1, false))
 	add_child(company_ribbon)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 2)
+	row.add_theme_constant_override("separation", 3)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	company_ribbon.add_child(row)
 
 	var items := [
-		{"id": "menu", "label": "Menu", "tip": "Pause, Logbooks & Snapshots [Esc]"},
-		{"id": "chart", "label": "Map", "tip": "Archipelago & Frontier Chart [M]"},
-		{"id": "cargo", "label": "Cargo", "tip": "3-Column Cargo & Custody Ledger [L]"},
-		{"id": "build", "label": "Build", "tip": "Construction & Mechanical Kit [B]"},
 		{"id": "harbour", "label": "Port", "tip": "Visitor Trade, Provisions & Crew [T]"},
+		{"id": "cargo", "label": "Cargo", "tip": "3-Column Cargo & Custody Ledger [L]"},
 		{"id": "civic", "label": "Civic", "tip": "Company Timetable & Civic Ledger [J]"},
+		{"id": "chart", "label": "Chart", "tip": "Archipelago & Frontier Chart [M]"},
+		{"id": "build", "label": "Build", "tip": "Construction & Mechanical Kit [B]"},
 		{"id": "fleet", "label": "Fleet", "tip": "Fleet Hangar & AI Supply Pilots [G]"},
 		{"id": "sky", "label": "Sky", "tip": "Sky Harbour Mast & Sovereign Dawn [K]"},
+		{"id": "menu", "label": "Menu", "tip": "Pause, Logbooks & Snapshots [Esc]"},
 	]
-	var pill_off := UiCraft.make_plate_style(Color("#1d232b", 0.95), Palette.BRASS_DIM, 3, 1, false, false)
-	var pill_hov := UiCraft.make_plate_style(Color("#32271b", 0.99), Palette.BRASS_BRIGHT, 3, 1, false, false)
+	var pill_hov := UiCraft.make_plate_style(Color("#32271b", 0.99), Palette.BRASS_BRIGHT, 4, 1, false, false)
 	for spec in items:
 		var cid := str(spec["id"])
 		var b := Button.new()
@@ -370,23 +432,43 @@ func _build_company_ribbon() -> void:
 		b.add_theme_font_size_override("font_size", 10)
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
-		b.add_theme_stylebox_override("normal", pill_off)
+		b.add_theme_stylebox_override("normal", _ribbon_pill_ok)
 		b.add_theme_stylebox_override("hover", pill_hov)
 		b.add_theme_stylebox_override("pressed", pill_hov)
 		b.pressed.connect(func() -> void: ribbon_action_requested.emit(cid))
 		row.add_child(b)
 		_ribbon_buttons[cid] = b
 
+	var v_rule := ColorRect.new()
+	v_rule.color = Color(Palette.BRASS_DIM, 0.75)
+	v_rule.custom_minimum_size = Vector2(1, 14)
+	v_rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(v_rule)
+
+	var scrip_box := PanelContainer.new()
+	scrip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scrip_box.add_theme_stylebox_override("panel", UiCraft.make_tag_badge_style(Color("#0c1015", 0.96), Palette.BRASS_DIM, 5, 1))
+	row.add_child(scrip_box)
+
+	_ribbon_scrip_lbl = Label.new()
+	_ribbon_scrip_lbl.text = "0 SCRIP"
+	_ribbon_scrip_lbl.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	_ribbon_scrip_lbl.add_theme_font_size_override("font_size", 10)
+	_ribbon_scrip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scrip_box.add_child(_ribbon_scrip_lbl)
+
 func update_company_ribbon(state: Dictionary) -> void:
 	if company_ribbon == null:
 		return
-	var sig := "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
+	var sig := "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
 		str(state.get("active", "")),
 		str(state.get("can_build", true)),
 		str(state.get("can_harbour", true)),
 		str(state.get("has_hangar", false)),
+		str(state.get("hangar_bp_ready", false)),
 		str(state.get("can_fleet", false)),
 		str(state.get("has_mast", false)),
+		str(state.get("mast_bp_ready", false)),
 		str(state.get("can_sky", false)),
 		str(state.get("k_chart", "M")),
 		str(state.get("k_cargo", "L")),
@@ -400,27 +482,32 @@ func update_company_ribbon(state: Dictionary) -> void:
 		return
 	_last_ribbon_sig = sig
 	var active_id := str(state.get("active", ""))
+	var has_h := bool(state.get("has_hangar", false))
+	var bp_h := bool(state.get("hangar_bp_ready", false))
+	var has_m := bool(state.get("has_mast", false))
+	var bp_m := bool(state.get("mast_bp_ready", false))
 	var defs := {
-		"menu": {"lbl": "Menu", "ok": true, "tip": "Pause, Logbooks & Snapshots [Esc]"},
-		"chart": {"lbl": "Map", "ok": true, "tip": "Archipelago & Frontier Chart [%s]" % str(state.get("k_chart", "M"))},
-		"cargo": {"lbl": "Cargo", "ok": true, "tip": "3-Column Cargo & Custody Ledger [%s]" % str(state.get("k_cargo", "L"))},
-		"build": {"lbl": "Build", "ok": bool(state.get("can_build", true)), "tip": str(state.get("tip_build", "Construction Kit [B]"))},
-		"harbour": {"lbl": "Port", "ok": bool(state.get("can_harbour", true)), "tip": str(state.get("tip_harbour", "Visitor & Crew Board [T]"))},
-		"civic": {"lbl": "Civic", "ok": true, "tip": "Company Timetable & Civic Ledger [%s]" % str(state.get("k_civic", "J"))},
-		"fleet": {"lbl": ("Fleet" if bool(state.get("has_hangar", false)) else "🔒Fleet"), "ok": bool(state.get("can_fleet", false)), "tip": str(state.get("tip_fleet", "Fleet Hangar [G]"))},
-		"sky": {"lbl": ("Sky" if bool(state.get("has_mast", false)) else "🔒Sky"), "ok": bool(state.get("can_sky", false)), "tip": str(state.get("tip_sky", "Sky Harbour Mast [K]"))},
+		"menu": {"lbl": "Esc", "ok": true, "alert": false, "tip": "Pause, Logbooks & Snapshots [Esc]"},
+		"chart": {"lbl": "Chart", "ok": true, "alert": false, "tip": "Archipelago & Frontier Chart [%s]" % str(state.get("k_chart", "M"))},
+		"cargo": {"lbl": "Cargo", "ok": true, "alert": false, "tip": "3-Column Cargo & Custody Ledger [%s]" % str(state.get("k_cargo", "L"))},
+		"build": {"lbl": "Build", "ok": bool(state.get("can_build", true)), "alert": false, "tip": str(state.get("tip_build", "Construction Kit [B]"))},
+		"harbour": {"lbl": "Port", "ok": bool(state.get("can_harbour", true)), "alert": false, "tip": str(state.get("tip_harbour", "Visitor & Crew Board [T]"))},
+		"civic": {"lbl": "Ledger", "ok": true, "alert": false, "tip": "Company Timetable & Civic Ledger [%s]" % str(state.get("k_civic", "J"))},
+		"fleet": {"lbl": ("Fleet" if has_h else ("🔨Fleet" if bp_h else "🔒Fleet")), "ok": bool(state.get("can_fleet", false)) or (not has_h and bp_h), "alert": (not has_h and bp_h), "tip": str(state.get("tip_fleet", "Fleet Hangar [G]"))},
+		"sky": {"lbl": ("Sky" if has_m else ("🔨Sky" if bp_m else "🔒Sky")), "ok": bool(state.get("can_sky", false)) or (not has_m and bp_m), "alert": (not has_m and bp_m), "tip": str(state.get("tip_sky", "Sky Harbour Mast [K]"))},
 	}
 	for cid in _ribbon_buttons:
 		var b: Button = _ribbon_buttons[cid]
-		var d: Dictionary = defs.get(cid, {"lbl": str(cid).capitalize(), "ok": true, "tip": ""})
+		var d: Dictionary = defs.get(cid, {"lbl": str(cid).capitalize(), "ok": true, "alert": false, "tip": ""})
 		var is_act: bool = (str(cid) == active_id)
 		var is_ok: bool = bool(d["ok"])
+		var is_al: bool = bool(d.get("alert", false))
 		if b.text != str(d["lbl"]):
 			b.text = str(d["lbl"])
 		if b.tooltip_text != str(d["tip"]):
 			b.tooltip_text = str(d["tip"])
-		b.add_theme_stylebox_override("normal", _ribbon_pill_on if is_act else (_ribbon_pill_ok if is_ok else _ribbon_pill_lock))
-		b.add_theme_color_override("font_color", Palette.LANTERN if is_act else (Palette.PARCHMENT if is_ok else Color("#8a8275")))
+		b.add_theme_stylebox_override("normal", _ribbon_pill_on if is_act else (_ribbon_pill_alert if is_al else (_ribbon_pill_ok if is_ok else _ribbon_pill_lock)))
+		b.add_theme_color_override("font_color", Palette.LANTERN if is_act else (Palette.AMBER_GLOW if is_al else (Palette.PARCHMENT if is_ok else Color("#8a8275"))))
 
 func toggle_engineering_details() -> bool:
 	engineering_details_open = not engineering_details_open
@@ -493,12 +580,12 @@ func _build_instruments() -> void:
 	instruments_panel.anchor_right = 1.0
 	instruments_panel.anchor_top = 1.0
 	instruments_panel.anchor_bottom = 1.0
-	instruments_panel.offset_left = -298
-	instruments_panel.offset_right = -20
-	instruments_panel.offset_top = -182
-	instruments_panel.offset_bottom = -16
+	instruments_panel.offset_left = -300
+	instruments_panel.offset_right = -16
+	instruments_panel.offset_top = -194
+	instruments_panel.offset_bottom = -14
 	instruments_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	instruments_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 15, 11, true))
+	instruments_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 12, 9, true))
 	add_child(instruments_panel)
 
 	var stack := VBoxContainer.new()
@@ -515,7 +602,7 @@ func _build_instruments() -> void:
 	phase_badge.text = "AFLOAT"
 	phase_badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	phase_badge.add_theme_color_override("font_color", SEA_GLASS)
-	phase_badge.add_theme_font_size_override("font_size", 12)
+	phase_badge.add_theme_font_size_override("font_size", 11)
 	top.add_child(phase_badge)
 
 	hull_badge = Label.new()
@@ -527,18 +614,23 @@ func _build_instruments() -> void:
 	vs_value = Label.new()
 	vs_value.text = "— 0 m/s"
 	vs_value.add_theme_color_override("font_color", Color("#9ec4b7"))
-	vs_value.add_theme_font_size_override("font_size", 12)
+	vs_value.add_theme_font_size_override("font_size", 11)
 	top.add_child(vs_value)
 
-	# Analog Glass-Domed Brass Airspeed & Altimeter Mini-Dials flanking crisp numerals!
+	# Analog Glass-Domed Brass Airspeed & Altimeter Mini-Dials inside recessed dark instrument well
+	_flight_dials_well = PanelContainer.new()
+	_flight_dials_well.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flight_dials_well.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(8, 5, Palette.BRASS_DIM))
+	stack.add_child(_flight_dials_well)
+
 	var dials := HBoxContainer.new()
 	_flight_dials_row = dials
 	dials.add_theme_constant_override("separation", 8)
 	dials.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(dials)
+	_flight_dials_well.add_child(dials)
 
 	speed_dial = _AnalogDial.new("SPD", Palette.BRASS_BRIGHT)
-	speed_dial.custom_minimum_size = Vector2(44, 44)
+	speed_dial.custom_minimum_size = Vector2(42, 42)
 	speed_dial.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dials.add_child(speed_dial)
 
@@ -547,11 +639,11 @@ func _build_instruments() -> void:
 	speed_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	speed_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	speed_value.add_theme_color_override("font_color", Palette.SAIL)
-	speed_value.add_theme_font_size_override("font_size", 19)
+	speed_value.add_theme_font_size_override("font_size", 18)
 	dials.add_child(speed_value)
 
 	alt_dial = _AnalogDial.new("ALT", Palette.VERDIGRIS)
-	alt_dial.custom_minimum_size = Vector2(44, 44)
+	alt_dial.custom_minimum_size = Vector2(42, 42)
 	alt_dial.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dials.add_child(alt_dial)
 
@@ -559,11 +651,11 @@ func _build_instruments() -> void:
 	alt_value.text = "0 m"
 	alt_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	alt_value.add_theme_color_override("font_color", Palette.SAIL)
-	alt_value.add_theme_font_size_override("font_size", 19)
+	alt_value.add_theme_font_size_override("font_size", 18)
 	dials.add_child(alt_value)
 
 	step_gauge = _StepGauge.new()
-	step_gauge.custom_minimum_size = Vector2(230, 14)
+	step_gauge.custom_minimum_size = Vector2(230, 13)
 	step_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(step_gauge)
 
@@ -581,30 +673,46 @@ func _build_instruments() -> void:
 	steam_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bars.add_child(steam_bar)
 
-	# MP-3 Ashore Satchel & Vessel Hold Readout (replaces aircraft dials inside instruments_panel while walking on foot!)
-	_satchel_box = VBoxContainer.new()
+	# Stitch Recessed Ashore Satchel & Vessel Hold Readout (replaces aircraft dials while walking on foot)
+	_satchel_box = PanelContainer.new()
 	_satchel_box.name = "AshoreSatchelBox"
 	_satchel_box.visible = false
-	_satchel_box.add_theme_constant_override("separation", 4)
 	_satchel_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_satchel_box.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(9, 7, Palette.BRASS_DIM))
 	stack.add_child(_satchel_box)
 
+	var satchel_inner := VBoxContainer.new()
+	satchel_inner.add_theme_constant_override("separation", 4)
+	satchel_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_satchel_box.add_child(satchel_inner)
+
+	_satchel_hold = Label.new()
+	_satchel_hold.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	_satchel_hold.add_theme_font_size_override("font_size", 10)
+	_satchel_hold.clip_text = true
+	_satchel_hold.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	satchel_inner.add_child(_satchel_hold)
+
+	var s_div := ColorRect.new()
+	s_div.color = Color(Palette.BRASS_DIM, 0.5)
+	s_div.custom_minimum_size.y = 1
+	s_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	satchel_inner.add_child(s_div)
+
 	_satchel_row1 = Label.new()
-	_satchel_row1.add_theme_color_override("font_color", Palette.SAIL)
+	_satchel_row1.add_theme_color_override("font_color", Palette.PARCHMENT)
 	_satchel_row1.add_theme_font_size_override("font_size", 12)
-	_satchel_box.add_child(_satchel_row1)
+	satchel_inner.add_child(_satchel_row1)
 
 	_satchel_row2 = Label.new()
 	_satchel_row2.add_theme_color_override("font_color", Color("#b8e6d2"))
 	_satchel_row2.add_theme_font_size_override("font_size", 12)
-	_satchel_box.add_child(_satchel_row2)
+	satchel_inner.add_child(_satchel_row2)
 
-	_satchel_hold = Label.new()
-	_satchel_hold.add_theme_color_override("font_color", Palette.SAND_GOLD)
-	_satchel_hold.add_theme_font_size_override("font_size", 11)
-	_satchel_hold.clip_text = true
-	_satchel_hold.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_satchel_box.add_child(_satchel_hold)
+	_satchel_row3 = Label.new()
+	_satchel_row3.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	_satchel_row3.add_theme_font_size_override("font_size", 11)
+	satchel_inner.add_child(_satchel_row3)
 
 	outfit_badge = Label.new()
 	outfit_badge.visible = false
@@ -627,12 +735,12 @@ func _build_controls_footer() -> void:
 	controls_panel.anchor_left = 0.0
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
-	controls_panel.offset_left = 20
-	controls_panel.offset_right = 964
-	controls_panel.offset_top = -44
+	controls_panel.offset_left = 16
+	controls_panel.offset_right = 968
+	controls_panel.offset_top = -42
 	controls_panel.offset_bottom = -14
 	controls_panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	controls_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("footer", 12, 4, false))
+	controls_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("footer", 10, 3, false))
 	add_child(controls_panel)
 
 	var frow := HBoxContainer.new()
@@ -682,12 +790,12 @@ func _build_belt() -> void:
 	belt_panel = PanelContainer.new()
 	belt_panel.anchor_top = 1.0
 	belt_panel.anchor_bottom = 1.0
-	belt_panel.offset_left = 20
-	belt_panel.offset_right = 312
+	belt_panel.offset_left = 16
+	belt_panel.offset_right = 310
 	belt_panel.offset_top = -86
-	belt_panel.offset_bottom = -50
+	belt_panel.offset_bottom = -48
 	belt_panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	belt_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 8, 5, false))
+	belt_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 7, 4, false))
 	add_child(belt_panel)
 
 	var row := HBoxContainer.new()
@@ -695,7 +803,7 @@ func _build_belt() -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	belt_panel.add_child(row)
 
-	var labels := ["1 Hammer", "2 Hook", "3 Lantern"]
+	var labels := ["[1] Hammer", "[2] Rig Hook", "[3] Lantern"]
 	for i in 3:
 		var b := Button.new()
 		b.text = labels[i]
@@ -705,7 +813,7 @@ func _build_belt() -> void:
 		b.add_theme_font_size_override("font_size", 11)
 		b.add_theme_color_override("font_color", Palette.PARCHMENT)
 		b.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
-		b.add_theme_stylebox_override("normal", _secondary_normal)
+		b.add_theme_stylebox_override("normal", _cat_pill_off)
 		b.add_theme_stylebox_override("hover", _secondary_hover)
 		b.add_theme_stylebox_override("pressed", _primary_hover)
 		var slot_key := KEY_1 + i
@@ -721,36 +829,36 @@ func update_belt(shown: bool, active_slot: int, key_labels := ["1", "2", "3"]) -
 	belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible
 	if not belt_panel.visible:
 		return
-	var names := ["Hammer", "Hook", "Lantern"]
+	var names := ["Hammer", "Rig Hook", "Lantern"]
 	for i in _belt_buttons.size():
 		var b := _belt_buttons[i]
 		var on := (i == active_slot)
 		var kl := str(key_labels[i]) if i < key_labels.size() else str(i + 1)
 		b.text = "[%s] %s" % [kl, names[i]]
-		b.add_theme_stylebox_override("normal", _primary_normal if on else _secondary_normal)
-		b.add_theme_color_override("font_color", Palette.LANTERN if on else Palette.PARCHMENT_DIM)
+		b.add_theme_stylebox_override("normal", _cat_pill_on if on else _cat_pill_off)
+		b.add_theme_color_override("font_color", Palette.AMBER_GLOW if on else Palette.PARCHMENT_DIM)
 
 func _build_kit_panel() -> void:
 	build_panel = PanelContainer.new()
 	build_panel.anchor_top = 1.0
 	build_panel.anchor_bottom = 1.0
-	build_panel.offset_left = 20
-	build_panel.offset_right = 964
-	build_panel.offset_top = -224
-	build_panel.offset_bottom = -94
+	build_panel.offset_left = 16
+	build_panel.offset_right = 968
+	build_panel.offset_top = -196
+	build_panel.offset_bottom = -46
 	build_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	build_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 6, true))
+	build_panel.add_theme_stylebox_override("panel", UiCraft.make_panel_style("iron", 10, 7, true))
 	add_child(build_panel)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 3)
+	col.add_theme_constant_override("separation", 5)
 	build_panel.add_child(col)
 
+	# 1. HEADER ROW: Category Filter Tabs + Page Steppers + Stock Summary + ★ Milestone + [F8] Boss
 	var cat_row := HBoxContainer.new()
 	cat_row.add_theme_constant_override("separation", 4)
 	col.add_child(cat_row)
-	var cat_off := UiCraft.make_plate_style(Color("#1b2027", 0.94), Palette.BRASS_DIM, 6, 2, false, false)
-	var cat_hov := UiCraft.make_plate_style(Color("#32261a", 0.98), Palette.BRASS_BRIGHT, 6, 2, false, false)
+	var cat_hov := UiCraft.make_plate_style(Color("#32261a", 0.99), Palette.BRASS_BRIGHT, 7, 2, false, false)
 	for cspec in BUILD_CATEGORIES:
 		var cid := str(cspec["id"])
 		var cb := Button.new()
@@ -760,7 +868,7 @@ func _build_kit_panel() -> void:
 		cb.add_theme_font_size_override("font_size", 10)
 		cb.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 		cb.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
-		cb.add_theme_stylebox_override("normal", cat_off)
+		cb.add_theme_stylebox_override("normal", _cat_pill_off)
 		cb.add_theme_stylebox_override("hover", cat_hov)
 		cb.pressed.connect(func() -> void:
 			set_build_category(cid)
@@ -770,25 +878,25 @@ func _build_kit_panel() -> void:
 		_build_cat_buttons[cid] = cb
 
 	_build_prev_btn = Button.new()
-	_build_prev_btn.text = "◀ Prev"
+	_build_prev_btn.text = "◀"
 	_build_prev_btn.tooltip_text = "Previous Kit Page [Shift+Tab]"
 	_build_prev_btn.focus_mode = Control.FOCUS_NONE
 	_build_prev_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_build_prev_btn.add_theme_font_size_override("font_size", 10)
 	_build_prev_btn.add_theme_color_override("font_color", Palette.PARCHMENT)
-	_build_prev_btn.add_theme_stylebox_override("normal", cat_off)
+	_build_prev_btn.add_theme_stylebox_override("normal", _cat_pill_off)
 	_build_prev_btn.add_theme_stylebox_override("hover", cat_hov)
 	_build_prev_btn.pressed.connect(func() -> void: build_page_stepped.emit(-1))
 	cat_row.add_child(_build_prev_btn)
 
 	_build_next_btn = Button.new()
-	_build_next_btn.text = "Next ▶"
+	_build_next_btn.text = "[Tab] ▶"
 	_build_next_btn.tooltip_text = "Next Kit Page [Tab]"
 	_build_next_btn.focus_mode = Control.FOCUS_NONE
 	_build_next_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_build_next_btn.add_theme_font_size_override("font_size", 10)
 	_build_next_btn.add_theme_color_override("font_color", Palette.PARCHMENT)
-	_build_next_btn.add_theme_stylebox_override("normal", cat_off)
+	_build_next_btn.add_theme_stylebox_override("normal", _cat_pill_off)
 	_build_next_btn.add_theme_stylebox_override("hover", cat_hov)
 	_build_next_btn.pressed.connect(func() -> void: build_page_stepped.emit(1))
 	cat_row.add_child(_build_next_btn)
@@ -796,34 +904,46 @@ func _build_kit_panel() -> void:
 	_build_stock_lbl = Label.new()
 	_build_stock_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_build_stock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_build_stock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_build_stock_lbl.clip_text = true
 	_build_stock_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_build_stock_lbl.add_theme_color_override("font_color", Color("#b8e6d2"))
+	_build_stock_lbl.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
 	_build_stock_lbl.add_theme_font_size_override("font_size", 10)
 	cat_row.add_child(_build_stock_lbl)
 
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 10)
-	col.add_child(top)
-	_build_status_lbl = Label.new()
-	_build_status_lbl.text = "BUILD KIT MODE  ·  [Q/E] Rotate  [F] Place  [X] Deconstruct (100% Refund)"
-	_build_status_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
-	_build_status_lbl.add_theme_font_size_override("font_size", 11)
-	_build_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_build_status_lbl.clip_text = true
-	_build_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	top.add_child(_build_status_lbl)
+	_build_milestone_btn = Button.new()
+	_build_milestone_btn.text = "★ Twin Hangar"
+	_build_milestone_btn.tooltip_text = "Jump straight to the next Harbour Milestone structure"
+	_build_milestone_btn.focus_mode = Control.FOCUS_NONE
+	_build_milestone_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_build_milestone_btn.add_theme_font_size_override("font_size", 10)
+	_build_milestone_btn.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+	_build_milestone_btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+	_build_milestone_btn.add_theme_stylebox_override("normal", _ribbon_pill_alert)
+	_build_milestone_btn.add_theme_stylebox_override("hover", cat_hov)
+	_build_milestone_btn.visible = false
+	_build_milestone_btn.pressed.connect(func() -> void:
+		if not _milestone_kit_id.is_empty():
+			build_milestone_selected.emit(_milestone_kit_id)
+	)
+	cat_row.add_child(_build_milestone_btn)
 
-	_build_inspect_lbl = Label.new()
-	_build_inspect_lbl.text = ""
-	_build_inspect_lbl.add_theme_color_override("font_color", Palette.SAND_GOLD)
-	_build_inspect_lbl.add_theme_font_size_override("font_size", 10)
-	_build_inspect_lbl.clip_text = true
-	_build_inspect_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	col.add_child(_build_inspect_lbl)
+	_build_boss_btn = Button.new()
+	_build_boss_btn.text = "[F8] Boss"
+	_build_boss_btn.tooltip_text = "Toggle Boss Mode [F8]: Free Build & All Blueprints (plus Boss Supply Crate in [Esc] Pause Menu)"
+	_build_boss_btn.focus_mode = Control.FOCUS_NONE
+	_build_boss_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_build_boss_btn.add_theme_font_size_override("font_size", 10)
+	_build_boss_btn.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+	_build_boss_btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+	_build_boss_btn.add_theme_stylebox_override("normal", _cat_pill_off)
+	_build_boss_btn.add_theme_stylebox_override("hover", cat_hov)
+	_build_boss_btn.pressed.connect(func() -> void: boss_mode_toggled.emit())
+	cat_row.add_child(_build_boss_btn)
 
+	# 2. STITCH 10-COLUMN PIECE CARD STRIP ([1]..[0] hardware cards with stamped keycaps & status borders!)
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = 10
 	grid.add_theme_constant_override("h_separation", 4)
 	grid.add_theme_constant_override("v_separation", 3)
 	col.add_child(grid)
@@ -832,15 +952,18 @@ func _build_kit_panel() -> void:
 	for i in 10:
 		var b := Button.new()
 		b.text = names[i]
+		b.custom_minimum_size = Vector2(0, 56)
 		b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_text = true
-		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		b.add_theme_font_size_override("font_size", 10)
-		b.add_theme_color_override("font_color", Palette.PARCHMENT)
-		b.add_theme_stylebox_override("normal", _secondary_normal)
-		b.add_theme_stylebox_override("hover", _secondary_hover)
+		b.add_theme_font_size_override("font_size", 1)
+		b.add_theme_color_override("font_color", Color(0, 0, 0, 0))
+		b.add_theme_color_override("font_hover_color", Color(0, 0, 0, 0))
+		b.add_theme_color_override("font_pressed_color", Color(0, 0, 0, 0))
+		b.add_theme_stylebox_override("normal", _build_afford_style)
+		b.add_theme_stylebox_override("hover", _build_card_hover_style)
+		b.add_theme_stylebox_override("pressed", _build_selected_style)
 		var slot_i := i
 		var kc := KEY_1 + i if i < 9 else KEY_0
 		b.pressed.connect(func() -> void:
@@ -851,6 +974,99 @@ func _build_kit_panel() -> void:
 		)
 		grid.add_child(b)
 		_build_buttons.append(b)
+
+		# Stitch 3-tier hardware card visual overlay inside Button
+		var card_m := MarginContainer.new()
+		card_m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		card_m.add_theme_constant_override("margin_left", 5)
+		card_m.add_theme_constant_override("margin_right", 5)
+		card_m.add_theme_constant_override("margin_top", 4)
+		card_m.add_theme_constant_override("margin_bottom", 4)
+		card_m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(card_m)
+
+		var card_v := VBoxContainer.new()
+		card_v.add_theme_constant_override("separation", 1)
+		card_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_m.add_child(card_v)
+
+		var card_top := HBoxContainer.new()
+		card_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_v.add_child(card_top)
+
+		var key_box := PanelContainer.new()
+		key_box.add_theme_stylebox_override("panel", _keycap_normal_style)
+		key_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_top.add_child(key_box)
+
+		var key_lbl := Label.new()
+		key_lbl.text = str((i + 1) % 10)
+		key_lbl.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+		key_lbl.add_theme_font_size_override("font_size", 10)
+		key_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key_box.add_child(key_lbl)
+
+		var st_dot := Label.new()
+		st_dot.text = "●"
+		st_dot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		st_dot.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		st_dot.add_theme_color_override("font_color", Palette.VERDIGRIS)
+		st_dot.add_theme_font_size_override("font_size", 10)
+		st_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_top.add_child(st_dot)
+
+		var name_lbl := Label.new()
+		name_lbl.text = "Piece"
+		name_lbl.clip_text = true
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_lbl.add_theme_color_override("font_color", Palette.PARCHMENT)
+		name_lbl.add_theme_font_size_override("font_size", 11)
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_v.add_child(name_lbl)
+
+		var cost_lbl := Label.new()
+		cost_lbl.text = "2 Wood"
+		cost_lbl.clip_text = true
+		cost_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		cost_lbl.add_theme_color_override("font_color", Palette.VERDIGRIS)
+		cost_lbl.add_theme_font_size_override("font_size", 9)
+		cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_v.add_child(cost_lbl)
+
+		_build_card_views.append({
+			"key_box": key_box,
+			"key_lbl": key_lbl,
+			"dot": st_dot,
+			"name": name_lbl,
+			"cost": cost_lbl,
+		})
+
+	# 3. RECESSED '#0C1015' SNAP & 'HOW TO GET' INSPECTOR WELL
+	var inspect_well := PanelContainer.new()
+	inspect_well.add_theme_stylebox_override("panel", UiCraft.make_recessed_style(8, 5, Palette.BRASS_DIM))
+	col.add_child(inspect_well)
+
+	var inspect_col := VBoxContainer.new()
+	inspect_col.add_theme_constant_override("separation", 2)
+	inspect_well.add_child(inspect_col)
+
+	_build_status_lbl = Label.new()
+	_build_status_lbl.text = "BUILD KIT MODE  ·  [Q/E] Rotate  [F] Place  [X] Deconstruct (100% Refund)"
+	_build_status_lbl.add_theme_color_override("font_color", Palette.BRASS_BRIGHT)
+	_build_status_lbl.add_theme_font_size_override("font_size", 10)
+	_build_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_status_lbl.clip_text = true
+	_build_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	inspect_col.add_child(_build_status_lbl)
+
+	_build_inspect_lbl = Label.new()
+	_build_inspect_lbl.text = ""
+	_build_inspect_lbl.add_theme_color_override("font_color", Palette.SAND_GOLD)
+	_build_inspect_lbl.add_theme_font_size_override("font_size", 11)
+	_build_inspect_lbl.clip_text = true
+	_build_inspect_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	inspect_col.add_child(_build_inspect_lbl)
+
 	build_panel.visible = false
 
 static func piece_matches_category(kp: Resource, cat_id: String) -> bool:
@@ -859,7 +1075,7 @@ static func piece_matches_category(kp: Resource, cat_id: String) -> bool:
 	var kid := str(kp.id)
 	match cat_id:
 		"docks":
-			return kid in ["piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight", "covered_pier", "stone_foundation", "truss_beam", "cliff_bracket"]
+			return kid in ["piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight", "covered_pier", "stone_foundation", "truss_beam", "cliff_bracket", "hangar_slip"]
 		"harbour":
 			return kid in ["workbench_shed", "fuel_pump_dock", "watch_lantern_shack", "tavern_hall", "crew_bunkhouse", "flak_turret_dock", "hangar_slip", "market_hall", "warehouse_depot", "outpost_beacon", "airship_mast"]
 		"rigging":
@@ -887,10 +1103,12 @@ func slot_global_index(slot_i: int) -> int:
 		return _build_slot_indices[slot_i]
 	return -1
 
-func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse") -> void:
+func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse", milestone_spec: Dictionary = {}, boss_mode := false) -> void:
 	_build_visible = shown
 	if action_tray != null:
-		action_tray.offset_left = 20 if _build_visible else 330
+		action_tray.offset_left = 16 if _build_visible else 330
+		action_tray.offset_top = -296 if _build_visible else -182
+		action_tray.offset_bottom = -202 if _build_visible else -50
 	if build_panel == null:
 		return
 	build_panel.visible = hud_panel.visible and _build_visible and not _board_open
@@ -898,6 +1116,30 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible and not _board_open
 	if not build_panel.visible:
 		return
+	var free_b := town_author or boss_mode
+	if _build_boss_btn != null:
+		_build_boss_btn.visible = not town_author
+		var b_lbl := "★ BOSS [F8]" if boss_mode else "[F8] Boss"
+		if _build_boss_btn.text != b_lbl:
+			_build_boss_btn.text = b_lbl
+		_build_boss_btn.add_theme_stylebox_override("normal", _primary_normal if boss_mode else _cat_pill_off)
+		_build_boss_btn.add_theme_color_override("font_color", Palette.LANTERN if boss_mode else Palette.PARCHMENT_DIM)
+	_milestone_kit_id = str(milestone_spec.get("kit_id", "")) if not town_author else ""
+	if _build_milestone_btn != null:
+		_build_milestone_btn.visible = not _milestone_kit_id.is_empty()
+		if _build_milestone_btn.visible:
+			var mkp: Resource = KitCatalog.get_piece(_milestone_kit_id)
+			var m_locked := (not free_b) and mkp != null and bool(mkp.requires_blueprint) and not (_milestone_kit_id in unlocked_blueprints)
+			var m_short := str(milestone_spec.get("short", "Milestone"))
+			var m_txt := "★ %s%s" % [("🔒 " if m_locked else ""), m_short]
+			if _build_milestone_btn.text != m_txt:
+				_build_milestone_btn.text = m_txt
+			var m_tip := ("%s — 🔒 Buy blueprint at %s (click to pin Compass & inspect)" % [str(mkp.display_name), KitCatalog.blueprint_source_label(_milestone_kit_id)]) if m_locked else (("%s (%s) — click to select immediately" % [str(mkp.display_name), "BOSS FREE" if boss_mode else str(mkp.cost_text())]) if mkp != null else m_short)
+			if _build_milestone_btn.tooltip_text != m_tip:
+				_build_milestone_btn.tooltip_text = m_tip
+			var m_idx := KitCatalog.index_of(_milestone_kit_id)
+			_build_milestone_btn.add_theme_stylebox_override("normal", _primary_normal if m_idx == active_idx else (_build_locked_style if m_locked else _cat_pill_on))
+			_build_milestone_btn.add_theme_color_override("font_color", Color("#ffae82") if m_locked else Palette.LANTERN)
 	var filt := filtered_build_indices(catalog_items)
 	if filt.is_empty():
 		filt = filtered_build_indices(catalog_items, "all")
@@ -913,20 +1155,37 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var is_c: bool = (str(cid_k) == build_category)
 		cb.add_theme_stylebox_override("normal", _cat_pill_on if is_c else _cat_pill_off)
 		cb.add_theme_color_override("font_color", Palette.LANTERN if is_c else Palette.PARCHMENT_DIM)
-	var prefix := "TOWN STUDIO [F9] FREE" if town_author else "BUILD KIT"
+	var prefix := "TOWN STUDIO [F9] FREE" if town_author else ("BUILD KIT ★ BOSS MODE" if boss_mode else "BUILD KIT")
 	var snap_txt := "SNAP LOCKED" if snapped else "FREE PLACE (Alt: Free)"
 	var active_kp: Resource = catalog_items[active_idx] if (active_idx >= 0 and active_idx < catalog_items.size()) else null
 	var piece_name := str(active_kp.display_name) if active_kp != null else ""
 	var rot_tag := "%d°" % (posmod(yaw_deg, 360))
 	var st_txt := reason if (not valid and not reason.is_empty()) else ("%s · %s" % [snap_txt, reason] if not reason.is_empty() else snap_txt)
 	_build_status_lbl.text = "%s (%d/%d) · %s [%s] · %s" % [prefix, page + 1, total_pages, piece_name, rot_tag, st_txt]
-	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if town_author else Palette.BRASS_BRIGHT)))
+	_build_status_lbl.add_theme_color_override("font_color", Color("#ff8f70") if not valid else (Color("#5ef5c8") if snapped else (Palette.AMBER_GLOW if free_b else Palette.BRASS_BRIGHT)))
 	if _build_inspect_lbl != null and active_kp != null:
 		var sum_s := str(active_kp.summary)
-		var is_act_locked := (not town_author) and bool(active_kp.requires_blueprint) and not (str(active_kp.id) in unlocked_blueprints)
-		var lock_bit := ("🔒 Blueprint: %s" % KitCatalog.blueprint_source_label(str(active_kp.id))) if is_act_locked else ("✓ Free" if town_author else ("✓ Ready (%s)" % str(active_kp.cost_text()) if _can_afford_piece(active_kp, res) else "Need: %s" % str(active_kp.cost_text())))
-		_set_lbl(_build_inspect_lbl, "%s  ·  %s  ·  Pool: %s" % [sum_s, lock_bit, pool_label])
-		_set_lbl_col(_build_inspect_lbl, Color("#ffae82") if is_act_locked else (Color("#8ef0cb") if (town_author or _can_afford_piece(active_kp, res)) else Palette.SAND_GOLD))
+		var is_remote_pool := (pool_label != "First Light Warehouse")
+		var is_act_locked := (not free_b) and bool(active_kp.requires_blueprint) and not (str(active_kp.id) in unlocked_blueprints)
+		var can_aff := _can_afford_piece(active_kp, res)
+		if is_act_locked:
+			_set_lbl(_build_inspect_lbl, "%s  ·  🔒 Blueprint: %s  ·  Pool: %s" % [sum_s, KitCatalog.blueprint_source_label(str(active_kp.id)), pool_label])
+			_set_lbl_col(_build_inspect_lbl, Color("#ffae82"))
+		elif town_author:
+			_set_lbl(_build_inspect_lbl, "%s  ·  ✓ Free  ·  Pool: %s" % [sum_s, pool_label])
+			_set_lbl_col(_build_inspect_lbl, Color("#8ef0cb"))
+		elif boss_mode:
+			var b_guide := KitCatalog.missing_materials_guide(active_kp, res, is_remote_pool)
+			var norm_note := ("Normal how-to: %s" % str(b_guide["first_how"])) if not bool(b_guide["ready"]) else sum_s
+			_set_lbl(_build_inspect_lbl, "★ BOSS FREE (Normal: %s)  ·  %s" % [str(active_kp.cost_text()), norm_note])
+			_set_lbl_col(_build_inspect_lbl, Palette.LANTERN)
+		elif can_aff:
+			_set_lbl(_build_inspect_lbl, "%s  ·  ✓ Ready (%s)  ·  Pool: %s" % [sum_s, str(active_kp.cost_text()), pool_label])
+			_set_lbl_col(_build_inspect_lbl, Color("#8ef0cb"))
+		else:
+			var m_guide := KitCatalog.missing_materials_guide(active_kp, res, is_remote_pool)
+			_set_lbl(_build_inspect_lbl, "Missing: %s  ·  HOW TO GET: %s  ·  ([F8] Boss Mode)" % [str(m_guide["missing_short"]), str(m_guide["all_how"])])
+			_set_lbl_col(_build_inspect_lbl, Palette.SAND_GOLD)
 	var ind_sum := int(res.get("ingot_metal", 0)) + int(res.get("gears", 0)) + int(res.get("shafts", 0)) + int(res.get("reinforced_cable", 0)) + int(res.get("coal_coke", 0))
 	if page >= 3 or build_category in ["power", "industry", "rigging"] or ind_sum > 0:
 		_build_stock_lbl.text = "Dw:%d Sc:%d Pl:%d Rp:%d Br:%d Ft:%d | In:%d Gr:%d Sh:%d Rc:%d Ck:%d" % [
@@ -946,7 +1205,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
-		"flak_turret_dock": "Flak Turret", "hangar_slip": "Hangar Slip", "market_hall": "Market Hall",
+		"flak_turret_dock": "Flak Turret", "hangar_slip": "Twin Hangar", "market_hall": "Market Hall",
 		"warehouse_depot": "Warehouse", "outpost_beacon": "Outpost Mast", "airship_mast": "Sky Mast",
 		"stone_foundation": "Stone Base", "truss_beam": "Truss Span", "cliff_bracket": "Cliff Brkt",
 		"cable_anchor_block": "Cable Blk", "steel_truss_pylon": "Truss Pylon", "drive_axle": "Drive Axle",
@@ -974,34 +1233,69 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		var kp: Resource = catalog_items[idx]
 		var key_n := str((i + 1) % 10)
 		var sname := str(short_names.get(str(kp.id), str(kp.display_name).get_slice(" ", 0)))
-		var is_locked := (not town_author) and bool(kp.requires_blueprint) and not (str(kp.id) in unlocked_blueprints)
-		var afford := town_author or _can_afford_piece(kp, res)
-		var ctxt: String = "Free" if town_author else str(kp.cost_text())
-		if not town_author and kp.cost.size() >= 3:
-			var abbr := {
-				"driftwood": "Dw", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft",
-				"hemp_fibre": "Hf", "ingot_metal": "In", "gears": "Gr", "shafts": "Sh", "reinforced_cable": "Rc", "coal_coke": "Ck",
-			}
+		var is_locked := (not free_b) and bool(kp.requires_blueprint) and not (str(kp.id) in unlocked_blueprints)
+		var afford := free_b or _can_afford_piece(kp, res)
+		var abbr := {
+			"driftwood": "Wood", "scrap": "Scrap", "planks": "Planks", "rope": "Rope", "brass": "Brass", "fittings": "Fit",
+			"caldera_silk": "Silk", "volcanic_ore": "Ore", "hemp_fibre": "Hemp", "ingot_metal": "Ingot", "gears": "Gear",
+			"shafts": "Shaft", "reinforced_cable": "Cable", "coal_coke": "Coke",
+		}
+		var abbr_short := {
+			"driftwood": "Wd", "scrap": "Sc", "planks": "Pl", "rope": "Rp", "brass": "Br", "fittings": "Ft",
+			"caldera_silk": "Si", "volcanic_ore": "Or", "hemp_fibre": "Hf", "ingot_metal": "In", "gears": "Gr",
+			"shafts": "Sh", "reinforced_cable": "Rc", "coal_coke": "Ck",
+		}
+		var ctxt: String = "Free" if free_b else ""
+		if not free_b:
 			var cp: Array[String] = []
-			for ck in kp.cost:
-				cp.append("%d%s" % [int(kp.cost[ck]), str(abbr.get(str(ck), str(ck).left(2).capitalize()))])
-			ctxt = " ".join(cp)
+			var cost_d: Dictionary = kp.cost as Dictionary
+			var use_short: bool = cost_d.size() >= 2
+			for ck in cost_d:
+				var tbl: Dictionary = abbr_short if use_short else abbr
+				var sep_c := "" if use_short else " "
+				cp.append("%d%s%s" % [int(cost_d[ck]), sep_c, str(tbl.get(str(ck), str(ck).left(2).capitalize()))])
+			ctxt = " · ".join(cp)
 		var lock_p := "🔒 " if is_locked else ""
 		b.text = "[%s] %s%s (%s)" % [key_n, lock_p, sname, ctxt]
-		b.tooltip_text = "%s — %s%s" % [str(kp.display_name), str(kp.summary), (" · 🔒 " + KitCatalog.blueprint_source_label(str(kp.id))) if is_locked else ""]
+		var how_tip := ""
+		if not free_b and not is_locked and not afford:
+			var bg_tip := KitCatalog.missing_materials_guide(kp, res, pool_label != "First Light Warehouse")
+			how_tip = " · Missing %s -> %s" % [str(bg_tip["missing_short"]), str(bg_tip["all_how"])]
+		b.tooltip_text = "%s — %s%s%s" % [str(kp.display_name), str(kp.summary), (" · 🔒 " + KitCatalog.blueprint_source_label(str(kp.id))) if is_locked else "", how_tip]
 		var on := (idx == active_idx)
+		var is_ms := (not _milestone_kit_id.is_empty()) and (str(kp.id) == _milestone_kit_id)
 		if on:
-			b.add_theme_stylebox_override("normal", _primary_normal)
-			b.add_theme_color_override("font_color", Palette.LANTERN)
+			b.add_theme_stylebox_override("normal", _build_selected_style)
 		elif is_locked:
 			b.add_theme_stylebox_override("normal", _build_locked_style)
-			b.add_theme_color_override("font_color", Color("#918678"))
 		elif afford:
 			b.add_theme_stylebox_override("normal", _build_afford_style)
-			b.add_theme_color_override("font_color", Color("#cff5e3"))
 		else:
-			b.add_theme_stylebox_override("normal", _secondary_normal)
-			b.add_theme_color_override("font_color", Palette.PARCHMENT_DIM)
+			b.add_theme_stylebox_override("normal", _build_missing_style)
+
+		if i < _build_card_views.size():
+			var cv: Dictionary = _build_card_views[i]
+			var kb: PanelContainer = cv["key_box"]
+			var kl: Label = cv["key_lbl"]
+			var dt: Label = cv["dot"]
+			var nl: Label = cv["name"]
+			var cl: Label = cv["cost"]
+			kb.add_theme_stylebox_override("panel", _keycap_active_style if on else (_keycap_locked_style if is_locked else _keycap_normal_style))
+			kl.text = key_n
+			kl.add_theme_color_override("font_color", Palette.AMBER_GLOW if not is_locked else Palette.PARCHMENT_DIM)
+			if is_locked:
+				dt.text = "🔒"
+				dt.add_theme_color_override("font_color", Palette.BRASS_DIM)
+			elif on or is_ms:
+				dt.text = "★"
+				dt.add_theme_color_override("font_color", Palette.AMBER_GLOW)
+			else:
+				dt.text = "●"
+				dt.add_theme_color_override("font_color", Palette.VERDIGRIS if afford else Palette.CRIMSON)
+			nl.text = sname
+			nl.add_theme_color_override("font_color", Palette.SAND_GOLD if on else (Color("#918678") if is_locked else Palette.PARCHMENT))
+			cl.text = "Plans Req" if is_locked else ctxt
+			cl.add_theme_color_override("font_color", Color("#7e7364") if is_locked else (Palette.AMBER_GLOW if free_b else (Palette.VERDIGRIS if afford else Palette.CRIMSON.lightened(0.18))))
 
 static func _can_afford_piece(kp: Resource, res: Dictionary) -> bool:
 	if kp == null:
@@ -1032,12 +1326,24 @@ func set_board_open(opened: bool) -> void:
 func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weather_report: String, flashing: bool, region_name := "", region_danger := "", region_safe := true) -> void:
 	_set_lbl(craft_badge, craft_name.to_upper())
 	_set_lbl(scrip_badge, "%d scrip" % scrip_total)
+	if _ribbon_scrip_lbl != null:
+		_set_lbl(_ribbon_scrip_lbl, "%d SCRIP" % scrip_total)
 	var show_cargo := cargo_kg > 0.5
 	if cargo_badge.visible != show_cargo:
 		cargo_badge.visible = show_cargo
 	if show_cargo:
 		_set_lbl(cargo_badge, "%d kg" % roundi(cargo_kg))
-	_set_lbl(weather_badge, weather_report)
+	_set_lbl(weather_badge, weather_report.to_upper())
+	if notice != null:
+		var has_nt := not notice.text.strip_edges().is_empty()
+		if notice.visible != has_nt:
+			notice.visible = has_nt
+	if cue != null:
+		var has_cu := not cue.text.strip_edges().is_empty()
+		if cue.visible != has_cu:
+			cue.visible = has_cu
+	if _haven_dot != null:
+		_set_lbl_col(_haven_dot, Palette.VERDIGRIS if region_safe else Palette.CRIMSON.lightened(0.18))
 	if not region_name.is_empty():
 		_set_lbl(region_badge, "%s  ·  %s" % [region_name.to_upper(), region_danger])
 		_set_lbl_col(region_badge, Palette.VERDIGRIS if region_safe else Palette.CRIMSON.lightened(0.22))
@@ -1045,10 +1351,15 @@ func update_header(craft_name: String, scrip_total: int, cargo_kg: float, weathe
 
 func update_compass(heading_yaw: float, bearing_rad: float, target_name: String, range_m: float, has_target: bool) -> void:
 	compass_tape.set_state(heading_yaw, bearing_rad, has_target and range_m >= 6.0)
+	if _compass_dot != null:
+		_compass_dot.visible = has_target and not target_name.is_empty()
 	if has_target and not target_name.is_empty():
-		_set_lbl(compass_target, "%s  ·  At berth" % target_name if range_m < 6.0 else "%s  ·  %d m" % [target_name, roundi(range_m)])
+		var dist_s := "%.1f km" % (range_m / 1000.0) if range_m >= 1000.0 else "%d m" % roundi(range_m)
+		_set_lbl(compass_target, "%s  ·  AT BERTH" % target_name.to_upper() if range_m < 6.0 else "%s  ·  %s" % [target_name.to_upper(), dist_s])
+		_set_lbl_col(compass_target, Palette.AMBER_GLOW)
 	else:
-		_set_lbl(compass_target, target_name if not target_name.is_empty() else "Open archipelago")
+		_set_lbl(compass_target, target_name.to_upper() if not target_name.is_empty() else "OPEN ARCHIPELAGO")
+		_set_lbl_col(compass_target, Palette.PARCHMENT_DIM)
 
 func update_flight_instruments(phase: String, speed_mps: float, altitude_m: float, vs_mps: float, throttle: float, steam: float, firing: bool, on_step: bool, is_airship := false) -> void:
 	_set_lbl(phase_badge, phase.to_upper())
@@ -1306,6 +1617,8 @@ func update_ashore_satchel(on_foot: bool, pool: Dictionary, pool_label: String, 
 	if _satchel_on_foot != on_foot:
 		_satchel_on_foot = on_foot
 		_satchel_box.visible = on_foot
+		if _flight_dials_well != null:
+			_flight_dials_well.visible = not on_foot
 		if _flight_dials_row != null:
 			_flight_dials_row.visible = not on_foot
 		if step_gauge != null:
@@ -1318,13 +1631,24 @@ func update_ashore_satchel(on_foot: bool, pool: Dictionary, pool_label: String, 
 			hull_badge.visible = false
 	if not on_foot:
 		return
-	_set_lbl(_satchel_row1, "Wood %d  ·  Scrap %d  ·  Brass %d  ·  Planks %d" % [
-		int(pool.get("driftwood", 0)), int(pool.get("scrap", 0)),
-		int(pool.get("brass", 0)), int(pool.get("planks", 0)),
+	_set_lbl(phase_badge, "ASHORE SATCHEL")
+	_set_lbl_col(phase_badge, Palette.SAND_GOLD)
+	_set_lbl(_satchel_row1, "Wood %d  ·  Planks %d  ·  Scrap %d  ·  Brass %d" % [
+		int(pool.get("driftwood", 0)), int(pool.get("planks", 0)),
+		int(pool.get("scrap", 0)), int(pool.get("brass", 0)),
 	])
 	_set_lbl(_satchel_row2, "Rope %d  ·  Fit %d  ·  Spools %d  ·  Fuel %d" % [
 		int(pool.get("rope", 0)), int(pool.get("fittings", 0)), spools, fuel_drums,
 	])
+	if _satchel_row3 != null:
+		var silk_n := int(pool.get("caldera_silk", 0))
+		var ore_n := int(pool.get("volcanic_ore", 0))
+		var ing_n := int(pool.get("ingot_metal", 0))
+		var gr_n := int(pool.get("gears", 0))
+		if ing_n > 0 or gr_n > 0:
+			_set_lbl(_satchel_row3, "Silk %d  ·  Ore %d  ·  Ingot %d  ·  Gears %d" % [silk_n, ore_n, ing_n, gr_n])
+		else:
+			_set_lbl(_satchel_row3, "Silk %d  ·  Ore %d" % [silk_n, ore_n])
 	var hold_txt := "%s%s" % [pool_label, ("  ·  " + hold_summary) if not hold_summary.is_empty() else ""]
 	_set_lbl(_satchel_hold, hold_txt)
 

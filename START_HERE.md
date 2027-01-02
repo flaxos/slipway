@@ -7,10 +7,11 @@ Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot, deepened 
     ~/games/slipway-and-spire/play.sh
     ./play.sh --low             # Compatibility Low preset (OpenGL, skips Forward+ outlines/LUTs)
     ./play.sh -- --no-save      # disposable session: nothing is read from or written to your bay save
+    ./play.sh -- --boss         # start with Boss Mode ON (free build & all blueprints; toggle anytime with F8)
 
 You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside. Follow the wharf inland for driftwood and boiler scrap. Use **B**, then **8** for the Shipwright Workbench or **9** for the Fuel Dock. Aim near the existing wharf or on the beach, then press **F** or click when the preview turns mint. When the trader docks, mill driftwood into planks at the workbench and open the trade board with **T**.
 
-Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bunkhouse plans (**4**, 15 scrip). The Fuel Dock has the first crew berth. At the workbench, lay rope with **2** and wind cable spools with **4**. Press **R** at a salvage bollard and again at the workbench to rig a haul line, with a Rigging Winch Pylon (**B**, **6**) if you want Maren to staff an intermediate station. Watch the crates arrive, then mill the timber at the bench. A resident and a Tavern, or a resident and a Bunkhouse after a trade, advance a Fishing Slip with a Fuel Dock to Seaplane Wharf.
+Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bunkhouse plans (**4**, 15 scrip; once owned, row **4** shows the next regional blueprint vendor and pins it on your Compass, starting with **Twin Seaplane Hangar** at **Wren's Grotto** for 20 scrip or **Port Orlov**'s Trading Port Pack for 22 scrip). The Fuel Dock has the first crew berth. At the workbench, lay rope with **2** and wind cable spools with **4**. Press **R** at a salvage bollard and again at the workbench to rig a haul line, with a Rigging Winch Pylon (**B**, **6**) if you want Maren to staff an intermediate station. Watch the crates arrive, then mill the timber at the bench. A resident and a Tavern, or a resident and a Bunkhouse after a trade, advance a Fishing Slip with a Fuel Dock to Seaplane Wharf. In Build Mode (**B**), click the **★ Milestone** pill in the top bar (or **🔨Fleet** in the top-right Company Ribbon once Hangar plans are purchased) to select your next progression structure in one click.
 
 | Where | Keys |
 |---|---|
@@ -19,7 +20,7 @@ Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bun
 | Flying | **W/S** throttle, **↑/↓** pitch, **A/D** bank and turn, **Ctrl** nose guns (Corsairs, Frontier Havens & The Ironhook), **Shift** Multi-Purpose Harpoon (The Ironhook balloons/vault, Corsair tether, long-range wreck grapple & aerial rig anchor), **H** take Carrier Helm (on deck), **F** salvage/wreck/trade/claim, **R** aerial cable anchor, **N** cycle compass hubs, **U** pirate tribute |
 | Carrier Helm (`CSS Sovereign Dawn`) | **W/S** throttle, **A/D** rudder, **↑/↓** altitude (`160–450 m`), **Space / Ctrl** 6-Gun Brass Broadside Salvo (Truce-locked in Sunbreak Shoals), **E** launch parked seaplane from deck, **H** step out onto flight deck |
 | Afloat / On Carrier Deck | Taxi alongside a dock, or land on **CSS Sovereign Dawn** deck (`50 m` moored or airborne), slow down and press **E** to step ashore |
-| Anywhere | **Esc** Pause Menu, **L** Cargo & Custody Ledger (transfers at First Light Loading Edge or a local staging site with a docked vessel), **M** Archipelago Chart (**Z** toggles 2.2 / 6 km, **Wheel** zoom, **1–9** or click to pin compass), **F1** controls, axes, `Peaceful Harbour` toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
+| Anywhere | **Esc** Pause Menu (save slots, snapshots, **F8 ★ Boss** & **★ Supply Crate**), **F8** toggle Boss Mode (waives build material costs & blueprint locks while keeping real ground/water/structural snapping; `[X]` skips refund on boss-free pieces), **L** Cargo & Custody Ledger (transfers at First Light Loading Edge or a local staging site with a docked vessel), **M** Archipelago Chart (**Z** toggles 2.2 / 6 km, **Wheel** zoom, **1–9** or click to pin compass), **F1** controls, axes, `Peaceful Harbour` toggle, Boss Mode toggle & Quality Preset (`High (Forward+ NPR)` / `Low (Compatibility)`) |
 
 Your bay saves to `user://slipway-bay-v1.json` when you salvage from the beach, board, step ashore, land, build, claim sites, every few seconds, and on a normal window close. Corrupted files are rejected untouched. Control preferences live separately in `user://slipway-controls-v1.json`.
 
@@ -66,7 +67,11 @@ Always use an isolated user-data folder so your real bay save is never touched:
              fm4_frontier_expansion_campaign_test \
              lb1_lanternmouth_terrain_scale_test lb2_lanternmouth_discovery_travel_test \
              lb3_lanternmouth_harbour_establishment_test lb4_lanternmouth_living_settlement_test \
-             lb5_lanternmouth_campaign_release_test; do
+             lb5_lanternmouth_campaign_release_test \
+             mp1_pause_save_slots_leak_test mp2_performance_optimization_test \
+             mp3_onboarding_custody_progression_test mp4_ui_navigation_build_map_test \
+             mp5_visual_antislop_craft_test mp6_mega_polish_release_test \
+             uat_twin_hangar_blueprint_ux_test; do
       XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

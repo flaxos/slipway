@@ -917,6 +917,30 @@ static func get_piece(kit_id: String) -> Resource:
 		all_pieces()
 	return _cache.get(kit_id, null)
 
+static func index_of(kit_id: String) -> int:
+	var pieces := all_pieces()
+	for i in pieces.size():
+		if str(pieces[i].id) == kit_id:
+			return i
+	return -1
+
+static func blueprint_vendor_hub_id(kit_id: String) -> String:
+	match kit_id:
+		"warehouse_depot":
+			return "jacks"
+		"hangar_slip":
+			return "wrens"
+		"market_hall":
+			return "orlov"
+		"outpost_beacon":
+			return "blackwater"
+		"airship_mast":
+			return "kiln"
+		"covered_pier":
+			return "far_lantern"
+		_:
+			return ""
+
 static func register_extra_specs(extra: Array[Dictionary]) -> void:
 	if _cache.is_empty():
 		all_pieces()
@@ -945,3 +969,105 @@ static func blueprint_source_label(kit_id: String) -> String:
 			return "Kiln Bay Furnace Slip (24 scrip)"
 		_:
 			return "Visiting Seaplane [T]"
+
+static func resource_display_name(res_id: String) -> String:
+	var names := {
+		"driftwood": "Driftwood",
+		"scrap": "Scrap",
+		"brass": "Brass",
+		"planks": "Planks",
+		"rope": "Rope",
+		"fittings": "Fittings",
+		"caldera_silk": "Caldera Silk",
+		"volcanic_ore": "Volcanic Ore",
+		"hemp_fibre": "Hemp Fibre",
+		"ingot_metal": "Ingot Metal",
+		"gears": "Gears",
+		"shafts": "Shafts",
+		"reinforced_cable": "Reinforced Cable",
+		"coal_coke": "Coal Coke",
+	}
+	return str(names.get(res_id, res_id.replace("_", " ").capitalize()))
+
+static func resource_source_hint(res_id: String, pool: Dictionary = {}, is_remote_rack := false) -> String:
+	if is_remote_rack and not (res_id in ["driftwood", "scrap", "volcanic_ore"]):
+		return "Pack %s onto Seaplane/Skiff [L] at First Light & unload into local Rack [F]" % resource_display_name(res_id)
+	var dw := int(pool.get("driftwood", 0))
+	var sc := int(pool.get("scrap", 0))
+	var br := int(pool.get("brass", 0))
+	var ore := int(pool.get("volcanic_ore", 0))
+	match res_id:
+		"driftwood":
+			return "Salvage beach Driftwood piles / Tide Rack [F], or barter 1 Rope -> +4 Wood at Barnacle Jack's"
+		"scrap":
+			if ore >= 1:
+				return "Smelt Volcanic Ore at Workbench [F -> 6] (+3 Scrap +2 Brass ready!)"
+			return "Salvage Rusted Boilers inland [F], gather Tide Rack, or grapple offshore Brass Wreck Pods [F]"
+		"planks":
+			if dw >= 2:
+				return "Mill Planks at Workbench [F -> 1] (2 Wood -> 4 Planks; you have %d Wood)" % dw
+			return "Gather 2 Driftwood on beach / Tide Rack [F], then mill 4 Planks at Workbench [F -> 1]"
+		"rope":
+			if dw >= 2:
+				return "Lay Rope at Workbench [F -> 2] (2 Wood -> 3 Rope; you have %d Wood)" % dw
+			return "Gather 2 Driftwood on beach / Tide Rack [F], then lay 3 Rope at Workbench [F -> 2]"
+		"brass":
+			if ore >= 1:
+				return "Smelt Volcanic Ore at Workbench [F -> 6] (+2 Brass +3 Scrap ready!)"
+			return "Grapple offshore Brass Wreck Pods in Skiff/Plane [F], deposit Copper Beach/Lookout Crates at Workbench [F], or smelt Kiln Ore [6]"
+		"fittings":
+			if br >= 1 and sc >= 2:
+				return "Forge Fittings at Workbench [F -> 3] (1 Brass + 2 Scrap -> 2 Fittings ready!)"
+			if ore >= 1:
+				return "Smelt Volcanic Ore at Workbench [F -> 6] (+2 Brass +3 Scrap), then forge Fittings [3]"
+			if br < 1 and sc >= 2:
+				return "Need 1 Brass for Fittings [Workbench -> 3]: grapple offshore Brass Wreck Pods in Skiff/Plane [F] or deposit Copper Beach Crate"
+			if br >= 1 and sc < 2:
+				return "Need %d Scrap for Fittings [Workbench -> 3]: salvage Rusted Boilers inland [F]" % (2 - sc)
+			return "Forge Fittings at Workbench [F -> 3] (needs 1 Brass + 2 Scrap: Rusted Boilers + offshore Brass Wreck Pods [F])"
+		"caldera_silk":
+			return "Load Caldera Silk at Wren's Grotto [F -> 1] (free sample or trade 2 Planks) & unload home [F]"
+		"volcanic_ore":
+			return "Buy Volcanic Ore at Kiln Bay Furnace Slip [F -> 1] (12 scrip for 2 Ore) & unload home [F]"
+		"ingot_metal":
+			return "Smelt Volcanic Ore + Coal Coke in a powered Foundry Furnace [B -> Industry]"
+		"coal_coke":
+			return "Mill timber in a powered Sawmill Station (yields Planks + Fibre + Coal Coke)"
+		"hemp_fibre":
+			return "Mill timber in a powered Sawmill Station (+4 Hemp Fibre)"
+		"gears", "shafts":
+			return "Machine Ingot Metal + Brass in a powered Machine Workshop [B -> Industry]"
+		"reinforced_cable":
+			return "Spin Rope/Fibre + Scrap/Ingot in a powered Ropeworks Loft [B -> Industry]"
+		_:
+			return "Gather or craft %s at First Light Workbench / regional ports" % resource_display_name(res_id)
+
+static func missing_materials_guide(kp: Resource, pool: Dictionary = {}, is_remote_rack := false) -> Dictionary:
+	if kp == null:
+		return {"ready": true, "missing_short": "", "first_key": "", "first_how": "", "all_how": ""}
+	var miss_parts: Array[String] = []
+	var how_parts: Array[String] = []
+	var first_k := ""
+	var first_h := ""
+	for raw_k in kp.cost:
+		var rk := str(raw_k)
+		var need_n := int(kp.cost[raw_k])
+		var have_n := int(pool.get(rk, 0))
+		if have_n < need_n:
+			var def_n := need_n - have_n
+			miss_parts.append("%d %s" % [def_n, resource_display_name(rk)])
+			var h := resource_source_hint(rk, pool, is_remote_rack)
+			if first_k.is_empty():
+				first_k = rk
+				first_h = h
+			if how_parts.size() < 2 and not (h in how_parts):
+				how_parts.append(h)
+	if miss_parts.is_empty():
+		return {"ready": true, "missing_short": "", "first_key": "", "first_how": "", "all_how": ""}
+	return {
+		"ready": false,
+		"missing_short": ", ".join(miss_parts),
+		"first_key": first_k,
+		"first_how": first_h,
+		"all_how": " · ".join(how_parts),
+	}
