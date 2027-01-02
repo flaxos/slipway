@@ -96,7 +96,7 @@ const HUBS := [
 		"pos": Vector3(82.0, 0.9, -310.0),
 		"specialty": {"label": "Load Caldera Silk (+2 Silk · Free Sample / Trade)", "give": {"caldera_silk": 2}, "cost": {}},
 		"trade": {"label": "Sell 2 Milled Planks aboard (+26 scrip)", "inputs": {"planks": 2}, "scrip": 26},
-		"blueprint": {"id": "bp_hangar_slip", "label": "Blueprint: Twin-Door Seaplane Hangar", "cost_scrip": 20, "unlocks": ["hangar_slip"]},
+		"blueprint": {"id": "bp_hangar_slip", "label": "Blueprint: Twin Seaplane Hangar", "cost_scrip": 20, "unlocks": ["hangar_slip"]},
 		"recruit": {"id": "crew_lin", "name": "Sora's Lin", "role": "Grotto Salvager (+25% Scrap yield)", "cost_scrip": 22},
 	},
 	{
@@ -118,7 +118,7 @@ const HUBS := [
 		"pos": Vector3(-1180.0, 0.9, -1380.0),
 		"specialty": {"label": "Import High-Loom Caldera Silk (+2 Silk · 1 Brass aboard)", "give": {"caldera_silk": 2}, "cost": {"brass": 1}},
 		"trade": {"label": "Export 2 Caldera Silk aboard -> Orlov Market (+48 scrip)", "inputs": {"caldera_silk": 2}, "scrip": 48},
-		"blueprint": {"id": "bp_trading_port_pack", "label": "Blueprint: Trading Port Market Hall", "cost_scrip": 22, "unlocks": ["market_hall", "hangar_slip"]},
+		"blueprint": {"id": "bp_trading_port_pack", "label": "Blueprint: Trading Port Pack (Market Hall + Twin Hangar)", "cost_scrip": 22, "unlocks": ["market_hall", "hangar_slip"]},
 		"recruit": {"id": "crew_nadia", "name": "Nadia", "role": "Orlov Gunnery Officer", "cost_scrip": 25},
 	},
 	{
@@ -830,7 +830,7 @@ func sync_boom_beacons(clock: float, save = null) -> void:
 			high_d = (pos < tgt and int(hs.get("open_orders", 0)) > 0)
 		var lbl: Label3D = _beacon_labels.get(hid)
 		if lbl != null and is_instance_valid(lbl):
-			lbl.text = "%s\nHIGH DEMAND · %ds" % [str(h["name"]), q_val] if high_d else str(h["name"])
+			lbl.text = "%s\nHIGH DEMAND · %d scrip" % [str(h["name"]), q_val] if high_d else str(h["name"])
 			(lbl as WorldSign).set_sign_color(Color("#ffd97d") if high_d else Palette.BRASS_BRIGHT)
 		var lamp: MeshInstance3D = _beacon_lamps.get(hid)
 		if lamp != null and is_instance_valid(lamp):
@@ -854,15 +854,17 @@ func active_compass_target() -> Dictionary:
 	return {"name": str(h["name"]), "pos": h["pos"]}
 
 func nearest_hub(world_pos: Vector3, reach := HUB_DOCK_RADIUS) -> Dictionary:
-	if WrensLayout.is_at_wrens_precinct(world_pos) and world_pos.y <= 46.0:
+	if WrensLayout.is_wrens_berth(world_pos) or WrensLayout.is_wrens_trade_zone(world_pos):
 		return _by_id("wrens")
-	if KilnLayout.is_at_kiln_precinct(world_pos) and world_pos.y <= 28.0:
+	if KilnLayout.is_on_crown_strip(world_pos, 10.0) or (KilnLayout.is_at_kiln_precinct(world_pos) and world_pos.y <= 28.0):
 		return _by_id("kiln")
 	if RaftLayout.is_at_raft_precinct(world_pos) and world_pos.y <= 22.0:
 		return _by_id("far_lantern")
 	var best := {}
 	var best_d := reach
 	for h in HUBS:
+		if str(h.get("id", "")) == "wrens" and WrensLayout.is_at_wrens_precinct(world_pos):
+			continue
 		var p: Vector3 = h["pos"]
 		var d := Vector2(world_pos.x - p.x, world_pos.z - p.z).length()
 		if d < best_d and world_pos.y <= 34.0:

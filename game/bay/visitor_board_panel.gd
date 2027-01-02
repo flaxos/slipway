@@ -206,11 +206,20 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 		btn.add_theme_stylebox_override("normal", _plate_ok if can else _plate_off)
 		btn.add_theme_color_override("font_color", Palette.PARCHMENT if can else Palette.PARCHMENT_DIM)
 
-	var bp_owned: bool = ("tavern_hall" in save.unlocked_blueprints)
+	var bp_owned: bool = ("tavern_hall" in save.unlocked_blueprints) and ("crew_bunkhouse" in save.unlocked_blueprints)
 	var bp_btn: Button = _rows["bp_tier2_social"]
-	bp_btn.text = "[4] Blueprint: Slipway Tavern & Crew Bunkhouse — %s" % ("OWNED ✓" if bp_owned else "15 scrip")
-	var can_bp: bool = (not bp_owned) and int(save.scrip) >= 15
-	bp_btn.add_theme_stylebox_override("normal", _plate_ok if can_bp else _plate_off)
+	if not bp_owned:
+		bp_btn.text = "[4] Blueprint: Slipway Tavern & Crew Bunkhouse — 15 scrip"
+		var can_bp: bool = int(save.scrip) >= 15
+		bp_btn.add_theme_stylebox_override("normal", _plate_ok if can_bp else _plate_off)
+	else:
+		var next_bp := next_regional_blueprint_guide(save)
+		if next_bp.is_empty():
+			bp_btn.text = "[4] Blueprint: Slipway Tavern & Crew Bunkhouse — OWNED ✓ (All Regional Plans Unlocked)"
+			bp_btn.add_theme_stylebox_override("normal", _plate_off)
+		else:
+			bp_btn.text = "[4] Tavern/Bunkhouse OWNED ✓ · Next Plans: %s -> %s (%d scrip · Pin Compass)" % [str(next_bp["name"]), str(next_bp["vendor"]), int(next_bp["scrip"])]
+			bp_btn.add_theme_stylebox_override("normal", _plate_warn)
 
 	var crew_btn: Button = _rows["hire_crew"]
 	var nxt: Dictionary = visitors.next_available_recruit(save)
@@ -316,3 +325,19 @@ func sync_from(save, visitors, bay_builder, clock := -1.0, forecast := {}) -> vo
 		var m_txt := "Covered Pier" if str(dh.get("method", "")) == "covered_davit" else "Cliff Hoist"
 		_chapter_lbl.text = "MAREN · The dry hook COMPLETE (%s) — Dry Passenger Stop built on Old Wharf." % m_txt
 		_chapter_lbl.add_theme_color_override("font_color", Color("#8ff0c8"))
+
+static func next_regional_blueprint_guide(save) -> Dictionary:
+	if save == null:
+		return {}
+	var ub: Array = save.unlocked_blueprints
+	if not ("hangar_slip" in ub):
+		return {"hub_id": "wrens", "kit_id": "hangar_slip", "name": "Twin Seaplane Hangar", "vendor": "Wren's Grotto", "scrip": 20, "alt": " or Port Orlov 22 scrip"}
+	if not ("warehouse_depot" in ub):
+		return {"hub_id": "jacks", "kit_id": "warehouse_depot", "name": "Timber Warehouse", "vendor": "Barnacle Jack's Yard", "scrip": 18, "alt": ""}
+	if not ("market_hall" in ub):
+		return {"hub_id": "orlov", "kit_id": "market_hall", "name": "Trading Market Hall", "vendor": "Port Orlov Citadel", "scrip": 22, "alt": ""}
+	if not ("airship_mast" in ub):
+		return {"hub_id": "kiln", "kit_id": "airship_mast", "name": "Airship Sky Mast", "vendor": "Kiln Bay Furnace Slip", "scrip": 24, "alt": ""}
+	if not ("outpost_beacon" in ub):
+		return {"hub_id": "blackwater", "kit_id": "outpost_beacon", "name": "Outpost Signal Mast", "vendor": "Blackwater Smuggler Cave", "scrip": 20, "alt": ""}
+	return {}

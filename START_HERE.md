@@ -10,7 +10,7 @@ Slipway & Spire is a **harbour-builder adventure** (24 Dec 2026 pivot, deepened 
 
 You start **on foot** on the rotten wharf of **First Light Bay**, south-west of Barnacle Jack's, with your battered Albatross moored at the T-head and the Harbour Skiff alongside. Follow the wharf inland for driftwood and boiler scrap. Use **B**, then **8** for the Shipwright Workbench or **9** for the Fuel Dock. Aim near the existing wharf or on the beach, then press **F** or click when the preview turns mint. When the trader docks, mill driftwood into planks at the workbench and open the trade board with **T**.
 
-Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bunkhouse plans (**4**, 15 scrip). The Fuel Dock has the first crew berth. At the workbench, lay rope with **2** and wind cable spools with **4**. Press **R** at a salvage bollard and again at the workbench to rig a haul line, with a Rigging Winch Pylon (**B**, **6**) if you want Maren to staff an intermediate station. Watch the crates arrive, then mill the timber at the bench. A resident and a Tavern, or a resident and a Bunkhouse after a trade, advance a Fishing Slip with a Fuel Dock to Seaplane Wharf.
+Use the Visitor Board to hire Maren (**5**, 20 scrip) and buy the Tavern and Bunkhouse plans (**4**, 15 scrip; once owned, row **4** shows the next regional blueprint vendor and pins it on your Compass, starting with **Twin Seaplane Hangar** at **Wren's Grotto** for 20 scrip or **Port Orlov**'s Trading Port Pack for 22 scrip). The Fuel Dock has the first crew berth. At the workbench, lay rope with **2** and wind cable spools with **4**. Press **R** at a salvage bollard and again at the workbench to rig a haul line, with a Rigging Winch Pylon (**B**, **6**) if you want Maren to staff an intermediate station. Watch the crates arrive, then mill the timber at the bench. A resident and a Tavern, or a resident and a Bunkhouse after a trade, advance a Fishing Slip with a Fuel Dock to Seaplane Wharf. In Build Mode (**B**), click the **★ Milestone** pill in the top bar (or **🔨Fleet** in the top-right Company Ribbon once Hangar plans are purchased) to select your next progression structure in one click.
 
 | Where | Keys |
 |---|---|
@@ -66,7 +66,11 @@ Always use an isolated user-data folder so your real bay save is never touched:
              fm4_frontier_expansion_campaign_test \
              lb1_lanternmouth_terrain_scale_test lb2_lanternmouth_discovery_travel_test \
              lb3_lanternmouth_harbour_establishment_test lb4_lanternmouth_living_settlement_test \
-             lb5_lanternmouth_campaign_release_test; do
+             lb5_lanternmouth_campaign_release_test \
+             mp1_pause_save_slots_leak_test mp2_performance_optimization_test \
+             mp3_onboarding_custody_progression_test mp4_ui_navigation_build_map_test \
+             mp5_visual_antislop_craft_test mp6_mega_polish_release_test \
+             uat_twin_hangar_blueprint_ux_test; do
       XDG_DATA_HOME="$(mktemp -d)" ./play.sh --headless --script tests/${t}.gd || exit 1
     done
     # Native 1280x720 RTX 3060 GPU benchmarks (Forward+ High & OpenGL Compatibility Low):

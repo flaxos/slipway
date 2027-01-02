@@ -110,3 +110,10 @@
 - Replay onboarding, pause and multiple logbooks, custody and blueprints, the Cargo Ledger and zoomable Chart, a Caldera Frontier claim, and Lanternmouth through Stage 3 and a cold reload. Use the same disposable career across the journey. Identify fixture setup separately from earned progression.
 - Run all 71 repository suites using isolated saves and run uncapped High and Low benchmarks on the RTX 3060. Record failures, skips, leak diagnostics and any unavailable evidence in the campaign ledger.
 - Open a new pull request against `main` after PR #45. Record independent review, migration acceptance and human UAT separately from automated and native checks.
+
+---
+
+## Part III — Completion & Audit Status (2 January 2027)
+
+- **`MP-1` through `MP-6`:** **COMPLETE** on `main` (`ba7c2bd`, PRs #44, #45, #46), independently audited **`VERDICT: GO` (`0` P0/P1/P2)**, with `71/71` baseline suites green + `tests/uat_twin_hangar_blueprint_ux_test.gd` (`72/72` suites total).
+- **Live UAT Follow-Up (`fix/uat-hangar-blueprint-ux-and-mp6-audit`, PR #47):** Added 1-click `★ Twin Hangar` (Tier 0–5 milestone quick-select) & `[Tab] ▶` on Frame 1 of `[B]` Build Mode, unified `"Twin Hangar"` naming across `Docks [0]`, `Harbour [7]`, Wren's `[3]`, and Port Orlov `[3]`, added `🔨Fleet` / `🔨Sky` blueprint-ready Company Ribbon actions, turned `[T]` Visitor Board row `[4]` into a live regional blueprint guide + Compass pin once Tavern/Bunkhouse are owned, enabled `[F]` Wren's Grotto / Kiln Crown trade access across Pier, outer lantern lane, and Crown Strips without encroaching on `MA-1..MA-6` remote engineering sites, and clamped `RadioCard` chapter headers cleanly inside `1280×720` (**Round 2 Independent Audit `GO`**).

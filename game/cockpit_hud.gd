@@ -5,6 +5,7 @@ signal ribbon_action_requested(cmd_id: String)
 signal build_piece_selected(global_idx: int)
 signal build_page_stepped(delta: int)
 signal build_category_selected(cat_id: String)
+signal build_milestone_selected(kit_id: String)
 
 const Palette = preload("res://game/palette.gd")
 const UiCraft = preload("res://game/ui_craft.gd")
@@ -93,6 +94,8 @@ var _build_buttons: Array[Button] = []
 var _build_cat_buttons: Dictionary = {}
 var _build_prev_btn: Button
 var _build_next_btn: Button
+var _build_milestone_btn: Button
+var _milestone_kit_id := ""
 var build_category := "all"
 var build_cat_page := 0
 var _build_slot_indices: Array[int] = []
@@ -380,13 +383,15 @@ func _build_company_ribbon() -> void:
 func update_company_ribbon(state: Dictionary) -> void:
 	if company_ribbon == null:
 		return
-	var sig := "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
+	var sig := "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
 		str(state.get("active", "")),
 		str(state.get("can_build", true)),
 		str(state.get("can_harbour", true)),
 		str(state.get("has_hangar", false)),
+		str(state.get("hangar_bp_ready", false)),
 		str(state.get("can_fleet", false)),
 		str(state.get("has_mast", false)),
+		str(state.get("mast_bp_ready", false)),
 		str(state.get("can_sky", false)),
 		str(state.get("k_chart", "M")),
 		str(state.get("k_cargo", "L")),
@@ -400,6 +405,10 @@ func update_company_ribbon(state: Dictionary) -> void:
 		return
 	_last_ribbon_sig = sig
 	var active_id := str(state.get("active", ""))
+	var has_h := bool(state.get("has_hangar", false))
+	var bp_h := bool(state.get("hangar_bp_ready", false))
+	var has_m := bool(state.get("has_mast", false))
+	var bp_m := bool(state.get("mast_bp_ready", false))
 	var defs := {
 		"menu": {"lbl": "Menu", "ok": true, "tip": "Pause, Logbooks & Snapshots [Esc]"},
 		"chart": {"lbl": "Map", "ok": true, "tip": "Archipelago & Frontier Chart [%s]" % str(state.get("k_chart", "M"))},
@@ -407,8 +416,8 @@ func update_company_ribbon(state: Dictionary) -> void:
 		"build": {"lbl": "Build", "ok": bool(state.get("can_build", true)), "tip": str(state.get("tip_build", "Construction Kit [B]"))},
 		"harbour": {"lbl": "Port", "ok": bool(state.get("can_harbour", true)), "tip": str(state.get("tip_harbour", "Visitor & Crew Board [T]"))},
 		"civic": {"lbl": "Civic", "ok": true, "tip": "Company Timetable & Civic Ledger [%s]" % str(state.get("k_civic", "J"))},
-		"fleet": {"lbl": ("Fleet" if bool(state.get("has_hangar", false)) else "🔒Fleet"), "ok": bool(state.get("can_fleet", false)), "tip": str(state.get("tip_fleet", "Fleet Hangar [G]"))},
-		"sky": {"lbl": ("Sky" if bool(state.get("has_mast", false)) else "🔒Sky"), "ok": bool(state.get("can_sky", false)), "tip": str(state.get("tip_sky", "Sky Harbour Mast [K]"))},
+		"fleet": {"lbl": ("Fleet" if has_h else ("🔨Fleet" if bp_h else "🔒Fleet")), "ok": bool(state.get("can_fleet", false)) or (not has_h and bp_h), "tip": str(state.get("tip_fleet", "Fleet Hangar [G]"))},
+		"sky": {"lbl": ("Sky" if has_m else ("🔨Sky" if bp_m else "🔒Sky")), "ok": bool(state.get("can_sky", false)) or (not has_m and bp_m), "tip": str(state.get("tip_sky", "Sky Harbour Mast [K]"))},
 	}
 	for cid in _ribbon_buttons:
 		var b: Button = _ribbon_buttons[cid]
@@ -782,7 +791,7 @@ func _build_kit_panel() -> void:
 	cat_row.add_child(_build_prev_btn)
 
 	_build_next_btn = Button.new()
-	_build_next_btn.text = "Next ▶"
+	_build_next_btn.text = "[Tab] ▶"
 	_build_next_btn.tooltip_text = "Next Kit Page [Tab]"
 	_build_next_btn.focus_mode = Control.FOCUS_NONE
 	_build_next_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -792,6 +801,23 @@ func _build_kit_panel() -> void:
 	_build_next_btn.add_theme_stylebox_override("hover", cat_hov)
 	_build_next_btn.pressed.connect(func() -> void: build_page_stepped.emit(1))
 	cat_row.add_child(_build_next_btn)
+
+	_build_milestone_btn = Button.new()
+	_build_milestone_btn.text = "★ Twin Hangar"
+	_build_milestone_btn.tooltip_text = "Jump straight to the next Harbour Milestone structure"
+	_build_milestone_btn.focus_mode = Control.FOCUS_NONE
+	_build_milestone_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_build_milestone_btn.add_theme_font_size_override("font_size", 10)
+	_build_milestone_btn.add_theme_color_override("font_color", Palette.LANTERN)
+	_build_milestone_btn.add_theme_color_override("font_hover_color", Palette.BRASS_BRIGHT)
+	_build_milestone_btn.add_theme_stylebox_override("normal", _cat_pill_on)
+	_build_milestone_btn.add_theme_stylebox_override("hover", cat_hov)
+	_build_milestone_btn.visible = false
+	_build_milestone_btn.pressed.connect(func() -> void:
+		if not _milestone_kit_id.is_empty():
+			build_milestone_selected.emit(_milestone_kit_id)
+	)
+	cat_row.add_child(_build_milestone_btn)
 
 	_build_stock_lbl = Label.new()
 	_build_stock_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -859,7 +885,7 @@ static func piece_matches_category(kp: Resource, cat_id: String) -> bool:
 	var kid := str(kp.id)
 	match cat_id:
 		"docks":
-			return kid in ["piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight", "covered_pier", "stone_foundation", "truss_beam", "cliff_bracket"]
+			return kid in ["piling_post", "wharf_deck", "walkway_ramp", "rope_bridge", "stairs_flight", "covered_pier", "stone_foundation", "truss_beam", "cliff_bracket", "hangar_slip"]
 		"harbour":
 			return kid in ["workbench_shed", "fuel_pump_dock", "watch_lantern_shack", "tavern_hall", "crew_bunkhouse", "flak_turret_dock", "hangar_slip", "market_hall", "warehouse_depot", "outpost_beacon", "airship_mast"]
 		"rigging":
@@ -887,7 +913,7 @@ func slot_global_index(slot_i: int) -> int:
 		return _build_slot_indices[slot_i]
 	return -1
 
-func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse") -> void:
+func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: Dictionary, town_author: bool, snapped: bool, valid: bool, reason: String, yaw_deg := 0, unlocked_blueprints: Array = [], pool_label := "First Light Warehouse", milestone_spec: Dictionary = {}) -> void:
 	_build_visible = shown
 	if action_tray != null:
 		action_tray.offset_left = 20 if _build_visible else 330
@@ -898,6 +924,22 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		belt_panel.visible = hud_panel.visible and _belt_visible and not _build_visible and not _board_open
 	if not build_panel.visible:
 		return
+	_milestone_kit_id = str(milestone_spec.get("kit_id", "")) if not town_author else ""
+	if _build_milestone_btn != null:
+		_build_milestone_btn.visible = not _milestone_kit_id.is_empty()
+		if _build_milestone_btn.visible:
+			var mkp: Resource = KitCatalog.get_piece(_milestone_kit_id)
+			var m_locked := mkp != null and bool(mkp.requires_blueprint) and not (_milestone_kit_id in unlocked_blueprints)
+			var m_short := str(milestone_spec.get("short", "Milestone"))
+			var m_txt := "★ %s%s" % [("🔒 " if m_locked else ""), m_short]
+			if _build_milestone_btn.text != m_txt:
+				_build_milestone_btn.text = m_txt
+			var m_tip := ("%s — 🔒 Buy blueprint at %s (click to pin Compass & inspect)" % [str(mkp.display_name), KitCatalog.blueprint_source_label(_milestone_kit_id)]) if m_locked else (("%s (%s) — click to select immediately" % [str(mkp.display_name), str(mkp.cost_text())]) if mkp != null else m_short)
+			if _build_milestone_btn.tooltip_text != m_tip:
+				_build_milestone_btn.tooltip_text = m_tip
+			var m_idx := KitCatalog.index_of(_milestone_kit_id)
+			_build_milestone_btn.add_theme_stylebox_override("normal", _primary_normal if m_idx == active_idx else (_build_locked_style if m_locked else _cat_pill_on))
+			_build_milestone_btn.add_theme_color_override("font_color", Color("#ffae82") if m_locked else Palette.LANTERN)
 	var filt := filtered_build_indices(catalog_items)
 	if filt.is_empty():
 		filt = filtered_build_indices(catalog_items, "all")
@@ -946,7 +988,7 @@ func update_build_hud(shown: bool, active_idx: int, catalog_items: Array, res: D
 		"crane_davit": "Crane", "workbench_shed": "Bench", "fuel_pump_dock": "Fuel Dock",
 		"watch_lantern_shack": "Watch Hut", "brass_slip_winch": "Slip Winch", "covered_pier": "Cover Pier",
 		"cliff_cargo_lift": "Cliff Hoist", "tavern_hall": "Tavern", "crew_bunkhouse": "Bunkhouse",
-		"flak_turret_dock": "Flak Turret", "hangar_slip": "Hangar Slip", "market_hall": "Market Hall",
+		"flak_turret_dock": "Flak Turret", "hangar_slip": "Twin Hangar", "market_hall": "Market Hall",
 		"warehouse_depot": "Warehouse", "outpost_beacon": "Outpost Mast", "airship_mast": "Sky Mast",
 		"stone_foundation": "Stone Base", "truss_beam": "Truss Span", "cliff_bracket": "Cliff Brkt",
 		"cable_anchor_block": "Cable Blk", "steel_truss_pylon": "Truss Pylon", "drive_axle": "Drive Axle",

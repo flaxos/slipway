@@ -47,11 +47,26 @@ static func is_on_crown_strip(pos: Vector3, margin := 4.0) -> bool:
 		and absf(pos.y - CROWN_Y) <= 5.5
 
 static func is_wrens_berth(pos: Vector3) -> bool:
-	## True when a vessel is moored in Wren's cove below OR parked on Wren's Crown Airstrip above.
+	## True when a vessel is moored in Wren's cove/eastern lantern lane below OR parked on Wren's Crown Airstrip above.
 	if is_on_crown_strip(pos, 10.0):
+		return true
+	if pos.x >= 82.0 and pos.x <= 215.0 and pos.z >= -348.0 and pos.z <= -282.0 and pos.y <= 14.0:
 		return true
 	var d_cove := Vector2(pos.x - 98.0, pos.z - (-324.0)).length()
 	return d_cove <= 58.0 and pos.y <= 12.0
+
+static func is_wrens_trade_zone(pos: Vector3) -> bool:
+	## Walkable Wren's Grotto trade surfaces (Sea-Cave Pier/Gallery, High Loom Terrace,
+	## and Crown Airstrip/Viewpoint), strictly excluding remote MA-1 site_wrens_west_shelf (34, 24, -338).
+	if absf(pos.y - QUAY_Y) <= 2.5 and pos.x >= 100.5 and pos.x <= 125.5 and pos.z >= -356.8 and pos.z <= -342.0:
+		return true
+	if absf(pos.y - LOOM_Y) <= 2.8 and pos.x >= 111.8 and pos.x <= 130.5 and pos.z >= -358.8 and pos.z <= -347.8:
+		return true
+	if is_on_crown_strip(pos, 6.0):
+		return true
+	if absf(pos.y - CROWN_Y) <= 2.8 and pos.x >= 97.2 and pos.x <= 104.5 and pos.z >= -376.5 and pos.z <= -365.2:
+		return true
+	return false
 
 static func is_at_wrens_precinct(pos: Vector3) -> bool:
 	return pos.x >= -14.0 and pos.x <= 136.0 and pos.z >= -382.0 and pos.z <= -300.0

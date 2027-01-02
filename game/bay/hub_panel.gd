@@ -289,7 +289,10 @@ func sync_from(hub: Dictionary, save, berths: int, clock := -1.0, vehicle := "",
 		if not str(uid) in save.unlocked_blueprints:
 			bp_owned = false
 	var bp_btn: Button = _btns["blueprint"]
-	bp_btn.text = "[3] %s — %s" % [str(bp["label"]), "OWNED ✓" if bp_owned else "%d scrip" % int(bp["cost_scrip"])]
+	if bp_owned and not ("hangar_slip" in save.unlocked_blueprints):
+		bp_btn.text = "[3] %s — OWNED ✓ (Next: Twin Hangar Plans at Wren's Grotto · 20 scrip)" % str(bp["label"])
+	else:
+		bp_btn.text = "[3] %s — %s" % [str(bp["label"]), "OWNED ✓" if bp_owned else "%d scrip" % int(bp["cost_scrip"])]
 	bp_btn.add_theme_stylebox_override("normal", _plate_ok if (not bp_owned and save.scrip >= int(bp["cost_scrip"])) else _plate_off)
 
 	var rec_owned := false

@@ -917,6 +917,30 @@ static func get_piece(kit_id: String) -> Resource:
 		all_pieces()
 	return _cache.get(kit_id, null)
 
+static func index_of(kit_id: String) -> int:
+	var pieces := all_pieces()
+	for i in pieces.size():
+		if str(pieces[i].id) == kit_id:
+			return i
+	return -1
+
+static func blueprint_vendor_hub_id(kit_id: String) -> String:
+	match kit_id:
+		"warehouse_depot":
+			return "jacks"
+		"hangar_slip":
+			return "wrens"
+		"market_hall":
+			return "orlov"
+		"outpost_beacon":
+			return "blackwater"
+		"airship_mast":
+			return "kiln"
+		"covered_pier":
+			return "far_lantern"
+		_:
+			return ""
+
 static func register_extra_specs(extra: Array[Dictionary]) -> void:
 	if _cache.is_empty():
 		all_pieces()
